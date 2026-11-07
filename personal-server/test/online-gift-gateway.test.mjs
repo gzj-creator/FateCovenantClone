@@ -54,6 +54,9 @@ test('37010 works over the actual handshake, login, ETF request, and response pa
     return codec.unpack('pb_s2c', await next());
   };
 
+  const beforeLogin = await request(37010, 1, await encodeEtf([]));
+  assert.equal(beforeLogin.err.err, -1);
+
   const login = await request(909103, 1, codec.pack('login', {
     server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
   }));

@@ -2089,6 +2089,11 @@ export function createLocalGame({
         return;
       }
       if (onlineGift.supports(type)) {
+        if (phase !== 'ready') {
+          send(seq, Buffer.alloc(0), { err: -1, stacktrace: 'Login required' });
+          log({ event: 'online_gift_claim_rejected', type, seq, code: -1, message: 'Login required' });
+          return;
+        }
         try {
           const decoded = request.data?.length ? await decodeEtf(request.data) : undefined;
           const result = onlineGift.execute(type, decoded?.value ?? decoded);
