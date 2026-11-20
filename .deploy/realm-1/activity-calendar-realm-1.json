@@ -1,0 +1,9 @@
+{
+  "_comment": "Fresh public realm 1 launch beginning with the 2026-11-21 business day.",
+  "mode": "schedule",
+  "windowPolicy": "absolute",
+  "serverOpenedAt": "2026-11-21T05:00:00+08:00",
+  "activityReferenceOpenedAt": "2026-10-01T00:00:00+08:00",
+  "activityWindowAnchor": "2026-10-24T05:00:00+08:00",
+  "currentFishingActivityId": 1074011
+}
