@@ -198,24 +198,33 @@ test('an empty public realm creates level-one accounts and survives reopening', 
   assert.equal(first.empty, true);
   assert.equal(first.hasRoles(), false);
   assert.equal(first.accountCount(), 0);
-  const firstAccount = first.resolveAccount('first-account');
-  assert.equal(firstAccount.roleId, 1);
-  assert.equal(firstAccount.created, true);
-  assert.equal(first.hasRoles(), true);
-  assert.equal(first.accountCount(), 1);
-  assert.equal(first.inspect(db => db.prepare('SELECT source FROM migrations WHERE name=?').get('empty-realm-v1')).source, 'no-player-rows');
-  const firstState = first.state(firstAccount.roleId);
-  assert.equal(codec.unpack('to_client_role_info', Buffer.from(firstState.rolePb, 'base64')).level, 1);
   first.close();
 
+  const stillEmpty = createGameStore({ databasePath, seed, codec, serverOpenedAt: OPENED_AT, launchProfile: selected });
+  assert.equal(stillEmpty.empty, true);
+  assert.equal(stillEmpty.hasRoles(), false);
+  assert.equal(stillEmpty.accountCount(), 0);
+  stillEmpty.close();
+
   const reopened = createGameStore({ databasePath, seed, codec, serverOpenedAt: OPENED_AT, launchProfile: selected });
-  assert.equal(reopened.roleForAccount('first-account'), 1);
-  const secondAccount = reopened.resolveAccount('second-account');
+  const firstAccount = reopened.resolveAccount('first-account');
+  assert.equal(firstAccount.roleId, 1);
+  assert.equal(firstAccount.created, true);
+  assert.equal(reopened.hasRoles(), true);
+  assert.equal(reopened.accountCount(), 1);
+  assert.equal(reopened.inspect(db => db.prepare('SELECT source FROM migrations WHERE name=?').get('empty-realm-v1')).source, 'no-player-rows');
+  const firstState = reopened.state(firstAccount.roleId);
+  assert.equal(codec.unpack('to_client_role_info', Buffer.from(firstState.rolePb, 'base64')).level, 1);
+  reopened.close();
+
+  const afterFirstAccount = createGameStore({ databasePath, seed, codec, serverOpenedAt: OPENED_AT, launchProfile: selected });
+  assert.equal(afterFirstAccount.roleForAccount('first-account'), 1);
+  const secondAccount = afterFirstAccount.resolveAccount('second-account');
   assert.equal(secondAccount.roleId, 2);
   assert.equal(secondAccount.created, true);
-  assert.notEqual(secondAccount.roleId, reopened.roleForAccount('first-account'));
-  assert.equal(reopened.accountCount(), 2);
-  reopened.close();
+  assert.notEqual(secondAccount.roleId, afterFirstAccount.roleForAccount('first-account'));
+  assert.equal(afterFirstAccount.accountCount(), 2);
+  afterFirstAccount.close();
 });
 
 test('gateway seeding binds the configured realm, role and launch profile', async t => {

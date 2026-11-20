@@ -327,7 +327,7 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
     if (!db.prepare('SELECT role_id FROM roles LIMIT 1').get()) {
       const hasLegacy = legacyStatePath && fs.existsSync(legacyStatePath);
       if (emptyRealm && !hasLegacy) {
-        db.prepare('INSERT INTO migrations VALUES (?,?,?)').run('empty-realm-v1', 'no-player-rows', new Date(clock()).toISOString());
+        db.prepare('INSERT OR IGNORE INTO migrations VALUES (?,?,?)').run('empty-realm-v1', 'no-player-rows', new Date(clock()).toISOString());
       } else {
       const state = hasLegacy ? JSON.parse(fs.readFileSync(legacyStatePath, 'utf8')) : seed();
       if (hasLegacy) {
