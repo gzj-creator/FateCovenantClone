@@ -104,6 +104,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | EL1 | 公网空服首个角色连接后立即断线 | [empty-realm-login-mask-20261118.md](empty-realm-login-mask-20261118.md) | `909103` 回包前功能服务接口缺失；空库首登及模块 3 遮罩纳入发布门禁，三服已部署，真机待重登 |
 | LT1 | 主线 3-4 已领，重登仍亮可领红点 | [main-linear-task-relogin-20261118.md](main-linear-task-relogin-20261118.md) | 模块 90 登录首槽下发线性领取状态；重开库 TCP 与 35 项专项通过，重复无奖励；未部署、APK 待验收 |
 | R3 | 抽到新英雄后小队不显示 | [recruit-squad-live-sync-20261118.md](recruit-squad-live-sync-20261118.md) | 601 首获与 614 合成都按本体 TID 发放，重复抽取仍转碎片；50 项专项通过，含同连接 601→209 和重登；未部署、APK 待验收 |
+| ER1 | 空服首个账号建立前重启触发迁移唯一键冲突 | [empty-realm-restart-idempotent-20261121.md](empty-realm-restart-idempotent-20261121.md) | `empty-realm-v1` 改为幂等写入，空库连续两次打开后仍可首登；专项 7/7、部署测试 1/1、正式一服连续重启通过，APK 待验收 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 
