@@ -1,6 +1,6 @@
 # 《命运圣契》个人服务器玩法与运营文档
 
-更新：2026-11-22，源码基线为 R1 加 [R2 数值](13-numeric-r2-amendment.md)、[R3 技能](14-combat-skills-r3-amendment.md)、[R4 NPC 普攻](15-npc-normal-r4-amendment.md)、[R5 普攻选敌](16-normal-targeting-r5-amendment.md)与 [R6 优先整排](17-priority-row-r6-amendment.md)增补；部署版本另核。适用范围：`personal-server/` 与隔离客户端 `com.jzyx.ps`。目标是按本地已取得的原客户端版本逐项还原玩法；Unity 自制游戏路线已经取消。
+更新：2026-11-22，源码基线为 R1 加 [R2 数值](13-numeric-r2-amendment.md)、[R3 技能](14-combat-skills-r3-amendment.md)、[R4 NPC 普攻](15-npc-normal-r4-amendment.md)、[R5 普攻选敌](16-normal-targeting-r5-amendment.md)、[R6 优先整排](17-priority-row-r6-amendment.md)与 [R7 同类排攻与条件被动](18-hero-skill-target-r7-amendment.md)增补；部署版本另核。适用范围：`personal-server/` 与隔离客户端 `com.jzyx.ps`。目标是按本地已取得的原客户端版本逐项还原玩法；Unity 自制游戏路线已经取消。
 
 **用户明确的唯一规则例外：代金券系统保留本项目定制方案。除此之外，所有玩法与运营规则均以原游戏 1:1 为目标。** 代金券的发放、领取和抵扣保留定制，商品内容、限购、活动资格、赠角、关卡及其他规则按原版还原。
 
@@ -18,6 +18,7 @@
 | [15 NPC 普攻R4增补](15-npc-normal-r4-amendment.md) | 已知同号 NPC 普攻不再走职业倍率，不借玩家养成技能 |
 | [16 普攻选敌R5增补](16-normal-targeting-r5-amendment.md) | 默认单体普攻先对位前排、再其他存活前排、最后后排，不覆盖技能专用目标 |
 | [17 优先整排R6增补](17-priority-row-r6-amendment.md) | 格蕾丝排攻在无存活前排时打存活后排整排，同次施法不跨排 |
+| [18 同类排攻与条件被动R7增补](18-hero-skill-target-r7-amendment.md) | 五位角色八档同类排攻、九项条件被动、两项友方回怒，已证与兼容边界分列 |
 | [2026-11-17全数值排查验收](../acceptance/numeric-systems-20261117.md) | 已确认修复、全目录清单、测试证据、原版缺口和部署/APK待验分开记录 |
 | [全部297任务最终裁定](rules/final-rule-register.md) | 1407命令逐任务绑定唯一决定、具体规则节、16政策和证据限定 |
 | [四项动态排期已定](rules/dynamic-schedule-decisions.md) | 175001父期继承、461三项day29/79/90首期、阶段和切代；原证据与R1推定分列 |

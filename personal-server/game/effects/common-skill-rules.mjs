@@ -1,3 +1,5 @@
+import { TRIGGER_TYPES } from './effect-types.mjs';
+
 // Shared catalog rows whose descriptions specify a damage source or one use,
 // rather than the older attack-based/timed approximations in their effects.
 const NEXT_ULTIMATE_MASTERY = new Set([
@@ -9,6 +11,27 @@ const NEXT_HIT_MASTERY = new Set([
   '323060174', '332010174', '332030174', '332040174', '333020174',
   '333040174', '334010174', '341020174', '343060174'
 ]);
+
+const SCOPED_PASSIVES = new Map([
+  ['120000002', { statType: 'damage-bonus', statScope: 'target-above-half' }],
+  ['120000017', { statType: 'damage-bonus', statScope: 'target-below-half' }],
+  ['120000018', { statType: 'damage-bonus', statScope: 'enemy-knight' }],
+  ['120000020', { statType: 'crit-rate', statScope: 'target-above-half' }],
+  ['120000031', { statType: 'damage-reduction', statScope: 'active-gain' }],
+  ['120000033', { statType: 'damage-bonus', statScope: 'enemy-front' }],
+  ['120000035', { statType: 'damage-bonus', statScope: 'living-teammates', magnitude: 0.03 }],
+  ['120000036', { statType: 'heal-bonus', statScope: 'ally-below-half' }],
+  ['120001008', { statType: 'damage-bonus', statScope: 'highest-health-enemy', actionType: 'ultimate' }]
+]);
+const FRIENDLY_ACTION_ANGER = new Set(['120000009', '120001028']);
+
+export function commonSkillStatModifier(skill) {
+  const scope = SCOPED_PASSIVES.get(String(skill.id));
+  if (!scope || skill.status === 'MetadataOnly') return null;
+  const effect = skill.implementation?.effects?.find(entry => entry.effect?.type === 'stat-modifier'
+    && entry.effect.statType === scope.statType)?.effect;
+  return effect ? { magnitude: effect.magnitude, ...scope } : null;
+}
 
 function once(definition, trigger, actionType = null) {
   return {
@@ -73,7 +96,12 @@ export function commonSkillEffects(skill, definitions) {
 }
 
 export function commonSkillTriggerType(skill, type) {
-  return String(skill.id) === '120001004' && type === 'on-ultimate-use'
+  const id = String(skill.id);
+  if (FRIENDLY_ACTION_ANGER.has(id)) {
+    if (type === TRIGGER_TYPES.ON_ATTACK) return TRIGGER_TYPES.ON_FRIENDLY_ATTACK;
+    if (type === TRIGGER_TYPES.ON_SKILL_USE) return TRIGGER_TYPES.ON_FRIENDLY_ULTIMATE;
+  }
+  return id === '120001004' && type === 'on-ultimate-use'
     ? 'before-ultimate-use'
     : type;
 }

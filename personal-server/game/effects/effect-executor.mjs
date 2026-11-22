@@ -100,7 +100,7 @@ function modifierStacks(modifier) {
 
 function modifierCollections(source) {
   if (Array.isArray(source)) return [source];
-  const collections = [source?.buffs, source?.debuffs].filter(Array.isArray);
+  const collections = [source?.buffs, source?.debuffs, source?.passiveModifiers].filter(Array.isArray);
   // CORE-BATTLE-B: named layer stacks (【魔能】 etc.) contribute stats exactly
   // like buffs, but stay in their own container so caps and consumption are
   // explicit. The helper returns an empty list for units without layers.
@@ -109,19 +109,44 @@ function modifierCollections(source) {
   return collections;
 }
 
+function highestHealthEnemy(source, target, allUnits) {
+  if (!target?.alive || target.team === source.team || !allUnits) return false;
+  const ratio = target.hp / target.maxHp;
+  return allUnits.every(unit => {
+    if (!unit.alive || unit.team === source.team || unit.id === target.id) return true;
+    const other = unit.hp / unit.maxHp;
+    return other < ratio || (other === ratio && (unit.loc > target.loc || (unit.loc === target.loc && unit.id > target.id)));
+  });
+}
+
+function statScopeFactor(scope, source, target, allUnits) {
+  switch (scope) {
+    case 'target-above-half': return Number(Boolean(target && target.hp > target.maxHp * 0.5));
+    case 'target-below-half': return Number(Boolean(target && target.hp < target.maxHp * 0.5));
+    case 'enemy-front': return Number(Boolean(target && target.team !== source.team && target.loc >= 1 && target.loc <= 3));
+    case 'enemy-knight': return Number(Boolean(target && target.team !== source.team && target.profession === 4));
+    case 'ally-below-half': return Number(Boolean(target && target.team === source.team && target.hp < target.maxHp * 0.5));
+    case 'active-gain': return Number(Boolean(source.buffs?.some(buff => buff.type || (buff.statType && buff.durationType !== 'permanent'))));
+    case 'living-teammates': return Math.min(5, allUnits?.filter(unit => unit.alive && unit.team === source.team && unit.id !== source.id).length ?? 0);
+    case 'highest-health-enemy': return Number(highestHealthEnemy(source, target, allUnits));
+    default: return 0;
+  }
+}
+
 /**
  * Sum one stat family from any unit-like object or modifier array.
  * Additive modifiers scale linearly with stacks. Non-additive modifiers are
  * compounded as (1 + magnitude) ** stacks - 1.
  */
-export function statTotal(source, statType, actionType = null) {
+export function statTotal(source, statType, actionType = null, target = null, allUnits = null) {
   let total = 0;
   for (const collection of modifierCollections(source)) {
     for (const modifier of collection) {
       const value = modifier?.statType === statType ? modifier.magnitude : modifier?.statModifiers?.[statType];
       if (value === undefined) continue;
       if (modifier.actionType && modifier.actionType !== actionType) continue;
-      const magnitude = finiteNumber(value);
+      const factor = modifier.statScope ? statScopeFactor(modifier.statScope, source, target, allUnits) : 1;
+      const magnitude = finiteNumber(value) * factor;
       const stacks = modifierStacks(modifier);
       total += modifier.stacksAdditive === false
         ? Math.pow(Math.max(0, 1 + magnitude), stacks) - 1
@@ -161,7 +186,7 @@ export function effectiveCritChance(attacker, defender = null, actionType = null
       + statTotal(defender, STAT_TYPES.CRIT_RESIST)
       + statTotal(defender, STAT_TYPES.CRIT_RESISTANCE)
     : 0;
-  const chance = finiteNumber(attacker?.critChance) + statTotal(attacker, STAT_TYPES.CRIT_RATE, actionType)
+  const chance = finiteNumber(attacker?.critChance) + statTotal(attacker, STAT_TYPES.CRIT_RATE, actionType, defender)
     + finiteNumber(hitBonus) - resistance;
   return Math.max(0, Math.min(1, chance));
 }
@@ -172,8 +197,8 @@ export function effectiveCritMultiplier(attacker, defender = null, actionType = 
     + statTotal(attacker, STAT_TYPES.CRIT_DAMAGE, actionType) - reduction);
 }
 
-export function effectiveDamageBonus(unit, actionType = null) {
-  return Math.max(MIN_EFFECT_BONUS, statTotal(unit, STAT_TYPES.DAMAGE_BONUS, actionType));
+export function effectiveDamageBonus(unit, actionType = null, target = null, allUnits = null) {
+  return Math.max(MIN_EFFECT_BONUS, statTotal(unit, STAT_TYPES.DAMAGE_BONUS, actionType, target, allUnits));
 }
 
 export function effectiveDamageReduction(unit) {
@@ -204,8 +229,8 @@ export function mitigateDamageByDefense(baseDamage, actor, target, { ignoreDefen
   return damage * attack / (attack + defense);
 }
 
-export function effectiveHealBonus(unit) {
-  return Math.max(MIN_EFFECT_BONUS, statTotal(unit, STAT_TYPES.HEAL_BONUS));
+export function effectiveHealBonus(unit, target = null) {
+  return Math.max(MIN_EFFECT_BONUS, statTotal(unit, STAT_TYPES.HEAL_BONUS, null, target));
 }
 
 export function effectiveShieldBonus(unit) {
@@ -386,7 +411,7 @@ export class EffectExecutor {
 
     let finalDamage = Math.max(1, Math.floor(
       baseDamage
-      * (1 + effectiveDamageBonus(actor, actionType) + finiteNumber(effect.finalDamageBonus))
+      * (1 + effectiveDamageBonus(actor, actionType, target, this.state.allUnits) + finiteNumber(effect.finalDamageBonus))
       * critMultiplier
     ));
     const damageReduction = effectiveDamageReduction(target);
@@ -510,7 +535,7 @@ export class EffectExecutor {
     }
 
     const campMultiplier = targetCampMultiplier(effect, target);
-    let healAmount = Math.floor(baseHeal * campMultiplier * (1 + effectiveHealBonus(actor)));
+    let healAmount = Math.floor(baseHeal * campMultiplier * (1 + effectiveHealBonus(actor, target)));
     const actorMaxHpPercent = Number(effect.maxHealPercentActorMaxHp);
     const capApplied = Number.isFinite(actorMaxHpPercent) && actorMaxHpPercent > 0;
     const actorMaxHpCap = capApplied

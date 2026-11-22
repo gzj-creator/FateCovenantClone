@@ -79,7 +79,7 @@
 
 ### 8. 文档与基线
 
-- 当前源码为 R1 加[数值 R2](../../../docs/gameplay-operations/13-numeric-r2-amendment.md)、[技能 R3](../../../docs/gameplay-operations/14-combat-skills-r3-amendment.md)、[NPC 普攻 R4](../../../docs/gameplay-operations/15-npc-normal-r4-amendment.md)、[普攻选敌 R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md)与[优先整排 R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)；实际部署版本另核。旧规划、旧 defaults 与导出副本不能覆盖现行基线；冻结实例和历史 SHA 不追改。
+- 当前源码为 R1 加[数值 R2](../../../docs/gameplay-operations/13-numeric-r2-amendment.md)、[技能 R3](../../../docs/gameplay-operations/14-combat-skills-r3-amendment.md)、[NPC 普攻 R4](../../../docs/gameplay-operations/15-npc-normal-r4-amendment.md)、[普攻选敌 R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md)、[优先整排 R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)与[同类排攻与条件被动 R7](../../../docs/gameplay-operations/18-hero-skill-target-r7-amendment.md)；实际部署版本另核。旧规划、旧 defaults 与导出副本不能覆盖现行基线；冻结实例和历史 SHA 不追改。
 - 新证据改变推定必须升级 R 版本，不混改已冻结实例。
 
 ### 9. 英雄属性与战斗数值
@@ -99,11 +99,14 @@
 - `hero.mutant` 必须匹配 `HeroMutant.belong_hero`，不得用任意非零值触发。缓存、完整和简要战报都要验证未变、错属及合法三态，并至少核对一个实际效果。[S09](hero-skill-corrections-20261119.md#s09-异变技能复盘)
 - 天极按角色基础品质 60/70，不按 `rare` 或养成后的品质。原 `type=2/run_type=5` 与普通主动分别选 ID、扣资源；缺定义/消耗不能改用怒气。测试须同时覆盖双槽共存、目录误标/缺失以及追加动作的实际报文 ID。[S10](hero-skill-corrections-20261119.md#s10-天极技能复盘)
 - 没有玩家持久成长状态的敌阵必须显式传 `skills: []` 或经已证 NPC 装配，不能省略导致按 TID 载入玩家目录。保留同 TID 双边实战对照，以及不靠错误被动的正常胜败检验。[S11](hero-skill-corrections-20261119.md#s11-精英注入敌阵复盘)
-- 三消普攻/怒气技由独立 `Ability.type` 匹配当前 `UpStar` 或 `NpcAbility`，不能发共享引擎占位 ID `1`（棋盘技）。要解码实际 `115006`，核对升星换号、NPC 不变及旧战报字节不变。[S12a](hero-skill-corrections-20261119.md#s12a-三消技能-id-复盘)
 - NPC `type=1` 普攻的具体 ID 有同号独立效果时不能仅下发正确 ID 后走职业兜底。验证实际执行及 `101/106` 伤害，同时保留无证普攻和同外观玩家被动不混入的反例；复现失败以真实阵容、等级和发布版为输入。部署未提交热修时需校验发布包实际含补丁，保留区服配置和一致备份；上线健康检查不能代替 APK 实战。[B4](journey-2-1-npc-normal-20261121.md)
 - 默认单体普攻不按职业绕前排或找最低血量。兼容与目录两条路径要同时断言对位、其他存活前排、前排全灭后排，并在真实关卡核 `101.aim_list` 与 `106.harm_list`。技能自带目标不覆盖，不能只验伤害倍率或用“击中一人”代替站位断言。[B5](journey-normal-targeting-20261121.md)
 - “优先活前排整排”不等于“固定前排范围”。格蕾丝两档与兼容路径回归都要核 `101/106` 的前排在场、初始为空、先阵亡三个状态；同次施法的多段效果锁定该排，不临时跨排，显式后排、我方前排、固定位置被动不套回退。[B7](grace-front-row.md)
 - 同号的原文也可能复制别的角色名称和机制。保留按 `AbilityDes` 原键取得的证据，但不能据此注册效果或借另一形态；隔离项要验证装配、效果转换、钩子和正常角色对照。[S12b](hero-skill-corrections-20261119.md#s12b-千千结天极错属复盘)
+- 同类整排主动按同号效果逐一筛查，伤害与同目标减益共用该次选定的排；两段伤害须用致死首段验证不起第二排。[B8](hero-skill-target-and-condition-audit-20261122.md#b8-同类排攻)
+- 条件被动按受击或受疗前实际对象、站位、职业、血线和行动类型求值；在场队友变动与增益移除要即时反映。不是常驻无条件属性，也不能将被动自身作为增益、发出获得增益触发或被驱散。[B9](hero-skill-target-and-condition-audit-20261122.md#b9-条件被动)
+- “友方普攻/绝招回怒”不能只测施法者自己出手。要用友方与敌方、普攻与普通终结技、天极反例，确认只给存活持有者回怒并出现在实际动作的 `116`。[B10](hero-skill-target-and-condition-audit-20261122.md#b10-友方动作回怒)
+- 三消普攻/怒气技由独立 `Ability.type` 匹配当前 `UpStar` 或 `NpcAbility`，不能发共享引擎占位 ID `1`（棋盘技）。要解码实际 `115006`，核对升星换号、NPC 不变及旧战报字节不变。[S12a](hero-skill-corrections-20261119.md#s12a-三消技能-id-复盘)
 - 原文案复审须以同 ID 原 `AbilityDes` 行与语言表连接，禁止使用目录里的克隆键冒充原证据；无行明示，名称、文案、执行分别比较。[S12c](hero-skill-corrections-20261119.md#s12c-文案审计来源复盘)
 - 移除未经证明的毒伤时不得把整个技能换成另一专精。状态附加按本次动作的实际目标，验证概率只掷一次、层数增量到顶、持续回合和天极不误触发；没有证据不补毒伤倍率。[S12d](hero-skill-corrections-20261119.md#s12d-狂暴玛丽恶性疗法复盘)
 - “释放终结技时额外增加暴击/暴伤”必须在该击之前生效，动作后消费，不等同追加伤害或跨回合叠层。付费和免费普通终结技都测，另测普攻、天极及独立触发不继承。[S12e](hero-skill-corrections-20261119.md#s12e-终结技暴击专精复盘)

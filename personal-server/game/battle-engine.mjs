@@ -26,7 +26,7 @@ import {
   actionScopedType,
   canGainEnergy,
 } from './effects/effect-executor.mjs';
-import { STATUS_TYPES } from './effects/effect-types.mjs';
+import { STATUS_TYPES, TRIGGER_TYPES } from './effects/effect-types.mjs';
 import { selectNormalAttackTargets, selectPriorityEnemyRow } from './effects/target-selector.mjs';
 import {
   PROPRIETARY_HOOKS,
@@ -235,7 +235,7 @@ function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
   );
   const critMultiplier = critical ? effectiveCritMultiplier(actor, target, actionType) : 1;
   let damage = Math.max(1, Math.floor(
-    raw * variance * (1 + effectiveDamageBonus(actor, actionType)) * critMultiplier
+    raw * variance * (1 + effectiveDamageBonus(actor, actionType, target, state.allUnits)) * critMultiplier
   ));
   damage = Math.max(1, Math.floor(damage * (1 - effectiveDamageReduction(target))));
   const oldShield = target.shield;
@@ -513,6 +513,13 @@ function processUnitTriggers(events, unit, triggerType, state, actionId = state.
   }
 }
 
+function processFriendlyActionTriggers(events, actor, state, actionId, useSkill) {
+  const trigger = useSkill ? TRIGGER_TYPES.ON_FRIENDLY_ULTIMATE : TRIGGER_TYPES.ON_FRIENDLY_ATTACK;
+  for (const ally of alliesOf(actor, state.allUnits)) {
+    if (ally.triggers.some(entry => entry.triggerType === trigger)) processUnitTriggers(events, ally, trigger, state, actionId);
+  }
+}
+
 function appendStandaloneResults(events, unit, results, state, abilityOverride, beforeEnergy) {
   if (!unit || !Array.isArray(results) || !results.length) return;
   // A passive action still needs an existing FightTable.Ability id; reuse the
@@ -713,6 +720,7 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   state.actionContext.phase = 'after';
   if (!tianji) consumeTriggerCount(actor, useSkill ? 'ultimate' : 'attack', actionModifiers);
   processUnitTriggers(events, actor, useSkill ? 'on-skill-use' : 'on-attack', state, actionId);
+  if (!tianji) processFriendlyActionTriggers(events, actor, state, actionId, useSkill);
   if (tianji) processUnitTriggers(events, actor, 'on-tianji-use', state, actionId);
   else if (useSkill) processUnitTriggers(events, actor, 'on-ultimate-use', state, actionId);
   runProprietary(state, PROPRIETARY_HOOKS.ACTION_END, {
@@ -880,6 +888,7 @@ function executeTurn(events, actor, allUnits, state) {
   // "下一次终结技" modifiers are not consumed by a 天极技.
   if (!deityReady) consumeTriggerCount(actor, useSkill ? 'ultimate' : 'attack', actionModifiers);
   processUnitTriggers(events, actor, useSkill ? 'on-skill-use' : 'on-attack', state, actionId);
+  if (!deityReady) processFriendlyActionTriggers(events, actor, state, actionId, useSkill);
   if (deityReady) processUnitTriggers(events, actor, 'on-tianji-use', state, actionId);
   else if (useSkill) processUnitTriggers(events, actor, 'on-ultimate-use', state, actionId);
   processUnitTriggers(events, actor, 'on-turn-end', state, actionId);

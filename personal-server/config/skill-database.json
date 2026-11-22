@@ -7225,8 +7225,8 @@
             "catalogTypeMatch": true,
             "effectType": "damage",
             "effects": [
-              { "targetGroup": "hit-enemies", "target": { "targetType": "front-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.14 }, "duration": { "durationType": "instant", "rounds": 0 } },
-              { "targetGroup": "hit-enemies", "target": { "targetType": "front-row" }, "effect": { "type": "defense-transfer", "multiplier": 0.03, "casterCap": 0.06 }, "duration": { "durationType": "timed", "rounds": 2 } }
+              { "targetGroup": "hit-enemies", "target": { "targetType": "priority-enemy-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.14 }, "duration": { "durationType": "instant", "rounds": 0 } },
+              { "targetGroup": "hit-enemies", "target": { "targetType": "priority-enemy-row" }, "effect": { "type": "defense-transfer", "multiplier": 0.03, "casterCap": 0.06 }, "duration": { "durationType": "timed", "rounds": 2 } }
             ]
           }
         },
@@ -7246,8 +7246,8 @@
             "catalogTypeMatch": true,
             "effectType": "damage",
             "effects": [
-              { "targetGroup": "hit-enemies", "target": { "targetType": "front-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.27 }, "duration": { "durationType": "instant", "rounds": 0 } },
-              { "targetGroup": "hit-enemies", "target": { "targetType": "front-row" }, "effect": { "type": "defense-transfer", "multiplier": 0.03, "casterCap": 0.06 }, "duration": { "durationType": "timed", "rounds": 2 } }
+              { "targetGroup": "hit-enemies", "target": { "targetType": "priority-enemy-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.27 }, "duration": { "durationType": "instant", "rounds": 0 } },
+              { "targetGroup": "hit-enemies", "target": { "targetType": "priority-enemy-row" }, "effect": { "type": "defense-transfer", "multiplier": 0.03, "casterCap": 0.06 }, "duration": { "durationType": "timed", "rounds": 2 } }
             ]
           }
         },
@@ -10825,16 +10825,16 @@
             },
             "catalogTypeMatch": true,
             "effectType": "damage",
-            "targetType": "front-row",
+            "targetType": "priority-enemy-row",
             "effects": [
               {
-                "target": { "targetType": "front-row" },
+                "target": { "targetType": "priority-enemy-row" },
                 "effect": { "type": "damage", "damageType": "magical", "multiplier": 1.27 },
                 "duration": { "durationType": "instant", "rounds": 0 },
                 "chance": 1
               },
               {
-                "target": { "targetType": "front-row" },
+                "target": { "targetType": "priority-enemy-row" },
                 "effect": {
                   "type": "damage",
                   "damageType": "true",
@@ -11011,11 +11011,11 @@
               "skill_icon": "Icon_Skill_ailun_n1.png", "detail_text": 0, "feature": [1] },
             "effects": [
               {
-                "targetGroup": "hit", "target": { "targetType": "front-row" },
+                "targetGroup": "hit", "target": { "targetType": "priority-enemy-row" },
                 "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.27 }
               },
               {
-                "targetGroup": "hit", "target": { "targetType": "front-row" },
+                "targetGroup": "hit", "target": { "targetType": "priority-enemy-row" },
                 "effect": { "type": "status", "statusType": "frightened", "stacks": 3, "maxStacks": 6,
                   "stackGroup": "four-step-checkmate", "statModifiers": { "damage-reduction": -0.05 } },
                 "duration": { "durationType": "timed", "rounds": 2 }
@@ -47131,7 +47131,7 @@
             "ability": { "tid": 2301030111, "type": 2, "dmg_type": 2, "effect_type": 1, "run_type": 3 },
             "abilityDes": { "tid": 2301030111, "type_des": 3, "show_name": 602500705, "skill_icon": "Icon_Skill_BuLin_n1.png", "text": 601501070, "detail_text": 0 },
             "catalogTypeMatch": true,
-            "effects": [{ "target": { "targetType": "front-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.08, "ignoreDefense": 0.15, "critRateBonus": 0.1 } }]
+            "effects": [{ "target": { "targetType": "priority-enemy-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.08, "ignoreDefense": 0.15, "critRateBonus": 0.1 } }]
           }
         },
         {
@@ -47148,7 +47148,7 @@
             "ability": { "tid": 2301030112, "type": 2, "dmg_type": 2, "effect_type": 1, "run_type": 3 },
             "abilityDes": { "tid": 2301030112, "type_des": 3, "show_name": 602500706, "skill_icon": "Icon_Skill_BuLin_n1.png", "text": 601501071, "detail_text": 0 },
             "catalogTypeMatch": true,
-            "effects": [{ "target": { "targetType": "front-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.14, "ignoreDefense": 0.15, "critRateBonus": 0.1 } }]
+            "effects": [{ "target": { "targetType": "priority-enemy-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.14, "ignoreDefense": 0.15, "critRateBonus": 0.1 } }]
           }
         },
         {
@@ -47165,7 +47165,7 @@
             "ability": { "tid": 2301030113, "type": 2, "dmg_type": 2, "effect_type": 1, "run_type": 3 },
             "abilityDes": { "tid": 2301030113, "type_des": 3, "show_name": 602500707, "skill_icon": "Icon_Skill_BuLin_n1.png", "text": 601501072, "detail_text": 0 },
             "catalogTypeMatch": true,
-            "effects": [{ "target": { "targetType": "front-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.27, "ignoreDefense": 0.15, "critRateBonus": 0.1 } }]
+            "effects": [{ "target": { "targetType": "priority-enemy-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.27, "ignoreDefense": 0.15, "critRateBonus": 0.1 } }]
           }
         },
         {
@@ -82608,11 +82608,11 @@
               "skill_icon": "Icon_Skill_PaKe_S1.png", "detail_text": 0, "feature": [23] },
             "effects": [
               {
-                "targetGroup": "hit", "target": { "targetType": "front-row" },
+                "targetGroup": "hit", "target": { "targetType": "priority-enemy-row" },
                 "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.27 }
               },
               {
-                "targetGroup": "hit", "target": { "targetType": "front-row" },
+                "targetGroup": "hit", "target": { "targetType": "priority-enemy-row" },
                 "effect": { "type": "stat-modifier", "statType": "damage-bonus", "magnitude": -0.05,
                   "isPercentage": true, "maxStacks": 10 },
                 "duration": { "durationType": "permanent" }

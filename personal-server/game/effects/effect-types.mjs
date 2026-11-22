@@ -132,6 +132,8 @@ export const DURATION_TYPES = Object.freeze({
 export const TRIGGER_TYPES = Object.freeze({
   // Attack triggers
   ON_ATTACK: 'on-attack',           // When actor attacks
+  ON_FRIENDLY_ATTACK: 'on-friendly-attack',
+  ON_FRIENDLY_ULTIMATE: 'on-friendly-ultimate',
   ON_HIT: 'on-hit',                 // When actor hits a target
   ON_KILL: 'on-kill',              // When actor kills a target
   ON_CRIT: 'on-crit',              // When actor lands a crit

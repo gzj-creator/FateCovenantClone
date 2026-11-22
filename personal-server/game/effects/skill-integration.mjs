@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { EffectExecutor } from './effect-executor.mjs';
 import { selectNormalAttackTargets, TargetSelector } from './target-selector.mjs';
 import { TARGET_TYPES, DURATION_TYPES, TRIGGER_TYPES } from './effect-types.mjs';
-import { commonSkillEffect, commonSkillEffects, commonSkillTriggerType } from './common-skill-rules.mjs';
+import { commonSkillEffect, commonSkillEffects, commonSkillStatModifier, commonSkillTriggerType } from './common-skill-rules.mjs';
 import { proprietarySkillEffects, proprietaryTriggerAllowed } from './proprietary-rules.mjs';
 import { isTianjiAbility } from '../../config/fight-ability-types.mjs';
 
@@ -296,11 +296,17 @@ export function registerPassiveTriggers(unit, skillDatabase, state) {
     ? unit.skills
     : getHeroSkills(unit.role ?? unit.id, skillDatabase);
   const triggers = [];
+  const passiveModifiers = [];
 
   for (const skill of skills) {
     const passive = skill.type === 'Passive' || skill.type === 'Mastery';
     const equippedUltimate = skill.type === 'Ultimate' && Number(skill.id) === unit.activeAbilityId;
     if (!passive && !equippedUltimate) continue;
+    const modifier = passive ? commonSkillStatModifier(skill) : null;
+    if (modifier) {
+      passiveModifiers.push(modifier);
+      continue;
+    }
 
     // Prefer stored triggers from implementation
     const storedTriggers = skill.implementation && Array.isArray(skill.implementation.triggers)
@@ -376,6 +382,7 @@ export function registerPassiveTriggers(unit, skillDatabase, state) {
   }
 
   unit.triggers = triggers;
+  unit.passiveModifiers = passiveModifiers;
 }
 
 /**
