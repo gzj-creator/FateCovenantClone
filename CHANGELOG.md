@@ -87,6 +87,7 @@
 
 ### Docs
 
+- 记录命运一服角色技能热修的发布提交、验证与回滚点，以及新手引导只读调查结论。
 - 新增 `agent/workflow/evidence/P0-command-dispatch.md`，记录命令派发审计的输入 hash、
   1407 条逐条分类、编码/回包证据缺口、复现命令和启动校验边界。
 - 新增 `docs/plans/full-service-p1-progress-20261113.md` 与
