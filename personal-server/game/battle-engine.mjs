@@ -27,6 +27,7 @@ import {
   canGainEnergy,
 } from './effects/effect-executor.mjs';
 import { STATUS_TYPES } from './effects/effect-types.mjs';
+import { selectNormalAttackTargets, selectPriorityEnemyRow } from './effects/target-selector.mjs';
 import {
   PROPRIETARY_HOOKS,
   absorbDamage,
@@ -197,16 +198,18 @@ function alliesOf(actor, allUnits) {
 }
 
 function chooseTargets(actor, allUnits, mode) {
+  if (mode === 'normal') return selectNormalAttackTargets(actor, allUnits);
+  if (mode === 'front-row-all') return selectPriorityEnemyRow(actor, allUnits);
+  if (mode === 'front') return selectPriorityEnemyRow(actor, allUnits).slice(0, 1);
   const opponents = enemiesOf(actor, allUnits);
   if (!opponents.length) return [];
   if (mode === 'all') return opponents.sort(byLocation);
-  if (mode === 'front-row-all') {
-    const front = opponents.filter(unit => unit.loc >= 1 && unit.loc <= 3).sort(byLocation);
-    return front.length ? front : [[...opponents].sort(byLocation)[0]];
-  }
   if (mode === 'lowest') return [[...opponents].sort(byHealthRatio)[0]];
-  if (mode === 'back') return [[...opponents].sort((a, b) => byLocation(b, a))[0]];
   return [[...opponents].sort(byLocation)[0]];
+}
+
+function defaultAttackTargets(actor, allUnits, behavior, useSkill) {
+  return chooseTargets(actor, allUnits, useSkill ? (behavior.skill === 'front-row-all' ? 'front-row-all' : 'front') : 'normal');
 }
 
 function chooseShieldTargets(actor, allUnits, count) {
@@ -696,12 +699,12 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   const actionModifiers = prepareActionModifiers(events, actor, state, actionId, useSkill && !tianji);
   runProprietary(state, PROPRIETARY_HOOKS.BEFORE_ACTION, {
     actor, actionId, useSkill, skill: catalogSkill, actionType: state.actionContext.actionType, extra: true,
-    resolveTargets: () => preparedSkill ? preparedSkill.collectTargets() : chooseTargets(actor, allUnits, 'front')
+    resolveTargets: () => preparedSkill ? preparedSkill.collectTargets() : defaultAttackTargets(actor, allUnits, behavior, useSkill)
   }, events);
   if (preparedSkill) {
     executeCatalogAction(events, actor, state, preparedSkill, actionId, abilityId, actionType, assistIds);
   } else {
-    const targets = chooseTargets(actor, allUnits, 'front');
+    const targets = defaultAttackTargets(actor, allUnits, behavior, useSkill);
     startAction(state, events, actor, actionId, targets, abilityId, actionType, assistIds);
     executeAttack(events, actionId, actor, targets,
       useSkill ? behavior.skillMultiplier : behavior.basicMultiplier, state);
@@ -807,7 +810,7 @@ function executeTurn(events, actor, allUnits, state) {
   // the turn-start and before-ultimate triggers and before any damage.
   runProprietary(state, PROPRIETARY_HOOKS.BEFORE_ACTION, {
     actor, actionId, useSkill, skill: catalogSkill, actionType: state.actionContext.actionType,
-    resolveTargets: () => preparedSkill ? preparedSkill.collectTargets() : chooseTargets(actor, allUnits, 'front')
+    resolveTargets: () => preparedSkill ? preparedSkill.collectTargets() : defaultAttackTargets(actor, allUnits, behavior, useSkill)
   }, events);
 
   if (preparedSkill) {
@@ -818,7 +821,7 @@ function executeTurn(events, actor, allUnits, state) {
     executeAttack(events, actionId, actor, targets, behavior.skillMultiplier, state);
   } else if (useSkill && behavior.skill === 'kill-chain') {
     while (enemiesOf(actor, allUnits).length) {
-      const targets = chooseTargets(actor, allUnits, 'lowest');
+      const targets = chooseTargets(actor, allUnits, 'front');
       startAction(state, events, actor, actionId, targets, abilityId, actionType, assistIds);
       executeAttack(events, actionId, actor, targets, behavior.skillMultiplier, state);
       if (targets[0].alive || !enemiesOf(actor, allUnits).length) break;
@@ -860,9 +863,7 @@ function executeTurn(events, actor, allUnits, state) {
       for (const target of shieldTargets) applyShield(events, actionId, target, target.maxHp * 0.14);
     }
   } else {
-    const name = behaviorName(actor);
-    const mode = name === 'hunter' ? 'lowest' : name === 'elementalist' || name === 'shadow-calamus' ? 'back' : 'front';
-    const targets = chooseTargets(actor, allUnits, mode);
+    const targets = selectNormalAttackTargets(actor, allUnits);
     startAction(state, events, actor, actionId, targets, abilityId, actionType, assistIds);
     executeAttack(events, actionId, actor, targets, behavior.basicMultiplier, state);
   }

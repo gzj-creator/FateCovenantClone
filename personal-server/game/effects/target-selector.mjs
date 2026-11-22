@@ -5,6 +5,25 @@
 import { TARGET_TYPES } from './effect-types.mjs';
 import { effectiveAttack } from './effect-executor.mjs';
 
+const isFrontRow = unit => unit.loc >= 1 && unit.loc <= 3;
+const byFormation = (left, right) => left.loc - right.loc || left.id - right.id;
+
+function priorityEnemyRow(enemies) {
+  const front = enemies.filter(isFrontRow);
+  return (front.length ? front : [...enemies]).sort(byFormation);
+}
+
+export function selectPriorityEnemyRow(actor, allUnits) {
+  return priorityEnemyRow(allUnits.filter(unit => unit.team !== actor.team && unit.alive));
+}
+
+export function selectNormalAttackTargets(actor, allUnits) {
+  const row = selectPriorityEnemyRow(actor, allUnits);
+  const oppositeFront = actor.loc >= 4 && actor.loc <= 6 ? actor.loc - 3 : actor.loc;
+  const opposite = row.find(unit => isFrontRow(unit) && unit.loc === oppositeFront);
+  return opposite ? [opposite] : row.slice(0, 1);
+}
+
 export class TargetSelector {
   constructor(state = {}) {
     this.state = state;
@@ -28,6 +47,9 @@ export class TargetSelector {
 
       case TARGET_TYPES.SINGLE:
         return this.selectSingleTarget(actor, allUnits, targetDef);
+
+      case TARGET_TYPES.PRIORITY_ENEMY_ROW:
+        return selectPriorityEnemyRow(actor, allUnits);
 
       case TARGET_TYPES.FRONT_ROW:
         return this.selectFrontRow(actor, allUnits);
@@ -119,12 +141,10 @@ export class TargetSelector {
     // Sort by priority if provided
     if (targetDef.priority) {
       candidates.sort((a, b) => targetDef.priority(a, b, this.state) - targetDef.priority(b, a, this.state));
-    } else {
-      // Default: sort by location (front-most first)
-      candidates.sort((a, b) => a.loc - b.loc);
+      return [candidates[0]];
     }
 
-    return [candidates[0]];
+    return priorityEnemyRow(candidates).slice(0, 1);
   }
 
   /**

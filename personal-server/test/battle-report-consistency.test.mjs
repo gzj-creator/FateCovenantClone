@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FIGHT_ENERGY_MAX, FIGHT_INITIAL_ENERGY, simulateBattle } from '../game/battle-engine.mjs';
+import { getHeroSkills, loadSkillDatabase } from '../game/effects/skill-integration.mjs';
 import { createGameCodec, rawBinary } from '../protocol/game-codec.mjs';
-import { createMissionFightService } from '../game/mission-fight-service.mjs';
+import { actionList, createMissionFightService } from '../game/mission-fight-service.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 
 const codec = createGameCodec();
@@ -24,6 +25,53 @@ function fighter(id, overrides = {}) {
     ...overrides
   };
 }
+
+function actionPackets(simulation, proto, schema) {
+  return actionList(codec, simulation).map(bytes => codec.unpack('pb_generic', bytes))
+    .filter(packet => Number(packet.proto) === proto)
+    .map(packet => codec.unpack(schema, Buffer.from(packet.bin, 'base64')));
+}
+
+function assertGraceRow(simulation, abilityId, expected) {
+  const cast = actionPackets(simulation, 101, 'pb_fat_action_before')
+    .find(action => Number(action.src_id) === 101 && Number(action.ab_tid) === abilityId);
+  assert.ok(cast, 'Grace must cast the selected action');
+  assert.deepEqual(cast.aim_list.map(Number), expected);
+  const damage = actionPackets(simulation, 106, 'pb_fat_harm')
+    .find(packet => Number(packet.id) === Number(cast.id));
+  assert.deepEqual(damage?.harm_list.map(harm => Number(harm.aim_id)), expected);
+}
+
+test('Grace catalog and fallback finishers announce and damage the entire living priority row', () => {
+  const catalog = getHeroSkills(1020601, loadSkillDatabase());
+  const backRow = [fighter(202, { loc: 4 }), fighter(203, { loc: 6 })];
+  const frontRow = [fighter(201, { loc: 1 }), fighter(204, { loc: 3 })];
+  for (const [abilityId, skills] of [
+    [2102060112, catalog.filter(skill => skill.id === '2102060112')],
+    [2102060113, catalog.filter(skill => skill.id === '2102060113')],
+    [2, []]
+  ]) {
+    if (abilityId !== 2) assert.equal(skills.length, 1);
+    const grace = fighter(101, { loc: 2, role: 1020601, activeAbilityId: abilityId, initialEnergy: FIGHT_ENERGY_MAX, skills });
+    const simulate = (attackers, defenders) => simulateBattle({ attackers, defenders, seed: 23, maxRounds: 1 });
+    assertGraceRow(simulate([grace], [...frontRow, ...backRow]), abilityId, [201, 204]);
+    assertGraceRow(simulate([grace], backRow), abilityId, [202, 203]);
+    const ally = fighter(102, { loc: 1, speed: 160, attack: 1000 });
+    assertGraceRow(simulate([grace, ally], [{ ...frontRow[0], maxHp: 1 }, ...backRow]), abilityId, [202, 203]);
+  }
+});
+
+test('Grace row effects in the same cast never retarget the back row after a lethal hit', () => {
+  const abilityId = 2102060112;
+  const skill = structuredClone(getHeroSkills(1020601, loadSkillDatabase()).find(entry => Number(entry.id) === abilityId));
+  skill.implementation.effects.push({ ...skill.implementation.effects[0], includeInActionTargets: false });
+  const simulation = simulateBattle({
+    attackers: [fighter(101, { loc: 2, role: 1020601, activeAbilityId: abilityId, initialEnergy: FIGHT_ENERGY_MAX, skills: [skill] })],
+    defenders: [fighter(201, { loc: 1, maxHp: 1 }), fighter(202, { loc: 4 }), fighter(203, { loc: 6 })],
+    seed: 23, maxRounds: 1
+  });
+  assertGraceRow(simulation, abilityId, [201]);
+});
 
 function fightRequest(mission = 30201) {
   return codec.pack('pb_fight_request', {

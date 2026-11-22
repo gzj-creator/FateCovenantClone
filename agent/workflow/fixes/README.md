@@ -34,6 +34,9 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | B1 | 薇尔几百面板攻击却普攻 3k | [vell-basic-attack-attributes-20261116.md](vell-basic-attack-attributes-20261116.md) | 星级索引误用阵营、固定加值与比例互换、成长精度和小段缓存遗漏已修；初始薇尔恢复 HP1530/攻击245/双防105/战力408；组件、1316/201/207 临时 TCP 与重开通过，未部署/未做 APK |
 | B2 | 战斗丢基础暴击、暴伤、阵营和完整战力 | [combat-numeric-projection-20261117.md](combat-numeric-projection-20261117.md) | 基础暴击/暴伤、阵营和完整权威战力已接入主线与 PvP；`projection-development-after.log` 9/9、`focused-final.log` 82/82；未部署/未做 APK |
 | B3 | 专精与突破天赋扣料后不增加属性 | [hero-development-attribute-sources-20261117.md](hero-development-attribute-sources-20261117.md) | 天赋逐级、专精等级逐行、专精突破当前行和 44 交换已接入；组件、659/660 临时 TCP 与重开通过；未部署/未做 APK |
+| B4 | 新服 2-1 四回合败北，已知同号 NPC 普攻仍用职业倍率 | [journey-2-1-npc-normal-20261121.md](journey-2-1-npc-normal-20261121.md) | 复现线上两次败北；接入已证同号普攻与实击回归，正常升级离线通关。命运一服 `release-20261121T120023Z` 已部署，原库保留；其他 NPC 效果缺证，APK 待验 |
+| B5 | 2-1 默认普攻跳过前排或不打对位 | [journey-normal-targeting-20261121.md](journey-normal-targeting-20261121.md) | 共用对位前排、其他前排、后排的顺序；`101/106`、原存档副本换靶及格蕾丝 3 级通关已验证；未部署 |
+| B7 | 女仆格蕾丝的前排终结技在前排全灭后无伤害或只打后排单体 | [grace-front-row.md](grace-front-row.md) | 两档 `101/106`、兼容路径与同次施法不跨排；固定/特殊目标不变，APK 待验 |
 | S01 | 普通主动执行另一个状态的技能 | [角色技能纠错清单](hero-skill-corrections-20261119.md#s01-普通主动串技复发复盘) | 9 人主线/PvP 不再串用 `Rare.skill`，薇尔同号治疗保留；专项 70/70，未部署/未做 APK |
 | S02 | 按 ID 首位误判主动或被动 | [角色技能纠错清单](hero-skill-corrections-20261119.md#s02-动作类型复盘) | 10,466 行原类型随包；梦魅和引导反例已修，专项 102/102；未部署/未做 APK |
 | S03 | 离线表提取丢失整个技能数组 | [角色技能纠错清单](hero-skill-corrections-20261119.md#s03-原引用丢失复盘) | 77 角色/333 NPC 原数组一致，按成员建引用，验证原分片；未改手工效果、未部署 |

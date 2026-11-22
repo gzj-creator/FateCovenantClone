@@ -15,7 +15,7 @@ import { consumeResources, grantResources } from './resources.mjs';
 import { decodeBitBlock, encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
 import { missionPosition } from './mission-progress.mjs';
 import { energyMaxForRole, refreshEnergyResources } from './energy.mjs';
-import { buildHeroSkillLoadout, selectFightActionIds } from './hero-skill-loadout.mjs';
+import { buildHeroSkillLoadout, buildNpcSkillLoadout, selectFightActionIds } from './hero-skill-loadout.mjs';
 import { FAT_ACTION, PROMPT } from './effects/report-codes.mjs';
 import { addRoleExp } from './role-level.mjs';
 import { emitRoleLevelUp } from './event-bus.mjs';
@@ -327,10 +327,8 @@ function configuredNpcTeam(config, side, attributeTables) {
       ability_list: abilities, init_attr: initialFightAttributes(FIGHT_INITIAL_ENERGY), water_gun: 0,
       attack, defense, speed: compatibilitySpeed(cfg.hero), initialEnergy: FIGHT_INITIAL_ENERGY,
       ...combatCriticalStats({ critRate: values.get(ACTOR_ATTR.CRIT), critHarm: values.get(ACTOR_ATTR.CRIT_HARM) }),
-      ...selectFightActionIds(abilities),
-      // Do not load a hero's entire catalog (including unrelated late passives)
-      // just because this NPC shares that hero's appearance.
-      skills: [], power: entry.calculatedPower
+      ...buildNpcSkillLoadout(abilities),
+      power: entry.calculatedPower
     };
   });
 }
@@ -440,8 +438,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       profession: combat.profession, attack: combat.attack, defense: combat.defense,
       ...combatCriticalStats(stats),
       speed: combat.speed, initialEnergy: combat.initialEnergy,
-      ...selectFightActionIds(abilities),
-      skills: []
+      ...(cfg.npc ? buildNpcSkillLoadout(abilities) : { ...selectFightActionIds(abilities), skills: [] })
     };
   });
   const fightTid = Number(config.mission.fight ?? 0);

@@ -52,6 +52,49 @@ test('Michelle and 2-1 use original NPC identities and fixed templates across pl
   assert.notEqual(other.atk_power, original.atk_power);
 });
 
+test('2-1 executes the exact NPC normal when documented and does not invent another NPC skill', t => {
+  const fixture = createGameFixture(t, codec, { seed: { freshAccount: true }, now });
+  const report = reportBattle(codec, fixture.store.read(), { missionId: 20201 }, {
+    loc: [{ team_id: 1, loc: [{ hero_id: '2010101', loc: 2 }, { hero_id: '2010201', loc: 6 }] }]
+  }, attributes);
+  const opponents = enemies(report);
+  const front = report.fighter_list.find(unit => Number(unit.team) === 1 && Number(unit.loc) === 2);
+  const angel = opponents.find(unit => unit.role === 9105000);
+  assert.deepEqual(angel.skills.map(skill => Number(skill.id)), [1402010101]);
+  const [{ target, effect }] = angel.skills[0].implementation.effects;
+  assert.equal(target.targetType, 'single');
+  assert.equal(effect.damageType, 'magical');
+  assert.equal(effect.multiplier, 1);
+  const cast = report.simulation.events.find(event => event.kind === 'action-start'
+    && event.srcId === angel.id && event.abilityId === 1402010101);
+  assert.ok(cast);
+  assert.equal(cast.actionType, 1);
+  assert.equal(cast.aimList.length, 1);
+  const damage = report.simulation.events.find(event => event.kind === 'damage' && event.id === cast.id);
+  assert.equal(damage?.type, 'damage');
+  assert.deepEqual(damage.harms.map(harm => harm.aimId), cast.aimList);
+  const packets = (proto, schema) => report.action_list.map(bytes => codec.unpack('pb_generic', bytes))
+    .filter(packet => Number(packet.proto) === proto)
+    .map(packet => codec.unpack(schema, Buffer.from(packet.bin, 'base64')));
+  const announcedActions = packets(101, 'pb_fat_action_before');
+  const announcedHarms = packets(106, 'pb_fat_harm');
+  const decodedCast = announcedActions.find(packet => Number(packet.id) === cast.id);
+  assert.equal(Number(decodedCast.ab_tid), 1402010101);
+  assert.equal(Number(decodedCast.src_id), angel.id);
+  const decodedHarm = announcedHarms.filter(packet => Number(packet.id) === cast.id);
+  assert.equal(decodedHarm.length, 1);
+  assert.deepEqual(decodedHarm[0].harm_list.map(harm => [Number(harm.aim_id), Number(harm.value)]),
+    damage.harms.map(harm => [harm.aimId, harm.value]));
+  for (const foe of opponents) {
+    if (foe.role === 9301600) assert.deepEqual(foe.skills, []);
+    const firstNormal = announcedActions.find(packet => Number(packet.src_id) === foe.id && Number(packet.type) === 1);
+    assert.ok(firstNormal);
+    assert.deepEqual(firstNormal.aim_list.map(Number), [front.id]);
+    assert.deepEqual(announcedHarms.find(packet => Number(packet.id) === Number(firstNormal.id))
+      .harm_list.map(harm => Number(harm.aim_id)), [front.id]);
+  }
+});
+
 test('fresh save clears Michelle, survives a 2-1 loss, then earns the second hero after normal progression', async t => {
   const fixture = createGameFixture(t, codec, {
     prefix: 'fc-journey-fidelity-', now,

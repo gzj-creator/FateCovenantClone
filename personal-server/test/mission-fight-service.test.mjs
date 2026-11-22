@@ -38,14 +38,14 @@ const addResource = (store, tid, num, group = 1) => store.transaction(model => {
   const entry = model.resources.size;
   model.resources.set(String(tid), { tid: String(tid), num: String(num), location: [6, group, entry] });
 });
-const fightRequest = (mission, extra = {}) => codec.pack('pb_fight_request', {
+const fightRequest = (mission, { calamusSlot = 5, ...extra } = {}) => codec.pack('pb_fight_request', {
   fight_tid: 301, stm_type: 1,
   req: codec.pack('mission_fight_req', { mission_id: mission }),
   loc: [{ team_id: 1, loc: [
     { hero_id: '2010101', loc: 6 },
     { hero_id: '2010201', loc: 4 },
     { hero_id: '1020601', loc: 2 },
-    { hero_id: '2020601', loc: 5 }
+    { hero_id: '2020601', loc: calamusSlot }
   ] }],
   ...extra
 });
@@ -559,9 +559,10 @@ test('40203 uses its own original boss team and commits at 207', t => {
 test('40210 uses its own original Michelle team and records the completed node', t => {
   const env = setup(t);
   setMission(env.store, 40209);
-  const result = env.service.execute(201, fightRequest(40210, { fight_tid: 410 }));
+  const result = env.service.execute(201, fightRequest(40210, { fight_tid: 410, calamusSlot: 3 }));
   const response = codec.unpack('pb_fight_response', result.data);
   assert.equal(response.report.tid, '410');
+  assert.equal(response.report.final_result, 1);
   assert.equal(response.report.finish ?? false, false);
   assert.deepEqual(response.report.battle_list[0].fighter_list.filter(unit => unit.team === 2).map(unit => unit.role), ['9102100', '9102100', '3030500']);
   assert.equal(missionModule(env.store).mission_id, '40209');
@@ -866,8 +867,9 @@ test('ordinary victory records the completed journey node and unlocks its succes
   env.service.execute(207, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));
   assert.equal(Number(missionModule(env.store).pass_count.count), passCount + 1);
 
-  const next = env.service.execute(201, fightRequest(40210, { fight_tid: 410 }));
+  const next = env.service.execute(201, fightRequest(40210, { fight_tid: 410, calamusSlot: 3 }));
   const nextResponse = codec.unpack('pb_fight_response', next.data);
+  assert.equal(nextResponse.report.final_result, 1);
   assert.equal(nextResponse.report.finish ?? false, false);
   assert.equal(codec.unpack('mission_to_client', Buffer.from(nextResponse.stm.stm_data, 'base64')).mission.mission_id, '40209');
   env.service.execute(207, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));

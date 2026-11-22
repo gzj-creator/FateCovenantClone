@@ -1001,7 +1001,7 @@ test('Jellyfish heals and cleanses the same ally even if healing changes the low
   }
 });
 
-test('Grace opens with a two-round self shield and her own tea finisher hits only the front row', () => {
+test('Grace opens with a two-round self shield and her own tea finisher hits the living priority row', () => {
   const probe = { id: '1201010101', type: 'Normal', implementation: { effects: [{
     target: { targetType: 'all-enemies' }, effect: { type: 'damage', damageType: 'physical', multiplier: 1, canCrit: false, variance: 1 },
   }] } };
@@ -1041,7 +1041,8 @@ test('Grace opens with a two-round self shield and her own tea finisher hits onl
       [[0, 101, 500], [0, 101, 0]]);
     const emptyFront = play([5, 6]);
     const emptyCast = emptyFront.events.find(event => event.kind === 'action-start' && event.srcId === 101);
-    assert.ok(!emptyFront.events.some(event => event.id === emptyCast.id && event.kind === 'damage'));
+    assert.deepEqual(emptyCast.aimList, [201, 202]);
+    assert.deepEqual(harms(emptyFront, emptyCast).map(hit => [hit.aimId, hit.value]), [[201, damage], [202, damage]]);
   }
   const grace = heroAt(1020601);
   assert.ok(lineupSkills(grace).includes(2102060112));

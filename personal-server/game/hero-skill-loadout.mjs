@@ -44,6 +44,12 @@ export function selectFightActionIds(abilityIds) {
   return { abilityId, activeAbilityId, tianjiAbilityId };
 }
 
+export function buildNpcSkillLoadout(abilityIds) {
+  const actions = selectFightActionIds(abilityIds);
+  const normal = sourcedNormal(actions.abilityId);
+  return { ...actions, skills: normal?.implementation.tianjiGain === 0 ? [normal] : [] };
+}
+
 // HeroTable.AbilityLevel.level is indexed over Ability.ability. HeroDevelopMgr
 // resolves it through CalAbilityLvCfgTid and GetRaiseStarUnlockSkill. Index 0 is
 // the normal action and index 1 is the active action. A zero removes that raw

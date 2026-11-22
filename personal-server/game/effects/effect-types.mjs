@@ -96,6 +96,7 @@ export const STATUS_TYPES = Object.freeze({
 export const TARGET_TYPES = Object.freeze({
   SELF: 'self',
   SINGLE: 'single',              // Default: front-most enemy
+  PRIORITY_ENEMY_ROW: 'priority-enemy-row',
   FRONT_ROW: 'front-row',        // All enemies in front row (loc 1-3)
   FRONT_ROW_ALLIES: 'front-row-allies', // All allies in front row (loc 1-3)
   FRONT_ROW_HIGHEST_ATTACK: 'front-row-highest-attack', // Enemy in front row with highest attack

@@ -35,6 +35,38 @@ test('the shipped starting heroes select four distinct combat behaviors', () => 
   assert.equal(battleBehaviorFor(unit(4, 2020601, 2)), 'shadow-calamus');
 });
 
+test('default normals prefer opposite front, then surviving front, then rear in both execution paths', () => {
+  const abilityId = 1402010101;
+  const normal = {
+    id: String(abilityId), type: 'Normal',
+    implementation: { effects: [{ target: { targetType: 'single' }, effect: {
+      type: 'damage', damageType: 'magical', multiplier: 1
+    } }] }
+  };
+  for (const skills of [[], [normal]]) {
+    for (const profession of [3, 4]) {
+      const battle = simulateBattle({
+        attackers: [unit(10, 9105000, profession, {
+          loc: 5, abilityId, activeAbilityId: null, attack: 1000, speed: 150, skills
+        })],
+        defenders: [
+          unit(23, 9301600, 4, { loc: 6, attack: 1, maxHp: 10, skills: [] }),
+          unit(21, 9301600, 4, { loc: 1, attack: 1, maxHp: 10, skills: [] }),
+          unit(22, 9301600, 4, { loc: 2, attack: 1, maxHp: 10, skills: [] })
+        ],
+        maxRounds: 3
+      });
+      const attacks = battle.events.filter(event => event.kind === 'action-start' && event.srcId === 10);
+      assert.deepEqual(attacks.map(event => event.aimList), [[22], [21], [23]], `profession ${profession}, catalog ${skills.length}`);
+      for (const attack of attacks) {
+        assert.equal(attack.actionType, 1);
+        assert.deepEqual(battle.events.find(event => event.kind === 'damage' && event.id === attack.id)
+          .harms.map(harm => harm.aimId), attack.aimList);
+      }
+    }
+  }
+});
+
 test('without active definitions charging a full skill exercises the compatibility archetypes', () => {
   const database = loadSkillDatabase();
   const attackers = [

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EffectExecutor } from './effect-executor.mjs';
-import { TargetSelector } from './target-selector.mjs';
+import { selectNormalAttackTargets, TargetSelector } from './target-selector.mjs';
 import { TARGET_TYPES, DURATION_TYPES, TRIGGER_TYPES } from './effect-types.mjs';
 import { commonSkillEffect, commonSkillEffects, commonSkillTriggerType } from './common-skill-rules.mjs';
 import { proprietarySkillEffects, proprietaryTriggerAllowed } from './proprietary-rules.mjs';
@@ -212,9 +212,14 @@ export function prepareSkillAction(skill, actor, allUnits, state) {
   const selector = new TargetSelector(state);
   const selections = new Map();
   const targetsFor = definition => {
-    const key = typeof definition.targetGroup === 'string' && definition.targetGroup ? definition.targetGroup : definition;
+    const target = definition.target ?? {};
+    const key = typeof definition.targetGroup === 'string' && definition.targetGroup ? definition.targetGroup
+      : target.targetType === TARGET_TYPES.PRIORITY_ENEMY_ROW ? TARGET_TYPES.PRIORITY_ENEMY_ROW : definition;
     if (!selections.has(key)) {
-      selections.set(key, selector.selectTargets(definition.target, actor, allUnits, state));
+      const defaultNormal = skill.type === 'Normal' && (target.targetType || TARGET_TYPES.SINGLE) === TARGET_TYPES.SINGLE
+        && !target.filter && !target.priority;
+      selections.set(key, defaultNormal ? selectNormalAttackTargets(actor, allUnits)
+        : selector.selectTargets(target, actor, allUnits, state));
     }
     return selections.get(key);
   };

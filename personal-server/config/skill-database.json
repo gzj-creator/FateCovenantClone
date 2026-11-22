@@ -8419,7 +8419,7 @@
             "abilityDes": { "tid": 2102060112, "type_des": 3, "show_name": 602500658, "skill_icon": "Icon_Skill_GeLeiSi_n1.png", "text": 601501015, "detail_text": 0 },
             "catalogTypeMatch": true,
             "effects": [
-              { "target": { "targetType": "front-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.14, "canCrit": true, "variance": 1 } },
+              { "target": { "targetType": "priority-enemy-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.14, "canCrit": true, "variance": 1 } },
               { "target": { "targetType": "self" }, "effect": { "type": "stat-modifier", "statType": "damage-reduction", "magnitude": 0.08, "isPercentage": true }, "duration": { "durationType": "timed", "rounds": 2 }, "unique": true, "includeInActionTargets": false }
             ],
             "triggers": [
@@ -8442,7 +8442,7 @@
             "abilityDes": { "tid": 2102060113, "type_des": 3, "show_name": 602500659, "skill_icon": "Icon_Skill_GeLeiSi_n1.png", "text": 601501016, "detail_text": 0 },
             "catalogTypeMatch": true,
             "effects": [
-              { "target": { "targetType": "front-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.27, "canCrit": true, "variance": 1 } },
+              { "target": { "targetType": "priority-enemy-row" }, "effect": { "type": "damage", "damageType": "physical", "multiplier": 1.27, "canCrit": true, "variance": 1 } },
               { "target": { "targetType": "self" }, "effect": { "type": "stat-modifier", "statType": "damage-reduction", "magnitude": 0.08, "isPercentage": true }, "duration": { "durationType": "timed", "rounds": 2 }, "unique": true, "includeInActionTargets": false }
             ],
             "triggers": [
