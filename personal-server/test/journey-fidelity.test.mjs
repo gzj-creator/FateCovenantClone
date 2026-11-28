@@ -9,6 +9,8 @@ import { createGuideService, saveGuideProcesses } from '../game/guide-service.mj
 import { createHeroProgression } from '../game/hero-progression.mjs';
 import { createLineupService } from '../game/lineup-service.mjs';
 import { createMissionFightService, reportBattle } from '../game/mission-fight-service.mjs';
+import { simulateBattle } from '../game/battle-engine.mjs';
+import { rosterFor, simulatePvpBattle } from '../game/pvp-battle.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 
 const codec = createGameCodec();
@@ -26,6 +28,67 @@ const request = (missionId, extra = {}) => codec.pack('pb_fight_request', {
   req: codec.pack('mission_fight_req', { mission_id: missionId }), ...extra
 });
 const settleRequest = codec.pack('pb_fight_settlement_request', { fight_type: 1 });
+
+test('starting partners receive their own lineup attributes and change actual first-battle damage', t => {
+  const { store } = createGameFixture(t, codec, { seed: { freshAccount: true, roleId: 1 }, now });
+  const model = store.read();
+  const loc = [
+    { hero_id: '2010101', loc: 2 },
+    { hero_id: '2010201', loc: 4 }
+  ];
+  const fight = members => reportBattle(codec, model, { missionId: 10202 }, {
+    loc: [{ team_id: 1, loc: members }]
+  }, attributes);
+  const battle = fight(loc);
+  const players = battle.fighter_list.filter(fighter => fighter.role_type === 1);
+  const [evan, rebecca] = players;
+  assert.deepEqual(players.map(fighter => fighter.init_attr.filter(attr => [42, 47].includes(attr.type))), [
+    [{ type: 47, value: 2000 }], [{ type: 42, value: 2000 }]
+  ]);
+  assert.deepEqual(players.map(fighter => fighter.baseModifiers), [
+    [{ statType: 'damage-reduction', magnitude: 0.2 }], [{ statType: 'damage-bonus', magnitude: 0.2 }]
+  ]);
+  assert.deepEqual(enemies(battle).map(foe => [foe.role, foe.loc, foe.max_hp, foe.attack]), [
+    [9100500, 2, 246, 61], [9100500, 4, 246, 61], [9100500, 5, 246, 61], [9100500, 6, 246, 61]
+  ]);
+
+  // Replay the same assembled units and seed with no lineup modifiers to
+  // isolate the change from targeting, speed, skills and enemy configuration.
+  const withoutFetter = ({ baseModifiers, ...fighter }) => ({ ...fighter, maxHp: fighter.max_hp });
+  const seed = [...'10202:102:1']
+    .reduce((hash, char) => Math.imul(hash ^ char.charCodeAt(0), 0x01000193), 0x811c9dc5);
+  const control = simulateBattle({
+    attackers: players.map(withoutFetter), defenders: enemies(battle).map(withoutFetter), seed
+  });
+  const controlHits = control.events.filter(event => event.kind === 'damage').flatMap(event => event.harms);
+  const reportHits = battle.action_list.map(bytes => codec.unpack('pb_generic', bytes))
+    .filter(action => action.proto === 106)
+    .flatMap(action => codec.unpack('pb_fat_harm', Buffer.from(action.bin, 'base64')).harm_list);
+  const taken = hit => Number(hit.aimId ?? hit.aim_id) === evan.id;
+  const dealt = hit => Number(hit.srcId ?? hit.src_id) === rebecca.id;
+  assert.ok(Number(reportHits.find(taken).value) < controlHits.find(taken).value,
+    'the actual NPC hit includes Evan’s reduction in addition to any unlocked passives');
+  assert.ok(Number(reportHits.find(dealt).value) > controlHits.find(dealt).value,
+    'the actual normal attack includes Rebecca’s damage bonus');
+  for (const member of loc) {
+    const alone = fight([member]).fighter_list.find(fighter => fighter.role_type === 1);
+    assert.equal(alone.init_attr.some(attr => [42, 47].includes(attr.type)), false);
+  }
+});
+
+test('the starter lineup fetter requires allies in PvP', t => {
+  const { store } = createGameFixture(t, codec, { seed: { freshAccount: true }, now });
+  const roster = rosterFor({ model: store.read(), attributeTables: attributes });
+  const byRole = (battle, role) => battle.fighter_list.find(fighter => fighter.role === role);
+  const duel = (attacker, defender) => simulatePvpBattle({ codec, attacker, defender, seedText: 'starter-fetter' }).battle;
+  const two = duel(roster, { entries: [roster.entries[1]] });
+  assert.ok(byRole(two, 2010101).init_attr.some(attr => attr.type === 47 && attr.value === 2000));
+  const opposingRebecca = two.fighter_list.find(fighter => fighter.team === 2 && fighter.role === 2010201);
+  assert.equal(opposingRebecca.init_attr.some(attr => attr.type === 42), false);
+  const split = duel({ entries: [roster.entries[0]] }, { entries: [roster.entries[1]] });
+  assert.equal(byRole(split, 2010101).init_attr.some(attr => attr.type === 47), false);
+  assert.equal(byRole(split, 2010201).init_attr.some(attr => attr.type === 42), false);
+});
 
 test('Michelle and 2-1 use original NPC identities and fixed templates across player progression', t => {
   const fixture = createGameFixture(t, codec, { seed: { freshAccount: true }, now });

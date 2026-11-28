@@ -1937,7 +1937,7 @@ export function createLocalGame({
           }
           const model = store.read();
           const globalAttrs = tacticsGlobalAttrs(model);
-          const value = attributePowerCache.get({ model, lineupType, heroTables, attributeTables, globalAttrs });
+          const value = attributePowerCache.get({ model, lineupType, heroTables, attributeTables, globalAttrs, codec });
           send(seq, pack('pb_attr_lineup_all_info', value));
           log({ event: 'role_attr_info_sent', type, seq, lineupType, lineupPower: value.lineup_attr.lineup_power, entities: value.lineup_attr.attr_list.length });
         } catch (error) {

@@ -78670,6 +78670,7 @@
                 "effect": {
                   "type": "stat-modifier",
                   "statType": "damage-reduction",
+                  "actionType": "artifact",
                   "magnitude": 0.35,
                   "isPercentage": true
                 },
@@ -78682,7 +78683,7 @@
             ],
             "triggers": [
               {
-                "triggerType": "on-round-start",
+                "triggerType": "on-battle-start",
                 "condition": null,
                 "conditionKey": null,
                 "cooldown": 0,
@@ -78696,6 +78697,7 @@
                   "effect": {
                     "type": "stat-modifier",
                     "statType": "damage-reduction",
+                    "actionType": "artifact",
                     "magnitude": 0.35,
                     "isPercentage": true
                   },
@@ -78710,7 +78712,7 @@
               }
             ],
             "requiresInvestigation": true,
-            "notes": "Passive: first 2 rounds, sacred-artifact damage taken -35%. Approximated as damage-reduction 0.35 for 2 rounds (requires investigation)."
+            "notes": "Passive: first 2 rounds, artifact-skill damage taken -35%."
           }
         },
         {
@@ -91267,6 +91269,7 @@
                 "effect": {
                   "type": "stat-modifier",
                   "statType": "damage-reduction",
+                  "actionType": "artifact",
                   "magnitude": 0.35,
                   "isPercentage": true
                 },
@@ -91279,7 +91282,7 @@
             ],
             "triggers": [
               {
-                "triggerType": "on-round-start",
+                "triggerType": "on-battle-start",
                 "condition": null,
                 "conditionKey": null,
                 "cooldown": 0,
@@ -91293,6 +91296,7 @@
                   "effect": {
                     "type": "stat-modifier",
                     "statType": "damage-reduction",
+                    "actionType": "artifact",
                     "magnitude": 0.35,
                     "isPercentage": true
                   },
@@ -91307,7 +91311,7 @@
               }
             ],
             "requiresInvestigation": true,
-            "notes": "Passive: first 2 rounds, sacred-artifact damage taken -35%. Approximated as damage-reduction 0.35 for 2 rounds (requires investigation)."
+            "notes": "Passive: first 2 rounds, artifact-skill damage taken -35%."
           }
         },
         {

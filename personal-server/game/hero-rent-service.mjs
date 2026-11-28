@@ -1,5 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { assembleHeroAttributes } from './attribute-service.mjs';
+import { ownedHeroesForFetters } from './hero-fetter-rules.mjs';
 import { readHeroRentTables } from '../config/hero-rent-tables.mjs';
 import { gameDayIndex } from './time.mjs';
 import { uint64 } from './develop-support.mjs';
@@ -118,10 +119,10 @@ export function createHeroRentService({ store, codec, tables, heroTables, now = 
       }), Number(state.valid_time ?? 0), new Date(currentSeconds() * 1000).toISOString());
   }
 
-  function heroSnapshot(hero) {
+  function heroSnapshot(hero, ownedHeroes) {
     let power = 0;
     try {
-      power = Number(assembleHeroAttributes({ hero, heroTables }).power ?? 0);
+      power = Number(assembleHeroAttributes({ hero, heroTables, ownedHeroes }).power ?? 0);
     } catch (error) {
       // The compatibility power rule is a local convenience number; a hero whose
       // attribute configuration is incomplete still lists with power 0.
@@ -166,12 +167,13 @@ export function createHeroRentService({ store, codec, tables, heroTables, now = 
       const maxOut = Math.max(0, Number(config.max_rent_out_num ?? 0));
       if (maxOut > 0 && state.rent_out_hero_list.length + uids.length > maxOut) fail(CODE_LOCKED, 'Hero rent-out limit reached');
       const added = [];
+      const ownedHeroes = ownedHeroesForFetters(model.heroInfo.hero_list);
       for (let offset = 0; offset < uids.length; offset++) {
         const uid = uids[offset], hero = ownedHero(model, uid);
         if (taken.has(uid)) fail(CODE_STATE, 'Hero is already offered for rent');
         if (Number(hero.star ?? 1) < minStar) fail(CODE_LOCKED, 'Hero star is too low to rent out');
         if (Number(hero.level ?? 1) < minLevel) fail(CODE_LOCKED, 'Hero level is too low to rent out');
-        const snapshot = heroSnapshot(hero);
+        const snapshot = heroSnapshot(hero, ownedHeroes);
         added.push({
           hero_uid: uid,
           hero: snapshot,

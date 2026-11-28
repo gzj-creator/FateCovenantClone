@@ -6,11 +6,14 @@ import { readJourneyFightTables } from '../config/journey-fight-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { BATTLE_RESULT, FIGHT_ATTR, FIGHT_ENERGY_MAX, FIGHT_INITIAL_ENERGY, simulateBattle } from './battle-engine.mjs';
-import { ACTOR_ATTR, applyNpcScaling, assembleHeroAttributes, combatCriticalStats, compatibilitySpeed, npcAttributeScale, powerFromStats } from './attribute-service.mjs';
+import { ACTOR_ATTR, applyNpcScaling, assembleHeroAttributes, captainFightAttrs, combatCriticalStats, compatibilitySpeed, npcAttributeScale, powerFromStats } from './attribute-service.mjs';
 import { resolveFightTeam } from './fight-team-resolver.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { readTacticsTables } from '../config/tactics-tables.mjs';
 import { collectTacticsBaseValues } from './tactics-state.mjs';
+import { applyLineupFetters } from './lineup-fetter.mjs';
+import { ownedHeroesForFetters } from './hero-fetter-rules.mjs';
+import { collectArtifactAttributes, equippedArtifactAbilities } from './artifact-rules.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { decodeBitBlock, encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
 import { missionPosition } from './mission-progress.mjs';
@@ -215,18 +218,24 @@ function battleSeed(missionId, fightTid, roleId) {
 
 function requestedMembers(model, request) {
   const wireTeam = (request.loc ?? []).find(team => (team.loc ?? []).length > 0);
+  const savedTeams = model.playLineups.find(value => Number(value.type) === 1)?.team_list ?? [];
   if (wireTeam) {
-    const teamIndex = Number(wireTeam.team_id ?? 1);
+    const requestedIndex = Number(wireTeam.team_id ?? 1);
+    const teamIndex = Number.isSafeInteger(requestedIndex) && requestedIndex > 0 ? requestedIndex : 1;
+    const saved = savedTeams.find(team => Number(team.team_id ?? 1) === teamIndex);
+    const fetters = new Map((saved?.fighter_list ?? []).map(entry => [String(entry.hero_id), Number(entry.fetter_tid ?? 0)]));
     return {
-      teamIndex: Number.isSafeInteger(teamIndex) && teamIndex > 0 ? teamIndex : 1,
-      members: wireTeam.loc.map(entry => ({ heroId: String(entry.hero_id), loc: Number(entry.loc) }))
+      teamIndex,
+      team: saved,
+      members: wireTeam.loc.map(entry => ({ heroId: String(entry.hero_id), loc: Number(entry.loc), fetterTid: fetters.get(String(entry.hero_id)) }))
     };
   }
-  const lineup = model.playLineups.find(value => value.type === 1)?.team_list?.[0];
+  const lineup = savedTeams[0];
   if (!lineup) throw new GameError(5, 'Journey lineup is missing');
   return {
     teamIndex: 1,
-    members: (lineup.fighter_list ?? []).map(entry => ({ heroId: String(entry.hero_id), loc: Number(entry.loc) }))
+    team: lineup,
+    members: (lineup.fighter_list ?? []).map(entry => ({ heroId: String(entry.hero_id), loc: Number(entry.loc), fetterTid: Number(entry.fetter_tid ?? 0) }))
   };
 }
 
@@ -262,27 +271,27 @@ function initialFightAttributes(initialEnergy) {
 // FightCaptainRoleInfoNode loads FighterMgr:GetCaptain(LOC_ASSAULT) and indexes
 // captainFighter without a nil guard. A captain fighter is a VirtualFighter used
 // by the artifact HUD; it is not one of the player's HeroFighter rows.
-function captainFighter(attackers, selected) {
-  const leader = attackers[0];
+export function captainFighter(members, { team = 1, teamIndex = 1, skills = [], attributes = [], attributeTables } = {}) {
+  const leader = members[0];
   return {
-    id: 100,
+    id: team * 100,
     tid: 0,
     role_type: FIGHTER_ROLE_CAPTAIN,
     uid: '0',
     role: 0,
-    team: 1,
-    team_index: selected.teamIndex,
+    team,
+    team_index: teamIndex,
     loc: 0,
     star: 0,
-    level: Math.max(...attackers.map(unit => unit.level)),
+    level: Math.max(...members.map(unit => unit.level)),
     quality: 1,
     hp: 1,
     max_hp: 1,
     enable: true,
     final_hp: 1,
     style: Number(leader.style),
-    ability_list: [],
-    init_attr: [],
+    ability_list: skills.map(row => row.tid),
+    init_attr: captainFightAttrs(attributes, attributeTables),
     water_gun: 0,
     profession: 0,
     attack: 0,
@@ -369,7 +378,9 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   }
   const seenLocations = new Set();
   const seenHeroes = new Set();
+  const ownedHeroes = ownedHeroesForFetters(model.heroInfo.hero_list);
   const globalAttrs = collectTacticsBaseValues({ model, codec, tables: readTacticsTables() });
+  const artifacts = collectArtifactAttributes({ model, codec });
   const attackers = selected.members.map((entry, index) => {
     if (seenLocations.has(entry.loc)) throw new GameError(5, 'Journey lineup location is duplicated');
     if (seenHeroes.has(entry.heroId)) throw new GameError(5, 'Journey lineup hero is duplicated');
@@ -378,7 +389,9 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     const hero = model.heroInfo.hero_list.find(value => String(value.uid) === entry.heroId);
     if (!hero) throw new GameError(5, 'Journey lineup hero is missing');
     const role = Number(hero.tid), cfg = unitConfig(config.tables, role, 1);
-    const assembled = assembleHeroAttributes({ hero, heroTables: config.tables.heroes, attributeTables, globalAttrs });
+    const assembled = assembleHeroAttributes({
+      hero, heroTables: config.tables.heroes, attributeTables, globalAttrs, ownedHeroes, artifactHeroAttrs: artifacts.heroAttrs
+    });
     const level = assembled.level, quality = assembled.quality, maxHp = assembled.stats.hp;
     const combat = {
       profession: assembled.profession,
@@ -396,12 +409,12 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       is_mutant: skillLoadout.isMutant,
       hero_diff: String(hero.diff ?? 0),
       enable: true, final_hp: maxHp, style: Number(cfg.hero.style ?? role),
-      ability_list: abilities, init_attr: initialFightAttributes(combat.initialEnergy), water_gun: 0,
+      ability_list: abilities, init_attr: [...initialFightAttributes(combat.initialEnergy), ...assembled.combatAttrs], water_gun: 0,
       profession: combat.profession, attack: combat.attack, defense: combat.defense,
       ...combatCriticalStats(assembled.stats),
       speed: combat.speed, initialEnergy: combat.initialEnergy,
       ...selectFightActionIds(abilities),
-      skills: skillLoadout.skills,
+      skills: skillLoadout.skills, hero, assistHero: ownedHeroes.get(entry.fetterTid), baseModifiers: assembled.baseModifiers,
       power: assembled.power
     };
   });
@@ -443,6 +456,8 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   });
   const fightTid = Number(config.mission.fight ?? 0);
   const seed = battleSeed(mission.missionId, fightTid, model.state.roleId);
+  applyLineupFetters(attackers, attributeTables);
+  applyLineupFetters(defenders, attributeTables);
   const combatUnit = unit => ({
     id: unit.id,
     role: unit.role,
@@ -459,13 +474,17 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     critChance: unit.critChance,
     critMultiplier: unit.critMultiplier,
     initialEnergy: unit.initialEnergy,
+    baseModifiers: unit.baseModifiers,
     skills: unit.skills
   });
   const simulation = simulateBattle({ attackers: attackers.map(combatUnit), defenders: defenders.map(combatUnit), seed });
   const finalHp = new Map([...simulation.attackers, ...simulation.defenders].map(unit => [unit.id, unit.hp]));
   for (const unit of attackers) unit.final_hp = finalHp.get(unit.id) ?? unit.final_hp;
   for (const unit of defenders) unit.final_hp = finalHp.get(unit.id) ?? 0;
-  const fighters = [captainFighter(attackers, selected), ...attackers, ...defenders];
+  const captain = captainFighter(attackers, {
+    teamIndex: selected.teamIndex, skills: equippedArtifactAbilities(selected.team, artifacts.owned), attributes: artifacts.captainAttrs, attributeTables
+  });
+  const fighters = [captain, ...attackers, ...defenders];
   const brief = (team, members) => ({ team_list: [{
     team_index: team,
     fighter_list: members.map(unit => ({ tid: unit.role, is_mutant: Boolean(unit.is_mutant) }))
@@ -501,20 +520,21 @@ export function reportGuideDemoBattle(codec, model, fightTid, attributeTables, f
   const attackers = configuredNpcTeam({ ...config, tables }, 'atk', attributeTables);
   const defenders = configuredNpcTeam({ ...config, tables }, 'def', attributeTables);
   const seed = battleSeed(0, fightTid, model.state.roleId);
+  applyLineupFetters(attackers, attributeTables);
+  applyLineupFetters(defenders, attributeTables);
   const combatUnit = unit => ({
     id: unit.id, role: unit.role, profession: unit.profession, camp: unit.camp, loc: unit.loc,
     abilityId: unit.abilityId, activeAbilityId: unit.activeAbilityId, tianjiAbilityId: unit.tianjiAbilityId,
     maxHp: unit.max_hp,
     attack: unit.attack, defense: unit.defense, speed: unit.speed,
     critChance: unit.critChance, critMultiplier: unit.critMultiplier,
-    initialEnergy: unit.initialEnergy, skills: unit.skills
+    initialEnergy: unit.initialEnergy, baseModifiers: unit.baseModifiers, skills: unit.skills
   });
   const simulation = simulateBattle({ attackers: attackers.map(combatUnit), defenders: defenders.map(combatUnit), seed });
   const finalHp = new Map([...simulation.attackers, ...simulation.defenders].map(unit => [unit.id, unit.hp]));
   for (const unit of attackers) unit.final_hp = finalHp.get(unit.id) ?? unit.final_hp;
   for (const unit of defenders) unit.final_hp = finalHp.get(unit.id) ?? 0;
-  const selected = { teamIndex: 1 };
-  const fighters = [captainFighter(attackers, selected), ...attackers, ...defenders];
+  const fighters = [captainFighter(attackers), ...attackers, ...defenders];
   const brief = (team, members) => ({ team_list: [{
     team_index: team,
     fighter_list: members.map(unit => ({ tid: unit.role, is_mutant: false }))

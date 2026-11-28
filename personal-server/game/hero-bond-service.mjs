@@ -3,6 +3,7 @@ import { GameError } from './hero-progression.mjs';
 import { consumeResources } from './resources.mjs';
 import { readHeroBondTables } from '../config/hero-bond-tables.mjs';
 import { int64 } from './develop-support.mjs';
+import { GATHER_HERO_CONDITION, gatherFetterRequirements, ownedHeroesForFetters } from './hero-fetter-rules.mjs';
 
 // HeroCmd 602 (req_choose_hero_school), 654 (req_active_fetter), 661
 // (req_hero_diff) and 672 (req_hero_select_pendant). The shared dispatch in
@@ -25,10 +26,6 @@ const DRAW_INFO_SLOT = 2;
 // HeroDataMgr:GetCurChooseSchool reads custom_choose_index from the recruit
 // record of that draw lib.
 const QUALITY_DRAW_LIB = 2;
-// FetterEffectCondition 101 dispatches to HeroFetterMgr.GatherHeroCondition,
-// the only condition a normal gather fetter can satisfy on its own; 201-207 are
-// lineup-scoped and computed from the current lineup.
-const FETTER_CONDITION_GATHER = 101;
 const FETTER_TABLE = 'hero_bond_fetter_activation';
 const MAX_UINT32 = 0xffffffff;
 
@@ -59,13 +56,6 @@ function ensureTables(db) {
     + 'PRIMARY KEY(role_id, hero_tid, fetter_idx))');
 }
 
-function tidList(entry) {
-  const list = Array.isArray(entry) ? entry : [entry];
-  return list
-    .map(value => Number(value))
-    .filter(value => Number.isSafeInteger(value) && value > 0);
-}
-
 export function createHeroBondService({ store, codec, tables, heroTables, bondTables = readHeroBondTables(), now = () => Date.now(), random = Math.random, logger = () => {} }) {
   const log = event => { try { logger(event); } catch {} };
   void random;
@@ -88,12 +78,6 @@ export function createHeroBondService({ store, codec, tables, heroTables, bondTa
   function heroByUid(model, uid) {
     const hero = (model.heroInfo.hero_list ?? []).find(entry => String(entry.uid) === uid);
     if (!hero) fail(CODE_CONTENT, 'Hero does not exist');
-    return hero;
-  }
-
-  function ownedHeroByTid(model, tid) {
-    const hero = (model.heroInfo.hero_list ?? []).find(entry => Number(entry.tid) === tid);
-    if (!hero) fail(CODE_CONTENT, 'Hero is not owned');
     return hero;
   }
 
@@ -176,16 +160,16 @@ export function createHeroBondService({ store, codec, tables, heroTables, bondTa
     const fetterIdx = positiveId(input?.fetter_idx, 'fetter index');
     const config = fetterTable.get(heroTid);
     if (!config) fail(CODE_LOCKED, 'Hero has no normal fetter configuration');
-    const gathers = Array.isArray(config.gather_args) ? config.gather_args : [];
-    const conditions = Array.isArray(config.gather_condition) ? config.gather_condition : [];
-    if (fetterIdx > gathers.length) fail(CODE_CONTENT, 'Hero fetter index is out of range');
-    const condition = Number(conditions[fetterIdx - 1] ?? 0);
-    if (condition !== FETTER_CONDITION_GATHER) fail(CODE_LOCKED, 'Hero fetter is not a gather fetter');
-    const gatherHeroes = tidList(gathers[fetterIdx - 1]);
+    const slot = fetterIdx - 1;
+    if (fetterIdx > (config.gather_args?.length ?? 0)) fail(CODE_CONTENT, 'Hero fetter index is out of range');
+    const condition = Number(config.gather_condition?.[slot] ?? 0);
+    if (condition !== GATHER_HERO_CONDITION) fail(CODE_LOCKED, 'Hero fetter is not a gather fetter');
+    const gatherHeroes = gatherFetterRequirements(config, slot);
     if (!gatherHeroes.length) fail(CODE_STATE, 'Hero fetter gather list is empty');
     return store.transaction((model, db) => {
-      ownedHeroByTid(model, heroTid);
-      const missing = gatherHeroes.filter(tid => !(model.heroInfo.hero_list ?? []).some(hero => Number(hero.tid) === tid));
+      const ownedHeroes = ownedHeroesForFetters(model.heroInfo.hero_list);
+      if (!ownedHeroes.has(heroTid)) fail(CODE_CONTENT, 'Hero is not owned');
+      const missing = gatherHeroes.filter(tid => !ownedHeroes.has(tid));
       if (missing.length) fail(CODE_STATE, 'Hero fetter gather heroes are not owned: ' + missing.join(','));
       const existing = db.prepare('SELECT fetter_idx FROM ' + FETTER_TABLE + ' WHERE role_id=? AND hero_tid=? AND fetter_idx=?')
         .get(model.state.roleId, heroTid, fetterIdx);
@@ -265,7 +249,7 @@ export function createHeroBondService({ store, codec, tables, heroTables, bondTa
         if (unlockItem > 0 && BigInt(model.resources.get(String(unlockItem))?.num ?? 0) <= 0n) {
           fail(CODE_LOCKED, 'Hero pendant unlock item is missing');
         }
-        if (starRow && Array.isArray(starRow.pendant) && !tidList(starRow.pendant).includes(pendantTid)) {
+        if (starRow && Array.isArray(starRow.pendant) && !starRow.pendant.map(Number).includes(pendantTid)) {
           fail(CODE_LOCKED, 'Hero pendant is not available at this star');
         }
         current.set(partType, pendantTid);

@@ -1,7 +1,8 @@
 import { GameError } from './hero-progression.mjs';
 import { consumeResources } from './resources.mjs';
 import { readArtifactTables, UR_STAR_STONE_TID } from '../config/artifact-tables.mjs';
-import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { serializedBinary } from '../protocol/game-codec.mjs';
+import { artifactFetterMet, artifactStar, readArtifactInfo } from './artifact-rules.mjs';
 
 // ArtifactCmd 37060-37075 (see agent/workflow/gameplay-completion/EQUIP-ARTIFACT).
 //
@@ -90,10 +91,7 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
     const modules = new Map(model.state.modules.value);
     const module = modules.get(ARTIFACT_MODULE_ID);
     if (!module || !Array.isArray(module.value)) fail(UNAVAILABLE, 'Artifact login module is unavailable');
-    const target = module.value[ARTIFACT_SLOT];
-    const bytes = target ? rawBinary(target) : Buffer.alloc(0);
-    const info = bytes.length ? codec.unpack(ARTIFACT_SCHEMA, bytes) : emptyInfo();
-    for (const key of Object.keys(emptyInfo())) info[key] ??= [];
+    const info = { ...emptyInfo(), ...readArtifactInfo(model, codec) };
     return { modules, info };
   }
 
@@ -118,7 +116,7 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
     const normalized = arenaRow(row);
     if (!normalized.quality) normalized.quality = tables.qualityOf(tid) ?? 0;
     if (!normalized.quality) fail(UNAVAILABLE, 'Artifact quality is not recovered for ' + tid);
-    if (row.star === undefined || row.star === null) normalized.star = Number(config.init_star ?? 0);
+    normalized.star = artifactStar(row, config);
     if (row.stage === undefined || row.stage === null) normalized.stage = 0;
     if (row.level === undefined || row.level === null) normalized.level = 0;
     if (row.break_level === undefined || row.break_level === null) normalized.break_level = 0;
@@ -231,20 +229,12 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
       const { modules, info } = readInfo(model);
       ownedRow(info, tid);
       const activated = new Set((info.fetter_list ?? []).map(Number));
+      const owned = new Map((info.artifact_list ?? []).map(record => [
+        Number(record.tid), { star: artifactStar(record, tables.artifact(record.tid)) }
+      ]));
       const newly = [];
       for (const { id, row } of tables.fettersForArtifact(tid)) {
-        if (activated.has(id)) continue;
-        const met = (row.artifact ?? []).every(entry => {
-          const artifactTid = Number(entry?.[0]);
-          const requiredStar = Number(entry?.[1] ?? 0);
-          const owned = (info.artifact_list ?? []).find(candidate => Number(candidate.tid) === artifactTid);
-          if (!owned) return false;
-          const star = owned.star === undefined || owned.star === null
-            ? Number(tables.artifact(artifactTid)?.init_star ?? 0)
-            : Number(owned.star);
-          return star >= requiredStar;
-        });
-        if (met) newly.push(id);
+        if (!activated.has(id) && artifactFetterMet(row, owned)) newly.push(id);
       }
       if (newly.length) {
         info.fetter_list = [...new Set([...(info.fetter_list ?? []).map(Number), ...newly])].sort((left, right) => left - right);

@@ -160,6 +160,8 @@
 
 ArtifactTable根索引的LevelUp解析失败不代表原版无升级数据；独立ArtifactLevelUp分片已恢复。NPC属性的同类情况见[HeroTableNpcAttr](../rules/tables/HeroTableNpcAttr.md)。
 
+圣器已接入共用属性和战报技能配置。出手与效果的待证项随版本记入修复记录。 [R11 圣器属性与上阵技能](../../../agent/workflow/fixes/artifact-combat-20261128.md#r11-圣器属性与上阵技能增补)
+
 ## 9. 其他养成的查表与状态边界
 
 下表给出当前可继续逐字段核对的位置，不把文件存在写成玩法已1:1。未列数值的上限应查相应表行/函数，不能统一使用其他系统的等级或每日次数。

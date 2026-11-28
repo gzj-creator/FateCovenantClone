@@ -4,7 +4,8 @@ import { buildHeroSkillLoadout, selectFightActionIds } from './hero-skill-loadou
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { BATTLE_RESULT, FIGHT_ATTR, FIGHT_ENERGY_MAX, FIGHT_INITIAL_ENERGY, simulateBattle } from './battle-engine.mjs';
-import { actionList } from './mission-fight-service.mjs';
+import { actionList, captainFighter } from './mission-fight-service.mjs';
+import { applyLineupFetters } from './lineup-fetter.mjs';
 
 // Shared player-versus-player battle seam for the 位面锦标赛 (TournamentCmd) and
 // 巅峰竞技 (TopArenaCmd) entry points. Both modules hand the client a normal
@@ -18,7 +19,6 @@ import { actionList } from './mission-fight-service.mjs';
 // shipped row), so the services refuse the fight unless a provider can resolve
 // a real roster. See each task's implementation.md for that evidence gap.
 const FIGHTER_ROLE_HERO = 1;
-const FIGHTER_ROLE_CAPTAIN = 3;
 
 function fail(code, message) { throw new GameError(code, message); }
 
@@ -97,7 +97,7 @@ function fightersOf(entries, { team, teamIndex, idBase, heroTables }) {
       final_hp: maxHp,
       style: Number(entry.tid),
       ability_list: abilities,
-      init_attr: initialFightAttributes(FIGHT_INITIAL_ENERGY),
+      init_attr: [...initialFightAttributes(FIGHT_INITIAL_ENERGY), ...(entry.combatAttrs ?? []).map(attr => ({ ...attr }))],
       water_gun: 0,
       profession: Number(entry.profession ?? 0),
       attack: combat.attack,
@@ -106,40 +106,12 @@ function fightersOf(entries, { team, teamIndex, idBase, heroTables }) {
       ...combatCriticalStats(entry.stats),
       initialEnergy: FIGHT_INITIAL_ENERGY,
       ...selectFightActionIds(abilities),
-      skills: loadout.skills
+      skills: loadout.skills,
+      baseModifiers: entry.baseModifiers?.slice(),
+      hero: entry.hero,
+      assistHero: entry.assistHero
     };
   });
-}
-
-function captainFighter(attackers) {
-  const leader = attackers[0];
-  return {
-    id: 100,
-    tid: 0,
-    role_type: FIGHTER_ROLE_CAPTAIN,
-    uid: '0',
-    role: 0,
-    team: 1,
-    team_index: 1,
-    loc: 0,
-    star: 0,
-    level: Math.max(...attackers.map(unit => unit.level)),
-    quality: 1,
-    hp: 1,
-    max_hp: 1,
-    enable: true,
-    final_hp: 1,
-    style: Number(leader?.style ?? 0),
-    ability_list: [],
-    init_attr: [],
-    water_gun: 0,
-    profession: 0,
-    attack: 0,
-    defense: 0,
-    speed: 0,
-    initialEnergy: 0,
-    abilityId: 0
-  };
 }
 
 const combatUnit = unit => ({
@@ -158,6 +130,7 @@ const combatUnit = unit => ({
   critChance: unit.critChance,
   critMultiplier: unit.critMultiplier,
   initialEnergy: unit.initialEnergy,
+  baseModifiers: unit.baseModifiers,
   skills: unit.skills
 });
 
@@ -168,6 +141,8 @@ export function simulatePvpBattle({ codec, attacker, defender, seedText, heroTab
   if (!defender?.entries?.length) fail(5, 'PvP defender lineup is empty');
   const attackers = fightersOf(attacker.entries, { team: 1, teamIndex: 1, idBase: 101, heroTables });
   const defenders = fightersOf(defender.entries, { team: 2, teamIndex: 1, idBase: 201, heroTables });
+  applyLineupFetters(attackers);
+  applyLineupFetters(defenders);
   const simulation = simulateBattle({
     attackers: attackers.map(combatUnit),
     defenders: defenders.map(combatUnit),
@@ -176,7 +151,14 @@ export function simulatePvpBattle({ codec, attacker, defender, seedText, heroTab
   const finalHp = new Map([...simulation.attackers, ...simulation.defenders].map(unit => [unit.id, unit.hp]));
   for (const unit of attackers) unit.final_hp = finalHp.get(unit.id) ?? unit.final_hp;
   for (const unit of defenders) unit.final_hp = finalHp.get(unit.id) ?? 0;
-  const fighters = [captainFighter(attackers), ...attackers, ...defenders];
+  const attackerSkills = attacker.captainSkills?.get(attacker.entries[0].teamId ?? 1);
+  const defenderSkills = defender.captainSkills?.get(defender.entries[0].teamId ?? 1);
+  const attackCaptain = captainFighter(attackers, { skills: attackerSkills, attributes: attacker.captainAttrs });
+  const fighters = [attackCaptain, ...attackers];
+  if (defenderSkills?.length || defender.captainAttrs?.size) {
+    fighters.push(captainFighter(defenders, { team: 2, skills: defenderSkills, attributes: defender.captainAttrs }));
+  }
+  fighters.push(...defenders);
   const brief = (team, members) => ({
     team_list: [{
       team_index: team,

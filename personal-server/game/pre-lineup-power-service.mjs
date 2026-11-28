@@ -1,5 +1,7 @@
 import { GameError } from './hero-progression.mjs';
 import { assembleHeroAttributes } from './attribute-service.mjs';
+import { ownedHeroesForFetters } from './hero-fetter-rules.mjs';
+import { collectArtifactAttributes } from './artifact-rules.mjs';
 
 // HERO-COMBATPOWER 803 / req_update_pre_lineup_power.
 //
@@ -76,7 +78,9 @@ export function createPreLineupPowerService({
       fail(CODE_STATE, 'R1 803 HERO-COMBATPOWER: the preset lineup has no fighter to recompute');
     }
     const heroes = new Map((model?.heroInfo?.hero_list ?? []).map(hero => [String(hero.uid), hero]));
+    const ownedHeroes = ownedHeroesForFetters(model.heroInfo?.hero_list);
     const globalAttrs = globalAttrsForModel(model) ?? {};
+    const { heroAttrs: artifactHeroAttrs } = collectArtifactAttributes({ model, codec });
     let teamPower = 0;
     const fightersPower = [];
     for (const fighter of fighters) {
@@ -84,7 +88,7 @@ export function createPreLineupPowerService({
       if (!hero) {
         fail(CODE_STATE, `R1 803 HERO-COMBATPOWER: fighter ${fighter.hero_id} is not owned`);
       }
-      const assembled = assembleHeroAttributes({ hero, heroTables, attributeTables, globalAttrs });
+      const assembled = assembleHeroAttributes({ hero, heroTables, attributeTables, globalAttrs, ownedHeroes, artifactHeroAttrs });
       const power = stateInteger(assembled.power, 'hero power');
       fighter.power = String(power);
       teamPower += power;

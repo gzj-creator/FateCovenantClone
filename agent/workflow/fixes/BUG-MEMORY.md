@@ -82,7 +82,7 @@
 
 ### 8. 文档与基线
 
-- 当前源码为 R1 加[数值 R2](../../../docs/gameplay-operations/13-numeric-r2-amendment.md)、[技能 R3](../../../docs/gameplay-operations/14-combat-skills-r3-amendment.md)、[NPC 普攻 R4](../../../docs/gameplay-operations/15-npc-normal-r4-amendment.md)、[普攻选敌 R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md)、[优先整排 R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)、[同类排攻与条件被动 R7](../../../docs/gameplay-operations/18-hero-skill-target-r7-amendment.md)与[新服排期 R8](activity-opening-versions-20261128.md#r8-新服版本选择增补)；实际部署版本另核。旧规划、旧 defaults 与导出副本不能覆盖现行基线；冻结实例和历史 SHA 不追改。
+- 当前源码为 R1 加[数值 R2](../../../docs/gameplay-operations/13-numeric-r2-amendment.md)、[技能 R3](../../../docs/gameplay-operations/14-combat-skills-r3-amendment.md)、[NPC 普攻 R4](../../../docs/gameplay-operations/15-npc-normal-r4-amendment.md)、[普攻选敌 R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md)、[优先整排 R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)、[同类排攻与条件被动 R7](../../../docs/gameplay-operations/18-hero-skill-target-r7-amendment.md)与[新服排期 R8](activity-opening-versions-20261128.md#r8-新服版本选择增补)，另见[新手与英雄羁绊 R9–R10](../../../docs/gameplay-operations/12-final-rule-baseline.md#battle)和[圣器 R11](artifact-combat-20261128.md#r11-圣器属性与上阵技能增补)。实际部署版本另核。旧规划、旧 defaults 与导出副本不能覆盖现行基线；冻结实例和历史 SHA 不追改。
 - 新证据改变推定必须升级 R 版本，不混改已冻结实例。
 
 ### 9. 英雄属性与战斗数值
@@ -154,6 +154,10 @@
   修改单角色时必须加跑对应 `hero-*-skill-validation`（若有），不能只跑共享技能回归。异变检查击杀后真实追加及次数门槛，不固定目录/触发总数，不要求注册已撤掉的伪追击。[S12t.1](hero-skill-corrections-20261119.md#s12t1-旧目录数量与异变假追击复发复盘)
 - 读“2段57%”这类文本时，段数和 `%` 紧前的倍率分别看，不能取整句首数字。误报消失还要保留真正缺伤害的诊断。[S12u](hero-skill-corrections-20261119.md#s12u-多段伤害倍率审计复盘)
 - 原 `FightActionData.SetFatHarm` 拒收同一行动的第二个 `106`。回归先按行动 ID 断言包数，再查各段伤害/治疗、来源、目标和 HP 快照；只摊平 `harm_list` 会漏掉回放错误。[S12v](hero-skill-corrections-20261119.md#s12v-同行动伤害包复盘)
+
+- 初始两英雄的编队羁绊从 `Fetter.lineup_args` 和 `FetterEffectLineup.attr` 计算。回归同时校验同队增减伤、单人或对侧不触发、战报初始属性与实际伤害。单独通过 `654` 收集羁绊测试或看到 `assist_list` 均不足以验证伤害。[B11](journey-starter-fetter-20261128.md)
+- 英雄羁绊按整张配置表检查来源和实际消费者。图鉴逐槽且读取后备持有，阵容按当前一方出战列表，助阵校验绑定、所有权、星级和未出战。缓存必须包含后备持有及助阵星级，回归需同时断言 1316、201 和实际数值公式，空属性的技能行须单独证实实际触发。[B12](hero-fetters-combat-20261128.md)
+- 圣器培养复验必须从模块 50 走到 1316、803、201 和实际战斗属性。养成与羁绊按英雄和团长的原字段归属，主动技按各队已上阵的对象、品质和星级读取。分别校验战报技能列表、释放、资源消耗和伤害作用域，期初技能的回合数验到结束边界。[B13](artifact-combat-20261128.md)
 
 ### 10. 数量与协议边界
 

@@ -641,7 +641,7 @@ export function createRoleService(options) {
 
   function refreshPower() {
     return store.transaction(model => {
-      const info = buildLineupAttrInfo({ model, lineupType: 1, heroTables, attributeTables });
+      const info = buildLineupAttrInfo({ model, lineupType: 1, heroTables, attributeTables, codec });
       const power = String(info.lineup_attr?.lineup_power ?? '0');
       model.state.rolePower = { lineup_type: 1, power, computed_at: currentSeconds() };
       return { value: { power }, data: null };
@@ -750,7 +750,7 @@ export function createRoleService(options) {
         }
         case 16: {
           const lineupType = Number((block.line_up ?? [])[0] ?? 1);
-          return codec.pack('pb_attr_lineup_all_info', buildLineupAttrInfo({ model, lineupType, heroTables, attributeTables }));
+          return codec.pack('pb_attr_lineup_all_info', buildLineupAttrInfo({ model, lineupType, heroTables, attributeTables, codec }));
         }
         case 21:
           return moduleBytes(model, 10, 3) ?? codec.pack('pb_hero_all_handbook_record', { records: [], own_rev: Buffer.alloc(0) });

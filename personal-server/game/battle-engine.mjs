@@ -151,6 +151,7 @@ function normalizeUnit(unit, skillDatabase) {
     reviveHpRatio: Math.max(0.05, Math.min(0.75, Number(unit.reviveHpRatio ?? 0.3))),
     // New fields for skill system
     skills,
+    baseModifiers: unit.baseModifiers,
     legacyCatalogActionFallback: !Array.isArray(unit.skills),
     buffs: [],
     debuffs: [],
@@ -237,7 +238,7 @@ function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
   let damage = Math.max(1, Math.floor(
     raw * variance * (1 + effectiveDamageBonus(actor, actionType, target, state.allUnits)) * critMultiplier
   ));
-  damage = Math.max(1, Math.floor(damage * (1 - effectiveDamageReduction(target))));
+  damage = Math.max(1, Math.floor(damage * (1 - effectiveDamageReduction(target, actionType))));
   const oldShield = target.shield;
   // Shield, 超凡生命 and HP are resolved in one shared helper so the effect
   // executor and this fallback path cannot disagree about what a hit does.

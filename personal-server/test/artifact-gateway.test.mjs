@@ -22,6 +22,7 @@ const CHIP_UR = 7001002;
 const UR_STONE = 339002;
 const FORGE_LOW = 13002;
 const BREAK_ITEM = 392002;
+const LEVEL_ITEM = 391002;
 const FLY_UP_ITEM = 647002;
 
 function artifactRow(tid, overrides = {}) {
@@ -55,7 +56,7 @@ function seedArtifacts(game) {
       groups[0].value.push(serializedBinary(Buffer.alloc(0)));
       model.resources.set(String(tid), { tid: String(tid), num: String(num), location: [6, 0, entry] });
     };
-    for (const [tid, num] of [[CHIP_LOW, 1000], [CHIP_UR, 1000], [UR_STONE, 5], [FORGE_LOW, 100], [BREAK_ITEM, 100], [FLY_UP_ITEM, 20]]) add(tid, num);
+    for (const [tid, num] of [[CHIP_LOW, 1000], [CHIP_UR, 1000], [UR_STONE, 5], [FORGE_LOW, 100], [BREAK_ITEM, 100], [LEVEL_ITEM, 100000], [FLY_UP_ITEM, 20]]) add(tid, num);
   });
 }
 
@@ -72,7 +73,7 @@ function loginModule(infoModules, moduleId) {
   return rawBinary(slot);
 }
 
-test('ArtifactCmd 37060/37061/37069/37071/37074 are dispatched over the temporary handshake', async t => {
+test('artifact upgrades and lineup changes reach the panel and mission over temporary TCP', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-artifact-gateway-'));
   const game = createLocalGame({
     databasePath: path.join(directory, 'game.sqlite'),
@@ -80,7 +81,8 @@ test('ArtifactCmd 37060/37061/37069/37071/37074 are dispatched over the temporar
     capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
     verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
     serverOpenedAt: OPENED_AT,
-    now: () => NOW
+    now: () => NOW,
+    missionFightPlayback: true
   });
   seedArtifacts(game);
   let socket;
@@ -110,7 +112,10 @@ test('ArtifactCmd 37060/37061/37069/37071/37074 are dispatched over the temporar
   ]));
   const request = async (type, seq, data) => {
     send(codec.pack('pb_c2s', { type, seq, data }));
-    return codec.unpack('pb_s2c', await next());
+    for (;;) {
+      const reply = codec.unpack('pb_s2c', await next());
+      if (reply.seq === seq) return reply;
+    }
   };
   const etfRequest = async (type, seq, value) => request(type, seq, await encodeEtf(value));
   const payloadOf = reply => Buffer.from(reply.data ?? '', 'base64');
@@ -158,4 +163,35 @@ test('ArtifactCmd 37060/37061/37069/37071/37074 are dispatched over the temporar
   assert.equal(Number(stored.artifact_list.find(row => Number(row.tid) === LOW_ARTIFACT).star), 1);
   const chip = game.store.transaction(model => model.resources.get(String(CHIP_LOW))?.num);
   assert.equal(Number(chip), 940);
+
+  const playLineup = game.store.read().playLineups.find(row => row.type === 1);
+  playLineup.team_list[0].artifact_list = [LOW_ARTIFACT];
+  const equip = await request(208, 8, codec.pack('pb_edit_lineup_req', { lineup_list: [playLineup] }));
+  assert.equal(equip.err, undefined);
+  const readPanel = async seq => {
+    const response = await request(1316, seq, Buffer.from([131, 106]));
+    assert.equal(response.err, undefined);
+    return codec.unpack('pb_attr_lineup_all_info', payloadOf(response)).lineup_attr;
+  };
+  const before = await readPanel(9);
+  const upgrade = await request(37070, 10, codec.pack('pb_artifact_level_up_req', { tid: LOW_ARTIFACT, times: 1 }));
+  assert.equal(upgrade.err, undefined);
+  const upgraded = codec.unpack('pb_artifact_level_up_rsp', payloadOf(upgrade));
+  assert.equal(upgraded.artifact.level, 21);
+  assert.ok(Number(upgraded.res_change.changes.find(row => Number(row.tid) === LEVEL_ITEM).diff_num) < 0);
+  const after = await readPanel(11);
+  const panelHp = panel => Number(panel.attr_list[0].fight_attr_list.find(row => row.key === 24).value);
+  assert.ok(panelHp(after) > panelHp(before));
+
+  const journey = await request(201, 12, codec.pack('pb_fight_request', {
+    stm_type: 1,
+    req: codec.pack('mission_fight_req', { mission_id: 30201 })
+  }));
+  assert.equal(journey.err, undefined);
+  const battle = codec.unpack('pb_fight_response', payloadOf(journey)).report.battle_list[0];
+  assert.deepEqual(battle.fighter_list.find(row => row.team === 1 && row.role_type === 3).ability_list, ['7002001051']);
+  assert.equal(Number(battle.fighter_list.find(row => row.uid === after.attr_list[0].tid).max_hp), panelHp(after));
+  assert.equal(battle.atk_power, after.lineup_power);
+  const settlement = await request(207, 13, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));
+  assert.equal(settlement.err, undefined);
 });

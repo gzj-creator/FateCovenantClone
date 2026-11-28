@@ -66,7 +66,8 @@ test('hero bond commands answer through the real gateway with login-module persi
     verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
     serverOpenedAt: SERVER_OPENED_AT,
     now: () => GAME_NOW,
-    random: () => 0.31
+    random: () => 0.31,
+    missionFightPlayback: true
   });
   let socket;
   t.after(async () => { socket?.destroy(); await game.close(); fs.rmSync(directory, { recursive: true, force: true }); });
@@ -83,7 +84,13 @@ test('hero bond commands answer through the real gateway with login-module persi
   send(Buffer.from('verify'));
   const parsed = parseServerChallenge(await next()), key = 'ClientKey1234567';
   send(Buffer.concat([Buffer.from(key), localAesBeforeFinal(parsed.clientVerify, key, HANDSHAKE_FIXED_IV, { profile: LOCAL_AES_PROFILE }), parsed.rawFlags, Buffer.from('1.55.090365')]));
-  const request = async (type, seq, data) => { send(codec.pack('pb_c2s', { type, seq, data })); return codec.unpack('pb_s2c', await next()); };
+  const request = async (type, seq, data) => {
+    send(codec.pack('pb_c2s', { type, seq, data }));
+    for (;;) {
+      const response = codec.unpack('pb_s2c', await next());
+      if (response.seq === seq) return response;
+    }
+  };
   const login = await request(909103, 1, codec.pack('login', { server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: '' }));
   const loginValue = await decodeEtf(Buffer.from(login.data, 'base64'));
   const heroModule = loginValue[2].value.find(entry => Number(entry[0]) === 10);
@@ -148,4 +155,42 @@ test('hero bond commands answer through the real gateway with login-module persi
     hero_uid: PENDANT_HERO, pendants: [{ index: 9, pendant_tid: 2 }]
   }));
   assert.equal(response.err.err, 3001);
+
+  const assistTid = 1020101;
+  const [cell, otherCell] = game.store.read().heroInfo.cell_list;
+  const field = [{ loc: 1, index: cell.index, hero_id: String(FETTER_HERO), fetter_tid: assistTid }];
+  const lineup = (seq, fighterList) => request(208, seq, codec.pack('pb_edit_lineup_req', {
+    lineup_list: [{ type: 1, team_list: [{ team_id: 1, fighter_list: fighterList }] }]
+  }));
+  const initialAssist = game.store.read().heroInfo.hero_list.find(hero => Number(hero.tid) === assistTid);
+  if (initialAssist) {
+    game.store.transaction(model => {
+      model.heroInfo.hero_list.find(hero => Number(hero.tid) === assistTid).star = 5;
+    });
+  } else {
+    addHero(game.store, assistTid, { star: 5 });
+  }
+  response = await lineup(60, [...field, { loc: 2, index: otherCell.index, hero_id: String(assistTid) }]);
+  assert.equal(response.err.err, 51555);
+  response = await lineup(61, field);
+  assert.equal(response.err, undefined);
+  assert.equal(game.store.read().playLineups.find(row => row.type === 1).team_list[0].fighter_list[0].fetter_tid, assistTid);
+  response = await request(1316, 62, Buffer.from([131, 106]));
+  assert.equal(response.err, undefined);
+  const panel = codec.unpack('pb_attr_lineup_all_info', Buffer.from(response.data, 'base64')).lineup_attr.attr_list[0];
+  assert.equal(panel.tid, String(FETTER_HERO));
+  assert.equal(panel.fight_attr_list.find(row => row.key === 31).value, '3000');
+  response = await request(201, 63, codec.pack('pb_fight_request', {
+    stm_type: 1,
+    req: codec.pack('mission_fight_req', { mission_id: 30201 }),
+    loc: [{ team_id: 1, loc: [{ hero_id: String(FETTER_HERO), loc: 4 }] }]
+  }));
+  assert.equal(response.err, undefined);
+  const battle = codec.unpack('pb_fight_response', Buffer.from(response.data, 'base64')).report.battle_list[0];
+  const owner = battle.fighter_list.find(row => Number(row.role) === FETTER_HERO);
+  assert.equal(owner.loc, 4);
+  assert.equal(owner.init_attr.find(row => row.type === 31).value, '3000');
+  assert.equal(owner.max_hp, panel.fight_attr_list.find(row => row.key === 24).value);
+  response = await request(207, 64, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));
+  assert.equal(response.err, undefined);
 });

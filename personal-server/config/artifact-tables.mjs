@@ -22,14 +22,14 @@ const TABLE_NAMES = Object.freeze([
   'Artifact', 'Quality', 'QualityNode', 'QualityAddition',
   'StarNode', 'StarAddition', 'StarAttrType',
   'BreakUp', 'Forge', 'ForgeType', 'FlyUp', 'Fetter',
-  'HandbookPageConfig', 'HandbookAddition', 'LevelUp'
+  'HandbookPageConfig', 'HandbookAddition', 'LevelUp', 'Ability', 'Normal'
 ]);
 
 const EXPECTED = Object.freeze({
   Artifact: 18, Quality: 5, QualityNode: 6, QualityAddition: 6,
   StarNode: 55, StarAddition: 135, StarAttrType: 3,
   BreakUp: 155, Forge: 72, ForgeType: 3, FlyUp: 11, Fetter: 130,
-  HandbookPageConfig: 18, HandbookAddition: 30, LevelUp: 5
+  HandbookPageConfig: 18, HandbookAddition: 30, LevelUp: 5, Ability: 195, Normal: 1
 });
 
 // Artifact.GetCurQuality derives the quality tier from the artifact tid prefix:
@@ -102,6 +102,13 @@ export function readArtifactTables(tableFile = defaultTablePath, levelFile = def
   }
   for (const [tid, list] of fetterByArtifact) list.sort((left, right) => left.id - right.id);
 
+  const abilitiesByArtifact = new Map();
+  for (const row of rows.Ability.values()) {
+    const artifact = Number(row.relation_artifact);
+    if (!abilitiesByArtifact.has(artifact)) abilitiesByArtifact.set(artifact, []);
+    abilitiesByArtifact.get(artifact).push(row);
+  }
+
   const tables = Object.freeze({
     source: Object.freeze({
       table: tableFile instanceof URL ? tableFile.pathname.split('/').pop() : String(tableFile),
@@ -112,7 +119,9 @@ export function readArtifactTables(tableFile = defaultTablePath, levelFile = def
     artifacts: rows.Artifact,
     quality: rows.Quality,
     qualityNodes: rows.QualityNode,
+    qualityAdditions: rows.QualityAddition,
     starNodes: rows.StarNode,
+    starAdditions: rows.StarAddition,
     breakUps: rows.BreakUp,
     forges: rows.Forge,
     forgeTypes,
@@ -122,6 +131,8 @@ export function readArtifactTables(tableFile = defaultTablePath, levelFile = def
     handbookAdditions: rows.HandbookAddition,
     levelUpNames: rows.LevelUp,
     levels: levels.byQuality,
+    normal: rows.Normal.get(1),
+    abilitiesForArtifact(tid) { return abilitiesByArtifact.get(Number(tid)) ?? []; },
     artifact(tid) { return rows.Artifact.get(Number(tid)) ?? null; },
     // Artifact.GetCostChipCfg reads ArtifactTable.StarNode[quality*100+star+1].
     starNode(quality, star) { return rows.StarNode.get(Number(quality) * 100 + Number(star) + 1) ?? null; },

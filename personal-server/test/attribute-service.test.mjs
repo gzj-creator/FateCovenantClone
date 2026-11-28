@@ -185,7 +185,7 @@ test('attribute assembly follows persisted hero state across SQLite reopen', t =
   assert.equal(afterStats.hp, assembleHeroAttributes({ hero: reloaded, heroTables, attributeTables }).stats.hp);
 });
 
-test('1316 and 201/207 use Vell original attributes over real gateway framing', async t => {
+test('1316 and 201/207 use Vell original attributes and owned collection fetters over real gateway framing', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-attr-gateway-'));
   const game = createLocalGame({
     databasePath: path.join(directory, 'game.sqlite'),
@@ -250,7 +250,7 @@ test('1316 and 201/207 use Vell original attributes over real gateway framing', 
   assert.equal(Number(info.lineup_attr.team_power_list[0].power), expected.entries.reduce((sum, entry) => sum + entry.power, 0));
   const vell = info.lineup_attr.attr_list.find(entry => String(entry.tid) === '4030801');
   assert.ok(vell);
-  assert.equal(Number(vell.fight_attr_list.find(attr => attr.key === FIGHT_ATTR.ATTACK).value), 245);
+  assert.equal(Number(vell.fight_attr_list.find(attr => attr.key === FIGHT_ATTR.ATTACK).value), Math.floor(245 * 1.16));
 
   const start = await request(201, 3, codec.pack('pb_fight_request', {
     fight_tid: 301, stm_type: 1,
@@ -261,7 +261,7 @@ test('1316 and 201/207 use Vell original attributes over real gateway framing', 
   const battle = codec.unpack('pb_fight_response', Buffer.from(start.data, 'base64')).report.battle_list[0];
   const fighter = battle.fighter_list.find(unit => String(unit.uid) === '4030801');
   assert.ok(fighter);
-  assert.equal(Number(fighter.max_hp), 1530);
+  assert.equal(Number(fighter.max_hp), Math.floor(1530 * 1.16));
   const harms = battle.action_list.map(bytes => codec.unpack('pb_generic', Buffer.from(bytes, 'base64')))
     .filter(action => action.proto === FAT_ACTION.HARM)
     .flatMap(action => codec.unpack('pb_fat_harm', Buffer.from(action.bin, 'base64')).harm_list)

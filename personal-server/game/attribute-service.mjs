@@ -1,6 +1,9 @@
 import { GameError } from './hero-progression.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { buildHeroSkillLoadout } from './hero-skill-loadout.mjs';
+import { gatherFetterAttributes, ownedHeroesForFetters, teamFetterAttributes } from './hero-fetter-rules.mjs';
+import { artifactModuleBytes, collectArtifactAttributes, equippedArtifactAbilities } from './artifact-rules.mjs';
+import { STAT_TYPES } from './effects/effect-types.mjs';
 
 // AttrType percentage values use 10000 = 100%. HeroAttrCollect uses a separate
 // divisor of 100 for BaseAttrNew growth; StarAddAttr.*_sum_add are cumulative
@@ -23,7 +26,9 @@ export const FIGHT_ATTR = Object.freeze({
   MAGIC_DEFENSE: 13,
   MAGIC_DEFENSE_RATE: 14,
   CRIT_RATE: 29,
-  CRIT_HARM: 30
+  CRIT_HARM: 30,
+  DAMAGE_BONUS: 42,
+  DAMAGE_REDUCTION: 47
 });
 
 // Display attribute ids used by BaseAttrNew/StarAddAttr/BreakAddAttr columns.
@@ -44,6 +49,8 @@ const EXCHANGED_FIGHT_ATTR = Object.freeze({
   6: FIGHT_ATTR.ATTACK_RATE,
   11: FIGHT_ATTR.CRIT_RATE,
   12: FIGHT_ATTR.CRIT_HARM,
+  13: FIGHT_ATTR.DAMAGE_BONUS,
+  23: FIGHT_ATTR.DAMAGE_REDUCTION,
   24: FIGHT_ATTR.PHYSICAL_DEFENSE,
   25: FIGHT_ATTR.MAGIC_DEFENSE,
   26: FIGHT_ATTR.PHYSICAL_DEFENSE_RATE,
@@ -60,6 +67,7 @@ export const ACTOR_ATTR = Object.freeze({
   HIT: 17, DODGE: 18, CASTER_RECOVER_INCR: 21, TARGET_RECOVER_INCR: 22,
   REDUCE: 23, PHYSICAL_DEFENSE: 24, MAGIC_DEFENSE: 25,
   PHYSICAL_DEFENSE_PERCENT: 26, MAGIC_DEFENSE_PERCENT: 27,
+  ARTIFACT_DAMAGE_REDUCTION: 29,
   SUCK: 33, BOUNCE: 34,
   CAMP_1_DEF: 35, CAMP_2_DEF: 36, CAMP_3_DEF: 37, CAMP_4_DEF: 38,
   CAMP_1_ATK: 39, CAMP_2_ATK: 40, CAMP_3_ATK: 41, CAMP_4_ATK: 42,
@@ -128,6 +136,19 @@ export function resolveFightAttr(tables, displayKey) {
   const fightKey = Number(row?.fight_attr ?? 0);
   if (!row || fightKey <= 0) fail(5, 'Fight attribute mapping missing for ' + displayKey);
   return { key: fightKey, rate: Number(row.value_type) === 1, factor: Number(row.show_factor) || ATTR_SCALE };
+}
+
+export function captainFightAttrs(attrs, attributeTables = readAttributeTables()) {
+  const values = new Map();
+  for (const [attr, value] of attrs ?? []) {
+    const row = attributeTables.AttrType.get(attr);
+    const displayKeys = row?.fight_attr > 0 ? [attr] : row?.exchange ?? [];
+    for (const displayKey of displayKeys) {
+      const { key } = resolveFightAttr(attributeTables, displayKey);
+      values.set(key, (values.get(key) ?? 0) + value);
+    }
+  }
+  return Array.from(values, ([type, value]) => ({ type, value }));
 }
 
 function addSource(sources, flat, rate, tables, play, displayKey, value) {
@@ -310,7 +331,7 @@ export function powerFromStats(stats, attributeTables = readAttributeTables()) {
 // Assemble one persisted hero into final fight attributes. Every contribution is
 // recorded in sources so an operator can explain a single number end to end.
 export function assembleHeroAttributes({
-  hero, heroTables, attributeTables = readAttributeTables(), overrides = {}, globalAttrs = {}
+  hero, heroTables, attributeTables = readAttributeTables(), overrides = {}, globalAttrs = {}, ownedHeroes, artifactHeroAttrs
 }) {
   if (!hero) fail(5, 'Hero state missing');
   const tid = Number(hero.tid);
@@ -415,7 +436,11 @@ export function assembleHeroAttributes({
     if (!row) fail(5, 'Hero mastery break attribute configuration missing');
     addDevelopmentRow('mastery-break:' + row.tid, row);
   }
+  for (const [attr, value, slot] of gatherFetterAttributes(tid, quality, ownedHeroes)) {
+    addSource(sources, flat, rate, attributeTables, 'gather-fetter:' + slot, attr, value);
+  }
   addExchangedSources(sources, flat, rate, attributeTables, 'global:tactics', globalAttrs);
+  addExchangedSources(sources, flat, rate, attributeTables, 'global:artifact', artifactHeroAttrs);
 
   const fightAttrs = {
     [FIGHT_ATTR.HP]: finalStat(flat, rate, FIGHT_ATTR.HP, FIGHT_ATTR.HP_RATE, 1, 0),
@@ -425,6 +450,17 @@ export function assembleHeroAttributes({
     [FIGHT_ATTR.CRIT_RATE]: Math.max(0, Math.round(rate.get(FIGHT_ATTR.CRIT_RATE) ?? 0)),
     [FIGHT_ATTR.CRIT_HARM]: Math.max(0, Math.round(rate.get(FIGHT_ATTR.CRIT_HARM) ?? 0))
   };
+  const combatAttrs = [], baseModifiers = [];
+  for (const [key, statType] of [
+    [FIGHT_ATTR.DAMAGE_BONUS, STAT_TYPES.DAMAGE_BONUS],
+    [FIGHT_ATTR.DAMAGE_REDUCTION, STAT_TYPES.DAMAGE_REDUCTION]
+  ]) {
+    const value = rate.get(key);
+    if (!value) continue;
+    fightAttrs[key] = value;
+    combatAttrs.push({ type: key, value });
+    baseModifiers.push({ statType, magnitude: value / ATTR_SCALE });
+  }
   const stats = statsFromFightAttrs(fightAttrs, { speed: compatibilitySpeed(config) });
   const powerAttrs = new Map();
   for (const source of sources) {
@@ -434,7 +470,7 @@ export function assembleHeroAttributes({
     uid: hero.uid === undefined ? null : String(hero.uid),
     tid, level, star, breakLevel, quality: base.quality, configuredQuality: quality, camp,
     profession: Number(config.profession ?? 0),
-    fightAttrs, stats, sources, notes,
+    fightAttrs, stats, sources, notes, combatAttrs, baseModifiers,
     power: calcAttrPower(calcAttrValues(powerAttrs, attributeTables), attributeTables),
     powerSource: 'PowerCalculator.CalcAttrPower'
   };
@@ -483,39 +519,60 @@ export function lineupFighters(model, lineup) {
   for (const team of lineup?.team_list ?? []) {
     for (const fighter of team?.fighter_list ?? []) {
       const hero = heroes.get(String(fighter.hero_id));
-      if (hero) result.push({ hero, teamId: Number(team.team_id ?? 1), loc: Number(fighter.loc ?? 0) });
+      if (hero) result.push({ hero, teamId: Number(team.team_id ?? 1), loc: Number(fighter.loc ?? 0), fetterTid: Number(fighter.fetter_tid ?? 0) });
     }
   }
   return result;
 }
 
 export function assembleLineup({
-  model, lineupType = 1, heroTables, attributeTables = readAttributeTables(), lineup = null, globalAttrs = {}
+  model, lineupType = 1, heroTables, attributeTables = readAttributeTables(), lineup = null, globalAttrs = {}, codec
 }) {
   const target = lineup ?? primaryLineup(model, lineupType);
   if (!target) fail(5, 'Lineup state missing');
-  const entries = lineupFighters(model, target).map(({ hero, teamId, loc }) => ({
-    ...assembleHeroAttributes({ hero, heroTables, attributeTables, globalAttrs }),
-    hero, teamId, loc
+  const ownedHeroes = ownedHeroesForFetters(model.heroInfo?.hero_list);
+  const artifacts = collectArtifactAttributes({ model, codec });
+  const entries = lineupFighters(model, target).map(({ hero, teamId, loc, fetterTid }) => ({
+    ...assembleHeroAttributes({ hero, heroTables, attributeTables, globalAttrs, ownedHeroes, artifactHeroAttrs: artifacts.heroAttrs }),
+    hero, teamId, loc, assistHero: ownedHeroes.get(fetterTid)
   }));
   const totalPower = entries.reduce((sum, entry) => sum + entry.power, 0);
   const teamPowers = new Map();
   for (const entry of entries) teamPowers.set(entry.teamId, (teamPowers.get(entry.teamId) ?? 0) + entry.power);
-  return { lineupType: Number(target.type ?? lineupType), entries, totalPower, teamPowers, notes: ['power-formula:PowerCalculator.CalcAttrPower'] };
+  const captainSkills = new Map((target.team_list ?? []).map(team => [
+    Number(team.team_id ?? 1), equippedArtifactAbilities(team, artifacts.owned)
+  ]));
+  return { lineupType: Number(target.type ?? lineupType), entries, totalPower, teamPowers,
+    captainAttrs: artifacts.captainAttrs, captainSkills, notes: ['power-formula:PowerCalculator.CalcAttrPower'] };
 }
 
 // pb_attr_lineup_all_info payload for req_role_attr_info (1316). The raw
 // pb_attr_obj list stays empty because the play_type taxonomy is not recovered;
 // the final per-entity attributes, skills and lineup power are authoritative.
 export function buildLineupAttrInfo({
-  model, lineupType = 1, heroTables, attributeTables = readAttributeTables(), globalAttrs = {}
+  model, lineupType = 1, heroTables, attributeTables = readAttributeTables(), globalAttrs = {}, codec
 }) {
-  const assembled = assembleLineup({ model, lineupType, heroTables, attributeTables, globalAttrs });
+  const assembled = assembleLineup({ model, lineupType, heroTables, attributeTables, globalAttrs, codec });
+  const byTeam = new Map();
+  for (const entry of assembled.entries) {
+    if (!byTeam.has(entry.teamId)) byTeam.set(entry.teamId, []);
+    byTeam.get(entry.teamId).push(entry);
+  }
+  const fetterAttrs = new Map();
+  for (const team of byTeam.values()) {
+    teamFetterAttributes(team).forEach((attrs, index) => fetterAttrs.set(team[index], attrs));
+  }
   const attrList = assembled.entries.map(entry => {
     const loadout = buildHeroSkillLoadout({ hero: entry.hero, heroTables });
+    const fightAttrs = { ...entry.fightAttrs };
+    for (const [attr, value] of fetterAttrs.get(entry)) {
+      if (!value) continue;
+      const { key } = resolveFightAttr(attributeTables, attr);
+      fightAttrs[key] = (fightAttrs[key] ?? 0) + value;
+    }
     return {
       tid: entry.uid ?? String(entry.tid),
-      fight_attr_list: Object.entries(entry.fightAttrs).map(([key, value]) => ({ key: Number(key), value: String(Math.max(0, Math.round(Number(value)))) })),
+      fight_attr_list: Object.entries(fightAttrs).map(([key, value]) => ({ key: Number(key), value: String(Math.max(0, Math.round(Number(value)))) })),
       skills: loadout.abilityIds,
       team_attrs: [],
       base_attr_list: [
@@ -540,7 +597,8 @@ export function buildLineupAttrInfo({
 function heroStateKey(hero) {
   return [
     hero?.uid, hero?.tid, hero?.level, hero?.star, hero?.star_progress, hero?.breakthrough_level,
-    hero?.quality, hero?.rare, hero?.diff, hero?.mutant, hero?.mastery_level, hero?.mastery_break
+    hero?.quality, hero?.rare, hero?.diff, hero?.mutant, hero?.mastery_level, hero?.mastery_break,
+    hero?.fantasy_equip, hero?.fantasy_tid
   ].map(value => value ?? '').join(':');
 }
 
@@ -554,7 +612,11 @@ export function lineupAttributeStateKey({ model, lineupType = 1, globalAttrs = {
     roleId: model?.state?.roleId,
     roleLevel: Number(model?.role?.level ?? 0),
     lineup,
+    artifactState: artifactModuleBytes(model).toString('base64'),
     heroes: lineupFighters(model, lineup).map(entry => heroStateKey(entry.hero)),
+    ownedHeroes: [...ownedHeroesForFetters(model.heroInfo?.hero_list)]
+      .map(([tid, hero]) => [tid, Number(hero.star ?? 0)])
+      .sort(([left], [right]) => left - right),
     globalAttrs: normalizedGlobalAttrs
   });
 }

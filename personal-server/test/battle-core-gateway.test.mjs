@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { once } from 'node:events';
-import { createGameCodec } from '../protocol/game-codec.mjs';
+import { createGameCodec, decodeEtf, rawBinary } from '../protocol/game-codec.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
 import { createLocalGame } from '../local-game.mjs';
 import { createSeed } from './helpers/game-fixture.mjs';
@@ -23,7 +23,7 @@ function seedDatabase(databasePath) {
   store.close();
 }
 
-function openGame(databasePath) {
+function openGame(databasePath, options = {}) {
   return createLocalGame({
     databasePath,
     statePath: path.join(path.dirname(databasePath), 'absent.json'),
@@ -31,7 +31,8 @@ function openGame(databasePath) {
     verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
     serverOpenedAt: OPENED_AT,
     activityMode: 'all-open',
-    now: () => NOW_MS
+    now: () => NOW_MS,
+    ...options
   });
 }
 
@@ -69,13 +70,89 @@ async function connectClient(t, game) {
   const login = await request(909103, 1, codec.pack('login', {
     server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
   }));
-  assert.equal(Number(login.code ?? 1), 1);
+  assert.equal(login.err, undefined);
   return {
     request,
+    login,
     payloadOf: reply => Buffer.from(reply.data ?? '', 'base64'),
     errorCode: reply => Number(reply.err?.err ?? reply.err ?? 0)
   };
 }
+
+test('a fresh role settles the tutorial battle from its first 201 after saving the guide checkpoint', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-first-fight-gateway-'));
+  const databasePath = path.join(directory, 'game.sqlite');
+  const events = [];
+  const game = openGame(databasePath, {
+    emptyRealm: true,
+    launchProfileId: 'first-fight-gateway-test',
+    activityWindowPolicy: 'absolute',
+    resolveSession: () => ({ userId: 'local-user' }),
+    missionFightPlayback: true,
+    logger: event => events.push(event)
+  });
+  t.after(async () => {
+    await game.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const client = await connectClient(t, game);
+  const { request, payloadOf, errorCode } = client;
+  assert.equal(errorCode(client.login), 0);
+  const login = await decodeEtf(payloadOf(client.login));
+  assert.equal(login[0], 1);
+  const roleId = Number(login[2].value.find(([id]) => id === 1)[1][1]);
+  assert.equal(game.store.read(roleId).role.level, 1);
+
+  const currentMission = () => {
+    const module = new Map(game.store.state(roleId).modules.value).get(8);
+    return Number(codec.unpack('pb_mission', rawBinary(module.value[0])).mission_id ?? 0);
+  };
+  const saveCheckpoint = async (seq, keyId) => {
+    const ack = await request(8000, seq, codec.pack('pb_req_save_process', {
+      req_list: [{ process_id: 102, key_id: keyId }]
+    }));
+    assert.equal(errorCode(ack), 0);
+    return codec.unpack('pb_req_save_process_back', payloadOf(ack)).process_list[0];
+  };
+  const checkpoint = await saveCheckpoint(4, 102002);
+  assert.equal(checkpoint.key_id, 102002);
+  assert.equal(Boolean(checkpoint.is_over), false);
+  assert.equal(currentMission(), 0);
+
+  // The observed 7-byte tutorial request has no explicit positions and uses
+  // the actual default journey team already sent to the client.
+  const startData = codec.pack('pb_fight_request', {
+    stm_type: 1,
+    req: codec.pack('mission_fight_req', { mission_id: 10202 })
+  });
+  assert.equal(startData.length, 7);
+  const started = await request(201, 15, startData);
+  assert.equal(errorCode(started), 0);
+  const { report } = codec.unpack('pb_fight_response', payloadOf(started));
+  assert.equal(report.tid, '102');
+  assert.equal(report.finish ?? false, false);
+  assert.equal(report.final_result, 1);
+  const battle = report.battle_list[0];
+  const heroes = battle.fighter_list.filter(unit => unit.role_type === 1);
+  assert.deepEqual(heroes.map(unit => [unit.role, unit.loc, unit.level]), [
+    ['2010101', 6, 1], ['2010201', 4, 1]
+  ]);
+  assert.deepEqual(heroes.map(unit => unit.init_attr.filter(attr => [42, 47].includes(attr.type))), [
+    [{ type: 47, value: '2000' }], [{ type: 42, value: '2000' }]
+  ]);
+  assert.equal(currentMission(), 0);
+
+  const settleData = codec.pack('pb_fight_settlement_request', { fight_type: 1 });
+  const settled = await request(207, 16, settleData);
+  assert.equal(errorCode(settled), 0);
+  assert.equal(codec.unpack('pb_fight_settlement_response', payloadOf(settled)).stm.result, 1);
+  assert.equal(currentMission(), 10202);
+  const completed = await saveCheckpoint(19, 102007);
+  assert.equal(completed.key_id, 102007);
+  assert.equal(completed.is_over, true);
+  assert.equal(events.filter(event => event.event === 'mission_fight_started').length, 1);
+  assert.equal(events.filter(event => event.event === 'mission_fight_committed').length, 1);
+});
 
 test('ReportCmd/CommonMapCmd/StarMissionCmd answer over the temporary handshake and survive a reopen', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-battle-core-gateway-'));

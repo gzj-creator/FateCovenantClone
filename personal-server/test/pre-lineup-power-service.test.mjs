@@ -10,7 +10,7 @@ import { createGameStore } from '../storage/game-store.mjs';
 import { createSeed } from './helpers/game-fixture.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
-import { assembleHeroAttributes } from '../game/attribute-service.mjs';
+import { assembleLineup } from '../game/attribute-service.mjs';
 import { createPreLineupPowerService, PRE_LINEUP_POWER_COMMANDS } from '../game/pre-lineup-power-service.mjs';
 import { createLocalGame } from '../local-game.mjs';
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
@@ -55,18 +55,11 @@ function presets(store) {
 }
 
 function expectedTeamPower(store, preset) {
-  const model = store.read();
-  const heroes = new Map((model.heroInfo?.hero_list ?? []).map(hero => [String(hero.uid), hero]));
-  let total = 0;
-  const perFighter = [];
-  for (const fighter of preset.lineup?.fighter_list ?? []) {
-    const hero = heroes.get(String(fighter.hero_id));
-    assert.ok(hero, `fixture hero ${fighter.hero_id} must exist`);
-    const power = assembleHeroAttributes({ hero, heroTables, attributeTables }).power;
-    total += power;
-    perFighter.push({ heroId: String(hero.uid), power });
-  }
-  return { total, perFighter };
+  const { totalPower, entries } = assembleLineup({
+    model: store.read(), lineup: { team_list: [preset.lineup] }, heroTables, attributeTables
+  });
+  assert.equal(entries.length, preset.lineup.fighter_list.length);
+  return { total: totalPower, perFighter: entries.map(({ uid, power }) => ({ heroId: uid, power })) };
 }
 
 function loginPresetPower(store) {

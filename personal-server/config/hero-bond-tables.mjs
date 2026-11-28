@@ -14,10 +14,9 @@ const defaultPath = tableAsset('HeroTable.data.lua.json');
 let defaultCache;
 
 const BOND_TABLES = [
-  // Normal (gather) fetters: Fetter owns gather_args/gather_condition plus the
-  // special lineup/dragon columns, FetterEffectCondition maps a condition code to
-  // the client check function and FetterEffectNormal holds the per-quality bonus.
-  'Fetter', 'FetterEffectNormal', 'FetterEffectCondition',
+  // Gather bonuses are keyed by quality, lineup bonuses by hero, and assist
+  // bonuses by the dragon reference plus the partner's star tier.
+  'Fetter', 'FetterEffectNormal', 'FetterEffectCondition', 'FetterEffectLineup', 'FetterEffectDragon',
   // Hero diff ("变异"): one row per hero with diff_item/diff_num/skill/attrs.
   'Diff',
   // Star pendants: StarPendant maps hero+star to the selectable pendant parts,

@@ -2,6 +2,8 @@ import { GameError } from './hero-progression.mjs';
 import { encodeEtfInteger, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { readLineupTables } from '../config/lineup-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
+import { readHeroBondTables } from '../config/hero-bond-tables.mjs';
+import { assistFetterBase, ownedHeroesForFetters } from './hero-fetter-rules.mjs';
 const fail = (code, message) => { throw new GameError(code, message); };
 
 const EDIT_PLAY_LINEUP = 208;
@@ -98,17 +100,33 @@ function repairTutorialVell(model, fighter, heroTables) {
 function validateTeam(model, team, heroTables) {
   if (!team || !Number.isInteger(team.team_id) || team.team_id < 1) fail(51558, 'Invalid team');
   const cells = new Set(), positions = new Set(), heroes = new Set();
+  const heroTids = new Set(), assistBindings = [];
   for (const fighter of team.fighter_list ?? []) {
     const uid = String(fighter.hero_id);
-    if (!model.heroInfo.hero_list.some(hero => String(hero.uid) === uid)) repairTutorialVell(model, fighter, heroTables);
-    if (!model.heroInfo.hero_list.some(hero => String(hero.uid) === uid)) fail(3001, 'Hero does not exist');
+    let hero = model.heroInfo.hero_list.find(entry => String(entry.uid) === uid);
+    if (!hero && repairTutorialVell(model, fighter, heroTables)) {
+      hero = model.heroInfo.hero_list.find(entry => String(entry.uid) === uid);
+    }
+    if (!hero) fail(3001, 'Hero does not exist');
     if (!model.heroInfo.cell_list.some(cell => cell.index === fighter.index)) fail(3029, 'Hero cell does not exist');
     if (!Number.isInteger(fighter.loc) || fighter.loc < 1 || fighter.loc > 6) fail(51551, 'Invalid fighter position');
     if (positions.has(fighter.loc) || cells.has(fighter.index)) fail(51554, 'Duplicate position or cell');
     if (heroes.has(uid)) fail(51555, 'Duplicate hero');
     positions.add(fighter.loc); cells.add(fighter.index); heroes.add(uid);
+    heroTids.add(Number(hero.tid));
+    if (Number(fighter.fetter_tid ?? 0) !== 0) {
+      assistBindings.push({ ownerTid: Number(hero.tid), partnerTid: Number(fighter.fetter_tid) });
+    }
   }
   if (heroes.size > 6) fail(51503, 'Too many fighters');
+  if (!assistBindings.length) return;
+  const owned = ownedHeroesForFetters(model.heroInfo.hero_list);
+  const { Fetter } = readHeroBondTables();
+  for (const { ownerTid, partnerTid } of assistBindings) {
+    if (!assistFetterBase(Fetter.get(ownerTid), partnerTid)) fail(5, 'Invalid hero assist fetter');
+    if (!owned.has(partnerTid)) fail(3001, 'Assist hero does not exist');
+    if (heroTids.has(partnerTid)) fail(51555, 'Assist hero is already on the team');
+  }
 }
 function syncHeroes(model) {
   const current = currentPreset(model);

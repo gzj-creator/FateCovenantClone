@@ -100,7 +100,7 @@ function modifierStacks(modifier) {
 
 function modifierCollections(source) {
   if (Array.isArray(source)) return [source];
-  const collections = [source?.buffs, source?.debuffs, source?.passiveModifiers].filter(Array.isArray);
+  const collections = [source?.baseModifiers, source?.buffs, source?.debuffs, source?.passiveModifiers].filter(Array.isArray);
   // CORE-BATTLE-B: named layer stacks (【魔能】 etc.) contribute stats exactly
   // like buffs, but stay in their own container so caps and consumption are
   // explicit. The helper returns an empty list for units without layers.
@@ -201,8 +201,8 @@ export function effectiveDamageBonus(unit, actionType = null, target = null, all
   return Math.max(MIN_EFFECT_BONUS, statTotal(unit, STAT_TYPES.DAMAGE_BONUS, actionType, target, allUnits));
 }
 
-export function effectiveDamageReduction(unit) {
-  return Math.max(-0.9, Math.min(0.9, statTotal(unit, STAT_TYPES.DAMAGE_REDUCTION)));
+export function effectiveDamageReduction(unit, actionType = null) {
+  return Math.max(-0.9, Math.min(0.9, statTotal(unit, STAT_TYPES.DAMAGE_REDUCTION, actionType)));
 }
 
 export function canGainEnergy(unit) {
@@ -414,7 +414,7 @@ export class EffectExecutor {
       * (1 + effectiveDamageBonus(actor, actionType, target, this.state.allUnits) + finiteNumber(effect.finalDamageBonus))
       * critMultiplier
     ));
-    const damageReduction = effectiveDamageReduction(target);
+    const damageReduction = effectiveDamageReduction(target, actionType);
     finalDamage = Math.max(1, Math.floor(finalDamage * (1 - damageReduction)));
     // "单个目标的伤害不超过…" clauses are per-effect ceilings, not a global cap.
     if (effect.damageCap) {
@@ -755,6 +755,12 @@ export class EffectExecutor {
   executeStatus(effect, actor, target) {
     if (!target.alive) return null;
 
+    const isBuff = this.isStatusBuff(effect.statusType);
+    if (!isBuff && actor.team !== target.team && effect.resistible !== false) {
+      const resistance = Math.min(1,
+        statTotal(target, STAT_TYPES.STATUS_RESIST) - statTotal(actor, STAT_TYPES.STATUS_HIT));
+      if (resistance > 0 && this.random() < resistance) return null;
+    }
     const duration = normalizeDuration(effect);
 
     // Create status object
@@ -791,7 +797,6 @@ export class EffectExecutor {
     if (!target.buffs) target.buffs = [];
     if (!target.debuffs) target.debuffs = [];
 
-    const isBuff = this.isStatusBuff(effect.statusType);
     const collection = isBuff ? target.buffs : target.debuffs;
 
     const existingIndex = collection.findIndex(item => item.type === effect.statusType
