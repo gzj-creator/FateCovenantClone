@@ -61,6 +61,11 @@ const publicDeployment = process.argv.includes('--public')
   ? loadPublicServerConfig(undefined, { activeServerId: activeServerOverride })
   : null;
 const activeServer = publicDeployment?.activeServer ?? null;
+const sharedServerListPath = publicDeployment && process.env.FC_PUBLIC_SERVER_LIST_CONFIG;
+
+function serverListEntries(config) {
+  return config.servers.map(server => ({ id: server.id, name: server.name, extranetIp: server.extranetIp, releaseTime: server.launchAt }));
+}
 
 const requestedPorts = Object.freeze({
   sdk: configuredPort('FC_SDK_PORT', publicDeployment?.ports.sdk ?? 18880),
@@ -135,10 +140,9 @@ const sdk = createSdkService({
     primaryAccount: sdkAccount,
     phoneIdentity,
     mappingPath: path.join(directory, 'quick-sdk-identities.local-only.json'),
-    // Public empty realms use the primary placeholder for their first real
-    // identity. Local development must keep QuickSDK identities separate so a
-    // freshly registered client cannot inherit the seeded legacy role.
-    bindFirstIdentityToPrimary: publicDeployment != null
+    // Legacy public deployments use the primary placeholder for the first
+    // identity. Managed realms share stable account IDs across resets.
+    bindFirstIdentityToPrimary: publicDeployment != null && !sharedServerListPath
   }),
   quickServerUrl: publicDeployment?.publicSdkUrl ?? `http://127.0.0.1:${requestedPorts.sdk || 18880}`,
   appId: 'fc-local', appKey: 'fc-local-development-key', account: sdkAccount, logger
@@ -191,12 +195,16 @@ try {
     const address = await service.listen(requestedPorts[name], listenHosts[name]);
     boundPorts[name] = address.port;
   }
-  // Every realm shares one checked-in realm list, so the selector shows all of
-  // them no matter which realm process answers the list request.
   const servers = publicDeployment
-    ? publicDeployment.servers.map(server => ({ id: server.id, name: server.name, extranetIp: server.extranetIp, releaseTime: server.launchAt }))
+    ? serverListEntries(publicDeployment)
     : [{ id: 1, name: '命运一服', extranetIp: `127.0.0.1:${boundPorts.game}`, releaseTime: serverOpenedAt }];
-  const list = createServerListService({ signingKey: key, servers, codec: createProtobufJsCodec(), logger });
+  // The deploy script publishes the shared list after the new realm passes
+  // its health checks. Every existing realm reads it without restarting.
+  const listServers = sharedServerListPath ? () => {
+    try { return serverListEntries(loadPublicServerConfig(sharedServerListPath)); }
+    catch (error) { if (error?.code === 'ENOENT') return servers; throw error; }
+  } : servers;
+  const list = createServerListService({ signingKey: key, servers: listServers, codec: createProtobufJsCodec(), logger });
   services.push(list);
   const listAddress = await list.listen(requestedPorts.list, listenHosts.list);
   boundPorts.list = listAddress.port;

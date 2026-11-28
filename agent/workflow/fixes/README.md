@@ -111,6 +111,8 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | LT1 | 主线 3-4 已领，重登仍亮可领红点 | [main-linear-task-relogin-20261118.md](main-linear-task-relogin-20261118.md) | 模块 90 登录首槽下发线性领取状态；重开库 TCP 与 35 项专项通过，重复无奖励；未部署、APK 待验收 |
 | R3 | 抽到新英雄后小队不显示 | [recruit-squad-live-sync-20261118.md](recruit-squad-live-sync-20261118.md) | 601 首获与 614 合成都按本体 TID 发放，重复抽取仍转碎片；50 项专项通过，含同连接 601→209 和重登；未部署、APK 待验收 |
 | ER1 | 空服首个账号建立前重启触发迁移唯一键冲突 | [empty-realm-restart-idempotent-20261121.md](empty-realm-restart-idempotent-20261121.md) | `empty-realm-v1` 改为幂等写入，空库连续两次打开后仍可首登；专项 7/7、部署测试 1/1、正式一服连续重启通过，APK 待验收 |
+| L2 | 主服首次签发或重置后从服 SDK 登录失败 | [realm-reset-sdk-sessions-20261128.md](realm-reset-sdk-sessions-20261128.md) | 持续检查配置的会话来源，部署时使用稳定的外部账号标识 |
+| L3 | systemd 启动中误报 `kill EPERM` | [realm-deploy-systemd-startup-20261128.md](realm-deploy-systemd-startup-20261128.md) | 等待同一 PID 写就绪文件，保留退出和超时检测 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 

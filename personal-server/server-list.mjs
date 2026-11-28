@@ -123,18 +123,25 @@ async function readBody(request) {
   catch { throw new ContractError(400, 'invalid_utf8', 'Invalid UTF-8 form'); }
 }
 
+function indexServers(configuredServers, now) {
+  if (!Array.isArray(configuredServers) || configuredServers.length === 0) throw new TypeError('At least one server must be configured');
+  const serverConfigs = Object.freeze(configuredServers.map(value => Object.freeze({ ...value })));
+  const serversById = new Map();
+  for (const config of serverConfigs) {
+    const server = buildLocalServer(config, now);
+    if (serversById.has(server.id)) throw new TypeError('Server IDs must be unique');
+    serversById.set(server.id, server);
+  }
+  return { serverConfigs, serversById };
+}
+
 export function createServerListService(options = {}) {
   const signingKey = text(options.signingKey, 'signingKey');
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   if (typeof nowSeconds !== 'function') throw new TypeError('nowSeconds must be a function');
   const configuredServers = options.servers ?? (options.server === undefined ? undefined : [options.server]);
-  if (!Array.isArray(configuredServers) || configuredServers.length === 0) throw new TypeError('At least one server must be configured');
-  const serverConfigs = Object.freeze(configuredServers.map(value => Object.freeze({ ...value })));
-  const serversById = new Map();
-  for (const server of serverConfigs.map(value => buildLocalServer(value, nowSeconds()))) {
-    if (serversById.has(server.id)) throw new TypeError('Server IDs must be unique');
-    serversById.set(server.id, server);
-  }
+  const loadServers = typeof configuredServers === 'function' ? configuredServers : null;
+  const initialServers = indexServers(loadServers ? loadServers() : configuredServers, nowSeconds());
   const codec = options.codec;
   if (codec !== undefined && (typeof codec.encode !== 'function' || codec.metadata?.name !== 'protobufjs')) throw new TypeError('Use a codec created from an explicitly supplied existing protobufjs package');
   if (options.logger !== undefined && typeof options.logger !== 'function') throw new TypeError('logger must be a function');
@@ -155,10 +162,11 @@ export function createServerListService(options = {}) {
       if (url.search) throw new ContractError(400, 'invalid_query', 'Use form fields without a query string');
       const parsed = parseRequest(await readBody(request), signingKey);
       operation = parsed.method;
+      const now = nowSeconds();
+      const { serverConfigs, serversById } = loadServers ? indexServers(loadServers(), now) : initialServers;
       const selectedServer = parsed.method === 'login_server' ? serversById.get(parsed.params.server_id) : undefined;
       if (parsed.method === 'login_server' && !selectedServer) throw new ContractError(404, 'unknown_server', 'Server ID is not configured');
       if (!codec) throw new ContractError(501, 'protobuf_codec_unavailable', 'No existing protobufjs runtime was configured; JSON is not a protobuf response');
-      const now = nowSeconds();
       const name = parsed.method === 'login_server' ? 'pb_login_server' : 'pb_login_servers';
       const message = name === 'pb_login_server' ? selectedServer : buildServerListMessage(serverConfigs, parsed.params, now);
       const bytes = codec.encode(name, message);

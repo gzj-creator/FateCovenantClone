@@ -176,18 +176,18 @@ export function createSdkService(options = {}) {
     return session.userId === userId ? session : undefined;
   }
   function refreshSourceSessions() {
-    for (const [source, stamp] of sourceStamps) {
+    for (const source of sessionSourcePaths) {
       let current;
       try {
         const stats = fs.statSync(source);
-        current = stats.mtimeMs + ':' + stats.size;
+        current = stats.dev + ':' + stats.ino + ':' + stats.mtimeMs + ':' + stats.size;
       } catch (error) {
         if (error?.code !== 'ENOENT') log({ event: 'sdk_session_source_stat_failed', path: source, code: error?.code ?? 'unknown' });
         sourceSessions.delete(source);
         sourceStamps.delete(source);
         continue;
       }
-      if (current === stamp) continue;
+      if (current === sourceStamps.get(source)) continue;
       let stored;
       try { stored = JSON.parse(fs.readFileSync(source, 'utf8')); }
       catch { log({ event: 'sdk_session_source_unreadable', path: source }); continue; }
@@ -216,10 +216,7 @@ export function createSdkService(options = {}) {
     }
     return undefined;
   }
-  for (const source of sessionSourcePaths) {
-    sourceStamps.set(source, '');
-    refreshSourceSessions();
-  }
+  refreshSourceSessions();
   if (sessionPath && fs.existsSync(sessionPath)) {
     let stored;
     try { stored = JSON.parse(fs.readFileSync(sessionPath, 'utf8')); }
