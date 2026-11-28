@@ -160,7 +160,7 @@
 
 ArtifactTable根索引的LevelUp解析失败不代表原版无升级数据；独立ArtifactLevelUp分片已恢复。NPC属性的同类情况见[HeroTableNpcAttr](../rules/tables/HeroTableNpcAttr.md)。
 
-圣器已接入共用属性和战报技能配置。出手与效果的待证项随版本记入修复记录。 [R11 圣器属性与上阵技能](../../../agent/workflow/fixes/artifact-combat-20261128.md#r11-圣器属性与上阵技能增补)
+圣器的共用属性和上阵技能按 R11 计算。主线、精英和共用 PvP 的气势、冷却及八件圣器的主动效果按 R12 执行。 [R11 圣器属性与上阵技能](../../../agent/workflow/fixes/artifact-combat-20261128.md#r11-圣器属性与上阵技能增补) [R12 圣器主动技施放](../../../agent/workflow/fixes/artifact-active-cast-20261128.md#r12-圣器主动技施放)
 
 ## 9. 其他养成的查表与状态边界
 

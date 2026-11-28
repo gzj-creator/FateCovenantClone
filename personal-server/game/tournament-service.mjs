@@ -663,7 +663,7 @@ export function createTournamentService({
       const minScore = Number(type.minScore);
       if (state.score < minScore) state.score = minScore;
       const { attributeTables, heroSkillMultipliers } = combatSnapshot();
-      const attacker = rosterFor({ model, lineupType: 1, globalAttrsForModel, attributeTables });
+      const attacker = rosterFor({ model, lineupType: 1, globalAttrsForModel, attributeTables, at: nowMs });
       const opponent = resolveOpponent({ score: state.score, stage: state.stage, fightTid: type.fightTid, botTid: 0 });
       const oldScore = state.score;
       const oldRank = rankOf(db, state.roleId, oldScore);
@@ -891,7 +891,7 @@ export function createTournamentService({
       const bot = tables.bots.get(Math.abs(Number(target.roleId)));
       const fightTid = Number(bot?.fightTid ?? type.fightTid);
       const { attributeTables, heroSkillMultipliers } = combatSnapshot();
-      const attacker = rosterFor({ model, lineupType: 1, globalAttrsForModel, attributeTables });
+      const attacker = rosterFor({ model, lineupType: 1, globalAttrsForModel, attributeTables, at: nowMs });
       const opponent = resolveOpponent({
         score: Number(bot?.score ?? target.score),
         stage: Number(target.score),

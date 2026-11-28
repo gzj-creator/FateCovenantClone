@@ -5,7 +5,7 @@ import {
   registerPassiveTriggers,
   processTriggers,
   processRoundStartStatusTicks,
-  processRoundEndEnergyTicks,
+  processRoundEndStatusTicks,
   processBuffTicks,
   resetRoundTriggers,
   resolveActionSkill,
@@ -43,6 +43,8 @@ import {
 } from './effects/proprietary-state.mjs';
 import { initProprietaryBattle, tianjiCostFor } from './effects/proprietary-rules.mjs';
 import { isTianjiAbility } from '../config/fight-ability-types.mjs';
+import { createArtifactCombat, runArtifactActions } from './artifact-battle.mjs';
+import { artifactAims, executeArtifactEffects, processSpearWounds } from './effects/artifact-skills.mjs';
 import {
   BUFF_CHANGE_REASON,
   BUFF_SIGN,
@@ -354,6 +356,7 @@ function unitHasStatus(unit, ...types) {
 
 function rawDamageEvent(actionId, result) {
   const isStatusTick = result.tick === true && result.statusType !== undefined;
+  const prompt = result.prompt ?? (isStatusTick ? provenStatusBuff(result.statusType)?.tickPrompt ?? PROMPT.HARM_DOT : undefined);
   const event = {
     kind: 'damage',
     id: actionId,
@@ -366,7 +369,9 @@ function rawDamageEvent(actionId, result) {
       hp: result.newHp,
       oldShield: result.oldShield,
       shield: result.newShield,
-      ...(isStatusTick ? { isStatusTick, prompt: provenStatusBuff(result.statusType)?.tickPrompt ?? PROMPT.HARM_DOT } : {}),
+      ...(prompt === undefined ? {} : { prompt }),
+      ...(isStatusTick ? { isStatusTick } : {}),
+      ...(result.parentAimId === undefined ? {} : { parentAimId: result.parentAimId })
     }],
   };
   for (const key of ['type', 'actor', 'target', 'trigger', 'triggerType', 'status', 'tick']) {
@@ -383,8 +388,9 @@ function appendEffectResults(events, actionId, results, actor, state) {
 
   for (const result of results) {
     if (result.type === 'damage') {
-      const harm = rawDamageEvent(actionId, result).harms[0];
-      events.push(rawDamageEvent(actionId, result));
+      const event = rawDamageEvent(actionId, result);
+      const harm = event.harms[0];
+      events.push(event);
       const target = units.get(result.target);
       if (target) {
         if (harm.hp === 0 && harm.oldHp > 0) {
@@ -394,6 +400,8 @@ function appendEffectResults(events, actionId, results, actor, state) {
         }
       }
       damageForTriggers.push(harm);
+    } else if (result.type === 'revive') {
+      events.push({ kind: 'revive', id: actionId, aimId: result.target, hp: result.hp });
     } else if (result.type === 'shield') {
       events.push({ kind: 'shield', id: actionId, aimId: result.target, shield: result.newShield });
     } else if (result.type === 'destroy-shield') {
@@ -544,6 +552,7 @@ function appendStandaloneResults(events, unit, results, state, abilityOverride, 
   state.currentAbilityId = abilityId;
   try {
     appendEffectResults(events, actionId, results, unit, state);
+    if (state.artifactCombat?.sides.get(unit.team)?.actor === unit) emitAutoRevives(events, actionId, state.allUnits);
     if (beforeEnergy) emitAngerSync(events, actionId, beforeEnergy, state.allUnits);
   } finally {
     state.currentAbilityId = previousAbilityId;
@@ -687,6 +696,10 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   if (tianji && !catalogSkill) return;
   const preparedSkill = catalogSkill ? prepareSkillAction(catalogSkill, actor, allUnits, state) : null;
   if (catalogSkill?.killFollowUp && !preparedSkill.collectTargets().length) return;
+  if (state.artifactCombat) {
+    applyArtifactWounds(events, actor, state);
+    if (!actor.alive || !enemiesOf(actor, allUnits).length) return;
+  }
   const actionId = state.nextActionId++;
   const behavior = behaviorFor(actor);
   const abilityId = (tianji ? actor.tianjiAbilityId : useSkill ? actor.activeAbilityId : actor.abilityId) || 1;
@@ -733,6 +746,7 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   state.actionOpen = false;
   state.actionContext = null;
   state.currentAbilityId = 0;
+  if (!tianji) applyArtifactWounds(events, actor, state, true);
 }
 
 function runRoundTrigger(events, unit, triggerType, state) {
@@ -750,7 +764,10 @@ function runRoundTrigger(events, unit, triggerType, state) {
 
 function startAction(state, events, actor, actionId, targets, abilityId, actionType, assistIds = []) {
   const aimList = targets.map(target => target.id);
-  state.actionContext.targetIds = aimList;
+  const context = state.actionContext;
+  context.targetIds = aimList;
+  const ordinaryUltimate = state.artifactCombat && context.actionType === 'ultimate' && !context.ultimateCounted;
+  if (ordinaryUltimate) context.ultimateCounted = true;
   events.push({
     kind: 'action-start',
     id: actionId,
@@ -758,7 +775,8 @@ function startAction(state, events, actor, actionId, targets, abilityId, actionT
     assistIds,
     aimList,
     abilityId,
-    actionType
+    actionType,
+    ...(ordinaryUltimate ? { ordinaryUltimate: true } : {})
   });
 }
 
@@ -902,6 +920,7 @@ function executeTurn(events, actor, allUnits, state) {
   state.actionOpen = false;
   state.actionContext = null;
   state.currentAbilityId = 0;
+  if (!deityReady) applyArtifactWounds(events, actor, state, true);
   drainProprietaryActions(events, state);
 }
 
@@ -917,7 +936,52 @@ function validateTeams(attackers, defenders) {
   }
 }
 
-export function simulateBattle({ attackers, defenders, seed = 1, maxRounds = 30, heroSkillMultipliers }) {
+function executeArtifactAction(events, state, side, slot, commit) {
+  const actor = side.actor;
+  const redirected = slot.abilityId !== slot.row.tid;
+  if (redirected) {
+    // Silver Bow's paid row owns the card cooldown. Its separate animation
+    // row owns the hits and has no cost. ActionAfter tracks the exact ab_tid.
+    const paidActionId = state.nextActionId++;
+    events.push({
+      kind: 'passive-action-start', id: paidActionId, srcId: actor.id,
+      aimList: [], abilityId: slot.row.tid, actionType: 2
+    });
+    commit(paidActionId);
+    events.push({ kind: 'passive-action-end', id: paidActionId });
+  }
+  const actionId = state.nextActionId++;
+  const beforeEnergy = new Map(state.allUnits.map(unit => [unit.id, unit.energy]));
+  state.currentActionId = actionId;
+  state.actionOpen = true;
+  state.currentAbilityId = slot.abilityId;
+  state.actionContext = { actorId: actor.id, actionType: 'artifact', phase: 'action', damage: new Map() };
+  startAction(state, events, actor, actionId, [], slot.abilityId, 2);
+  const action = events.at(-1);
+  if (!redirected) commit(actionId);
+  const results = executeArtifactEffects(slot.row, slot.abilityId, side, state);
+  const aims = artifactAims(slot.row, results);
+  action.aimList = aims;
+  state.actionContext.targetIds = aims;
+  appendEffectResults(events, actionId, results, actor, state);
+  emitAutoRevives(events, actionId, state.allUnits);
+  emitAngerSync(events, actionId, beforeEnergy, state.allUnits);
+  events.push({ kind: 'action-end', id: actionId });
+  state.actionOpen = false;
+  state.actionContext = null;
+  state.currentAbilityId = 0;
+  drainProprietaryActions(events, state);
+}
+
+function applyArtifactWounds(events, unit, state, afterAction = false) {
+  if (!state.artifactCombat || !unit.alive) return;
+  // ActionAfter routes an ability of 0 to ParseOther for effects without a
+  // cast animation. Harm still needs a real action ID and a closing packet.
+  processSpearWounds(unit, state, afterAction, (captain, result) =>
+    appendStandaloneResults(events, captain, [result], state, 0));
+}
+
+export function simulateBattle({ attackers, defenders, captains = [], seed = 1, maxRounds = 30, heroSkillMultipliers }) {
   validateTeams(attackers, defenders);
   if (!Number.isSafeInteger(maxRounds) || maxRounds < 1 || maxRounds > 100) throw new Error('maxRounds is invalid');
   const skillDatabase = loadSkillDatabase();
@@ -940,6 +1004,7 @@ export function simulateBattle({ attackers, defenders, seed = 1, maxRounds = 30,
     random: null,
     triggerDepth: 0,
     handlingDamageTriggers: false,
+    artifactCombat: captains.some(captain => captain.artifactSkills?.some(Boolean)) ? createArtifactCombat(captains) : null,
   };
   turnState.random = () => nextRandom(turnState);
   // Proprietary helpers emit their own events; give them the stream the rest of
@@ -972,6 +1037,7 @@ export function simulateBattle({ attackers, defenders, seed = 1, maxRounds = 30,
       processRoundStartStatusTicks(unit, turnState, (caster, result) =>
         appendStandaloneResults(events, caster, [result], turnState, 0));
     }
+    runArtifactActions(events, turnState, executeArtifactAction, 'round-start');
     if (!living(attackerTeam).length || !living(defenderTeam).length) {
       events.push({ kind: 'round-end', round });
       overRound = round;
@@ -987,14 +1053,18 @@ export function simulateBattle({ attackers, defenders, seed = 1, maxRounds = 30,
         events.push({ kind: 'status-skip', round, srcId: actor.id });
         continue;
       }
-      executeTurn(events, actor, allUnits, turnState);
+      applyArtifactWounds(events, actor, turnState);
+      if (actor.alive) executeTurn(events, actor, allUnits, turnState);
+      runArtifactActions(events, turnState, executeArtifactAction);
       if (!living(attackerTeam).length || !living(defenderTeam).length) break;
     }
     for (const unit of living(allUnits)) runRoundTrigger(events, unit, 'on-round-end', turnState);
     for (const unit of living(allUnits)) {
       if (expireTimedShields(unit, round) > 0) events.push({ kind: 'shield', id: 0, aimId: unit.id, shield: unit.shield });
-      processRoundEndEnergyTicks(unit, turnState, (caster, result) =>
-        appendStandaloneResults(events, caster, [result], turnState, 0, new Map([[unit.id, result.oldEnergy]])));
+      processRoundEndStatusTicks(unit, turnState, (caster, result) => {
+        const beforeEnergy = result.type === 'energy' ? new Map([[unit.id, result.oldEnergy]]) : undefined;
+        appendStandaloneResults(events, caster, [result], turnState, 0, beforeEnergy);
+      });
       const raw = [];
       processBuffTicks(unit, turnState, raw);
       appendStandaloneResults(events, unit, raw, turnState);
@@ -1002,6 +1072,7 @@ export function simulateBattle({ attackers, defenders, seed = 1, maxRounds = 30,
     runProprietary(turnState, PROPRIETARY_HOOKS.ROUND_END, { round }, events);
     advanceDomains(turnState);
     drainProprietaryActions(events, turnState);
+    runArtifactActions(events, turnState, executeArtifactAction, 'round-end');
     events.push({ kind: 'round-end', round });
     overRound = round;
     if (!living(defenderTeam).length) {

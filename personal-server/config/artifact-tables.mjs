@@ -22,14 +22,14 @@ const TABLE_NAMES = Object.freeze([
   'Artifact', 'Quality', 'QualityNode', 'QualityAddition',
   'StarNode', 'StarAddition', 'StarAttrType',
   'BreakUp', 'Forge', 'ForgeType', 'FlyUp', 'Fetter',
-  'HandbookPageConfig', 'HandbookAddition', 'LevelUp', 'Ability', 'Normal'
+  'HandbookPageConfig', 'HandbookAddition', 'LevelUp', 'Ability', 'AbilityRedirect', 'Normal', 'Wear'
 ]);
 
 const EXPECTED = Object.freeze({
   Artifact: 18, Quality: 5, QualityNode: 6, QualityAddition: 6,
   StarNode: 55, StarAddition: 135, StarAttrType: 3,
   BreakUp: 155, Forge: 72, ForgeType: 3, FlyUp: 11, Fetter: 130,
-  HandbookPageConfig: 18, HandbookAddition: 30, LevelUp: 5, Ability: 195, Normal: 1
+  HandbookPageConfig: 18, HandbookAddition: 30, LevelUp: 5, Ability: 195, AbilityRedirect: 11, Normal: 1, Wear: 6
 });
 
 // Artifact.GetCurQuality derives the quality tier from the artifact tid prefix:
@@ -132,6 +132,8 @@ export function readArtifactTables(tableFile = defaultTablePath, levelFile = def
     levelUpNames: rows.LevelUp,
     levels: levels.byQuality,
     normal: rows.Normal.get(1),
+    wear: rows.Wear,
+    castingIds: new Map([...rows.AbilityRedirect.values()].map(row => [row.redirect_artifact_skill, row.tid])),
     abilitiesForArtifact(tid) { return abilitiesByArtifact.get(Number(tid)) ?? []; },
     artifact(tid) { return rows.Artifact.get(Number(tid)) ?? null; },
     // Artifact.GetCostChipCfg reads ArtifactTable.StarNode[quality*100+star+1].

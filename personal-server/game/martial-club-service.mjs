@@ -903,7 +903,7 @@ export function createMartialClubService({
       if (humans.some(member => !member.isReady)) fail(CODE_STATE, 'Martial club team member is not ready');
       if (!team.members.length) fail(CODE_STATE, 'Martial club team is empty');
       const { attributeTables, heroSkillMultipliers } = combatSnapshot();
-      const attacker = rosterFor({ model, lineupType: 1, globalAttrsForModel, attributeTables });
+      const attacker = rosterFor({ model, lineupType: 1, globalAttrsForModel, attributeTables, at: nowMs });
       let supplied = null;
       if (enemyRoster) supplied = enemyRoster({ bossTid: team.bossTid, fightTid: config.fightId, team: teamPacket(team, state) });
       const entries = Array.isArray(supplied) ? supplied : supplied?.entries;

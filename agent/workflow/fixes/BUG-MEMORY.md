@@ -78,6 +78,8 @@
 - 空服启动只能跳过依赖角色的预载，不可返回永久残缺的服务接口；首号创建后同一进程须正常使用所有功能服务方法。模块 3 的登录遮罩先操作序列化副本，再还原 ETF，不改库内位图。[EL1](empty-realm-login-mask-20261118.md)
 - 共享 SDK 会话每次按配置路径检查，覆盖启动时缺失、文件移除和主服重建。跨服账号 ID 用稳定的外部 UID 派生，避免主服重置后其他区服角色被重新绑定。[L2](realm-reset-sdk-sessions-20261128.md)
 
+- 网关源码变动后运行 `npm run check:command-dispatch`。如只有指纹过期，使用仓库生成器刷新，并核对命令所有者和统计结果。 [B17](artifact-active-cast-20261128.md)
+
 ### 7. 验证与发布
 
 - 组件测试、临时 TCP、部署、APK 真机是四个不同等级；记录里必须写清哪一级通过，不能把组件通过写成可玩验收。
@@ -92,7 +94,7 @@
 
 ### 8. 文档与基线
 
-- 当前源码为 R1 加[数值 R2](../../../docs/gameplay-operations/13-numeric-r2-amendment.md)、[技能 R3](../../../docs/gameplay-operations/14-combat-skills-r3-amendment.md)、[NPC 普攻 R4](../../../docs/gameplay-operations/15-npc-normal-r4-amendment.md)、[普攻选敌 R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md)、[优先整排 R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)、[同类排攻与条件被动 R7](../../../docs/gameplay-operations/18-hero-skill-target-r7-amendment.md)与[新服排期 R8](activity-opening-versions-20261128.md#r8-新服版本选择增补)，另见[新手与英雄羁绊 R9–R10](../../../docs/gameplay-operations/12-final-rule-baseline.md#battle)和[圣器 R11](artifact-combat-20261128.md#r11-圣器属性与上阵技能增补)。实际部署版本另核。旧规划、旧 defaults 与导出副本不能覆盖现行基线；冻结实例和历史 SHA 不追改。
+- 当前源码为 R1 加[数值 R2](../../../docs/gameplay-operations/13-numeric-r2-amendment.md)、[技能 R3](../../../docs/gameplay-operations/14-combat-skills-r3-amendment.md)、[NPC 普攻 R4](../../../docs/gameplay-operations/15-npc-normal-r4-amendment.md)、[普攻选敌 R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md)、[优先整排 R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)、[同类排攻与条件被动 R7](../../../docs/gameplay-operations/18-hero-skill-target-r7-amendment.md)与[新服排期 R8](activity-opening-versions-20261128.md#r8-新服版本选择增补)，另见[新手与英雄羁绊 R9–R10](../../../docs/gameplay-operations/12-final-rule-baseline.md#battle)、[圣器属性 R11](artifact-combat-20261128.md#r11-圣器属性与上阵技能增补)和[圣器施放 R12](artifact-active-cast-20261128.md#r12-圣器主动技施放)。实际部署版本另核。旧规划、旧 defaults 与导出副本不能覆盖现行基线；冻结实例和历史 SHA 不追改。
 - 新证据改变推定必须升级 R 版本，不混改已冻结实例。
 
 ### 9. 英雄属性与战斗数值
@@ -169,6 +171,7 @@
 - 初始两英雄的编队羁绊从 `Fetter.lineup_args` 和 `FetterEffectLineup.attr` 计算。回归同时校验同队增减伤、单人或对侧不触发、战报初始属性与实际伤害。单独通过 `654` 收集羁绊测试或看到 `assist_list` 均不足以验证伤害。[B11](journey-starter-fetter-20261128.md)
 - 英雄羁绊按整张配置表检查来源和实际消费者。图鉴逐槽且读取后备持有，阵容按当前一方出战列表，助阵校验绑定、所有权、星级和未出战。缓存必须包含后备持有及助阵星级，回归需同时断言 1316、201 和实际数值公式，空属性的技能行须单独证实实际触发。[B12](hero-fetters-combat-20261128.md)
 - 圣器培养复验必须从模块 50 走到 1316、803、201 和实际战斗属性。养成与羁绊按英雄和团长的原字段归属，主动技按各队已上阵的对象、品质和星级读取。分别校验战报技能列表、释放、资源消耗和伤害作用域，期初技能的回合数验到结束边界。[B13](artifact-combat-20261128.md)
+- 圣器主动技回归要等到团长施放，按同一行动 ID 核对目标、扣血或治疗、气势余额、槽位冷却和动作结束，并与备战结果比较。空槽保留位置，双组分别验收。银夜长弓按消耗档登记冷却，演出档每支箭保留自己的目标，整个行动只发一个 `106`。持续效果走自己的行动窗口，技能 ID 为 0。编队回归从 `208` 保存走 `909103` 模块 9 再进战斗，覆盖装备、空槽和卸下；`209` 显式复制也要核对。 [B17](artifact-active-cast-20261128.md)
 
 ### 10. 数量与协议边界
 

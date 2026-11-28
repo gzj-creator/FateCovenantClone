@@ -199,7 +199,7 @@ export function createEliteMissionBattle({
     const enemies = resolveEnemies(resolved);
     const encounter = { mission: { fight: resolved.fightTid }, enemies, tables: missionTables, fallback: null };
     const mission = { missionId: resolved.missionId, bossTid: resolved.kind === 'boss' ? resolved.missionId : 0 };
-    const battle = reportBattle(codec, model, mission, request, fightAttributeTables, encounter, heroSkillMultipliers);
+    const battle = reportBattle(codec, model, mission, request, fightAttributeTables, encounter, heroSkillMultipliers, now());
     const { simulation, ...battleReport } = battle;
     const report = {
       id: String(++fightIds),

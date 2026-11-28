@@ -1684,6 +1684,7 @@ export function createLocalGame({
       store,
       codec,
       logger: log,
+      now: clock,
       playbackEnabled: missionFightPlayback,
       combatSnapshot,
       eliteBattle: createEliteMissionBattle({ store, codec, logger: log, now: clock, enemyProvider: eliteEnemies }),

@@ -319,7 +319,13 @@ export function createLineupService({
         const repaired = [];
         for (const lineup of model.playLineups) {
           if (!sharedPreTypes.has(Number(lineup.type))) continue;
-          const nextTeams = [structuredClone(current.lineup)];
+          const nextTeam = structuredClone(current.lineup);
+          const teamId = Number(nextTeam.team_id ?? 1);
+          const savedTeam = lineup.team_list?.find(team => Number(team.team_id ?? 1) === teamId);
+          // A play lineup can save its own artifact slots through command 208.
+          // Refresh the shared preset without undoing that edit on login.
+          if (Array.isArray(savedTeam?.artifact_list)) nextTeam.artifact_list = savedTeam.artifact_list;
+          const nextTeams = [nextTeam];
           if (JSON.stringify(lineup.team_list) === JSON.stringify(nextTeams)) continue;
           lineup.team_list = nextTeams;
           repaired.push(Number(lineup.type));

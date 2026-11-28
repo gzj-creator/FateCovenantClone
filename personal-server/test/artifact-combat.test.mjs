@@ -5,11 +5,13 @@ import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { readHeroBondTables } from '../config/hero-bond-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { assembleLineup, createLineupAttributeCache } from '../game/attribute-service.mjs';
-import { EffectExecutor } from '../game/effects/effect-executor.mjs';
+import { FAT_ACTION, PROMPT } from '../game/effects/report-codes.mjs';
+import { executeArtifactEffects, supportsArtifactSkill } from '../game/effects/artifact-skills.mjs';
+import { EffectExecutor, effectiveAttack, effectiveDamageBonus, effectiveDamageReduction } from '../game/effects/effect-executor.mjs';
 import { loadSkillDatabase } from '../game/effects/skill-integration.mjs';
 import { applyLineupFetters } from '../game/lineup-fetter.mjs';
-import { collectArtifactAttributes, equippedArtifactAbilities } from '../game/artifact-rules.mjs';
-import { reportBattle } from '../game/mission-fight-service.mjs';
+import { artifactWearLimit, collectArtifactAttributes, equippedArtifactAbilities } from '../game/artifact-rules.mjs';
+import { actionList, captainFighter, reportBattle } from '../game/mission-fight-service.mjs';
 import { rosterFor, simulatePvpBattle } from '../game/pvp-battle.mjs';
 import { simulateBattle } from '../game/battle-engine.mjs';
 import { createGameCodec, serializedBinary } from '../protocol/game-codec.mjs';
@@ -173,7 +175,6 @@ test('journey and PvP report only that side’s equipped artifact ability IDs at
   const wire = codec.unpack('pb_fight_report_battle', codec.pack('pb_fight_report_battle', journey));
   assert.deepEqual(captain(wire).ability_list, ['7002002053', '7002001055']);
   assert.equal(journey.simulation.attackers.length, 2);
-  assert.ok(journey.simulation.events.every(event => event.srcId !== 100));
 
   const pvp = simulatePvpBattle({ codec, attacker: rosterFor({ model }), defender: rosterFor({ model: opponent }), seedText: 'artifact-skills' });
   assert.deepEqual(captain(pvp.battle, 1).ability_list.map(Number), [7002002053, 7002001055]);
@@ -206,4 +207,354 @@ test('each of the 18 artifacts resolves its own active star rows, costs and inte
     rawActive.add(row.tid);
   }
   assert.equal(rawActive.size, 165);
+});
+
+
+function artifactActions(battle) {
+  return battle.action_list.map(bytes => codec.unpack('pb_generic',
+    typeof bytes === 'string' ? Buffer.from(bytes, 'base64') : bytes));
+}
+
+function payload(action, name) {
+  return codec.unpack(name, Buffer.from(action.bin, 'base64'));
+}
+
+test('PvP captains spend group momentum and use their actual equipped artifact through the report', t => {
+  const left = modelFor(t);
+  const right = modelFor(t);
+  saveArtifacts(left, { artifact_list: [owned(starterStaff, { star: 5 })] });
+  saveArtifacts(right, { artifact_list: [owned(starterBlade, { star: 3 })] });
+  journeyTeam(left).artifact_list = [starterStaff];
+  journeyTeam(right).artifact_list = [starterBlade];
+  const roster = model => {
+    const side = rosterFor({ model });
+    side.entries = side.entries.map(entry => ({
+      ...entry, stats: { ...entry.stats, hp: 1000000, attack: 100, physicalDefense: 0, magicDefense: 0 }
+    }));
+    return side;
+  };
+  const attacker = roster(left), defender = roster(right);
+  const result = simulatePvpBattle({ codec, attacker, defender, seedText: 'real-artifact-actions' });
+  const wire = codec.unpack('pb_fight_report_battle', codec.pack('pb_fight_report_battle', result.battle));
+  const actions = artifactActions(wire);
+  const captains = wire.fighter_list.filter(fighter => fighter.role_type === 3);
+  for (const fighter of captains) {
+    assert.equal(Number(attr(fighter, 2)), 100);
+    const ability = fighter.ability_list[0];
+    const casts = actions.filter(action => action.proto === FAT_ACTION.ACTION_BEFORE)
+      .map(action => payload(action, 'pb_fat_action_before'))
+      .filter(action => action.src_id === Number(fighter.id));
+    assert.ok(casts.length > 1);
+    for (const cast of casts) {
+      assert.equal(cast.type, 2);
+      assert.equal(cast.ab_tid, ability);
+      assert.ok(actions.some(action => action.proto === FAT_ACTION.ACTION_AFTER
+        && payload(action, 'pb_fat_action_after').id === cast.id));
+      const harms = actions.filter(action => action.proto === FAT_ACTION.HARM)
+        .map(action => payload(action, 'pb_fat_harm')).find(action => action.id === cast.id).harm_list;
+      assert.ok(harms.every(harm => harm.src_id === cast.src_id && Number(harm.hp ?? 0) < Number(harm.old_hp)));
+      assert.ok(harms.every(harm => cast.aim_list.includes(harm.aim_id)));
+      const sync = actions.filter(action => action.proto === FAT_ACTION.ATTR_SYNC)
+        .map(action => payload(action, 'pb_fat_attr_sync'))
+        .find(action => action.id === cast.id && action.attr_list.some(row => row.attr_type === 66));
+      assert.ok(sync.attr_list.some(row => row.aim_id === cast.src_id && row.attr_type === 136 && row.attr_val === '2'));
+    }
+  }
+  assert.deepEqual(result.simulation.attackers.map(unit => unit.id), [101, 102]);
+  assert.deepEqual(result.simulation.defenders.map(unit => unit.id), [201, 202]);
+  const benched = simulatePvpBattle({
+    codec, attacker: { ...attacker, captainSkills: new Map() },
+    defender: { ...defender, captainSkills: new Map() }, seedText: 'real-artifact-actions'
+  });
+  assert.notDeepEqual(result.simulation.defenders.map(unit => unit.hp), benched.simulation.defenders.map(unit => unit.hp));
+});
+
+
+const artifactAbility = (tid, id) => readArtifactTables().abilitiesForArtifact(tid).find(row => row.tid === id);
+
+test('the second group opens on day 12, uses its own gauge and retains empty slot positions', t => {
+  const model = modelFor(t);
+  const opened = Date.parse('2026-11-01T05:00:00+08:00');
+  const unlocks = Date.parse('2026-11-12T05:00:00+08:00');
+  model.role.level = 69;
+  model.state.serverOpenedAt = opened / 1000;
+  assert.equal(artifactWearLimit(model, unlocks - 1), 3);
+  for (const [level, slots] of [[57, 3], [58, 4], [62, 4], [63, 5], [68, 5], [69, 6]]) {
+    model.role.level = level;
+    assert.equal(artifactWearLimit(model, unlocks), slots);
+  }
+
+  saveArtifacts(model, { artifact_list: [owned(starterStaff, { star: 5 }), owned(starterBlade)] });
+  journeyTeam(model).artifact_list = [0, starterStaff, 0, starterBlade];
+  const actor = { level: 1, style: 1, attack: 100 };
+  const skills = rosterFor({ model, at: unlocks }).captainSkills.get(1);
+  const fighter = captainFighter([actor], { skills, attributes: new Map([[69, 20], [70, 1000]]) });
+  assert.equal(fighter.attack, 132);
+  assert.equal(attr(fighter, 1), 132);
+  assert.deepEqual(fighter.ability_list, [0, 7002001055, 0, 7002002050]);
+  const hero = { loc: 1, maxHp: 1000000, attack: 1, defense: 0, speed: 100, initialEnergy: 0, skills: [] };
+  const sim = simulateBattle({
+    attackers: [{ ...hero, id: 101 }], defenders: [{ ...hero, id: 201 }], captains: [fighter], maxRounds: 12
+  });
+  const resolve = new Map([[66, 0], [128, 0]]);
+  const castRounds = new Map();
+  let sawTalent = false;
+  let round = 0;
+  for (const event of sim.events) {
+    if (event.kind === 'round-start') round = event.round;
+    if (event.kind !== 'artifact-attr-sync') continue;
+    for (const change of event.attrList) {
+      if (!resolve.has(change.attrType)) continue;
+      if (event.id) {
+        const groupOne = change.attrType === 66;
+        assert.equal(resolve.get(change.attrType) - change.attrValue, groupOne ? 25 : 35);
+        assert.ok(event.attrList.some(attr => attr.attrType === (groupOne ? 137 : 139)
+          && attr.attrValue === (groupOne ? 2 : 3)));
+        const past = castRounds.get(change.attrType);
+        if (past) assert.ok(round - past >= (groupOne ? 2 : 3));
+        castRounds.set(change.attrType, round);
+      } else if (round === 2 && change.attrType === 66 && change.attrValue === 20) {
+        assert.equal(resolve.get(128), 10, 'second-round talent applies only to the artifact’s group');
+        sawTalent = true;
+      }
+      resolve.set(change.attrType, change.attrValue);
+    }
+  }
+  assert.ok(sawTalent);
+  assert.deepEqual([...castRounds.keys()], [66, 128]);
+});
+
+function rawCast(artifact, id, allies, enemies, { random = () => 0.5, ultimates = 0, side = {} } = {}) {
+  const actor = { id: 100, team: 1, attack: 1000, critChance: 0, critMultiplier: 1.5 };
+  const state = { round: 4, random, allUnits: [...allies, ...enemies],
+    actionContext: { actorId: 100, actionType: 'artifact', damage: new Map() } };
+  return executeArtifactEffects(artifactAbility(artifact, id), id, Object.assign(side, { actor, ultimates }), state);
+}
+
+const targetFor = (id, fields) => ({
+  id, team: 2, loc: id - 200, hp: 10000, maxHp: 10000, energy: 900, defense: 0,
+  alive: true, buffs: [], debuffs: [], ...fields
+});
+
+test('starter artifact damage uses captain attack, the vacancy curve and the artifact reduction modifier', () => {
+  const target = targetFor(201);
+  const [hit] = rawCast(starterStaff, 7002001050, [], [target]);
+  assert.equal(hit.value, 588);
+  assert.equal(target.hp, 9412);
+  const protectedUnit = targetFor(201, { baseModifiers: [{
+    statType: 'damage-reduction', actionType: 'artifact', magnitude: 0.35
+  }] });
+  const [reduced] = rawCast(starterStaff, 7002001050, [], [protectedUnit]);
+  assert.equal(reduced.value, 382);
+  assert.equal(effectiveDamageReduction(protectedUnit, 'ultimate'), 0);
+
+  const single = targetFor(201);
+  const blade = rawCast(starterBlade, 7002002050, [], [single]).filter(result => result.type === 'damage');
+  assert.deepEqual(blade.map(hit => [hit.target, hit.value]), [[201, 640], [201, 640], [201, 640]]);
+  const evolved = targetFor(201);
+  const result = rawCast(starterBlade, 7002002057, [], [evolved]);
+  assert.deepEqual(result.filter(hit => hit.prompt === PROMPT.HARM_REAL).map(hit => hit.value), [300, 300, 300]);
+});
+
+test('the 90 supported paid rows produce effects and blade true damage stays with its hit', () => {
+  const tables = readArtifactTables();
+  const supported = [...tables.artifacts.keys()].flatMap(tid => tables.abilitiesForArtifact(tid))
+    .filter(row => row.momentum_cost > 0 && supportsArtifactSkill(row));
+  assert.equal(supported.length, 90);
+  for (const row of supported) {
+    const ally = targetFor(101, { team: 1, loc: 1, hp: 4000, attack: 1000 });
+    const enemy = targetFor(201, { attack: 1000 });
+    const result = rawCast(row.relation_artifact, row.tid, [ally], [enemy]);
+    assert.ok(result.length > 0, 'missing effects for ' + row.tid);
+  }
+
+  const hero = { maxHp: 1000000, attack: 1000, defense: 0, speed: 100, initialEnergy: 0, skills: [], level: 1, style: 1, loc: 1 };
+  const fighter = captainFighter([hero], { skills: [artifactAbility(starterBlade, 7002002057)] });
+  const simulation = simulateBattle({
+    attackers: [{ ...hero, id: 101 }], defenders: [{ ...hero, id: 201, attack: 1 }],
+    captains: [fighter], maxRounds: 3
+  });
+  const actions = actionList(codec, simulation).map(bytes => codec.unpack('pb_generic', bytes));
+  const cast = actions.filter(row => row.proto === FAT_ACTION.ACTION_BEFORE)
+    .map(row => payload(row, 'pb_fat_action_before')).find(row => row.ab_tid === '7002002057');
+  const [harmed] = actions.filter(row => row.proto === FAT_ACTION.HARM)
+    .map(row => payload(row, 'pb_fat_harm')).filter(row => row.id === cast.id);
+  assert.deepEqual(cast.aim_list, [201, 201, 201]);
+  assert.equal(harmed.harm_list.length, 3);
+  for (const hit of harmed.harm_list) {
+    assert.equal(hit.sub_harm_list.length, 1);
+    assert.equal(hit.sub_harm_list[0].type, PROMPT.HARM_REAL);
+    assert.equal(hit.sub_harm_list[0].old_hp, hit.hp);
+  }
+});
+
+test('red slash drains the selected row, chalice heals and cleanses, spear vulnerability is artifact-specific', () => {
+  const fronts = [targetFor(201), targetFor(202)], back = targetFor(205);
+  const slash = rawCast(300110, 7003001053, [], [...fronts, back]);
+  assert.deepEqual(slash.filter(row => row.type === 'damage').map(row => [row.target, row.value]), [[201, 680], [202, 680]]);
+  assert.deepEqual(fronts.map(unit => unit.energy), [750, 750]);
+  assert.equal(back.hp, 10000);
+  assert.equal(effectiveDamageReduction(fronts[0], 'ultimate'), -0.1);
+
+  const ally = targetFor(101, { team: 1, loc: 1, hp: 3000,
+    debuffs: [{ type: 'stun', dispellable: false }, { type: 'poison', dispellable: true }] });
+  const heals = rawCast(300210, 7003002053, [ally], [back]);
+  assert.equal(heals.find(result => result.type === 'heal').actualHeal, 450);
+  assert.deepEqual(ally.debuffs.map(row => row.type), ['stun']);
+  assert.equal(effectiveDamageBonus(ally, 'attack'), 0.16);
+
+  const spear = rawCast(300410, 7003004053, [], [targetFor(201), back]);
+  assert.deepEqual(spear.filter(row => row.type === 'damage').map(row => row.value), [450, 540]);
+  assert.equal(effectiveDamageReduction(back, 'artifact'), -0.14);
+  assert.equal(effectiveDamageReduction(back, 'attack'), 0);
+});
+
+test('silver bow spends the paid row and reports the redirected skill with repeated burn ticks', () => {
+  const paid = artifactAbility(300310, 7003003055);
+  const hero = { maxHp: 1000000, attack: 1000, defense: 0, speed: 100, initialEnergy: 0, skills: [], level: 1, style: 1, loc: 1 };
+  const actor = captainFighter([hero], { skills: [paid] });
+  const sim = simulateBattle({
+    attackers: [{ ...hero, id: 101 }], defenders: [{ ...hero, id: 201, attack: 1 }],
+    captains: [actor], maxRounds: 6
+  });
+  assert.deepEqual(actor.ability_list, [7003003055]);
+  const cast = sim.events.find(event => event.kind === 'action-start' && event.srcId === 100);
+  assert.equal(cast.abilityId, 7003003061);
+  const packets = actionList(codec, sim).map(bytes => codec.unpack('pb_generic', bytes));
+  const starts = packets.filter(action => action.proto === FAT_ACTION.ACTION_BEFORE)
+    .map(action => payload(action, 'pb_fat_action_before'));
+  const harms = packets.filter(action => action.proto === FAT_ACTION.HARM)
+    .map(action => payload(action, 'pb_fat_harm'));
+  const syncs = packets.filter(action => action.proto === FAT_ACTION.ATTR_SYNC)
+    .map(action => payload(action, 'pb_fat_attr_sync'));
+  const paidAction = starts.find(action => action.ab_tid === '7003003055');
+  assert.equal(paidAction.id, cast.id - 1);
+  assert.ok(!harms.some(action => action.id === paidAction.id));
+  const ready = syncs.find(action => action.id === paidAction.id);
+  assert.deepEqual(ready.attr_list.map(row => [row.attr_type, Number(row.attr_val ?? 0)]), [[66, 0], [136, 2]]);
+  assert.ok(!syncs.some(action => action.id === cast.id && action.attr_list.some(row => row.attr_type === 66)));
+  const arrowPackets = harms.filter(action => action.id === cast.id);
+  assert.equal(arrowPackets.length, 1);
+  const aimList = starts.find(action => action.id === cast.id).aim_list;
+  assert.deepEqual(aimList, Array(6).fill(201));
+  assert.deepEqual(arrowPackets[0].harm_list.map(hit => hit.aim_id), aimList);
+  const ticks = harms.filter(action => action.harm_list[0].type === PROMPT.HARM_FIRE);
+  assert.deepEqual(ticks.map(action => Number(action.harm_list[0].value)), [600, 600]);
+  for (const tick of ticks) {
+    assert.ok(tick.id > 0);
+    const start = starts.find(action => action.id === tick.id);
+    assert.equal(start.src_id, 100);
+    assert.equal(Number(start.ab_tid ?? 0), 0);
+    assert.ok(packets.some(action => action.proto === FAT_ACTION.ACTION_AFTER
+      && payload(action, 'pb_fat_action_after').id === tick.id));
+    assert.ok(!syncs.some(action => action.id === tick.id && action.attr_list.some(row => row.attr_type === 66)));
+  }
+});
+
+test('captain momentum counts a retreat once and skips an immediate revive', () => {
+  const hero = { maxHp: 1000000, attack: 1000, defense: 0, speed: 100, initialEnergy: 0, skills: [], level: 1, style: 1, loc: 1 };
+  const skills = [artifactAbility(starterStaff, 7002001050)];
+  const run = reviveOnce => simulateBattle({
+    attackers: [{ ...hero, id: 101 }],
+    defenders: [
+      { ...hero, id: 201, maxHp: 1, attack: 1, reviveOnce },
+      { ...hero, id: 202, loc: 2, attack: 1 }
+    ],
+    captains: [captainFighter([hero], { skills })], maxRounds: 1
+  });
+  for (const [reviveOnce, expected] of [[false, 15], [true, 5]]) {
+    const { events } = run(reviveOnce);
+    assert.ok(events.some(event => event.kind === 'death' && event.aimId === 201));
+    assert.equal(events.some(event => event.kind === 'revive' && event.aimId === 201), reviveOnce);
+    assert.deepEqual(events.filter(event => event.kind === 'artifact-attr-sync')
+      .flatMap(event => event.attrList).map(row => row.attrValue), [expected]);
+  }
+});
+
+test('scythe takes energy from one enemy and splashes only to adjacent slots', () => {
+  const source = targetFor(202, { attack: 3000, energy: 500 });
+  const adjacent = [targetFor(201, { energy: 400 }), targetFor(205, { energy: 300 })];
+  const diagonal = targetFor(204, { energy: 100 });
+  const recipient = targetFor(101, { team: 1, loc: 1, attack: 2000, energy: 0 });
+  const other = targetFor(102, { team: 1, loc: 2, attack: 1900, energy: 0 });
+  const results = rawCast(300710, 7003007067, [other, recipient], [...adjacent, source, diagonal]);
+  assert.deepEqual(results.filter(row => row.type === 'damage').map(hit => [hit.target, hit.value, hit.parentAimId]),
+    [[202, 1760, undefined], [201, 352, 202], [205, 352, 202]]);
+  assert.equal(source.energy, 150);
+  assert.equal(recipient.energy, 600);
+  assert.equal(other.energy, 0);
+  assert.equal(diagonal.hp, 10000);
+  assert.equal(effectiveAttack(source), 2700);
+  assert.equal(effectiveAttack(recipient), 2300);
+  assert.equal(source.debuffs.find(row => row.type === 'artifact-scythe-soul').remainingRounds, 2);
+  assert.equal(effectiveDamageReduction(adjacent[0], 'attack'), -0.15);
+  const healed = new EffectExecutor({ random: () => 0.5 })
+    .executeHeal({ healType: 'flat', magnitude: 200 }, adjacent[1], source);
+  assert.equal(healed.actualHeal, 140);
+
+  const hero = { loc: 2, maxHp: 1000000, attack: 1000, defense: 0, speed: 100, initialEnergy: 0, skills: [], level: 1, style: 1 };
+  const captain = captainFighter([hero], { skills: [artifactAbility(300710, 7003007067)] });
+  const sim = simulateBattle({
+    attackers: [{ ...hero, id: 101 }],
+    defenders: [{ ...hero, id: 201, loc: 1, attack: 1 }, { ...hero, id: 202, attack: 1, initialEnergy: 250 }],
+    captains: [captain], maxRounds: 6
+  });
+  const actions = actionList(codec, sim).map(bytes => codec.unpack('pb_generic', bytes));
+  const cast = actions.filter(row => row.proto === FAT_ACTION.ACTION_BEFORE)
+    .map(row => payload(row, 'pb_fat_action_before')).find(row => row.ab_tid === '7003007067');
+  const harm = actions.filter(row => row.proto === FAT_ACTION.HARM)
+    .map(row => payload(row, 'pb_fat_harm')).find(row => row.id === cast.id);
+  assert.equal(harm.harm_list.length, 1);
+  assert.deepEqual(cast.aim_list, harm.harm_list.map(hit => hit.aim_id));
+  const [main] = harm.harm_list;
+  assert.equal(main.sub_harm_list.length, 1);
+  assert.notEqual(main.aim_id, main.sub_harm_list[0].aim_id);
+  assert.equal(Boolean(main.sub_harm_list[0].is_ab_aim), false);
+});
+
+test('harp revives at most two allies per cast and four in the fight, then raises their protection', () => {
+  const live = targetFor(101, { team: 1, loc: 1, hp: 1000, energy: 0 });
+  const fallen = Array.from({ length: 5 }, (_, index) => targetFor(102 + index, {
+    team: 1, loc: 2 + index, alive: false, hp: 0, energy: 0, attack: 1000
+  }));
+  const state = {};
+  for (const count of [2, 2, 0]) {
+    const results = rawCast(300810, 7003008055, [live, ...fallen], [], { side: state });
+    assert.equal(results.filter(result => result.type === 'revive').length, count);
+  }
+  assert.equal(live.hp, 3040);
+  assert.equal(effectiveDamageReduction(live, 'attack'), 0.3);
+  assert.equal(effectiveDamageReduction(live, 'artifact'), 0.6);
+  assert.equal(fallen[0].hp >= 8000, true);
+  assert.equal(fallen[0].energy >= 750, true);
+  assert.equal(fallen[4].alive, false);
+});
+
+test('harp revive and round-end recovery are in the battle report', () => {
+  const hero = { maxHp: 100000, attack: 1000, defense: 0, speed: 100, initialEnergy: 0, skills: [], level: 1, style: 1 };
+  const team = [
+    { ...hero, id: 101, loc: 1 },
+    { ...hero, id: 102, loc: 2, maxHp: 1000 },
+    { ...hero, id: 103, loc: 3 }
+  ];
+  const captain = captainFighter(team, { skills: [artifactAbility(300810, 7003008055)] });
+  const sim = simulateBattle({
+    attackers: team, defenders: [{ ...hero, id: 201, loc: 2, attack: 2000, maxHp: 1000000, speed: 150 }],
+    captains: [captain], maxRounds: 4
+  });
+  const actions = actionList(codec, sim).map(bytes => codec.unpack('pb_generic', bytes));
+  const decode = (proto, schema) => actions.filter(action => action.proto === proto).map(action => payload(action, schema));
+  const starts = decode(FAT_ACTION.ACTION_BEFORE, 'pb_fat_action_before');
+  const cast = starts.find(action => action.ab_tid === '7003008055');
+  const relive = decode(FAT_ACTION.FIGHTER_RELIVE, 'pb_fat_fighter_relive');
+  assert.deepEqual(relive, [{ id: cast.id, aim_id: 102 }]);
+  const harms = decode(FAT_ACTION.HARM, 'pb_fat_harm');
+  const reviveHeal = harms.find(action => action.id === cast.id).harm_list
+    .find(hit => hit.aim_id === 102 && hit.type === PROMPT.HEAL);
+  assert.equal(reviveHeal.src_id, 100);
+  assert.equal(Number(reviveHeal.hp), 800);
+  assert.equal(Number(reviveHeal.old_hp ?? 0), 0);
+  const tickIds = starts.filter(action => action.src_id === 100 && Number(action.ab_tid ?? 0) === 0).map(action => action.id);
+  assert.ok(harms.some(action => tickIds.includes(action.id) && action.harm_list.every(hit =>
+    hit.type === PROMPT.HEAL && Number(hit.hp) > Number(hit.old_hp))));
 });

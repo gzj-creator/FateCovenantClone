@@ -66,6 +66,8 @@ function loginModule(infoModules, moduleId) {
   assert.ok(entry, 'login container carries module ' + moduleId);
   const fields = Array.isArray(entry) ? entry : entry.value;
   const slotContainer = fields[1];
+  if (Buffer.isBuffer(slotContainer)) return slotContainer;
+  if (Buffer.isBuffer(slotContainer.value)) return slotContainer.value;
   const slots = Array.isArray(slotContainer) ? slotContainer : slotContainer.value;
   const slot = slots[0];
   if (Buffer.isBuffer(slot)) return slot;
@@ -120,9 +122,10 @@ test('artifact upgrades and lineup changes reach the panel and mission over temp
   const etfRequest = async (type, seq, value) => request(type, seq, await encodeEtf(value));
   const payloadOf = reply => Buffer.from(reply.data ?? '', 'base64');
 
-  const login = await request(909103, 1, codec.pack('login', {
+  const loginRequest = codec.pack('login', {
     server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
-  }));
+  });
+  const login = await request(909103, 1, loginRequest);
   assert.equal(login.err, undefined);
   const loginModules = (await decodeEtf(payloadOf(login)))[2];
   const artifactLogin = codec.unpack('pb_artifact_info', loginModule(loginModules, 50));
@@ -168,30 +171,84 @@ test('artifact upgrades and lineup changes reach the panel and mission over temp
   playLineup.team_list[0].artifact_list = [LOW_ARTIFACT];
   const equip = await request(208, 8, codec.pack('pb_edit_lineup_req', { lineup_list: [playLineup] }));
   assert.equal(equip.err, undefined);
+  const relogin = await request(909103, 9, loginRequest);
+  assert.equal(relogin.err, undefined);
+  const readJourneyLineup = async loginReply => {
+    const modules = (await decodeEtf(payloadOf(loginReply)))[2];
+    const lineupLogin = codec.unpack('pb_lineup_login', loginModule(modules, 9));
+    return lineupLogin.lineups
+      .map(bytes => codec.unpack('pb_lineup', Buffer.from(bytes, 'base64')))
+      .find(lineup => lineup.type === 1);
+  };
+  const savedLineup = await readJourneyLineup(relogin);
+  assert.deepEqual(savedLineup.team_list[0].artifact_list, [LOW_ARTIFACT], 'login repair must preserve the play lineup artifact');
   const readPanel = async seq => {
     const response = await request(1316, seq, Buffer.from([131, 106]));
     assert.equal(response.err, undefined);
     return codec.unpack('pb_attr_lineup_all_info', payloadOf(response)).lineup_attr;
   };
-  const before = await readPanel(9);
-  const upgrade = await request(37070, 10, codec.pack('pb_artifact_level_up_req', { tid: LOW_ARTIFACT, times: 1 }));
+  const before = await readPanel(10);
+  const upgrade = await request(37070, 11, codec.pack('pb_artifact_level_up_req', { tid: LOW_ARTIFACT, times: 1 }));
   assert.equal(upgrade.err, undefined);
   const upgraded = codec.unpack('pb_artifact_level_up_rsp', payloadOf(upgrade));
   assert.equal(upgraded.artifact.level, 21);
   assert.ok(Number(upgraded.res_change.changes.find(row => Number(row.tid) === LEVEL_ITEM).diff_num) < 0);
-  const after = await readPanel(11);
+  const after = await readPanel(12);
   const panelHp = panel => Number(panel.attr_list[0].fight_attr_list.find(row => row.key === 24).value);
   assert.ok(panelHp(after) > panelHp(before));
 
-  const journey = await request(201, 12, codec.pack('pb_fight_request', {
+  const journey = await request(201, 13, codec.pack('pb_fight_request', {
     stm_type: 1,
     req: codec.pack('mission_fight_req', { mission_id: 30201 })
   }));
   assert.equal(journey.err, undefined);
   const battle = codec.unpack('pb_fight_response', payloadOf(journey)).report.battle_list[0];
   assert.deepEqual(battle.fighter_list.find(row => row.team === 1 && row.role_type === 3).ability_list, ['7002001051']);
+  const actions = battle.action_list.map(bytes => codec.unpack('pb_generic', Buffer.from(bytes, 'base64')));
+  const decode = (row, name) => codec.unpack(name, Buffer.from(row.bin, 'base64'));
+  const cast = actions.filter(row => row.proto === 101).map(row => decode(row, 'pb_fat_action_before'))
+    .find(row => row.src_id === 100 && row.ab_tid === '7002001051');
+  assert.ok(cast, 'a gear change through 208 must produce a real captain action through 201');
+  assert.equal(cast.type, 2);
+  const result = actions.filter(row => row.proto === 106).map(row => decode(row, 'pb_fat_harm'))
+    .find(row => row.id === cast.id);
+  assert.ok(result.harm_list.some(row => row.src_id === 100 && Number(row.hp ?? 0) < Number(row.old_hp)));
+  assert.ok(actions.filter(row => row.proto === 116).map(row => decode(row, 'pb_fat_attr_sync'))
+    .some(row => row.id === cast.id && row.attr_list.some(attr =>
+      attr.aim_id === 100 && attr.attr_type === 136 && attr.attr_val === '3')));
   assert.equal(Number(battle.fighter_list.find(row => row.uid === after.attr_list[0].tid).max_hp), panelHp(after));
   assert.equal(battle.atk_power, after.lineup_power);
-  const settlement = await request(207, 13, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));
+  const settlement = await request(207, 14, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));
   assert.equal(settlement.err, undefined);
+
+  const { pre_lineups, cur_pre_index } = game.store.read().lineups;
+  const preset = pre_lineups.find(row => row.index === cur_pre_index);
+  preset.lineup.artifact_list = [LOW_PEER];
+  const copy = await request(209, 15, codec.pack('pb_edit_pre_lineup_req', {
+    pre_lineup_list: [preset], handle_types: ['0']
+  }));
+  assert.equal(copy.err, undefined);
+  const copiedJourney = codec.unpack('pb_edit_pre_lineup_rsp', payloadOf(copy)).copy_lineup.find(lineup => lineup.type === 1);
+  assert.deepEqual(copiedJourney.team_list[0].artifact_list, [LOW_PEER]);
+
+  copiedJourney.team_list[0].artifact_list = [];
+  const unequip = await request(208, 16, codec.pack('pb_edit_lineup_req', { lineup_list: [copiedJourney] }));
+  assert.equal(unequip.err, undefined);
+  // Older persisted single-team lineups can omit the default team ID.
+  game.store.transaction(model => {
+    delete model.playLineups.find(lineup => lineup.type === 1).team_list[0].team_id;
+  });
+  const loginAfterUnequip = await request(909103, 17, loginRequest);
+  assert.equal(loginAfterUnequip.err, undefined);
+  const emptyLineup = await readJourneyLineup(loginAfterUnequip);
+  assert.deepEqual(emptyLineup.team_list[0].artifact_list, [], 'login must preserve an explicit empty list');
+  const replay = await request(201, 18, codec.pack('pb_fight_request', {
+    stm_type: 1,
+    req: codec.pack('mission_fight_req', { mission_id: 30201 })
+  }));
+  assert.equal(replay.err, undefined);
+  const replayBattle = codec.unpack('pb_fight_response', payloadOf(replay)).report.battle_list[0];
+  assert.deepEqual(replayBattle.fighter_list.find(row => row.team === 1 && row.role_type === 3).ability_list, []);
+  assert.ok(!replayBattle.action_list.map(bytes => codec.unpack('pb_generic', Buffer.from(bytes, 'base64')))
+    .filter(row => row.proto === 101).some(row => decode(row, 'pb_fat_action_before').src_id === 100));
 });

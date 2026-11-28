@@ -33,6 +33,7 @@ export const SHIELD_TYPES = Object.freeze({
 export const STAT_TYPES = Object.freeze({
   ATTACK_FLAT: 'attack-flat',
   ATTACK_PERCENT: 'attack-percent',
+  ATTACK_TRANSFER: 'attack-transfer-flat',
   DEFENSE_FLAT: 'defense-flat',
   DEFENSE_PERCENT: 'defense-percent',
   DEFENSE_TRANSFER: 'defense-transfer-flat',
@@ -43,6 +44,7 @@ export const STAT_TYPES = Object.freeze({
   IGNORE_DEFENSE: 'ignore-defense', // Percentage (0-1)
   DAMAGE_BONUS: 'damage-bonus',   // Percentage (0-1)
   DAMAGE_REDUCTION: 'damage-reduction', // Percentage (0-1)
+  ARTIFACT_DAMAGE_REDUCTION: 'artifact-damage-reduction',
   CRIT_DAMAGE_REDUCTION: 'crit-damage-reduction',
   CRIT_RESIST: 'crit-resist',
   CRIT_RESISTANCE: 'crit-resistance',
@@ -54,6 +56,7 @@ export const STAT_TYPES = Object.freeze({
   REBOUND_RATE: 'rebound-rate',
   MAX_HP_PERCENT: 'max-hp-percent',
   HEAL_BONUS: 'heal-bonus',       // Percentage (0-1)
+  HEAL_RECEIVED: 'heal-received', // Percentage (0-1)
   SHIELD_BONUS: 'shield-bonus',   // Percentage (0-1)
   ENERGY_BONUS: 'energy-bonus',   // Percentage (0-1)
 });

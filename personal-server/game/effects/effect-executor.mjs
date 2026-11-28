@@ -3,6 +3,7 @@
  */
 
 import { DAMAGE_TYPES, HEAL_TYPES, SHIELD_TYPES, STAT_TYPES, ENERGY_TYPES, STATUS_TYPES } from './effect-types.mjs';
+import { PROMPT } from './report-codes.mjs';
 import {
   absorbDamage,
   addShield,
@@ -159,7 +160,7 @@ export function statTotal(source, statType, actionType = null, target = null, al
 export function effectiveAttack(unit) {
   const flat = statTotal(unit, STAT_TYPES.ATTACK_FLAT);
   const percent = Math.max(-1, statTotal(unit, STAT_TYPES.ATTACK_PERCENT));
-  return Math.max(0, (finiteNumber(unit?.attack) + flat) * (1 + percent));
+  return Math.max(0, (finiteNumber(unit?.attack) + flat) * (1 + percent) + statTotal(unit, STAT_TYPES.ATTACK_TRANSFER));
 }
 
 export function effectiveDefense(unit) {
@@ -202,7 +203,9 @@ export function effectiveDamageBonus(unit, actionType = null, target = null, all
 }
 
 export function effectiveDamageReduction(unit, actionType = null) {
-  return Math.max(-0.9, Math.min(0.9, statTotal(unit, STAT_TYPES.DAMAGE_REDUCTION, actionType)));
+  const reduction = statTotal(unit, STAT_TYPES.DAMAGE_REDUCTION, actionType);
+  const artifactReduction = actionType === 'artifact' ? statTotal(unit, STAT_TYPES.ARTIFACT_DAMAGE_REDUCTION, actionType) : 0;
+  return Math.max(-0.9, Math.min(0.9, reduction + artifactReduction));
 }
 
 export function canGainEnergy(unit) {
@@ -407,7 +410,9 @@ export class EffectExecutor {
     const actionType = actionScopedType(this.state);
     const critChance = effectiveCritChance(actor, target, actionType, effect.critRateBonus);
     const isCrit = canCrit && this.random() < critChance;
-    const critMultiplier = isCrit ? (effect.critMultiplier || effectiveCritMultiplier(actor, target, actionType)) : 1.0;
+    const critMultiplier = isCrit
+      ? (effect.critMultiplier || effectiveCritMultiplier(actor, target, actionType)) + finiteNumber(effect.critMultiplierBonus)
+      : 1;
 
     let finalDamage = Math.max(1, Math.floor(
       baseDamage
@@ -424,22 +429,27 @@ export class EffectExecutor {
       });
     }
 
-    return this.applyDamage(finalDamage, actor, target, { isCrit, damageReduction });
+    const result = this.applyDamage(finalDamage, actor, target, { isCrit, damageReduction, noEnergyOnHit: effect.noEnergyOnHit });
+    if (isTrueDamage && actionType === 'artifact') result.prompt = PROMPT.HARM_REAL;
+    return result;
   }
 
   executeRoundStartDamage(status, actor, target) {
-    const { targetMaxHpRatio, casterMaxHpCap } = status.roundStartDamage;
-    const perStack = Math.max(1, Math.floor(Math.min(effectiveMaxHp(target) * targetMaxHpRatio,
-      effectiveMaxHp(actor) * casterMaxHpCap)));
+    const { targetMaxHpRatio, casterMaxHpCap, attackRatio } = status.roundStartDamage;
+    const base = attackRatio === undefined
+      ? Math.min(effectiveMaxHp(target) * targetMaxHpRatio, effectiveMaxHp(actor) * casterMaxHpCap)
+      : effectiveAttack(actor) * attackRatio;
+    const perStack = Math.max(1, Math.floor(base));
     return {
       ...this.applyDamage(perStack * modifierStacks(status), actor, target, { statusTick: true }),
       status: status.id,
       statusType: status.type,
+      ...(attackRatio === undefined ? {} : { prompt: PROMPT.HARM_FIRE }),
       tick: true,
     };
   }
 
-  applyDamage(finalDamage, actor, target, { isCrit = false, damageReduction = 0, statusTick = false } = {}) {
+  applyDamage(finalDamage, actor, target, { isCrit = false, damageReduction = 0, statusTick = false, noEnergyOnHit = false } = {}) {
     const oldHp = target.hp;
     const oldShield = Math.max(0, Number(target.shield) || 0);
     const applied = absorbDamage(target, finalDamage, { sourceId: actor.id, events: this.state?.events });
@@ -447,7 +457,7 @@ export class EffectExecutor {
 
     const hpDamage = recordActionDamage(actor, target, oldHp, target.hp, absorbed, this.state);
     const consumedDurations = statusTick ? [] : this.consumeTriggerCount(target, 'damage-taken');
-    if (!statusTick && canGainEnergy(target)) {
+    if (!statusTick && !noEnergyOnHit && canGainEnergy(target)) {
       target.energy = Math.min(1000, (target.energy || 0) + 80 * (1 + effectiveEnergyBonus(target)));
     }
 
@@ -535,7 +545,8 @@ export class EffectExecutor {
     }
 
     const campMultiplier = targetCampMultiplier(effect, target);
-    let healAmount = Math.floor(baseHeal * campMultiplier * (1 + effectiveHealBonus(actor, target)));
+    const received = 1 + Math.max(MIN_EFFECT_BONUS, statTotal(target, STAT_TYPES.HEAL_RECEIVED));
+    let healAmount = Math.floor(baseHeal * campMultiplier * (1 + effectiveHealBonus(actor, target)) * received);
     const actorMaxHpPercent = Number(effect.maxHealPercentActorMaxHp);
     const capApplied = Number.isFinite(actorMaxHpPercent) && actorMaxHpPercent > 0;
     const actorMaxHpCap = capApplied
@@ -755,7 +766,7 @@ export class EffectExecutor {
   executeStatus(effect, actor, target) {
     if (!target.alive) return null;
 
-    const isBuff = this.isStatusBuff(effect.statusType);
+    const isBuff = effect.beneficial ?? this.isStatusBuff(effect.statusType);
     if (!isBuff && actor.team !== target.team && effect.resistible !== false) {
       const resistance = Math.min(1,
         statTotal(target, STAT_TYPES.STATUS_RESIST) - statTotal(actor, STAT_TYPES.STATUS_HIT));
@@ -782,8 +793,11 @@ export class EffectExecutor {
       tickEffect: effect.tickEffect || null,
       nextTick: 0,
       roundStartDamage: effect.roundStartDamage,
+      roundStartHeal: effect.roundStartHeal,
+      roundEndHeal: effect.roundEndHeal,
       roundEndEnergy: effect.roundEndEnergy,
       statModifiers: effect.statModifiers,
+      actionType: effect.actionType,
       stackGroup: effect.stackGroup,
       dispellable: effect.dispellable !== false,
       unique: effect.unique || false,

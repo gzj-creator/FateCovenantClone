@@ -583,27 +583,48 @@ function evaluateConditionKey(key, unit, allUnits, state, target = null) {
       return false;
   }
 }
-export function processRoundStartStatusTicks(unit, state, onDamage) {
-  if (!unit.debuffs?.length) return;
+export function processRoundStartStatusTicks(unit, state, emitResult) {
   const executor = new EffectExecutor(state);
-  for (const status of [...unit.debuffs]) {
+  const activeAtRoundStart = status => !(status.appliedRound >= state.round) && status.remainingRounds > 0;
+  for (const status of [...(unit.debuffs ?? [])]) {
     if (!unit.alive) break;
-    if (!status.roundStartDamage || status.appliedRound >= state.round || status.remainingRounds <= 0
-        || !unit.debuffs.includes(status)) continue;
-    const caster = state.allUnits.find(candidate => candidate.id === status.source);
-    if (caster) onDamage(caster, executor.executeRoundStartDamage(status, caster, unit));
+    if (!status.roundStartDamage || !activeAtRoundStart(status) || !unit.debuffs.includes(status)) continue;
+    const caster = statusCaster(state, status);
+    if (caster) emitResult(caster, executor.executeRoundStartDamage(status, caster, unit));
+  }
+  for (const status of unit.buffs ?? []) {
+    if (!unit.alive) break;
+    if (!status.roundStartHeal || !activeAtRoundStart(status)) continue;
+    const caster = statusCaster(state, status);
+    if (!caster) continue;
+    const result = executor.executeHeal({
+      healType: 'percent-max-hp', multiplier: status.roundStartHeal
+    }, caster, unit);
+    if (result?.actualHeal) emitResult(caster, result);
   }
 }
 
-export function processRoundEndEnergyTicks(unit, state, onEnergy) {
+function statusCaster(state, status) {
+  const hero = state.allUnits.find(candidate => candidate.id === status.source);
+  const captain = state.artifactCombat?.sides.get(status.source / 100)?.actor;
+  return hero ?? (captain?.id === status.source ? captain : null);
+}
+
+export function processRoundEndStatusTicks(unit, state, emitResult) {
   if (!unit.buffs?.length) return;
   const executor = new EffectExecutor(state);
   for (const status of unit.buffs) {
-    if (!(status.roundEndEnergy > 0) || status.remainingRounds <= 0) continue;
-    const caster = state.allUnits.find(candidate => candidate.id === status.source);
+    if (!(status.roundEndEnergy > 0 || status.roundEndHeal > 0) || status.remainingRounds <= 0) continue;
+    const caster = statusCaster(state, status);
     if (!caster) continue;
-    const result = executor.executeEnergy({ energyType: 'gain', magnitude: status.roundEndEnergy }, caster, unit);
-    if (result && result.newEnergy !== result.oldEnergy) onEnergy(caster, result);
+    if (status.roundEndEnergy > 0) {
+      const result = executor.executeEnergy({ energyType: 'gain', magnitude: status.roundEndEnergy }, caster, unit);
+      if (result && result.newEnergy !== result.oldEnergy) emitResult(caster, result);
+    }
+    if (status.roundEndHeal > 0) {
+      const result = executor.executeHeal({ healType: 'percent-max-hp', multiplier: status.roundEndHeal }, caster, unit);
+      if (result?.actualHeal) emitResult(caster, result);
+    }
   }
 }
 
@@ -617,7 +638,7 @@ export function processBuffTicks(unit, state, events) {
       || ((Number(status.remainingRounds ?? status.duration ?? 0) > 0) ? 'timed' : 'permanent');
     // A timed status created during this round gets its full advertised lifetime.
     // Conditional statuses still need to react to condition changes immediately.
-    if (durationType === 'timed' && !(status.roundEndEnergy > 0)
+    if (durationType === 'timed' && !(status.roundEndEnergy > 0 || status.roundEndHeal > 0)
       && Number.isSafeInteger(status.appliedRound)
       && status.appliedRound === state?.round) continue;
     let expired = false;

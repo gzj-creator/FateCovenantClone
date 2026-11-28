@@ -6,14 +6,14 @@ import { readJourneyFightTables } from '../config/journey-fight-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { BATTLE_RESULT, FIGHT_ATTR, FIGHT_ENERGY_MAX, FIGHT_INITIAL_ENERGY, simulateBattle } from './battle-engine.mjs';
-import { ACTOR_ATTR, applyNpcScaling, assembleHeroAttributes, captainFightAttrs, combatCriticalStats, compatibilitySpeed, npcAttributeScale, powerFromStats } from './attribute-service.mjs';
+import { ACTOR_ATTR, ATTR_SCALE, applyNpcScaling, assembleHeroAttributes, captainFightAttrs, combatCriticalStats, compatibilitySpeed, npcAttributeScale, powerFromStats } from './attribute-service.mjs';
 import { resolveFightTeam } from './fight-team-resolver.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { readTacticsTables } from '../config/tactics-tables.mjs';
 import { collectTacticsBaseValues } from './tactics-state.mjs';
 import { applyLineupFetters } from './lineup-fetter.mjs';
 import { ownedHeroesForFetters } from './hero-fetter-rules.mjs';
-import { collectArtifactAttributes, equippedArtifactAbilities } from './artifact-rules.mjs';
+import { artifactWearLimit, collectArtifactAttributes, equippedArtifactAbilities } from './artifact-rules.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { decodeBitBlock, encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
 import { missionPosition } from './mission-progress.mjs';
@@ -22,6 +22,7 @@ import { buildHeroSkillLoadout, buildNpcSkillLoadout, selectFightActionIds } fro
 import { FAT_ACTION, PROMPT } from './effects/report-codes.mjs';
 import { addRoleExp } from './role-level.mjs';
 import { emitRoleLevelUp } from './event-bus.mjs';
+import { initialArtifactAttributes } from './artifact-battle.mjs';
 
 // Ordinary journey (mission) fights.
 // Evidence: FightCmd.fight_start sends pb_fight_request.req = Codec.EncodePB('mission_fight_req');
@@ -85,7 +86,17 @@ export function actionList(codec, simulation) {
       harmBatches.set(id, batch);
       events.push(null);
     }
-    batch.harms.push(...harms);
+    for (const harm of harms) {
+      if (harm.parentAimId === undefined) {
+        batch.harms.push(harm);
+        continue;
+      }
+      const { parentAimId, ...subHarm } = harm;
+      const parent = batch.harms.findLast(hit => hit.aim_id === parentAimId);
+      if (!parent) throw new Error('Additional damage is missing its parent hit');
+      parent.sub_harm_list ??= [];
+      parent.sub_harm_list.push(subHarm);
+    }
   }
   for (const event of simulation.events) {
     if (event.kind === 'round-start') {
@@ -104,12 +115,13 @@ export function actionList(codec, simulation) {
         aim_id: harm.aimId,
         src_id: harm.srcId,
         type: harm.prompt ?? PROMPT_NORMAL_HARM,
-        is_ab_aim: harm.isStatusTick !== true,
+        is_ab_aim: harm.isStatusTick !== true && harm.parentAimId === undefined,
         value: harm.value,
         old_hp: harm.oldHp,
         hp: harm.hp,
         old_shield: harm.oldShield,
-        shield: harm.shield
+        shield: harm.shield,
+        ...(harm.parentAimId === undefined ? {} : { parentAimId: harm.parentAimId })
       })));
     } else if (event.kind === 'heal' && Number(event.actualHeal ?? event.value) > 0) {
       // TID_PROMPT_HEAL (107): FightTable.Prompt[107] is a positive-number
@@ -118,7 +130,7 @@ export function actionList(codec, simulation) {
         aim_id: event.aimId,
         src_id: event.srcId,
         type: PROMPT_HEAL,
-        is_ab_aim: true,
+        is_ab_aim: event.isAbilityAim !== false,
         value: event.actualHeal ?? event.value,
         old_hp: event.oldHp,
         hp: event.hp ?? event.newHp,
@@ -182,7 +194,7 @@ export function actionList(codec, simulation) {
         id: event.id,
         aim_id: event.aimId
       }));
-    } else if (event.kind === 'anger-sync') {
+    } else if (event.kind === 'anger-sync' || event.kind === 'artifact-attr-sync') {
       events.push(action(codec, ACTION_FAT_ATTR_SYNC, 'pb_fat_attr_sync', {
         id: event.id,
         attr_list: event.attrList.map(attr => ({
@@ -273,6 +285,16 @@ function initialFightAttributes(initialEnergy) {
 // by the artifact HUD; it is not one of the player's HeroFighter rows.
 export function captainFighter(members, { team = 1, teamIndex = 1, skills = [], attributes = [], attributeTables } = {}) {
   const leader = members[0];
+  const initial = captainFightAttrs(attributes, attributeTables);
+  const equipped = skills.some(Boolean);
+  const averageAttack = Math.floor(members.reduce((sum, unit) => sum + Number(unit.attack ?? 0), 0) / members.length);
+  const baseAttack = averageAttack + (initial.find(row => row.type === 2)?.value ?? 0);
+  const attackRate = (initial.find(row => row.type === 3)?.value ?? 0) / ATTR_SCALE;
+  const attack = Math.max(0, Math.floor(baseAttack * (1 + attackRate)));
+  const initAttrs = equipped
+    ? [...initial.filter(row => row.type !== 2),
+      { type: 2, value: baseAttack }, { type: 1, value: attack }, ...initialArtifactAttributes(skills)]
+    : initial;
   return {
     id: team * 100,
     tid: 0,
@@ -290,11 +312,12 @@ export function captainFighter(members, { team = 1, teamIndex = 1, skills = [], 
     enable: true,
     final_hp: 1,
     style: Number(leader.style),
-    ability_list: skills.map(row => row.tid),
-    init_attr: captainFightAttrs(attributes, attributeTables),
+    ability_list: equipped ? skills.map(row => row?.tid ?? 0) : [],
+    artifactSkills: skills,
+    init_attr: initAttrs,
     water_gun: 0,
     profession: 0,
-    attack: 0,
+    attack: equipped ? attack : 0,
     defense: 0,
     speed: 0,
     initialEnergy: 0,
@@ -363,7 +386,7 @@ function guideDemoBattleConfig(fightTid, fightTables = readJourneyFightTables(),
 // fighter assembly and action-stream generation. 'encounter' replaces the
 // journey section lookup with an authoritative fight config:
 // { mission: { fight }, enemies: [npc tids], tables: hero tables }.
-export function reportBattle(codec, model, mission, request, attributeTables, encounter = null, heroSkillMultipliers) {
+export function reportBattle(codec, model, mission, request, attributeTables, encounter = null, heroSkillMultipliers, at = Date.now()) {
   const config = encounter ?? missionBattleConfig(mission.missionId);
   if (!config) throw new GameError(5, 'Mission enemy configuration missing');
   // Fight.atk_team is also consumed by client previews. Its presence alone
@@ -477,13 +500,14 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     baseModifiers: unit.baseModifiers,
     skills: unit.skills
   });
-  const simulation = simulateBattle({ attackers: attackers.map(combatUnit), defenders: defenders.map(combatUnit), seed, heroSkillMultipliers });
+  const skills = equippedArtifactAbilities(selected.team, artifacts.owned).slice(0, artifactWearLimit(model, at));
+  const captain = captainFighter(attackers, { teamIndex: selected.teamIndex, skills, attributes: artifacts.captainAttrs, attributeTables });
+  const simulation = simulateBattle({
+    attackers: attackers.map(combatUnit), defenders: defenders.map(combatUnit), captains: [captain], seed, heroSkillMultipliers
+  });
   const finalHp = new Map([...simulation.attackers, ...simulation.defenders].map(unit => [unit.id, unit.hp]));
   for (const unit of attackers) unit.final_hp = finalHp.get(unit.id) ?? unit.final_hp;
   for (const unit of defenders) unit.final_hp = finalHp.get(unit.id) ?? 0;
-  const captain = captainFighter(attackers, {
-    teamIndex: selected.teamIndex, skills: equippedArtifactAbilities(selected.team, artifacts.owned), attributes: artifacts.captainAttrs, attributeTables
-  });
   const fighters = [captain, ...attackers, ...defenders];
   const brief = (team, members) => ({ team_list: [{
     team_index: team,
@@ -839,7 +863,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     const encounter = missionBattleConfig(mission.missionId, undefined, fightTables);
     if (!encounter) throw new GameError(5, 'Mission enemy configuration missing');
     const reportBattleResult = reportBattle(codec, model, mission, request, combat?.attributeTables ?? attributeTables,
-      encounter, combat?.heroSkillMultipliers);
+      encounter, combat?.heroSkillMultipliers, now());
     const { simulation, ...battle } = reportBattleResult;
     const fightTid = Number(encounter.mission.fight);
     const report = {

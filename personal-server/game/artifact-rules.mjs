@@ -1,5 +1,7 @@
 import { readArtifactTables } from '../config/artifact-tables.mjs';
 import { createGameCodec, rawBinary } from '../protocol/game-codec.mjs';
+import { evaluateFunOpen, loadFunOpenRules } from './feature-rules.mjs';
+import { serverDay } from './time.mjs';
 
 export const ARTIFACT_FORGE_TYPES = 3;
 
@@ -107,16 +109,34 @@ export function collectArtifactAttributes({ model, codec, tables = readArtifactT
 }
 
 export function equippedArtifactAbilities(team, owned, tables = readArtifactTables()) {
-  const abilities = [];
-  for (const tid of new Set((team?.artifact_list ?? []).map(Number))) {
+  const seen = new Set();
+  const abilities = (team?.artifact_list ?? []).map(value => {
+    const tid = Number(value);
     const row = owned.get(tid);
-    if (!row) continue;
+    if (!row || seen.has(tid)) return null;
+    seen.add(tid);
     const { config, star, quality } = row;
     // Alternate effect rows with zero cost share the artifact and star keys.
     const rows = tables.abilitiesForArtifact(tid).filter(ability => ability.relation_star === star && ability.momentum_cost > 0);
     const preferred = quality > tables.qualityOf(tid) ? config.up_quality_ability : config.ability;
-    const active = rows.find(ability => ability.tid === preferred) ?? rows[0];
-    if (active) abilities.push(active);
-  }
+    return rows.find(ability => ability.tid === preferred) ?? rows[0] ?? null;
+  });
+  // In the battle report, the slot index selects both the gauge and the cooldown.
+  while (abilities.length && !abilities.at(-1)) abilities.pop();
   return abilities;
+}
+
+let secondGroupRule;
+
+export function artifactWearLimit(model, at, tables = readArtifactTables()) {
+  const { wore_max: firstGroup, max_group: groups } = tables.normal;
+  const level = Number(model.role?.level ?? 1);
+  if (level < tables.wear.get(firstGroup + 1).unlock_wear_level) return firstGroup;
+  secondGroupRule ??= loadFunOpenRules().filter(rule => rule.funId === 1310);
+  const context = { serverDay: serverDay(model.state?.serverOpenedAt, at) };
+  if (!evaluateFunOpen(model.role, secondGroupRule, context).open.has(1310)) return firstGroup;
+  for (let slot = firstGroup * groups; slot > firstGroup; slot--) {
+    if (level >= tables.wear.get(slot).unlock_wear_level) return slot;
+  }
+  return firstGroup;
 }
