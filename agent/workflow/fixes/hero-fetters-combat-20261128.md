@@ -23,6 +23,6 @@ B11 仅覆盖 `lineup_name=921017` 及属性 13、23。其测试只使用初始�
 - 临时 TCP 用 208 保存有效助阵，验证助阵角色同时上阵被拒绝。1316 返回弥撒 30% 抗暴，显式站位的 201 战报初始属性同值，207 可结算。Vell 的 1316/201/207 与 803 重开校验图鉴数值同步。 [临时 TCP 测试](../../../personal-server/test/hero-bond-gateway.test.mjs)
 - 工作区专项 189/189，发布版本独立源码副本 185/185，快速套件 553 通过、2 跳过、0 失败。发布副本回归发现合并属性源码时需保留变异缓存字段 `diff/mutant`，补齐后 661 的缓存变异技能检查通过，工作区重跑属性和羁绊 28/28。[修前断言](../../../analysis/test-runs/hero-fetters-20261128/before.log) [工作区专项](../../../analysis/test-runs/hero-fetters-20261128/focused.log) [发布副本](../../../analysis/test-runs/hero-fetters-20261128/release-copy.log) [工作区复验](../../../analysis/test-runs/hero-fetters-20261128/final-attributes.log) [快速套件](../../../analysis/test-runs/hero-fetters-20261128/fast.log)
 - 3 个纯技能上阵条目 `3030501/4020401/4020501`，以及 21 条只有零值属性的助阵阶需要 `ability` 的原触发、目标与变体。带属性的其余行也可能有独立同场技能。战斗键 94 随面板和开战数据投影，当前模拟器缺对应的圣器出手消费。客户端同场技能及表现待原战报或 APK 校验。独立圣器 `ArtifactTable.Fetter` 与英雄纹章 `HeroBlazonBondTable` 各有自己的养成状态和消费，当前范围是英雄图鉴、编队及助阵。
-- 正式部署及 APK 验收待后续。已结算结果以落盘战报和业务实例为准。
+- 命运一服已运行 `73a16e5`，APK 待验收。已结算结果以落盘战报和业务实例为准。 [发布验收](../public-deployment-20261110/20261128-combat-attributes-realm-1.md)
 
 后续 B13 已为战斗键 94 接入圣器伤害作用域，并核验 35% 减伤对普通英雄技能的影响范围。圣器的实际施放仍待补证。 [B13 圣器属性与技能](artifact-combat-20261128.md)

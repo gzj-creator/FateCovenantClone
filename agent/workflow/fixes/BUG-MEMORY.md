@@ -80,6 +80,8 @@
 - 空服在首个账号建立前也必须能够重启；`empty-realm-v1` 标记写入必须幂等。回归要按“空库首次打开 → roles 仍为 0 时关闭 → 同路径重开”验证，不能只测首次创建或已有角色后的重开。[ER1](empty-realm-restart-idempotent-20261121.md)
 - ADB/iptables 恢复必须对“已经没有目标资源”幂等；对已经清除的 reverse/chain 报错不能阻止其他资源清理和 `network-state` 状态归档。验收同时查退出码、实际规则和状态文件。[T1](local-device-restore-20261118.md)
 
+- 已有区服保留存档的版本更新须单独切换 `release`，核对原开服档案、共用区服列表、数据目录和上线前的 SQLite 一致备份。新建或重开脚本会重建所选区服。 [命运一服发布记录](../public-deployment-20261110/20261128-combat-attributes-realm-1.md)
+
 ### 8. 文档与基线
 
 - 当前源码为 R1 加[数值 R2](../../../docs/gameplay-operations/13-numeric-r2-amendment.md)、[技能 R3](../../../docs/gameplay-operations/14-combat-skills-r3-amendment.md)、[NPC 普攻 R4](../../../docs/gameplay-operations/15-npc-normal-r4-amendment.md)、[普攻选敌 R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md)、[优先整排 R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)、[同类排攻与条件被动 R7](../../../docs/gameplay-operations/18-hero-skill-target-r7-amendment.md)与[新服排期 R8](activity-opening-versions-20261128.md#r8-新服版本选择增补)，另见[新手与英雄羁绊 R9–R10](../../../docs/gameplay-operations/12-final-rule-baseline.md#battle)和[圣器 R11](artifact-combat-20261128.md#r11-圣器属性与上阵技能增补)。实际部署版本另核。旧规划、旧 defaults 与导出副本不能覆盖现行基线；冻结实例和历史 SHA 不追改。

@@ -25,4 +25,4 @@ B3 对专精与突破先扣料后无收益的问题补了属性读写闭环，�
 - 专项 167/167、发布源码副本 133/133、快速套件 560 通过、2 跳过、0 失败。保留旧存档默认主线队伍序号后，两份源码的最终主线、圣器、803 与临时 TCP 回归各 45/45。 [专项](../../../analysis/test-runs/artifact-combat-20261128/focused.log) [发布副本](../../../analysis/test-runs/artifact-combat-20261128/release-copy.log) [快速套件](../../../analysis/test-runs/artifact-combat-20261128/fast.log) [工作区复验](../../../analysis/test-runs/artifact-combat-20261128/final-workspace.log) [发布副本复验](../../../analysis/test-runs/artifact-combat-20261128/final-release-copy.log)
 - 主动技的匹配已进战报初始数据。运行时仍缺气势积累、首次与随后的释放顺序、原动作类型和每件圣器的效果实现。额外技能包括 `sp_ability`、`beyong_ab`、`FlyUpSkill` 与零消耗变体，只有标识或部分原配置。保留这些缺口的待证状态。勇闯名人堂 91104 的独立选择、租借圣器与活动特殊阵容仍需各自的战斗证据。品质、注入、图鉴升阶、皮肤原命令的存量证据缺口见现有养成记录。 [现有养成记录](../gameplay-completion/EQUIP-ARTIFACT/implementation.md)
 - 防复发要求同时核对培养并扣料后战力、战斗初始值和实际结算数值。战报技能列表和实际释放分别断言。含圣器前后两方、旧档、无圣器与冷却档位的场景纳入定向回归。
-- 正式部署和 APK 待验收。
+- 命运一服已运行 `73a16e5`，APK 待验收。 [发布验收](../public-deployment-20261110/20261128-combat-attributes-realm-1.md)
