@@ -51,6 +51,7 @@
 - 世界时间活动按“目标服开服 + (world_time - 参考服开服)”换算；同一行同时有明确 `world_time` 和默认 `refer_day/server_day` 时以 `world_time` 为准。[activity-relative-time-20261111.md](activity-relative-time-20261111.md)
 - 登录模块 1 第 5 项 `ServerInfo.OpenTime` 使用活动日历的开服时间，不能用角色 `createdAt`；区服列表的 `release_time/show_time/open_time` 必须同一基准，不允许隐式回退 `now - 1`。[sprint-claim-expired.md](sprint-claim-expired.md)
 - Type 1085 梦中小屋必须按 `ServerInfo.OpenTime` 推导的开服天数判断：新区第 8 天起、老服世界时间期第 29 天起；不能按绝对公历日或旧 `refer_day=1` 行决定入口。新区只选择当前已到达的最新第 8/15/22 天代际，00:00—05:00 间隙不回退旧版本。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)
+- 新服历史配置的 `refer_day=1` 代表该版本的候选窗口。正式服按已确认的活动版本和配套 ID 选择，同一规则应用于模块 92、183、直接领奖/购买与持久实例。相同显示名的独立玩法或商店各按原窗口。前 90 天的同名重叠审计须通过。[activity-opening-versions-20261128.md](activity-opening-versions-20261128.md)
 - 2026-11-18 已由 `main@4e6f8ad` 部署并通过新进程、五端口、管理页、SQLite 和客户端启动检查；第 4 天登录隐藏 1085、第 8 天入口阶段和 `11502` 每日登录领奖仍须真机确认。[D1](dream-house-schedule-login-20261118.md)
 - ActFrame 的非空 `stage/stage_duration_day/stage_end_time` 必须按原 `GetStageTime` 的数组顺序和阶段 ID 比较生成窗口，并让登录 `stage_time_list`、持久实例和 scheduler 共用同一结果；不完整数组 fail closed。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)
 - `TaskType=1803` 是活动内“每日登录游戏”，与选英雄、选宠物、试炼战报等局部选择无关。客户端显示“奖励已过期”可能只是服务端 `311 任务未完成` 的文案映射，先核 1803 进度语义，不要用放开领奖时限掩盖。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)
@@ -81,7 +82,7 @@
 
 ### 8. 文档与基线
 
-- 当前源码为 R1 加[数值 R2](../../../docs/gameplay-operations/13-numeric-r2-amendment.md)、[技能 R3](../../../docs/gameplay-operations/14-combat-skills-r3-amendment.md)、[NPC 普攻 R4](../../../docs/gameplay-operations/15-npc-normal-r4-amendment.md)、[普攻选敌 R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md)、[优先整排 R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)与[同类排攻与条件被动 R7](../../../docs/gameplay-operations/18-hero-skill-target-r7-amendment.md)；实际部署版本另核。旧规划、旧 defaults 与导出副本不能覆盖现行基线；冻结实例和历史 SHA 不追改。
+- 当前源码为 R1 加[数值 R2](../../../docs/gameplay-operations/13-numeric-r2-amendment.md)、[技能 R3](../../../docs/gameplay-operations/14-combat-skills-r3-amendment.md)、[NPC 普攻 R4](../../../docs/gameplay-operations/15-npc-normal-r4-amendment.md)、[普攻选敌 R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md)、[优先整排 R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)、[同类排攻与条件被动 R7](../../../docs/gameplay-operations/18-hero-skill-target-r7-amendment.md)与[新服排期 R8](activity-opening-versions-20261128.md#r8-新服版本选择增补)；实际部署版本另核。旧规划、旧 defaults 与导出副本不能覆盖现行基线；冻结实例和历史 SHA 不追改。
 - 新证据改变推定必须升级 R 版本，不混改已冻结实例。
 
 ### 9. 英雄属性与战斗数值

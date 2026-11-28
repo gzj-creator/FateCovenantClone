@@ -62,6 +62,7 @@ export function createPremiumActService({
   function activityOpen(actId, at = currentSeconds(), serverRow = null) {
     const config = activityConfig(actId);
     if (!isPremiumActConfig(config) || !giftRowsFor(actId).length) return false;
+    if (calendar?.isLaunchActivitySelected?.(actId) === false) return false;
     if (calendar?.mode === 'all-open') return true;
     const window = activityWindow(config, calendar?.serverOpenedAt, activityReferenceOpenedAt);
     if (window && at >= window.start && at < window.end) {
@@ -102,7 +103,7 @@ export function createPremiumActService({
   }
 
   function openActivityIds(at = currentSeconds()) {
-    const ids = new Set(loginActivityIds.map(Number));
+    const ids = new Set([...loginActivityIds, ...(calendar?.launchActivityIds?.(at) ?? [])]);
     const stored = readStoredActFrame();
     const rows = new Map();
     for (const row of stored?.server?.act_stage_list ?? []) {

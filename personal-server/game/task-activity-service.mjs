@@ -2,7 +2,7 @@ import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { readTaskActivityTables } from '../config/item-task-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
-import { activityWindow } from './activity-calendar.mjs';
+import { activityWindow, createActivityCalendar } from './activity-calendar.mjs';
 import { statisticTaskProgress } from './task-statistics.mjs';
 import { wrapEtfBinary } from './etf-binary.mjs';
 import {
@@ -75,6 +75,7 @@ export function createTaskActivityService({
   gameTables = readGameTables(),
   serverOpenedAt,
   activityReferenceOpenedAt = null,
+  calendar,
   now = Date.now,
   logger = () => {}
 }) {
@@ -82,7 +83,10 @@ export function createTaskActivityService({
   // activityWindow() normalises the opening time itself, but only when it is
   // already an epoch value; the local calendar hands out seconds while the
   // tests and CLI pass an ISO string.
-  const openedAt = openedSeconds(serverOpenedAt ?? store.serverOpenedAt);
+  const openedAt = calendar?.serverOpenedAt ?? openedSeconds(serverOpenedAt ?? store.serverOpenedAt);
+  const schedule = calendar ?? createActivityCalendar({
+    tables: gameTables, serverOpenedAt: openedAt, activityReferenceOpenedAt, now
+  });
   const log = event => { try { logger(event); } catch {} };
   store.inspect(db => ensureTables(db));
   // 14301 personal rows and 100701 server rows share one vitality dimension,
@@ -95,24 +99,30 @@ export function createTaskActivityService({
       .sort((left, right) => Number(left.tid) - Number(right.tid));
   }
 
-  function windowOf(act) {
-    const window = activityWindow(act, openedAt, activityReferenceOpenedAt);
-    if (!window) fail(CODE_UNAVAILABLE, `Task activity ${act.tid} window is not configured`);
-    return window;
+  function windowOf(act, at, activity) {
+    // This family has always kept its original time limit in all-open fixtures.
+    return schedule.mode === 'all-open'
+      ? activityWindow(act, openedAt, activityReferenceOpenedAt)
+      : schedule.windowFor(act.tid, activity, at);
   }
 
-  function runningActivities(at) {
+  function isRunning(act, window, at, activity) {
+    return window && at >= window.start && at < window.end
+      && schedule.isActivityRunning(act.tid, null, activity, at);
+  }
+
+  function runningActivities(at, activity = null) {
     return configured()
-      .map(act => ({ act, window: activityWindow(act, openedAt, activityReferenceOpenedAt) }))
-      .filter(entry => entry.window && at >= entry.window.start && at < entry.window.end)
-      .map(entry => entry.act);
+      .map(act => ({ act, window: windowOf(act, at, activity) }))
+      .filter(({ act, window }) => isRunning(act, window, at, activity));
   }
 
   function runningActivity(actId, at) {
     const act = configured().find(row => Number(row.tid) === actId);
     if (!act) fail(CODE_INVALID, `Unknown task activity ${actId}`);
-    const window = windowOf(act);
-    if (at < window.start || at >= window.end) fail(CODE_NOT_RUNNING, `Task activity ${actId} is not running`);
+    const window = windowOf(act, at, null);
+    if (!window) fail(CODE_UNAVAILABLE, `Task activity ${actId} window is not configured`);
+    if (!isRunning(act, window, at, null)) fail(CODE_NOT_RUNNING, `Task activity ${actId} is not running`);
     return act;
   }
 
@@ -212,7 +222,7 @@ export function createTaskActivityService({
 
   // ActivityMgr decodes module_login_data with the activity's Lua entity, so the
   // role payload is ETF-wrapped the same way the group-buy activity stores it.
-  function applyLoginEntry(activity, act, info) {
+  function applyLoginEntry(activity, act, info, window) {
     activity.act_list ??= [];
     activity.act_parallel_list ??= [];
     activity.act_list = activity.act_list.filter(entry => Number(entry?.state_data?.act_id) !== Number(act.tid));
@@ -225,10 +235,9 @@ export function createTaskActivityService({
     entry.state_data.act_id = Number(act.tid);
     entry.state_data.cur_state_id = RUNNING_STATE_ID;
     entry.state_data.history_time = Array.isArray(entry.state_data.history_time) ? entry.state_data.history_time : [];
-    const window = activityWindow(act, openedAt, activityReferenceOpenedAt);
     const running = entry.state_data.history_time.find(item => Number(item?.state_id) === RUNNING_STATE_ID);
-    if (running) running.enter_time = window?.start ?? 0;
-    else entry.state_data.history_time.push({ state_id: RUNNING_STATE_ID, enter_time: window?.start ?? 0 });
+    if (running) running.enter_time = window.start;
+    else entry.state_data.history_time.push({ state_id: RUNNING_STATE_ID, enter_time: window.start });
     entry.module_login_data = wrapEtfBinary(codec.pack('pb_task_activity_role_info', {
       act_list: [{ version: info.version, finish_task_list: info.finished }]
     })).toString('base64');
@@ -238,7 +247,7 @@ export function createTaskActivityService({
   function synchronizeLogin(activity, at = Math.floor(milliseconds(now()) / 1000)) {
     if (!activity || typeof activity !== 'object') fail(CODE_UNAVAILABLE, 'Activity login data is invalid');
     const applied = [];
-    for (const act of runningActivities(at)) {
+    for (const { act, window } of runningActivities(at, activity)) {
       const version = Number(act.version);
       if (!tables.versions.has(version)) continue;
       const roleId = store.state().roleId;
@@ -246,7 +255,7 @@ export function createTaskActivityService({
         ensureTables(db);
         return stateOf(db, roleId, Number(act.tid), version, at * 1000);
       });
-      applyLoginEntry(activity, act, info);
+      applyLoginEntry(activity, act, info, window);
       applied.push(Number(act.tid));
     }
     if (applied.length) log({ event: 'task_activity_login_synchronized', actIds: applied });
@@ -271,6 +280,6 @@ export function createTaskActivityService({
     },
     isProtobufRequest: type => Number(type) === TASK_ACTIVITY_COMMANDS.finish,
     synchronizeLogin,
-    runningActivityIds: at => runningActivities(at).map(act => Number(act.tid))
+    runningActivityIds: at => runningActivities(at).map(({ act }) => Number(act.tid))
   };
 }

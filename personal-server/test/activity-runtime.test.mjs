@@ -54,6 +54,31 @@ test('gate reads the persisted stage and rejects after the window', t => {
   assert.equal(runtime.gate(1, 'operate', 1_000_250), false);
 });
 
+test('a stale launch-variant instance cannot reopen or settle after adopting the current schedule', t => {
+  const { store, activityStore } = fixture(t);
+  const tables = readGameTables();
+  const openedAt = 1795852476;
+  const calendar = createActivityCalendar({ tables, serverOpenedAt: openedAt });
+  const at = openedAt + 60;
+  const { start, end } = calendar.windowFor(1003001);
+  activityStore.upsertInstance({
+    serverId: 1, actId: 1003001, periodNo: 1, family: '1003',
+    openAt: start, closeAt: end, showUntil: end, stage: 'running'
+  });
+  const events = [];
+  const runtime = createActivityRuntime({
+    store, calendar, tables, activityStore,
+    onSettle: change => events.push(change), onStageChanged: change => events.push(change)
+  });
+  assert.equal(runtime.gate(1003001, 'claim', at), false);
+  assert.equal(runtime.evaluate(1003001, at, { ignorePlayerAccess: true }).reason, 'superseded_launch_version');
+  assert.deepEqual(runtime.tick(at), []);
+  const row = activityStore.instance(1, 1003001, 1);
+  assert.deepEqual([row.stage, row.open_at, row.show_until, row.settled_at], ['closed', start, end, null]);
+  assert.deepEqual(runtime.tick(at + 60), []);
+  assert.deepEqual(events, []);
+});
+
 test('role-level function locks pause login visibility without closing the server instance', t => {
   const { store, activityStore, calendar } = fixture(t);
   const tables = {

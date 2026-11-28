@@ -113,6 +113,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | ER1 | 空服首个账号建立前重启触发迁移唯一键冲突 | [empty-realm-restart-idempotent-20261121.md](empty-realm-restart-idempotent-20261121.md) | `empty-realm-v1` 改为幂等写入，空库连续两次打开后仍可首登；专项 7/7、部署测试 1/1、正式一服连续重启通过，APK 待验收 |
 | L2 | 主服首次签发或重置后从服 SDK 登录失败 | [realm-reset-sdk-sessions-20261128.md](realm-reset-sdk-sessions-20261128.md) | 持续检查配置的会话来源，部署时使用稳定的外部账号标识 |
 | L3 | systemd 启动中误报 `kill EPERM` | [realm-deploy-systemd-startup-20261128.md](realm-deploy-systemd-startup-20261128.md) | 等待同一 PID 写就绪文件，保留退出和超时检测 |
+| A2 | 通用任务、消消乐等历史新服版本同时开放 | [activity-opening-versions-20261128.md](activity-opening-versions-20261128.md) | R8 当期选择贯通登录、领奖、商品和定时器。前 90 天审计、临时 TCP 及命运一服部署通过，APK 待验收 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 

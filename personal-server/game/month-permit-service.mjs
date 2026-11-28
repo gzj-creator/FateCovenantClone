@@ -23,7 +23,7 @@ function positiveBigInt(value, field) {
 // RechargeTable type=130 products have an empty reward list. Their purchase is
 // recorded in the owning activity's pb_month_permit_info.pay_list instead; the
 // native client then refreshes the pass UI from the configured Handle row.
-export function createMonthPermitService({ codec, tables }) {
+export function createMonthPermitService({ codec, tables, calendar }) {
   const monthPermitHandle = rechargeHandleForType(tables, MONTH_PERMIT_RECHARGE);
   if (monthPermitHandle == null) throw new Error('RechargeTable.Handle is missing the month permit handler');
   const gearByRecharge = new Map();
@@ -69,7 +69,11 @@ export function createMonthPermitService({ codec, tables }) {
   }
 
   function activeInfo(model, actId) {
-    const found = forEachInfo(model, row => actId == null || Number(row.info.id) === actId ? row : undefined);
+    const found = forEachInfo(model, row => {
+      const id = Number(row.info.id);
+      if (calendar?.isLaunchActivitySelected?.(id) === false) return;
+      if (actId == null || id === actId) return row;
+    });
     if (found) return found;
     throw new GameError(5, 'Month permit activity is not active');
   }
@@ -105,7 +109,7 @@ export function createMonthPermitService({ codec, tables }) {
         try { message = codec.unpack('pb_month_permit_login_back', innerBytes); } catch { continue; }
         for (const info of message.month_permit_data?.month_permit_list ?? []) {
           const act = tables.ActFrameAct?.get(Number(info.id));
-          if (!act) continue;
+          if (!act || calendar?.isLaunchActivitySelected?.(info.id) === false) continue;
           const gear = gearRows.find(row => Number(row.version) === Number(act.version));
           if (!gear) continue;
           const payList = (info.pay_list ?? []).map(String);
@@ -151,7 +155,7 @@ export function createMonthPermitService({ codec, tables }) {
         try { message = codec.unpack('pb_month_permit_login_back', innerBytes); } catch { continue; }
         for (const info of message.month_permit_data?.month_permit_list ?? []) {
           const act = tables.ActFrameAct?.get(Number(info.id));
-          if (!act) continue;
+          if (!act || calendar?.isLaunchActivitySelected?.(info.id) === false) continue;
           const gear = gearRows.find(row => Number(row.version) === Number(act.version));
           if (!gear) continue;
           const payList = (info.pay_list ?? []).map(String);

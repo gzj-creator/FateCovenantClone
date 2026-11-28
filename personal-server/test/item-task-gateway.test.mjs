@@ -100,12 +100,26 @@ test('FunctionManualCmd 82301 and TaskActivityCmd 105701 share the temporary han
   assert.equal(Buffer.from(manual.got_award ?? '', 'base64').length, 0);
 
   const activityLogin = codec.unpack('pb_act_login', bytesOf(modules.get(92)));
-  const taskActivityEntry = activityLogin.act_list.find(entry => Number(entry.state_data?.act_id) === 1003001);
-  assert.ok(taskActivityEntry, 'task activity login entry is present');
+  const taskIds = new Set([1003001, 1003004, 1003006]);
+  const tasksInModule92 = activityLogin.act_list.filter(entry => taskIds.has(entry.state_data?.act_id));
+  assert.deepEqual(tasksInModule92.map(entry => entry.state_data.act_id), [1003006]);
+  const taskActivityEntry = tasksInModule92[0];
+  const actFrame = codec.unpack('pb_act_server_data', bytesOf(modules.get(183).value[1]));
+  assert.deepEqual(actFrame.act_stage_list.filter(row => taskIds.has(row.act_id)).map(row => row.act_id), [1003006]);
+  assert.deepEqual(actFrame.act_stage_list.filter(row => [184005, 184011, 184016].includes(row.act_id)).map(row => row.act_id), [184016]);
+  const roleFrame = codec.unpack('pb_act_role_login', bytesOf(modules.get(183).value[0]));
+  const accRecharge = roleFrame.data_list.find(row => row.act_stage?.act_id === 106042);
+  const cumRecharge = codec.unpack('pb_acc_recharge_list', Buffer.from(accRecharge.module_login_data, 'base64').subarray(6));
+  assert.ok(cumRecharge.list.some(row => row.act_id === 106042));
+  assert.ok(cumRecharge.list.every(row => ![106026, 106031, 106036, 106037].includes(row.act_id)));
+  const gamesInModule92 = activityLogin.act_list.map(row => row.state_data?.act_id);
+  assert.ok(gamesInModule92.includes(1017015));
+  assert.ok(gamesInModule92.includes(1039013));
+  assert.ok([1007004, 1007006, 1017022, 1033001, 1039006].every(id => !gamesInModule92.includes(id)));
   const wrapped = Buffer.from(taskActivityEntry.module_login_data, 'base64');
   const taskActivityRole = codec.unpack('pb_task_activity_role_info', wrapped.subarray(6));
   assert.equal(taskActivityRole.act_list.length, 1);
-  assert.equal(Number(taskActivityRole.act_list[0].version), 1);
+  assert.equal(Number(taskActivityRole.act_list[0].version), 5);
 
   setStatistic(game.store, 1, 2, 20);
   const claim = await request(82301, 2, await encodeEtf([3]));
@@ -120,15 +134,15 @@ test('FunctionManualCmd 82301 and TaskActivityCmd 105701 share the temporary han
 
   setStatistic(game.store, 29, 2, 50);
   const finished = await request(105701, 5, codec.pack('pb_task_activity_finish_req', {
-    activity_id: 1003001, task_id_list: [1]
+    activity_id: 1003006, task_id_list: [93]
   }));
   assert.equal(finished.err, undefined);
   const finishResponse = codec.unpack('pb_task_activity_finish_rsp', Buffer.from(finished.data, 'base64'));
-  assert.equal(Number(finishResponse.act_info.version), 1);
-  assert.deepEqual(finishResponse.act_info.finish_task_list.map(Number), [1]);
+  assert.equal(Number(finishResponse.act_info.version), 5);
+  assert.deepEqual(finishResponse.act_info.finish_task_list.map(Number), [93]);
   assert.equal(finishResponse.res.changes.find(row => row.tid === '101500').diff_num, '100');
   const repeatedFinish = await request(105701, 6, codec.pack('pb_task_activity_finish_req', {
-    activity_id: 1003001, task_id_list: [1]
+    activity_id: 1003006, task_id_list: [93]
   }));
   assert.equal(repeatedFinish.err.err, 310);
   const vitality = await request(105702, 7, Buffer.alloc(0));
@@ -138,4 +152,8 @@ test('FunctionManualCmd 82301 and TaskActivityCmd 105701 share the temporary han
   const repeatedPoll = await request(105702, 8, Buffer.alloc(0));
   assert.equal(repeatedPoll.err, undefined);
   assert.equal(Number(codec.unpack('pb_task_activity_data_rsp', Buffer.from(repeatedPoll.data, 'base64')).server_vitality), 50);
+  const oldClaim = await request(105701, 9, codec.pack('pb_task_activity_finish_req', {
+    activity_id: 1003001, task_id_list: [1]
+  }));
+  assert.equal(oldClaim.err.err, 309);
 });

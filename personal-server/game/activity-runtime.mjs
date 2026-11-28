@@ -36,6 +36,9 @@ export function createActivityRuntime({
   } = {}) {
     const config = configFor(actId);
     if (!config) return { status: 'closed', visible: false, reason: 'missing_config' };
+    if (calendar.isLaunchActivitySelected?.(actId) === false) {
+      return { status: 'closed', visible: false, reason: 'superseded_launch_version' };
+    }
     return evaluateActivity({
       config,
       at,
@@ -69,6 +72,7 @@ export function createActivityRuntime({
     const changed = [];
     const allOpen = calendar?.mode === 'all-open';
     for (const actId of activityIds(activity)) {
+      if (calendar.isLaunchActivitySelected?.(actId) === false) continue;
       const config = configFor(actId);
       if (!config) continue;
       const occurrence = calendar.occurrenceFor?.(actId, at) ?? null;
@@ -154,6 +158,16 @@ export function createActivityRuntime({
     const srv = serverId();
     const changes = [];
     for (const row of activityStore.listInstances(srv)) {
+      if (calendar.isLaunchActivitySelected?.(row.act_id) === false) {
+        // Retire the stale projection. Its original window, settlement marker
+        // and player ledger remain available for historical receipts.
+        if (row.stage !== 'closed') {
+          activityStore.setStage(srv, row.act_id, row.period_no, 'closed', row.settled_at);
+          activityStore.audit('scheduler', 'activity.stage', `${srv}:${row.act_id}:${row.period_no}`,
+            { stage: row.stage }, { stage: 'closed', reason: 'superseded_launch_version' }, 'launch activity selection');
+        }
+        continue;
+      }
       if (row.show_until == null && row.close_at == null) continue;
       const occurrence = calendar.occurrenceFor?.(Number(row.act_id), at) ?? null;
       let storedStages = [];
@@ -201,6 +215,7 @@ export function createActivityRuntime({
   }
 
   function gate(actId, need, at = clock()) {
+    if (calendar.isLaunchActivitySelected?.(actId) === false) return false;
     const row = activityStore.instance(serverId(), Number(actId));
     if (!row) return false;
     const override = activityStore.activeOverride?.(serverId(), Number(actId), at) ?? null;

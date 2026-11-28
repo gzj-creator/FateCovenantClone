@@ -747,9 +747,7 @@ export function createLocalGame({
   });
   const taskActivity = createTaskActivityService({
     store, codec, tables: readTaskActivityTables(), gameTables: tables,
-    serverOpenedAt: calendar.serverOpenedAt,
-    activityReferenceOpenedAt: calendar.activityReferenceOpenedAt,
-    now: clock, logger
+    calendar, now: clock, logger
   });
   // FriendCmd 20001-20013. The login module slot for res_friend_login is not
   // recovered, so it stays out of the login container until the owner wires it.
@@ -955,7 +953,7 @@ export function createLocalGame({
   const mail=createMailService({store,codec,tables,voucher,publish,logger});
   activitySettlement=createActivitySettlementService({store,activityStore,mail,families:[],now:clock,logger});
   const standardPermit=createPermitService({codec,tables,now:secondsClock});
-  const monthPermit=createMonthPermitService({codec,tables});
+  const monthPermit=createMonthPermitService({codec,tables,calendar});
   const monthPermitRepair=store.hasRoles()
     ? store.transaction((model,db)=>monthPermit.repairLegacyTaskExperience({model,db}))
     : { changed: false, repairs: [] };
@@ -1352,6 +1350,7 @@ export function createLocalGame({
     let actFrameNormalization = null;
     let premiumLogin = null;
     const premiumLoginPreview = premiumAct.openActivityIds(loginSeconds);
+    const scheduledPremiumIds = premiumLoginPreview.filter(id => calendar.isActivityRunning(id, null, activity, loginSeconds));
     if (loginActivities.length || storedModules.has(RELIC_ACTIVITY_LOGIN_MODULE_ID) || premiumLoginPreview.length) {
       const merged = mergeRelicLoginContainer({
         codec,
@@ -1359,7 +1358,7 @@ export function createLocalGame({
         activities: loginActivities,
         normalize: ({ player, server }) => {
           const normalization = calendar.normalizeActFrameLogin(player, server, loginSeconds, {
-            activityIds: [...afterActivityIds],
+            activityIds: [...afterActivityIds, ...scheduledPremiumIds],
             activityGroups: hundredDrawActFrameGroups,
             activity,
             runtimeStates: runtimeLogin

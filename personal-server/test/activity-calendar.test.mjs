@@ -20,6 +20,30 @@ function calendarAt(seconds, windowPolicy = 'absolute') {
   });
 }
 
+test('formal launch schedules only the selected alternatives and preserves separate periods', () => {
+  const firstDay = SERVER_OPENED_AT + 3600;
+  const calendar = calendarAt(firstDay);
+  const open = (ids, at) => ids.filter(id => calendar.isActivityRunning(id, null, null, at));
+  assert.deepEqual(open([1003001, 1003004, 1003006], firstDay), [1003006]);
+  assert.deepEqual(open([1004001, 1004013, 1004014], firstDay), [1004014]);
+  assert.deepEqual(open([1060003, 1060013, 1060004, 1060014], firstDay), [1060013, 1060014]);
+  assert.deepEqual(open([1033001, 1039006, 1039013], firstDay + DAY), [1039013]);
+  assert.deepEqual(open([184005, 184011, 184016, 184017], firstDay), [184016]);
+  assert.deepEqual(open([184005, 184011, 184016, 184017], firstDay + 5 * DAY), [184017]);
+
+  const tripleMatch = [1007004, 1007006, 1007007, 1017015, 1017022];
+  assert.deepEqual(open(tripleMatch, firstDay), [1017015]);
+  assert.deepEqual(open(tripleMatch, calendar.windowFor(1017015).end), []);
+  assert.deepEqual(open(tripleMatch, calendar.windowFor(1017022).start), [1017022]);
+  assert.deepEqual(open(tripleMatch, calendar.windowFor(1017022).end), []);
+
+  // These are different shops or draws even when their title text is shared.
+  assert.deepEqual(open([186703, 186704], firstDay + 7 * DAY), [186703, 186704]);
+  assert.deepEqual(open([1102002, 1102005, 182811, 182814], firstDay + 9 * DAY),
+    [1102002, 1102005, 182811, 182814]);
+  assert.equal(calendarAt(firstDay, 'rebase').isActivityRunning(1003001, null), true);
+});
+
 test('maps the local opening epoch to activity days and 05:00 boundaries', () => {
   assert.equal(serverDayNumber(SERVER_OPENED_AT, SERVER_OPENED_AT - 1), 0);
   assert.equal(serverDayNumber(SERVER_OPENED_AT, SERVER_OPENED_AT), 1);

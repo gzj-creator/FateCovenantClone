@@ -192,7 +192,17 @@ export function createAccRechargeService({ store, codec, tables, calendar, logge
     const modules = new Map(store.state().modules.value);
     const rows = recharges(modules.get(MODULE_ID), codec);
     rows.list ??= [];
-    const loginRows = new Map(existingLoginRows(modules, codec, tables).map(row => [Number(row.act_id), row]));
+    const loginRows = new Map(existingLoginRows(modules, codec, tables)
+      .filter(row => calendar?.isLaunchActivitySelected?.(row.act_id) !== false)
+      .map(row => [Number(row.act_id), row]));
+    const storedIds = new Set(rows.list.map(row => Number(row.act_id)));
+    const awardVersions = new Set([...(tables.AccRechargeAward?.values() ?? [])].map(row => Number(row.version)));
+    for (const id of calendar?.launchActivityIds?.(at) ?? []) {
+      const act = tables.ActFrameAct?.get(id);
+      if (Number(act?.type) === ACT_TYPE && awardVersions.has(Number(act.version)) && !storedIds.has(id)) {
+        rows.list.push({ act_id: id, award_state: loginRows.get(id)?.award_state ?? '' });
+      }
+    }
     activity.act_list ??= [];
     activity.act_parallel_list ??= [];
 
