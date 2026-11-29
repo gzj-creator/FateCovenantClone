@@ -187,6 +187,7 @@
 
 ### 12. 客户端状态镜像与辅助接口
 
+- 主线中途退出先按同连接对齐 `201 → 202/207`，校验首打与重打的战报内容。客户端 `OnLeave` 在 `Fight.exit=false` 时仍可发送强退，服务端须保留匹配的原战报，结算由合法 `207` 提交。回归验证原包重试、结算幂等、编码回滚和 `exit=true` 的放弃。客户端关场原因需对照 `OnLeave` 与 `OnClose` 堆栈。[B15](journey-40201-force-exit-20261129.md)
 - SDK 辅助地址要核实真实目的地址、HTTP 方法及精确路径（含末尾斜杠），并把网关业务错误与 HTTP 失败分别关联到界面。`/ad/api/ip_address//` 本机 GET 200 不代表客户端实际请求命中；实采出现过 POST，19:04 外部探测 404 未阻断 19:10 进服。[S1](sdk-ip-discovery-404-20261118.md)、[E1](entry-display-config-error-20261111.md)
 - 任务进度先看 `TaskType` 的 `progress_type`/`progress_fun`。`ONLY_STATE + progress_fun=0` 的状态进度为 1，不得附加选英雄、选宠物或战斗计数；修复时必须审计该 Type 的全部调用点，并覆盖首次领取、重复领取和重开库。[M1](only-state-task-state-20261118.md)
 - 引导 MethodScript 等待 `GuideNodeEnable` 时核对实际打开的表单和目标 step 日志，不能用大厅字幕代替成功证据。`364070` 的节点 `955` 由冒险笔记表单注册，旅途地图不是该表单；非持久化 step `205020` 无 8000 请求属正常，不改库跳过。[G6](guide-adventure-node-955-20261118.md)

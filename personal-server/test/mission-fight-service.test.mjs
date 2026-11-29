@@ -429,6 +429,36 @@ test('mission progress requires 207 and fight_exit cannot bypass settlement', t 
   assert.equal(resourceAmount(env.store, 100012900), 115n);
 });
 
+test('an interrupted journey can retry settlement after response encoding rolls back', t => {
+  const env = setup(t);
+  setMission(env.store, 30205);
+  let failSettlementEncoding = true;
+  const service = createMissionFightService({
+    store: env.store,
+    playbackEnabled: true,
+    codec: {
+      ...codec,
+      pack(name, value) {
+        if (failSettlementEncoding && name === 'pb_fight_settlement_response') throw new Error('settlement encoding failed');
+        return codec.pack(name, value);
+      }
+    }
+  });
+  const request = fightRequest(40201, { fight_tid: 401 });
+  const start = service.execute(201, request);
+  service.execute(202, codec.pack('pb_fight_exit', { fight_type: 1, is_force: true }));
+  const before = env.store.state();
+  const settle = () => service.execute(207, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));
+  assert.throws(settle, /settlement encoding failed/);
+  assert.deepEqual(env.store.state(), before);
+  assert.deepEqual(service.execute(201, request).data, start.data);
+  failSettlementEncoding = false;
+  const settled = settle();
+  assert.deepEqual(settle().data, settled.data);
+  assert.equal(missionModule(env.store).mission_id, '40201');
+  assert.equal(resourceAmount(env.store, 100012900), 115n);
+});
+
 test('non-mission fights are refused without touching saved state', t => {
   const env = setup(t);
   const before = env.store.state();
