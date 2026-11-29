@@ -126,7 +126,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | A2 | 通用任务、消消乐等历史新服版本同时开放 | [activity-opening-versions-20261128.md](activity-opening-versions-20261128.md) | R8 当期选择贯通登录、领奖、商品和定时器。前 90 天审计、临时 TCP 及命运一服部署通过，APK 待验收 |
 | A3 | 低等级角色收到钻石储蓄罐活动，免费特权功能位与活动状态不一致 | [new-account-activity-popups-20261129.md](new-account-activity-popups-20261129.md) | 修复正式排期的角色门槛。储蓄罐角色 20 级且当期开放，免费特权从开服第 1 日可用。未部署，APK 弹出时机待确认。 |
 | A4 | 新号七日指引显示 `{0}`、活动不可用 | [first-week-goal-client-contract-20261129.md](first-week-goal-client-contract-20261129.md) | 恢复当期模块 92 和在线入场，接通 1030、领奖、短位图及钻石礼包；89 项专项通过，已部署命运一服，APK 待验收 |
-| A5 | 旧账号登录携带采集账号的委托、首领和活动数据 | [login-template-residue-20261130.md](login-template-residue-20261130.md) | 核对真实登录载荷，清理五个已证实的模板模块并保留真实账本。 |
+| A5 | 旧账号登录携带采集账号的委托、首领和活动数据 | [login-template-residue-20261130.md](login-template-residue-20261130.md) | 命运一服已处理六个模块（含首充），真实账本逐行一致，定向 80/80，APK 待验。 |
 | GM1 | GM 页面空库读取、排期功能门槛、玩家查询和投递一致性 | [gm-operations-state-20261129.md](gm-operations-state-20261129.md) | 独立 HTTP/TCP 和 Chromium 通过，正式一服已部署，APK 待验收 |
 | GM2 | 英雄数值发布时的属性缓存和同号技能效果 | [hero-number-publish-20261129.md](hero-number-publish-20261129.md) | 同连接属性与战报、持久化和回滚通过，正式一服已部署，APK 待验收 |
 
