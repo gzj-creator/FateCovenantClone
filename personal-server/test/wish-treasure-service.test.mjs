@@ -74,19 +74,9 @@ test('daily-discount purchases publish wish treasure before recharge and batch a
     codec,
     tables,
     wishTreasure: env.wishTreasure,
+    serverOpenedAt: Math.floor(fixedAt / 1000) - 86400,
     now: () => Math.floor(fixedAt / 1000),
     publish: (type, data) => pushes.push({ type, data })
-  });
-  env.store.transaction(model => {
-    const modules = new Map(model.state.modules.value);
-    const info = codec.unpack('pb_daily_discount_all', rawBinary(modules.get(108)));
-    for (const tid of [6, 2, 5]) {
-      const row = info.daily_discount_list.find(entry => Number(entry.recharge_tid) === tid);
-      row.buy_times = 0;
-      row.buy_additionally = 1;
-    }
-    modules.set(108, { value: codec.pack('pb_daily_discount_all', info).toJSON(), bits: 8 });
-    model.state.modules.value = [...modules];
   });
   wallet.credit({ account_id: 'local-1', amount_cents: 5000, request_id: 'wish-credit' });
 
@@ -97,7 +87,7 @@ test('daily-discount purchases publish wish treasure before recharge and batch a
 
   wallet.buy({ product_id: 46003, request_id: 'wish-additional', extra_buy: true });
   let daily = codec.unpack('pb_daily_discount_all', rawBinary(new Map(env.store.state().modules.value).get(108)));
-  assert.equal(daily.daily_discount_list.find(row => Number(row.recharge_tid) === 6).buy_additionally, 1);
+  assert.equal(daily.daily_discount_list.find(row => Number(row.recharge_tid) === 6).buy_additionally ?? 0, 0);
   assert.equal(daily.daily_discount_list.find(row => Number(row.recharge_tid) === 2).buy_additionally ?? 0, 0);
   assert.equal(daily.daily_discount_list.find(row => Number(row.recharge_tid) === 5).buy_additionally ?? 0, 0);
   const ordersBefore = wallet.snapshot().orders.length;

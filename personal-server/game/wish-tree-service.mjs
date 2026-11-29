@@ -8,6 +8,7 @@ import { hasBit, setBit } from './bit-block.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { gameDayIndex } from './time.mjs';
+import { isDailyDiscountOrder } from './recharge-rules.mjs';
 
 export const WISH_TREE_MODULE = 165;
 const AWARD_BIT_DELTA = 1000;
@@ -25,7 +26,7 @@ function countBits(bits) {
   return count;
 }
 
-function emptyInfo(today) {
+function emptyInfo() {
   return {
     data_list: [...wishTreeTables.WishTreeType.keys()].map(type => ({
       type: String(type),
@@ -33,7 +34,7 @@ function emptyInfo(today) {
       draw_sec: '0',
       normal_times: '0',
       normal_idx_list: wishTreeDefaultAwardTids(type),
-      accrue_day: String(today),
+      accrue_day: '0',
       today_wish_count: '0',
       select_list: [],
       buy_day_list: [],
@@ -42,7 +43,7 @@ function emptyInfo(today) {
   };
 }
 
-function normalizeRow(row, type, today) {
+function normalizeRow(row, type) {
   let changed = false;
   const set = (key, value, { implicitZero = false } = {}) => {
     const current = row[key];
@@ -72,7 +73,7 @@ function normalizeRow(row, type, today) {
     row.normal_idx_list = normalIds;
     changed = true;
   }
-  set('accrue_day', u64(integer(row.accrue_day) || today));
+  set('accrue_day', u64(row.accrue_day));
   set('today_wish_count', u64(row.today_wish_count), { implicitZero: true });
   const selections = Array.isArray(row.select_list) ? row.select_list.map(entry => ({
     award_tid: u64(entry?.award_tid),
@@ -100,7 +101,7 @@ function normalizeRow(row, type, today) {
   return changed;
 }
 
-function ensureRows(info, today) {
+function ensureRows(info) {
   let changed = false;
   if (!Array.isArray(info.data_list)) { info.data_list = []; changed = true; }
   const rows = [];
@@ -109,12 +110,12 @@ function ensureRows(info, today) {
     const type = integer(row?.type);
     if (!wishTreeTables.WishTreeType.has(type) || seen.has(type)) { changed = true; continue; }
     seen.add(type);
-    changed = normalizeRow(row, type, today) || changed;
+    changed = normalizeRow(row, type) || changed;
     rows.push(row);
   }
   for (const type of wishTreeTables.WishTreeType.keys()) {
     if (seen.has(type)) continue;
-    rows.push(emptyInfo(today).data_list.find(row => Number(row.type) === type));
+    rows.push(emptyInfo().data_list.find(row => Number(row.type) === type));
     changed = true;
   }
   rows.sort((a, b) => a.type - b.type);
@@ -122,31 +123,41 @@ function ensureRows(info, today) {
   return { changed, rows };
 }
 
-function orderDaysByType(db) {
+function orderDaysByType(db, codec, roleId, earliestAt, now) {
   const result = new Map([...wishTreeTables.WishTreeType.keys()].map(type => [type, new Set()]));
-  let rows;
-  try {
-    rows = db.prepare('SELECT product_id,created_at FROM recharge_orders ORDER BY rowid').all();
-  } catch {
-    return result;
-  }
+  const rows = db.prepare(`SELECT o.product_id,o.created_at,o.payload_json FROM recharge_orders o
+    JOIN local_wallets w ON w.account_id=o.account_id WHERE w.role_id=? ORDER BY julianday(o.created_at)`).all(roleId);
   for (const row of rows) {
     const type = wishTreeTypeForGift(row.product_id);
-    if (!type) continue;
     const milliseconds = Date.parse(row.created_at);
-    if (!Number.isFinite(milliseconds)) continue;
+    if (!type || !(milliseconds >= earliestAt && milliseconds <= now)) continue;
+    let payload;
+    try { payload = JSON.parse(row.payload_json ?? '{}'); } catch { continue; }
+    if (!payload || !isDailyDiscountOrder(payload, codec)) continue;
     result.get(type).add(dayIndex(milliseconds));
   }
   return result;
+}
+
+function hasRebateHistory(row) {
+  return Number(row.normal_times) > 0 || Number(row.draw_sec) > 0 || row.buy_day_list.length > 0;
+}
+
+function clearStaleAnchor(row, firstPossiblePurchaseDay) {
+  if (Number(row.accrue_day) > 0 && Number(row.accrue_day) < firstPossiblePurchaseDay && !hasRebateHistory(row)) {
+    row.accrue_day = '0';
+    return true;
+  }
+  return false;
 }
 
 export function createWishTreeService({ store, codec, tables, now = Date.now, logger = () => {} }) {
   const log = event => { try { logger(event); } catch {} };
   const readInfo = modules => {
     const raw = modules.get(WISH_TREE_MODULE);
-    if (!raw) return emptyInfo(dayIndex(now()));
+    if (!raw) return emptyInfo();
     const bytes = rawBinary(raw);
-    return bytes.length ? codec.unpack('pb_wish_tree_new', bytes) : emptyInfo(dayIndex(now()));
+    return bytes.length ? codec.unpack('pb_wish_tree_new', bytes) : emptyInfo();
   };
   const writeInfo = (modules, info) => {
     const data = codec.pack('pb_wish_tree_new', info);
@@ -158,17 +169,25 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
   function ensureLoginState() {
     return store.transaction((model, db) => {
       const modules = new Map(model.state.modules.value);
-      const today = dayIndex(now());
+      const at = now();
+      const today = dayIndex(at);
+      const firstPossiblePurchase = Math.max(Number(model.state.serverOpenedAt), Number(model.state.createdAt)) * 1000;
       const info = readInfo(modules);
-      const shape = ensureRows(info, today);
+      const shape = ensureRows(info);
       let changed = shape.changed || !modules.has(WISH_TREE_MODULE);
-      const orders = orderDaysByType(db);
+      const orders = orderDaysByType(db, codec, model.state.roleId, firstPossiblePurchase, at);
       for (const row of info.data_list) {
+        changed = clearStaleAnchor(row, dayIndex(firstPossiblePurchase)) || changed;
+        const orderDays = orders.get(Number(row.type));
+        if (Number(row.accrue_day) === 0 && orderDays.size > 0) {
+          row.accrue_day = String(orderDays.values().next().value);
+          changed = true;
+        }
         const accrueDay = Number(row.accrue_day);
         const cycleEnd = accrueDay + Number(wishTreeTables.WishTreeGlobal.max_accrue_day) - 1;
         const inCycle = day => day >= accrueDay && day <= Math.min(today, cycleEnd);
         const days = new Set(row.buy_day_list.filter(day => inCycle(Number(day))));
-        for (const day of orders.get(Number(row.type)) ?? []) if (inCycle(day)) days.add(String(day));
+        for (const day of orderDays) if (inCycle(day)) days.add(String(day));
         const normalizedDays = [...days].sort((a, b) => Number(a) - Number(b));
         if (normalizedDays.length !== row.buy_day_list.length || normalizedDays.some((day, index) => day !== row.buy_day_list[index])) {
           row.buy_day_list = normalizedDays;
@@ -189,15 +208,21 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
     });
   }
 
-  function recordPurchase({ modules, productId, day, at = now() }) {
+  function recordPurchase({ modules, productId, day, firstPossiblePurchaseAt, at = now() }) {
     const type = wishTreeTypeForGift(productId);
     if (!type) return { type: 0, changed: false };
     const today = dayIndex(at);
     const info = readInfo(modules);
-    const shape = ensureRows(info, today);
+    const shape = ensureRows(info);
     const row = rowFor(info, type);
     if (!row) return { type, changed: false };
     const purchaseDay = Number.isSafeInteger(Number(day)) && Number(day) > 0 ? Number(day) : today;
+    const firstPossiblePurchaseDay = dayIndex(Number(firstPossiblePurchaseAt) * 1000);
+    if (purchaseDay < firstPossiblePurchaseDay || purchaseDay > today) {
+      throw new GameError(310, 'Wish-tree rebate cycle is closed');
+    }
+    clearStaleAnchor(row, firstPossiblePurchaseDay);
+    if (Number(row.accrue_day) === 0) row.accrue_day = String(purchaseDay);
     const cycleEnd = Number(row.accrue_day) + Number(wishTreeTables.WishTreeGlobal.max_accrue_day) - 1;
     if (purchaseDay < Number(row.accrue_day) || purchaseDay > cycleEnd) {
       throw new GameError(310, 'Wish-tree rebate cycle is closed');
@@ -222,10 +247,10 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
     return store.transaction((model, db) => {
       const modules = new Map(model.state.modules.value);
       const info = readInfo(modules);
-      const shape = ensureRows(info, today);
+      const shape = ensureRows(info);
       const row = rowFor(info, giftType);
       if (!row) throw new GameError(5, 'Wish-tree type is not configured');
-      if (today < row.accrue_day) throw new GameError(311, 'Wish-tree draw has not opened');
+      if (today < Number(row.accrue_day)) throw new GameError(311, 'Wish-tree draw has not opened');
       if (Number(row.can_wish_count) <= 0) throw new GameError(310, 'No wish-tree draw is available');
       const list = row.normal_idx_list.map(value => integer(value)).filter(value => value > 0);
       if (!list.length) throw new GameError(5, 'Wish-tree award list is empty');
@@ -277,11 +302,10 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
     }
     const options = wishTreeTables.WishTreeSelectAward.get(awardTid);
     if (!options?.includes(selectTid)) throw new GameError(5, 'Wish-tree selection is not configured');
-    const at = Number(now()), today = dayIndex(at);
     return store.transaction(model => {
       const modules = new Map(model.state.modules.value);
       const info = readInfo(modules);
-      const shape = ensureRows(info, today);
+      const shape = ensureRows(info);
       const row = rowFor(info, giftType);
       if (!row) throw new GameError(5, 'Wish-tree type is not configured');
       const bits = bitsOf(row.normal_bin);

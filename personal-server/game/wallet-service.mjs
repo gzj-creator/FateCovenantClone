@@ -14,6 +14,7 @@ import { isDailyDiscountOrder, rechargeCycleKey } from './recharge-rules.mjs';
 const DAILY_DISCOUNT_RECHARGE = 46;
 const DAILY_DISCOUNT_HANDLE = 40;
 const DAILY_DISCOUNT_MODULE = 108;
+const DAILY_DISCOUNT_MAKEUP_DAYS = 20;
 const key = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(value);
 // res_recharge_success.extra_params is an ETF argument list. RechargeMgr takes
 // its first element and passes it to the recharge event as extraParams; the
@@ -59,7 +60,7 @@ export function createWalletService({
   store, codec, tables, voucher, monthPermit, permitService, monthlyCard, diamondFund, permanentCard, petActivity, premiumActivity, heroDrawActivity,
   groupBuyActivity, buySkinActivity, wishTreasure, wishTree, weekHunt, rechargeBonus, lineFirstRecharge, rechargeExtraAward, minigameActivity,
   regularGift, firstWeekGoal,
-  accountId = 'local-1', phone = '19900000000', publish = () => {}, logger = () => {}, now = () => Math.floor(Date.now() / 1000)
+  serverOpenedAt = store.serverOpenedAt, accountId = 'local-1', phone = '19900000000', publish = () => {}, logger = () => {}, now = () => Math.floor(Date.now() / 1000)
 }) {
   const log = event => { try { logger(event); } catch {} };
   const configuredAccountId = accountId;
@@ -169,45 +170,92 @@ export function createWalletService({
     row.refresh_time ??= info.refresh_time;
     return row;
   };
-  const planDailyDiscountPurchase = (modules, product, seconds, allowAdditional = false) => {
+  const rechargeOrdersFor = (db, account) => db.prepare(
+    'SELECT product_id,created_at,payload_json FROM recharge_orders WHERE account_id=? ORDER BY rowid'
+  ).all(account);
+
+  function dailyMakeupDays(info, orders, seconds, openedAt) {
+    const today = dailyDay(seconds);
+    const openingDay = dailyDay(openedAt);
+    const firstDay = Math.max(openingDay, today - DAILY_DISCOUNT_MAKEUP_DAYS);
+    const purchased = new Map();
+    for (const order of orders) {
+      const product = tables.Recharge.get(order.product_id);
+      if (!dailyDiscountProductIds.has(Number(order.product_id))) continue;
+      const paidAt = Date.parse(order.created_at) / 1000;
+      if (!(paidAt >= openedAt && paidAt <= seconds)) continue;
+      let payload;
+      try { payload = JSON.parse(order.payload_json ?? '{}'); } catch { continue; }
+      if (!payload || !isDailyDiscountOrder(payload, codec)) continue;
+      const paidDay = dailyDay(paidAt);
+      const day = payload.daily_discount_additional === true
+        ? Number(payload.daily_discount_makeup_day ?? payload.day_index)
+        : paidDay;
+      if (!Number.isSafeInteger(day) || day < firstDay || day >= today) continue;
+      if (payload.daily_discount_additional === true && day >= paidDay) continue;
+      for (const tid of affectedDailyDiscountTids(product)) {
+        if (!purchased.has(tid)) purchased.set(tid, new Set());
+        purchased.get(tid).add(day);
+      }
+    }
+    let changed = false;
+    const days = new Map();
+    for (const config of dailyRechargeRows) {
+      const tid = Number(config.tid);
+      const row = dailyDiscountRow(info, tid);
+      const missed = new Set();
+      if (config.is_buy_additionally && Number.isSafeInteger(openedAt) && openedAt > 0 && seconds >= openedAt) {
+        const start = Math.max(firstDay, openingDay + Number(config.start_day ?? 1) - 1);
+        const end = Math.min(today - 1, openingDay + Number(config.end_day ?? 999999) - 1);
+        for (let day = start; day <= end; day++) {
+          if (!purchased.get(tid)?.has(day)) missed.add(day);
+        }
+        days.set(tid, missed);
+      }
+      if (row.buy_additionally !== missed.size) {
+        row.buy_additionally = missed.size;
+        changed = true;
+      }
+    }
+    return { days, changed };
+  }
+
+  function planDailyDiscountPurchase(modules, product, seconds, {
+    orders, openedAt, extraBuy = false, dayIndex = 0
+  }) {
     const facts = dailyPurchaseFacts(product);
     const info = dailyDiscountInfo(modules);
     normalizeDailyDiscount(info, seconds);
+    const { days } = dailyMakeupDays(info, orders, seconds, openedAt);
     const optionalTids = new Set(facts.optionalTids);
     const rows = facts.affectedTids.map(tid => ({
       tid,
       row: dailyDiscountRow(info, tid),
       product: tables.Recharge.get(Number(dailyRechargeRowByTid.get(tid)?.recharge_id ?? product.tid))
     }));
-    const requiredRows = rows.filter(({ tid }) => !optionalTids.has(tid));
-    const regularAvailable = requiredRows.every(({ row, product: affectedProduct }) => affectedProduct && Number(affectedProduct.can_buy_times ?? 0) > row.buy_times);
-    if (regularAvailable) {
-      for (const { row } of requiredRows) row.buy_times += 1;
-      let oneKeyFreeGiftConsumed = false;
-      for (const { tid, row, product: affectedProduct } of rows) {
-        if (!optionalTids.has(tid) || !affectedProduct
-          || Number(affectedProduct.can_buy_times ?? 0) <= row.buy_times) continue;
-        row.buy_times += 1;
-        oneKeyFreeGiftConsumed = true;
-      }
-      return { info, additional: false, oneKeyFreeGiftConsumed };
-    }
-    if (allowAdditional) {
-      // A batch offer owns every component row. The batch row itself can be
-      // non-additional while its component rows carry the replenishment stock.
-      // Consume one additional purchase from every configured component or
-      // reject the whole plan without changing the module.
-      const additionalRows = rows.filter(({ row, product: affectedProduct }) => {
-        const rotation = dailyRechargeRowByTid.get(row.recharge_tid);
-        return Boolean(rotation?.is_buy_additionally)
-          && affectedProduct?.can_buy_times > 0;
-      });
-      if (!additionalRows.length || additionalRows.some(({ row }) => row.buy_additionally <= 0)) return null;
+    if (extraBuy) {
+      const additionalRows = rows.filter(({ tid }) => days.has(tid));
+      if (!additionalRows.length) return null;
+      const candidateDays = [...days.get(additionalRows[0].tid)].filter(day =>
+        additionalRows.every(({ tid }) => days.get(tid).has(day)));
+      const requestedDay = Number(dayIndex ?? 0);
+      if (!Number.isSafeInteger(requestedDay) || requestedDay < 0) throw new GameError(1, 'Invalid daily discount makeup day');
+      const day = requestedDay || candidateDays.at(-1);
+      if (!candidateDays.includes(day)) return null;
       for (const { row } of additionalRows) row.buy_additionally -= 1;
-      return { info, additional: true, oneKeyFreeGiftConsumed: false };
+      return { info, additional: true, day, oneKeyFreeGiftConsumed: false };
     }
-    return null;
-  };
+    const requiredRows = rows.filter(({ tid }) => !optionalTids.has(tid));
+    if (!requiredRows.every(({ row, product }) => product && Number(product.can_buy_times ?? 0) > row.buy_times)) return null;
+    for (const { row } of requiredRows) row.buy_times += 1;
+    let oneKeyFreeGiftConsumed = false;
+    for (const { tid, row, product } of rows) {
+      if (!optionalTids.has(tid) || !product || Number(product.can_buy_times ?? 0) <= row.buy_times) continue;
+      row.buy_times += 1;
+      oneKeyFreeGiftConsumed = true;
+    }
+    return { info, additional: false, oneKeyFreeGiftConsumed };
+  }
   const buyGiftRecords = login => {
     const bytes = login.buy_gift_record ? Buffer.from(login.buy_gift_record, 'base64') : Buffer.alloc(0);
     return bytes.length ? codec.unpack('pb_buy_gift_record_list', bytes).record_list ?? [] : [];
@@ -250,7 +298,7 @@ export function createWalletService({
     db.prepare('INSERT OR IGNORE INTO local_wallets(account_id,role_id) VALUES (?,?)').run(currentAccountId, model.state.roleId);
     // Rebuild the client's gift purchase history from orders so purchase limits
     // remain visible after a server restart or a fresh client login.
-    const rows = db.prepare('SELECT product_id,created_at,payload_json FROM recharge_orders WHERE account_id=? ORDER BY rowid').all(currentAccountId);
+    const rows = rechargeOrdersFor(db, currentAccountId);
     const modules = new Map(model.state.modules.value);
     let changed = false;
     if (diamondFunds.restoreFromOrders({ modules, rows, at: now() })) changed = true;
@@ -288,11 +336,14 @@ export function createWalletService({
       if (tables.Recharge.get(row.product_id)?.type !== DAILY_DISCOUNT_RECHARGE) return false;
       let payload = {};
       try { payload = JSON.parse(row.payload_json ?? '{}'); } catch {}
-      return isDailyDiscountOrder(payload, codec);
+      return Boolean(payload && isDailyDiscountOrder(payload, codec));
     });
     if (modules.has(DAILY_DISCOUNT_MODULE) || hasDailyOrders) {
       const info = dailyDiscountInfo(modules), today = dailyDay(currentSeconds);
       let dailyChanged = normalizeDailyDiscount(info, currentSeconds);
+      const previousRowCount = info.daily_discount_list.length;
+      const makeup = dailyMakeupDays(info, rows, currentSeconds, serverOpenedAt || model.state.serverOpenedAt);
+      dailyChanged ||= makeup.changed || info.daily_discount_list.length !== previousRowCount;
       const counts = new Map(), limits = new Map();
       for (const row of rows) {
         const product = tables.Recharge.get(row.product_id);
@@ -303,7 +354,7 @@ export function createWalletService({
         try { payload = JSON.parse(row.payload_json ?? '{}'); } catch {}
         // A shared RechargeTable row such as 40008 can be bought from both the
         // daily-discount and hundred-schools UIs. Keep their counters separate.
-        if (!isDailyDiscountOrder(payload, codec)) continue;
+        if (!payload || !isDailyDiscountOrder(payload, codec)) continue;
         // Additional buys share the daily row but do not consume its normal
         // `can_buy_times` allowance.
         if (payload.daily_discount_additional === true) continue;
@@ -549,13 +600,17 @@ export function createWalletService({
     }
     if (!(product.can_buy_times > 0)) return;
     if (product.type === DAILY_DISCOUNT_RECHARGE) {
-      const modules = new Map(store.state().modules.value);
-      const plan = planDailyDiscountPurchase(modules, product, now(), extra_buy === true);
-      if (!plan) throw new GameError(307, 'Product purchase limit reached');
-      resolveWeekHuntPurchase(
-        { modules, product, extraBuy: plan.additional, period, dayIndex: day_index, at: now() },
+      const state = store.state(), at = now();
+      const modules = new Map(state.modules.value);
+      const weekPurchase = resolveWeekHuntPurchase(
+        { modules, product, extraBuy: extra_buy === true, period, dayIndex: day_index, at },
         { allowClosedPeriod: Boolean(heroGiftShadowForDailyPurchase(product_id)) }
       );
+      const plan = store.inspect(db => planDailyDiscountPurchase(modules, product, at, {
+        orders: rechargeOrdersFor(db, account_id), openedAt: serverOpenedAt || state.serverOpenedAt,
+        extraBuy: extra_buy === true, dayIndex: weekPurchase?.day ?? day_index
+      }));
+      if (!plan) throw new GameError(307, 'Product purchase limit reached');
       return;
     }
     const purchaseCount = store.inspect(db => scopedPurchaseQuantity(
@@ -621,7 +676,7 @@ export function createWalletService({
       }
       beforeNewOrder(account_id);
       const limitModules = new Map(model.state.modules.value);
-      let dailyPlan = null;
+      let dailyPlan = null, weekPurchase = null;
       const buySkinPurchase = buySkinProduct
         ? buySkinActivity.assertPurchaseAvailable({
           productId: product_id, buySkinTid: buy_skin_tid, activityId: activity_id,
@@ -657,7 +712,14 @@ export function createWalletService({
           const purchaseCount = groupBuyActivity.giftPurchaseCount(product_id, db, groupBuyGift.activityId);
           if (purchaseCount >= product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
         } else if (product.type === DAILY_DISCOUNT_RECHARGE) {
-          dailyPlan = planDailyDiscountPurchase(limitModules, product, purchasedAt, extra_buy === true);
+          weekPurchase = resolveWeekHuntPurchase(
+            { modules: limitModules, product, extraBuy: extra_buy === true, period, dayIndex: day_index, at: purchasedAt },
+            { allowClosedPeriod: Boolean(heroShadowGift), logSkipped: true }
+          );
+          dailyPlan = planDailyDiscountPurchase(limitModules, product, purchasedAt, {
+            orders: rechargeOrdersFor(db, account_id), openedAt: serverOpenedAt || model.state.serverOpenedAt,
+            extraBuy: extra_buy === true, dayIndex: weekPurchase?.day ?? day_index
+          });
           if (!dailyPlan) throw new GameError(307, 'Product purchase limit reached');
         } else {
           const purchaseCount = scopedPurchaseQuantity(
@@ -676,14 +738,8 @@ export function createWalletService({
       // otherwise QuickSDK shows the unrelated insufficient-balance message.
       const balance = db.prepare('SELECT balance_cents FROM local_wallets WHERE account_id=?').get(account_id).balance_cents;
       if (balance < quote.balance_cents) throw new GameError(301, 'Account balance is insufficient');
-      const weekPurchase = dailyPlan
-        ? resolveWeekHuntPurchase(
-          { modules: limitModules, product, extraBuy: dailyPlan.additional, period, dayIndex: day_index, at: purchasedAt },
-          { allowClosedPeriod: Boolean(heroShadowGift), logSkipped: true }
-        )
-        : null;
       const day = dailyDay(purchasedAt);
-      const purchaseDay = weekPurchase?.day ?? (Number.isSafeInteger(day_index) && day_index > 0 ? day_index : day);
+      const purchaseDay = dailyPlan?.day ?? weekPurchase?.day ?? (dailyPlan ? day : positiveInteger(day_index) || day);
       const order = 'local-' + randomUUID();
       const createdAt = new Date(purchasedAt * 1000).toISOString();
       db.prepare('INSERT INTO recharge_orders(order_id,account_id,request_id,product_id,price_cents,payload_json,created_at) VALUES (?,?,?,?,?,?,?)').run(order,account_id,request_id,product_id,product.price,'{}',createdAt);
@@ -728,7 +784,11 @@ export function createWalletService({
       // WishTree is a server-day ledger. RechargeMgr may retain a stale client
       // day or a WeekHunt makeup day in extra_params; neither may move rebate
       // purchases outside the current 14-day cycle.
-      recordWishTreePurchase({ modules, productId: product_id, day, at: purchasedAt * 1000 });
+      if (dailyPlan) recordWishTreePurchase({
+        modules, productId: product_id, day,
+        firstPossiblePurchaseAt: Math.max(serverOpenedAt || model.state.serverOpenedAt, model.state.createdAt),
+        at: purchasedAt * 1000
+      });
       if (petGift) {
         petActivity.recordGiftPurchase({
           model, db, activityId: petGift.activityId, productId: product_id, buyNum: 1,
@@ -838,6 +898,7 @@ export function createWalletService({
         wish_treasure_notification: wishNotification,
         daily_discount_additional: Boolean(dailyPlan?.additional), requested_extra_buy: extra_buy === true,
         daily_discount_purchase: Boolean(dailyPlan),
+        ...(dailyPlan?.additional ? { daily_discount_makeup_day: dailyPlan.day } : {}),
         period: purchasePeriod,
         day_index: purchaseDay,
         ...(weekPurchase ? { week_hunt_period: purchasePeriod, week_hunt_day: purchaseDay } : {}),
@@ -1010,7 +1071,10 @@ export function createWalletService({
           if (purchaseCount + buy_num > product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
         } else if (product.type === DAILY_DISCOUNT_RECHARGE && dailyRechargeRowByProductId.has(product_id)) {
           if (buy_num !== 1) throw new GameError(307, 'Product purchase limit reached');
-          dailyPlan = planDailyDiscountPurchase(new Map(model.state.modules.value), product, purchasedAt, extra_buy === true);
+          dailyPlan = planDailyDiscountPurchase(new Map(model.state.modules.value), product, purchasedAt, {
+            orders: rechargeOrdersFor(db, account_id), openedAt: serverOpenedAt || model.state.serverOpenedAt,
+            extraBuy: extra_buy === true, dayIndex: day_index
+          });
           if (!dailyPlan) throw new GameError(307, 'Product purchase limit reached');
         } else {
           const purchaseCount = scopedPurchaseQuantity(db, account_id, product, purchasedAt, normalizedPeriod);
@@ -1055,10 +1119,9 @@ export function createWalletService({
       addBuyGiftRecord(login, product_id, purchasedAt);
       modules.set(19, serializedBinary(codec.pack('res_recharge_login', login)));
       const dailyDiscount = dailyPlan ? setDailyDiscountInfo(modules, dailyPlan.info) : null;
-      recordWishTreePurchase({
-        modules,
-        productId: product_id,
-        day: wishTree?.supportsProduct?.(product_id) ? dailyDay(purchasedAt) : (normalizedDay > 0 ? normalizedDay : dailyDay(purchasedAt)),
+      if (dailyPlan || !dailyDiscountProductIds.has(product_id)) recordWishTreePurchase({
+        modules, productId: product_id, day: dailyDay(purchasedAt),
+        firstPossiblePurchaseAt: Math.max(serverOpenedAt || model.state.serverOpenedAt, model.state.createdAt),
         at: purchasedAt * 1000
       });
       model.state.modules.value = [...modules];
@@ -1125,7 +1188,8 @@ export function createWalletService({
         extra_buy: extra_buy === true, period: normalizedPeriod, day_index: normalizedDay,
         ...(dailyPlan ? {
           daily_discount_purchase: true,
-          daily_discount_additional: Boolean(dailyPlan.additional)
+          daily_discount_additional: Boolean(dailyPlan.additional),
+          ...(dailyPlan.additional ? { daily_discount_makeup_day: dailyPlan.day } : {})
         } : {}),
         ...(petGift ? { pet_activity_id: petGift.activityId } : {}),
         ...(heroGift ? { hero_activity_id: heroGift.activityId } : {}),

@@ -9,6 +9,7 @@ import {createGameStore} from '../storage/game-store.mjs';
 import {readGameTables} from '../config/game-tables.mjs';
 import {createWalletService} from '../game/wallet-service.mjs';
 import {GameError} from '../game/hero-progression.mjs';
+import {gameDayIndex} from '../game/time.mjs';
 import {grantResources} from '../game/resources.mjs';
 import {createSprintService} from '../game/sprint-service.mjs';
 import {createAdminService} from '../admin/server.mjs';
@@ -17,13 +18,13 @@ import {signSdkParameters} from '../sdk-signing.mjs';
 import {signQuickSdk} from '../quick-sdk.mjs';
 const codec=createGameCodec(),tables=readGameTables();
 const capture=JSON.parse(fs.readFileSync(new URL('../fixtures/login-modules.seed.json',import.meta.url)));
-function setup(t){
+function setup(t,{serverOpenedAt,now}={}){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fc-wallet-')),file=path.join(dir,'game.sqlite');
   const seed=()=>({version:1,roleId:100001,serverId:1,createdAt:1700000000,modules:structuredClone(capture.privateFlows.find(x=>x.messageId==='game:tcp-69:s2c:103').decoded[2]),rolePb:codec.pack('to_client_role_info',{level:9,nick_name:Buffer.from('Local Test')}).toString('base64'),guides:{},lineups:null});
-  let store=createGameStore({databasePath:file,seed,codec});const pushes=[];
-  const make=()=>createWalletService({store,codec,tables,publish:(type,data)=>pushes.push({type,data})});let wallet=make();
+  let store=createGameStore({databasePath:file,seed,codec,serverOpenedAt});const pushes=[];
+  const make=()=>createWalletService({store,codec,tables,now,publish:(type,data)=>pushes.push({type,data})});let wallet=make();
   t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
-  return{get store(){return store;},get wallet(){return wallet;},pushes,reopen(){store.close();store=createGameStore({databasePath:file,seed,codec});wallet=make();}};
+  return{get store(){return store;},get wallet(){return wallet;},pushes,reopen(){store.close();store=createGameStore({databasePath:file,seed,codec,serverOpenedAt});wallet=make();}};
 }
 test('wallet credits and purchases are atomic, idempotent and persistent, including new currency login',async t=>{
   const e=setup(t),credit={account_id:'local-1',amount_cents:10000,request_id:'credit-1',note:'test'};
@@ -139,8 +140,45 @@ test('committed wallet purchase remains successful when immediate notification f
   assert.equal(codec.unpack('res_recharge_login',rawBinary(new Map(e.store.state().modules.value).get(19))).tmp_recharge_record.tmp_record_list[0].order_no,result.order_id);
 });
 
+test('daily discount makeup stock is based on missed days since realm opening', t => {
+  const e = setup(t);
+  const openedAt = Date.parse('2026-11-28T18:00:00+08:00') / 1000;
+  let current = openedAt + 600;
+  const wallet = createWalletService({ store: e.store, codec, tables, serverOpenedAt: openedAt, now: () => current });
+  const allowance = tid => codec.unpack('pb_daily_discount_all', rawBinary(new Map(e.store.state().modules.value).get(108)))
+    .daily_discount_list.find(row => row.recharge_tid === tid)?.buy_additionally ?? 0;
+  const openingDay = gameDayIndex(openedAt);
+  wallet.credit({ account_id: 'local-1', amount_cents: 20000, request_id: 'makeup-test-credit' });
+  assert.equal(allowance(2), 0);
+  assert.throws(() => wallet.buy({ product_id: 40009, request_id: 'pre-open-makeup', extra_buy: true, day_index: openingDay - 1 }), error => error.code === 307);
+  assert.equal(wallet.snapshot().orders.length, 0);
+  wallet.buy({ product_id: 40009, request_id: 'opening-day-normal' });
+
+  current += 2 * 86400;
+  wallet.ensureAccount();
+  assert.equal(allowance(2), 1);
+  assert.equal(allowance(5), 2);
+  assert.throws(() => wallet.assertPurchaseAvailable({ product_id: 46003, extra_buy: true, day_index: openingDay }), error => error.code === 307);
+  const options = { product_id: 46003, request_id: 'batch-makeup', extra_buy: true, day_index: openingDay + 1 };
+  const result = wallet.buy(options);
+  assert.equal(result.daily_discount_additional, true);
+  assert.equal(result.day_index, openingDay + 1);
+  assert.equal(wallet.buy(options).duplicate, true);
+  assert.equal(allowance(2), 0);
+  assert.equal(allowance(5), 1);
+  wallet.ensureAccount();
+  assert.throws(() => wallet.buy({ ...options, request_id: 'batch-makeup-repeat' }), error => error.code === 307);
+  assert.equal(wallet.snapshot().orders.length, 2);
+
+  current += 30 * 86400;
+  wallet.ensureAccount();
+  assert.equal(allowance(2), 20);
+  assert.throws(() => wallet.buy({ ...options, request_id: 'old-makeup', day_index: gameDayIndex(current) - 21 }), error => error.code === 307);
+});
+
 test('daily discount purchases publish and persist the refreshed protobuf with a next-day reset',async t=>{
-  const e=setup(t);e.wallet.credit({account_id:'local-1',amount_cents:100000,request_id:'daily-fund'});
+  const now = Date.parse('2026-11-29T14:00:00Z') / 1000;
+  const e=setup(t, { serverOpenedAt: now - 6 * 86400, now: () => now });e.wallet.credit({account_id:'local-1',amount_cents:100000,request_id:'daily-fund'});
   const result=e.wallet.buy({product_id:40008,request_id:'daily-first'});assert.equal(result.balance_paid_cents,3000);
   const push=codec.unpack('res_recharge_success',e.pushes[0].data);
   const extraParams=await decodeEtf(Buffer.from(push.extra_params,'base64'));assert.equal(extraParams.value.length,1);assert.ok(Array.isArray(extraParams.value[0].value));assert.equal(extraParams.value[0].value[0],false);assert.equal(extraParams.value[0].value[1],0);assert.ok(Number.isSafeInteger(extraParams.value[0].value[2]));
@@ -249,7 +287,8 @@ test('sold-out purchase limit wins over an empty wallet balance',t=>{
 });
 
 test('daily discount additional purchases are finite and survive restart',t=>{
-  const e=setup(t);e.wallet.credit({account_id:'local-1',amount_cents:10000,request_id:'daily-extra-fund'});
+  const now = Date.parse('2026-11-29T14:00:00Z') / 1000;
+  const e=setup(t, { serverOpenedAt: now - 6 * 86400, now: () => now });e.wallet.credit({account_id:'local-1',amount_cents:10000,request_id:'daily-extra-fund'});
   const results=[];
   for(let i=0;i<7;i++)results.push(e.wallet.buy({product_id:40009,request_id:'daily-extra-'+i,extra_buy:i>0}));
   assert.deepEqual(results.map(result=>result.daily_discount_additional),[false,true,true,true,true,true,true]);

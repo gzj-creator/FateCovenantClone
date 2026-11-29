@@ -14,7 +14,7 @@ const capture = JSON.parse(fs.readFileSync(new URL('../fixtures/login-modules.se
 const fixedAt = Date.parse('2026-10-31T06:00:00.000Z');
 const day = milliseconds => Math.floor((Math.floor(milliseconds / 1000) + 10800) / 86400);
 
-function setup(t) {
+function setup(t, at = fixedAt, serverOpenedAt = 1792789200) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-wish-tree-'));
   const file = path.join(directory, 'game.sqlite');
   const seed = () => ({
@@ -27,12 +27,12 @@ function setup(t) {
     guides: {},
     lineups: null
   });
-  let store = createGameStore({ databasePath: file, seed, codec, serverOpenedAt: 1792789200 });
+  let store = createGameStore({ databasePath: file, seed, codec, serverOpenedAt });
   const pushes = [];
   const make = () => {
-    const wishTree = createWishTreeService({ store, codec, tables, now: () => fixedAt });
+    const wishTree = createWishTreeService({ store, codec, tables, now: () => at });
     const wallet = createWalletService({
-      store, codec, tables, wishTree, now: () => Math.floor(fixedAt / 1000),
+      store, codec, tables, wishTree, now: () => Math.floor(at / 1000),
       publish: (type, data) => pushes.push({ type, data })
     });
     return { wishTree, wallet };
@@ -46,7 +46,7 @@ function setup(t) {
     pushes,
     reopen() {
       store.close();
-      store = createGameStore({ databasePath: file, seed, codec, serverOpenedAt: 1792789200 });
+      store = createGameStore({ databasePath: file, seed, codec, serverOpenedAt });
       api = make();
     }
   };
@@ -73,6 +73,34 @@ function insertOrders(env) {
     }
   });
 }
+
+test('a pre-realm capture anchor is recovered from the first qualifying order for this role', t => {
+  const env = setup(t, Date.parse('2026-11-29T14:02:30Z'), Date.parse('2026-11-28T10:00:00Z') / 1000);
+  const other = env.store.resolveAccount('other-account');
+  env.store.runWithRole(other.roleId, () => env.wallet.ensureAccount());
+  assert.notEqual(other.roleId, env.store.read().state.roleId);
+  env.store.inspect(db => db.prepare('INSERT INTO recharge_orders(order_id,account_id,request_id,product_id,price_cents,payload_json,created_at) VALUES (?,?,?,?,?,?,?)')
+    .run('other-order', 'other-account', 'other-request', 40010, 1200, '{"daily_discount_purchase":true}', '2026-11-28T16:00:00Z'));
+  env.store.inspect(db => db.prepare('INSERT INTO recharge_orders(order_id,account_id,request_id,product_id,price_cents,payload_json,created_at) VALUES (?,?,?,?,?,?,?)')
+    .run('old-paid-order', 'local-1', 'old-paid-request', 46003, 900, '{"daily_discount_purchase":true}', '2026-11-29T13:00:00Z'));
+  env.wishTree.ensureLoginState();
+  assert.equal(rowOf(env.store, 1).buy_day_list.length, 1);
+  assert.equal(rowOf(env.store, 1).can_wish_count, '1');
+  assert.equal(Number(rowOf(env.store, 2).can_wish_count ?? 0), 0);
+  env.wallet.credit({ account_id: 'local-1', amount_cents: 10000, request_id: 'rebate-fund' });
+  env.wallet.buy({ product_id: 46003, request_id: 'rebate-first-paid-day' });
+  env.wallet.buy({ product_id: 40010, request_id: 'rebate-second-type' });
+  env.wallet.buy({ product_id: 40008, request_id: 'rebate-same-day' });
+  env.reopen();
+  env.wishTree.ensureLoginState();
+  const today = String(day(Date.parse('2026-11-29T14:02:30Z')));
+  assert.deepEqual(rowOf(env.store, 1).buy_day_list, [today]);
+  assert.deepEqual(rowOf(env.store, 2).buy_day_list, [today]);
+  assert.equal(rowOf(env.store, 1).accrue_day, today);
+  assert.equal(rowOf(env.store, 2).can_wish_count, '1');
+  env.wishTree.draw(2);
+  assert.throws(() => env.wishTree.draw(2), error => error.code === 310);
+});
 
 test('login backfills distinct purchase days into module 165 without changing the draw order', t => {
   const env = setup(t);

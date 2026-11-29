@@ -62,6 +62,7 @@
 - ActFrame 的非空 `stage/stage_duration_day/stage_end_time` 必须按原 `GetStageTime` 的数组顺序和阶段 ID 比较生成窗口，并让登录 `stage_time_list`、持久实例和 scheduler 共用同一结果；不完整数组 fail closed。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)
 - `TaskType=1803` 是活动内“每日登录游戏”，与选英雄、选宠物、试炼战报等局部选择无关。客户端显示“奖励已过期”可能只是服务端 `311 任务未完成` 的文案映射，先核 1803 进度语义，不要用放开领奖时限掩盖。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)
 - 附加账本（Week Hunt、希望树返利）在活动关闭或周期结束时只跳过记账，不能否决仍在开放的主购买。[limited-recruit-gift-week-hunt-20261110.md](limited-recruit-gift-week-hunt-20261110.md)、[wish-tree-rebate-cycle-20261108.md](wish-tree-rebate-cycle-20261108.md)
+- 许愿树和每日特惠创角时清空模板的模块 165/108。返利必须从该角色真实订单验到 91701，早于开服或创角的空周期不能当作已参加。历史补买逐档核对开服、订单和同业务日组件占用；额度展示与扣款前使用同一日期集合。[W7](daily-discount-rebate-and-makeup-20261129.md)
 - 客户端会定时轮询的读取命令不是预留接口；缺实现时返回真实聚合或空状态，不能无条件拒绝（105702 全服活跃值）。[activity-server-vitality-20261111.md](activity-server-vitality-20261111.md)
 
 ### 5. 活动版本与奖励

@@ -160,7 +160,7 @@ function resetStaleProgress(modules, codec, nowSeconds) {
   // for both scalar and per-slot containers, so clear every existing slot.
   // Feature unlocks are account progression too. A new role starts from an
   // empty bitmap and the server-side rule engine fills the level-1 entries.
-  for (const id of [3, 12, 16, 21, 26, 29, 65, 90]) clearModule(modules, id);
+  for (const id of [3, 12, 16, 21, 26, 29, 65, 90, 108, 165]) clearModule(modules, id);
   resetPermits(modules, codec, nowSeconds);
 }
 

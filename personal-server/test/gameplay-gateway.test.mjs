@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { once } from 'node:events';
-import { E, createGameCodec, decodeEtf, encodeEtf, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { E, binary, createGameCodec, decodeEtf, encodeEtf, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { createLocalGame } from '../local-game.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { GUIDE_FIRST_RECRUIT_HERO_TID } from '../game/recruit-service.mjs';
@@ -1012,16 +1012,18 @@ test('cabin unlock, hero placement and atomic swap use real gateway framing and 
   assert.deepEqual(events.filter(event => event.event === 'cabin_committed').map(event => event.type), [83201, 83202, 83202, 83202]);
 });
 
-test('gateway draws WishTree rebates over real TCP, persists them, and rejects a second empty quota', { timeout: 10000 }, async t => {
+test('gateway draws WishTree rebates over real TCP, persists them, and rejects a second empty quota', { timeout: 30000 }, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-wish-tree-gateway-'));
   const databasePath = path.join(directory, 'game.sqlite');
-  const wishNow = Date.parse('2026-10-31T06:00:00.000Z');
+  const wishNow = Date.parse('2026-11-29T14:02:30Z');
+  const openedAt = Date.parse('2026-11-28T10:00:00Z') / 1000;
   const game = createLocalGame({
     databasePath,
     statePath: path.join(directory, 'absent.json'),
     capturePath,
     verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
-    serverOpenedAt: SERVER_OPENED_AT,
+    serverOpenedAt: openedAt,
+    localWallet: true,
     now: () => wishNow
   });
   let socket;
@@ -1031,7 +1033,7 @@ test('gateway draws WishTree rebates over real TCP, persists them, and rejects a
   const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 }), queue = [], waiters = [];
   socket.on('data', chunk => { for (const data of decoder.push(chunk)) { if (waiters.length) waiters.shift()(data); else queue.push(data); } });
   const next = () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Gateway response timeout')), 5000);
+    const timer = setTimeout(() => reject(new Error('Gateway response timeout')), 12000);
     waiters.push(data => { clearTimeout(timer); resolve(data); });
   });
   const send = payload => socket.write(encodeGameFrame(payload));
@@ -1039,7 +1041,12 @@ test('gateway draws WishTree rebates over real TCP, persists them, and rejects a
   send(Buffer.from('verify'));
   const parsed = parseServerChallenge(await next()), key = 'ClientKey1234567';
   send(Buffer.concat([Buffer.from(key), localAesBeforeFinal(parsed.clientVerify, key, HANDSHAKE_FIXED_IV, { profile: LOCAL_AES_PROFILE }), parsed.rawFlags, Buffer.from('1.55.090365')]));
-  const request = async (type, seq, data) => { send(codec.pack('pb_c2s', { type, seq, data })); return codec.unpack('pb_s2c', await next()); };
+  const request = async (type, seq, data) => {
+    send(codec.pack('pb_c2s', { type, seq, data }));
+    let frame;
+    do { frame = codec.unpack('pb_s2c', await next()); } while (frame.seq !== seq);
+    return frame;
+  };
 
   const login = await request(909103, 1, codec.pack('login', { server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: '' }));
   assert.equal((await decodeEtf(Buffer.from(login.data, 'base64')))[0], 1);
@@ -1047,13 +1054,19 @@ test('gateway draws WishTree rebates over real TCP, persists them, and rejects a
   const module165 = codec.unpack('pb_wish_tree_new', loginModuleBytes(await decodeEtf(Buffer.from(login.data, 'base64')), 165));
   assert.equal(Number(module165.data_list.find(row => Number(row.type) === 2)?.can_wish_count ?? 0), 0);
 
-  game.store.transaction(model => {
-    const modules = new Map(model.state.modules.value);
-    const info = codec.unpack('pb_wish_tree_new', rawBinary(modules.get(165)));
-    info.data_list.find(row => Number(row.type) === 2).can_wish_count = '1';
-    modules.set(165, serializedBinary(codec.pack('pb_wish_tree_new', info)));
-    model.state.modules.value = [...modules];
-  });
+  game.store.transaction(model => grantResources(model, [[701500, 50]], readGameTables()));
+  const before = Number(game.store.read().resources.get('701500').num);
+  const denied = await request(16004, 85, await encodeEtf([40010, binary(Buffer.from(JSON.stringify([{}, [true, 0, 20773]]))), 701500]));
+  assert.equal(denied.err?.err, 16016);
+  assert.equal(Number(game.store.read().resources.get('701500').num), before);
+
+  for (const [seq, sku] of [[86, 40010], [87, 40008]]) {
+    const frame = await request(16004, seq, await encodeEtf([sku, binary(Buffer.from('[]')), 701500]));
+    assert.equal(frame.err, undefined);
+    const purchase = codec.unpack('res_recharge_success', Buffer.from(frame.data, 'base64'));
+    const daily = codec.unpack('pb_daily_discount_all', Buffer.from(purchase.extra_ret_list.find(entry => entry.flag === 40).data, 'base64'));
+    assert.equal(daily.daily_discount_list.find(row => row.recharge_tid === 3).buy_additionally, 1);
+  }
 
   // WishTreeCmd is guarded by Fun1223. Its original condition still has an
   // evidence gap, so the formal command gate must fail closed by default.

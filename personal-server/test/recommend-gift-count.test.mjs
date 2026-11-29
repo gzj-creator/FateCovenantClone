@@ -99,7 +99,7 @@ test('type-46 purchase pushes the daily-discount protobuf and persists its purch
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-daily-discount-'));
   const databasePath = path.join(directory, 'game.sqlite');
   const logs = [];
-  const game = createLocalGame({ databasePath, statePath: path.join(directory, 'absent.json'), capturePath, localWallet: true, now: () => Date.parse('2026-10-31T04:00:00Z'), verifySession: (uid, code) => uid === 'local-user' && code === 'test-session', logger: event => logs.push(event) });
+  const game = createLocalGame({ databasePath, statePath: path.join(directory, 'absent.json'), capturePath, localWallet: true, serverOpenedAt: Date.parse('2026-10-19T05:00:00+08:00') / 1000, now: () => Date.parse('2026-10-31T04:00:00Z'), verifySession: (uid, code) => uid === 'local-user' && code === 'test-session', logger: event => logs.push(event) });
   let socket;
   t.after(async () => { socket?.destroy(); await game.close(); fs.rmSync(directory, { recursive: true, force: true }); });
   game.store.transaction(model => grantResources(model, [[701500, 3000]], tables));
@@ -149,7 +149,7 @@ test('type-46 purchase pushes the daily-discount protobuf and persists its purch
   const additionalInfo = codec.unpack('pb_daily_discount_all', Buffer.from(additionalPush.extra_ret_list.find(entry => entry.flag === 40).data, 'base64'));
   const additionalRow = additionalInfo.daily_discount_list.find(row => row.recharge_tid === 3);
   assert.equal(additionalRow.buy_times, 1);
-  assert.equal(additionalRow.buy_additionally, 5);
+  assert.equal(additionalRow.buy_additionally, 11);
   const extraParams = await decodeEtf(Buffer.from(additionalPush.extra_params, 'base64'));
   assert.deepEqual(extraParams.value[0].value, [true, week.version, makeupDay]);
   assert.equal(additionalPush.res.changes.find(row => String(row.tid) === '5971200').diff_num, '10');
