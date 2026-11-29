@@ -1191,7 +1191,7 @@
       "name": "req_destiny_up",
       "module": "DestinyCmd",
       "requires": [
-        1701
+        1022
       ],
       "evidence": {
         "scope": "same_prototype",
@@ -1209,10 +1209,10 @@
             "tgetsPc": 42,
             "callPc": 45,
             "directIds": [
-              1701
+              1022
             ],
             "fileIds": [
-              1701
+              1022
             ]
           }
         ]

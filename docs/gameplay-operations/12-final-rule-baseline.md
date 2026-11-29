@@ -91,6 +91,8 @@
 
 圣器养成、羁绊和上阵技能配置采用 R11 增补。全局培养属性读取模块 50，战报主动技按实际队伍选择。实际出手时序、逐技能效果与团长战力换算仍待证。 [R11 圣器属性与上阵技能](../../agent/workflow/fixes/artifact-combat-20261128.md#r11-圣器属性与上阵技能增补)
 
+星火激活按 R13 核对的原门槛执行。通关主线 3-4（30204）开放功能 1022，命令 82601 检查该功能位。 [R13 星火激活门槛](../../agent/workflow/fixes/destiny-activation-20261129.md#r13-星火激活门槛)
+
 本次只许可下列既有通道作为兼容R1，指纹见[系统调查源码清单](../../analysis/scratchpad/activity-schedule-20261115/instances/decision-source-manifest.json)，不将数字升级为原版：
 
 | 兼容通道 | R1唯一选择 | 精确边界 |

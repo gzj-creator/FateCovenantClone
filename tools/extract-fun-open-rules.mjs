@@ -30,6 +30,7 @@ const CONDITION_BY_GETTER = new Map([
 // still absent, so keep those rows fail-closed until each rule is reviewed.
 const CONDITION_BINDINGS = new Map([
   [1017, new Set([955132601017])],
+  [1022, new Set([955132601022])],
   [1413, new Set([955132601007])],
   [1514, new Set([955132601007])]
 ]);

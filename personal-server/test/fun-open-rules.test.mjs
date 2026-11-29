@@ -17,8 +17,8 @@ test('the exported FunOpen table covers all client rows with source hashes', () 
   assert.equal(new Set(config.rules.map(rule => rule.funId)).size, 523);
   assert.deepEqual(config.summary, {
     rules: 523,
-    ready: 184,
-    evidenceGap: 339,
+    ready: 185,
+    evidenceGap: 338,
     uniqueAsserts: 271,
     mappedAsserts: 271,
     readyAsserts: 95,
@@ -37,6 +37,13 @@ test('bytecode-proven row conditions retain their exact comparator and threshold
   ]);
   assert.deepEqual(byId.get(1003).conditions, [
     { type: 'create_day', operator: '>=', args: { day: 1 } }
+  ]);
+  assert.equal(byId.get(1022).status, 'ready');
+  assert.deepEqual(byId.get(1022).conditions, [
+    { type: 'mission', operator: '>=', args: { missionId: 30204 } }
+  ]);
+  assert.deepEqual(byId.get(1701).conditions, [
+    { type: 'server_day', operator: '>=', args: { day: 8 } }
   ]);
   const serverDays = config.rules.filter(rule => rule.status === 'ready'
     && rule.conditions[0]?.type === 'server_day');

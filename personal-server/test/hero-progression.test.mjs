@@ -418,9 +418,14 @@ test('preset and play-lineup edits validate ownership and duplicate positions at
 test('gateway authenticates locally and handles PB upgrades, ETF stars, business errors and updated login state', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-gateway-test-'));
   const legacyStatePath = path.join(directory, 'legacy.json');
-  fs.writeFileSync(legacyStatePath, JSON.stringify(fixture()));
+  const seed = fixture();
+  const missionSlots = new Map(seed.modules.value).get(8).value;
+  const mission = codec.unpack('pb_mission', rawBinary(missionSlots[0]));
+  mission.mission_id = '30204';
+  missionSlots[0] = serializedBinary(codec.pack('pb_mission', mission));
+  fs.writeFileSync(legacyStatePath, JSON.stringify(seed));
   const events = [];
-    const game = createLocalGame({ databasePath: path.join(directory, 'game.sqlite'), statePath: legacyStatePath, capturePath, activityMode: 'all-open', localWallet: true, verifySession: (uid, code) => uid === 'local-user' && code === 'test-session', logger: event => events.push(event) });
+  const game = createLocalGame({ databasePath: path.join(directory, 'game.sqlite'), statePath: legacyStatePath, capturePath, activityMode: 'all-open', localWallet: true, verifySession: (uid, code) => uid === 'local-user' && code === 'test-session', logger: event => events.push(event) });
   let socket;
   t.after(async () => { socket?.destroy(); await game.close(); fs.rmSync(directory, { recursive: true, force: true }); });
   const address = await game.listen(0);

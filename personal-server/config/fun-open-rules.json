@@ -21,8 +21,8 @@
   },
   "summary": {
     "rules": 523,
-    "ready": 184,
-    "evidenceGap": 339,
+    "ready": 185,
+    "evidenceGap": 338,
     "uniqueAsserts": 271,
     "mappedAsserts": 271,
     "readyAsserts": 95,
@@ -9168,16 +9168,18 @@
       "switch": 0,
       "sysSwitch": 107,
       "funName": 8998,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30204
+          }
+        }
+      ],
       "asserts": [
         955132601022
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601022,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {

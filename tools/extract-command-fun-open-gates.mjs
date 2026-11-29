@@ -59,7 +59,7 @@ export function extractFunOpenConstants(parsed) {
   const constants = new Map();
   for (const instruction of root.instructions) {
     if (instruction.name === 'KSTR') {
-      const value = stringConstant(root, instruction.c);
+      const value = stringConstant(root, instruction.d);
       if (value != null) define(registers, instruction.a, { kind: 'string', value });
       continue;
     }

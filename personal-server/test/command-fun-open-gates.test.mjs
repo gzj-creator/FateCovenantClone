@@ -34,6 +34,27 @@ test('extracts FunOpen constants from the table initializer register flow', () =
   assert.equal(constants.get('TID_SECOND'), 1002);
 });
 
+test('reads the full 16-bit KSTR key when FunOpen switches to TSETV', () => {
+  const constants = [];
+  constants[34] = { type: 'string', value: 'TID_DESTINY' };
+  constants[290] = { type: 'string', value: 'TID_FUN_GUILD_JOINT_ONE_KEY' };
+  const parsed = {
+    rootPrototype: 0,
+    prototypes: [prototype(0, constants, [
+      { name: 'TNEW', a: 0 },
+      { name: 'GSET', a: 0 },
+      { name: 'KSHORT', a: 3, d: 1022 },
+      { name: 'TSETS', a: 3, b: 0, c: 34 },
+      { name: 'KSTR', a: 3, b: 1, c: 34, d: 290 },
+      { name: 'KSHORT', a: 4, d: 1701 },
+      { name: 'TSETV', a: 4, b: 0, c: 3 }
+    ])]
+  };
+  assert.deepEqual(extractFunOpenConstants(parsed), new Map([
+    ['TID_DESTINY', 1022], ['TID_FUN_GUILD_JOINT_ONE_KEY', 1701]
+  ]));
+});
+
 test('finds an exact FunOpenMgr IsOpen argument and command send call', () => {
   const parsed = {
     prototypes: [prototype(3, [
@@ -99,4 +120,5 @@ test('shipped command gate evidence is valid and excludes generic false positive
   assert.deepEqual(rules.find(rule => rule.type === 661).requires, [1321]);
   assert.deepEqual(rules.find(rule => rule.type === 1312).requires, [1051]);
   assert.deepEqual(rules.find(rule => rule.type === 16001).requires, [1590]);
+  assert.deepEqual(rules.find(rule => rule.type === 82601).requires, [1022]);
 });

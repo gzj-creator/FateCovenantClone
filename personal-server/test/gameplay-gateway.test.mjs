@@ -10,6 +10,7 @@ import { createLocalGame } from '../local-game.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { GUIDE_FIRST_RECRUIT_HERO_TID } from '../game/recruit-service.mjs';
 import { grantResources } from '../game/resources.mjs';
+import { openFeatureIds } from '../game/feature-service.mjs';
 import { FAT_ACTION } from '../game/effects/report-codes.mjs';
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
 import { HANDSHAKE_FIXED_IV, LOCAL_AES_PROFILE, localAesBeforeFinal } from '../game-handshake.mjs';
@@ -637,7 +638,7 @@ test('gateway serves meal, stamina exchange and chapter pass on a temporary port
 });
 
 
-function setupReopenableGateway(t) {
+function setupReopenableGateway(t, now = GAME_NOW) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-gameplay-reopen-'));
   const options = {
     databasePath: path.join(directory, 'game.sqlite'),
@@ -645,7 +646,7 @@ function setupReopenableGateway(t) {
     capturePath,
     verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
     serverOpenedAt: SERVER_OPENED_AT,
-    now: () => GAME_NOW
+    now: () => now
   };
   let game = createLocalGame(options);
   t.after(async () => {
@@ -775,6 +776,50 @@ test('gateway restores the claimed 3-4 linear task on a fresh TCP login without 
   assert.deepEqual(replay.res_change.changes, []);
   assert.equal(diamonds(), before + 50n);
   assert.equal(countClaims(), 1);
+});
+
+test('gateway unlocks starfire after 3-4 on server day two and persists the activation', { timeout: 15000 }, async t => {
+  const env = setupReopenableGateway(t, GAME_NOW + 86_400_000);
+  setMission(env.game.store, 30203);
+  setDestiny(env.game.store, { cur_stage: 1, slot_state: Buffer.alloc(13) });
+  env.game.store.transaction(model => {
+    model.resources.get('25002').num = '6';
+  });
+  const featureIds = login => openFeatureIds(codec.unpack('res_fun_open_login', loginModuleBytes(login, 3)));
+  const material = () => env.game.store.read().resources.get('25002').num;
+  const ids = await encodeEtf(new E.OtpErlangList([101, 102, 103, 104, 105, 106], false));
+  assert.equal(ids.length, 19);
+  let client = await connectGameClient(env.game);
+
+  const blocked = await client.request(82601, 2, ids);
+  assert.equal(blocked.err?.err, 309);
+  const premature = await client.request(7000, 3, await encodeEtf([1022]));
+  assert.deepEqual(codec.unpack('res_fun_open', Buffer.from(premature.data, 'base64')).fail_id_list, [1022]);
+  assert.equal(featureIds(client.login).has(1022), false);
+  assert.equal(material(), '6');
+
+  setMission(env.game.store, 30204);
+  const opened = await client.request(7000, 4, await encodeEtf([1022]));
+  const featureReply = codec.unpack('res_fun_open', Buffer.from(opened.data, 'base64'));
+  assert.deepEqual(featureReply.fail_id_list, []);
+  assert.equal(openFeatureIds(featureReply).has(1022), true);
+  assert.equal(openFeatureIds(featureReply).has(1701), false);
+  const activated = await client.request(82601, 5, ids);
+  assert.equal(activated.err, undefined);
+  const result = codec.unpack('pb_destiny_up_back', Buffer.from(activated.data, 'base64'));
+  assert.deepEqual(result.res_client.changes, [{ tid: '25002', diff_num: '-6' }]);
+  assert.equal(material(), '0');
+  assert.equal(result.destiny.cur_stage, 2);
+
+  await env.reopen();
+  client = await connectGameClient(env.game);
+  assert.equal(featureIds(client.login).has(1022), true);
+  assert.equal(featureIds(client.login).has(1701), false);
+  assert.deepEqual(codec.unpack('pb_destiny_data', loginModuleBytes(client.login, 107)), result.destiny);
+  const replay = await client.request(82601, 6, ids);
+  assert.equal(replay.err, undefined);
+  assert.deepEqual(codec.unpack('pb_destiny_up_back', Buffer.from(replay.data, 'base64')).res_client.changes, []);
+  assert.equal(material(), '0');
 });
 
 test('gateway claims a destiny-stage linear task through 9010 and persists it across restart', { timeout: 15000 }, async t => {

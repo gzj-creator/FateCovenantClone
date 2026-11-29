@@ -201,6 +201,8 @@ HeroTable已恢复`FavourIntimacyBase/Level/Item/Const/Cycle/Charm/Content`等�
 <a id="destiny"></a>
 ## 12. 命运节点、推荐阵容与流派
 
+通关主线 3-4（30204）后开放功能 1022，82601 使用该功能位。 [R13 星火激活门槛](../../../agent/workflow/fixes/destiny-activation-20261129.md#r13-星火激活门槛)
+
 82601读取[DestinyTable](../rules/tables/DestinyTable.md)和[destiny-service](../../../personal-server/game/destiny-service.mjs)。当前module107保存`cur_stage/slot_state`，历史module100只作为迁移来源。节点阶段为`floor(nodeTid/100)`，本阶位为`nodeTid%100`；只对当前阶未点亮节点合并`active_res_list`成本，全部扣款后置位。整阶所有配置节点点亮才升阶、清该阶位；旧阶重试返回权威状态，不再次扣物；未来阶和缺行拒绝。节点是否另有顺序/前置、阶段属性进入战斗的原函数仍须核表消费者，不能仅凭位图认定已接入全部命运效果。
 
 <a id="team-suggest"></a>
