@@ -21,11 +21,11 @@
   },
   "summary": {
     "rules": 523,
-    "ready": 183,
-    "evidenceGap": 340,
+    "ready": 184,
+    "evidenceGap": 339,
     "uniqueAsserts": 271,
     "mappedAsserts": 271,
-    "readyAsserts": 94,
+    "readyAsserts": 95,
     "dynamicArgs": {
       "1": "GetRoleLv",
       "2": "GetPassedSection",
@@ -503,8 +503,80 @@
         "CALL",
         "RET1"
       ],
-      "status": "evidence_gap",
-      "reason": "expression_not_supported"
+      "status": "ready",
+      "condition": {
+        "type": "any",
+        "conditions": [
+          {
+            "type": "all",
+            "conditions": [
+              {
+                "type": "mission",
+                "operator": ">=",
+                "args": {
+                  "missionId": 2
+                }
+              },
+              {
+                "type": "server_open_time",
+                "operator": "<=",
+                "args": {
+                  "openTime": 1774817999
+                }
+              }
+            ]
+          },
+          {
+            "type": "all",
+            "conditions": [
+              {
+                "type": "mission",
+                "operator": ">=",
+                "args": {
+                  "missionId": 30203
+                }
+              },
+              {
+                "type": "server_open_time",
+                "operator": ">=",
+                "args": {
+                  "openTime": 1774818000
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "comparisons": [
+        {
+          "methodId": 3,
+          "comparator": "EGreaterThan",
+          "dynamicArg": 2,
+          "getter": "GetPassedSection",
+          "threshold": 2
+        },
+        {
+          "methodId": 8,
+          "comparator": "ELessThan",
+          "dynamicArg": 356,
+          "getter": "GetServerOpenTime",
+          "threshold": 1774817999
+        },
+        {
+          "methodId": 3,
+          "comparator": "EGreaterThan",
+          "dynamicArg": 2,
+          "getter": "GetPassedSection",
+          "threshold": 30203
+        },
+        {
+          "methodId": 3,
+          "comparator": "EGreaterThan",
+          "dynamicArg": 356,
+          "getter": "GetServerOpenTime",
+          "threshold": 1774818000
+        }
+      ]
     },
     {
       "scriptId": 955132601033,
@@ -9244,16 +9316,54 @@
       "switch": 0,
       "sysSwitch": 92027,
       "funName": 53446,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "any",
+          "conditions": [
+            {
+              "type": "all",
+              "conditions": [
+                {
+                  "type": "mission",
+                  "operator": ">=",
+                  "args": {
+                    "missionId": 2
+                  }
+                },
+                {
+                  "type": "server_open_time",
+                  "operator": "<=",
+                  "args": {
+                    "openTime": 1774817999
+                  }
+                }
+              ]
+            },
+            {
+              "type": "all",
+              "conditions": [
+                {
+                  "type": "mission",
+                  "operator": ">=",
+                  "args": {
+                    "missionId": 30203
+                  }
+                },
+                {
+                  "type": "server_open_time",
+                  "operator": ">=",
+                  "args": {
+                    "openTime": 1774818000
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
       "asserts": [
         955132601030
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601030,
-          "reason": "expression_not_supported"
-        }
       ]
     },
     {

@@ -23,7 +23,7 @@ function activityRows(activity) {
 
 export function createActFrameService({
   store, codec, calendar, tables, now = Date.now, logger = () => {}, gmEnabled = () => false,
-  canOperateScheduled = () => false, scheduledLogin = () => null
+  canOperateScheduled = () => false, scheduledLogin = () => null, firstWeekGoal = null
 }) {
   const log = event => { try { logger(event); } catch {} };
   const currentSeconds = () => Math.floor(now() / 1000);
@@ -112,21 +112,26 @@ export function createActFrameService({
     return { activity, changes };
   }
 
-  function activityStateChange(input) {
+  function activityStateChange(input, firstWeekActivityId) {
     const ids = requestIds(input);
+    const legacyIds = calendar.mode !== 'all-open' ? firstWeekGoal?.activityIds ?? [] : [];
+    const requestedFirstWeek = ids.filter(id => legacyIds.includes(id));
+    const change = requestedFirstWeek.length
+      ? firstWeekGoal.legacyChanges(requestedFirstWeek, firstWeekActivityId, currentSeconds()) : null;
     return store.transaction((model, db) => {
-      const { changes: filtered } = reconcile(model, db, ids);
+      const { changes: filtered } = reconcile(model, db, ids.filter(id => !legacyIds.includes(id)));
       return {
-        value: { changes: filtered.length, actIds: ids },
+        value: { changes: filtered.length + (change?.changes.length ?? 0), actIds: ids,
+          ...(change ? { firstWeekActivityId: change.activityId } : {}) },
         data: codec.pack('pb_act_state_change_back', {
-          change_back_data: filtered.map(change => ({
+          change_back_data: [...filtered.map(change => ({
             id: change.act_id,
             exit_state: change.exit_state,
             enter_state: change.enter_state,
             enter_time: change.enter_time,
             module_exit_data: Buffer.alloc(0),
             module_enter_data: Buffer.alloc(0)
-          }))
+          })), ...(change?.changes ?? [])]
         })
       };
     });
@@ -273,7 +278,7 @@ export function createActFrameService({
 
   async function execute(type, context = {}) {
     switch (Number(type)) {
-      case 53001: return activityStateChange(context.etf);
+      case 53001: return activityStateChange(context.etf, context.firstWeekActivityId);
       case 53002: return stageChange(context.etf);
       case 53003: return gmOpen(context.etf);
       case 53004: return gmJumpStage(context.etf);

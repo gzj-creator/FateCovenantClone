@@ -117,6 +117,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | L2 | 主服首次签发或重置后从服 SDK 登录失败 | [realm-reset-sdk-sessions-20261128.md](realm-reset-sdk-sessions-20261128.md) | 持续检查配置的会话来源，部署时使用稳定的外部账号标识 |
 | L3 | systemd 启动中误报 `kill EPERM` | [realm-deploy-systemd-startup-20261128.md](realm-deploy-systemd-startup-20261128.md) | 等待同一 PID 写就绪文件，保留退出和超时检测 |
 | A2 | 通用任务、消消乐等历史新服版本同时开放 | [activity-opening-versions-20261128.md](activity-opening-versions-20261128.md) | R8 当期选择贯通登录、领奖、商品和定时器。前 90 天审计、临时 TCP 及命运一服部署通过，APK 待验收 |
+| A3 | 新号七日指引显示 `{0}`、活动不可用 | [first-week-goal-client-contract-20261129.md](first-week-goal-client-contract-20261129.md) | 恢复当期模块 92 和在线入场，接通 1030、领奖、短位图及钻石礼包；专项和临时 TCP 已过，APK 待验收 |
 | GM1 | GM 页面空库读取、排期功能门槛、玩家查询和投递一致性 | [gm-operations-state-20261129.md](gm-operations-state-20261129.md) | 独立 HTTP/TCP 和 Chromium 通过，正式一服已部署，APK 待验收 |
 | GM2 | 英雄数值发布时的属性缓存和同号技能效果 | [hero-number-publish-20261129.md](hero-number-publish-20261129.md) | 同连接属性与战报、持久化和回滚通过，正式一服已部署，APK 待验收 |
 

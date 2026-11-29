@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { evaluateFunOpen } from '../game/feature-rules.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,11 +17,11 @@ test('the exported FunOpen table covers all client rows with source hashes', () 
   assert.equal(new Set(config.rules.map(rule => rule.funId)).size, 523);
   assert.deepEqual(config.summary, {
     rules: 523,
-    ready: 183,
-    evidenceGap: 340,
+    ready: 184,
+    evidenceGap: 339,
     uniqueAsserts: 271,
     mappedAsserts: 271,
-    readyAsserts: 94,
+    readyAsserts: 95,
     dynamicArgs: {
       1: 'GetRoleLv',
       2: 'GetPassedSection',
@@ -117,5 +118,15 @@ test('only proven numeric condition families and comparators are executable', ()
       assert.equal(rule.conditions.length, rule.asserts.length);
       for (const condition of rule.conditions) assertLeaf(condition);
     }
+  }
+});
+
+test('seven-day guide 1030 uses the original mission gate on either side of the launch cohort boundary', () => {
+  const rule = byId.get(1030);
+  for (const [serverOpenTime, missionId, expected] of [
+    [1774817999, 1, false], [1774817999, 2, true],
+    [1774818000, 30202, false], [1774818000, 30203, true]
+  ]) {
+    assert.equal(evaluateFunOpen({ missionId }, [rule], { serverOpenTime }).open.has(1030), expected);
   }
 });

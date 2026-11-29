@@ -118,14 +118,14 @@ export function currentTaskProgress(model, config, codec, tables) {
 // MissionMgr numbers journey nodes as chapter*100 + index; the common-task group 1201
 // targets use the same numbering (for example 106 is "chapter 1, section 6"), so the
 // current mission cursor converts to a comparable key.
-function journeyKey(row) {
+export function journeyKey(row) {
   const chapter = Number(row?.belong_chapter);
   const index = Number(row?.index);
   if (!Number.isSafeInteger(chapter) || !Number.isSafeInteger(index)) return null;
   return chapter * 100 + index;
 }
 
-function missionCursorRow(model, codec) {
+export function missionCursorRow(model, codec) {
   const module = new Map(model.state.modules.value).get(MISSION_MODULE);
   if (!module || !Array.isArray(module.value) || !module.value[0]) throw new GameError(5, 'Mission login module is missing');
   let mission;
@@ -162,7 +162,7 @@ function eliteMissionCursorRow(model, codec, tables) {
 }
 
 // A chapter counts as passed once every node in it sits behind the cursor.
-function passedChapterCount(rows, cursorKey) {
+export function passedChapterCount(rows, cursorKey) {
   const maxByChapter = new Map();
   for (const row of rows) {
     const key = journeyKey(row);

@@ -35,7 +35,7 @@ import { createHouseAssistantService, HOUSE_ASSISTANT_MODULE_ID } from './house-
 import { readHouseAssistantTables } from '../config/house-assistant-tables.mjs';
 import { createRankService } from './rank-service.mjs';
 import { createRankAchieveService } from './rank-achieve-service.mjs';
-import { createFirstWeekGoalService } from './first-week-goal-service.mjs';
+import { createFirstWeekGoalService, FIRST_WEEK_GOAL_FEATURE_ID } from './first-week-goal-service.mjs';
 import { createGrowthRoadService } from './growth-road-service.mjs';
 import { createFunctionManualService } from './function-manual-service.mjs';
 import { createTaskActivityService } from './task-activity-service.mjs';
@@ -742,7 +742,13 @@ export function createLocalGame({
   });
   const firstWeekGoal = createFirstWeekGoalService({
     store, codec, gameTables: tables, serverOpenedAt: calendar.serverOpenedAt,
-    activityReferenceOpenedAt: calendar.activityReferenceOpenedAt, now: clock, logger
+    activityReferenceOpenedAt: calendar.activityReferenceOpenedAt, now: clock, logger,
+    peakTowerLayer: roleId => peakTower.state(roleId).layer,
+    canAccess: () => calendar.mode === 'all-open' || features.openIds().has(FIRST_WEEK_GOAL_FEATURE_ID),
+    isPaused: (actId, at) => {
+      const override = activityStore.activeOverride(store.serverId, actId, Math.floor(at / 1000));
+      return override?.kind === 'pause' || override?.kind === 'force_close';
+    }
   });
   const growthRoad = createGrowthRoadService({
     store, codec, gameTables: tables, serverOpenedAt: calendar.serverOpenedAt,
@@ -987,7 +993,7 @@ export function createLocalGame({
   const minigameAct=createMinigameActService({store,codec,tables,minigameTables:readMinigameActTables(),calendar,now:clock,random,logger});
   const wallet=localWallet?createWalletService({
     store,codec,tables,voucher,monthPermit,monthlyCard,permitService:standardPermit,publish,logger,petActivity,premiumActivity:premiumAct,heroDrawActivity,groupBuyActivity:groupBuyAct,buySkinActivity:buySkinAct,wishTreasure,wishTree,weekHunt,
-    rechargeBonus,lineFirstRecharge,rechargeExtraAward,minigameActivity:minigameAct,now:() => Math.floor(clock() / 1000)
+    rechargeBonus,lineFirstRecharge,rechargeExtraAward,firstWeekGoal,minigameActivity:minigameAct,now:() => Math.floor(clock() / 1000)
   }):undefined;
   const welfare=createWelfareService({store,codec,tables,wallet,calendar,now:clock,logger});
   const benefitCommerce=createBenefitCommerceService({store,codec,tables,now:clock,logger});
@@ -1008,7 +1014,7 @@ export function createLocalGame({
     const storyService = createStoryService({ store, codec, now: clock, logger });
     const cdkeyService = createCdkeyService({ store, codec, tables, now: clock, logger });
     const actFrameService = createActFrameService({
-      store, codec, calendar, tables, now: clock, logger, gmEnabled, canOperateScheduled,
+      store, codec, calendar, tables, now: clock, logger, gmEnabled, canOperateScheduled, firstWeekGoal,
       scheduledLogin: (actId, at) => taskActivity.scheduledTaskLogin(actId, at) ?? actReward.scheduledHeroSignLogin(actId, at)
     });
     const skinService = createSkinService({ store, codec, tables, now: clock, logger });
@@ -1086,7 +1092,7 @@ export function createLocalGame({
     store, codec, tables: readStarMissionTables(), activityTables: tables.Activity,
     gameTables: tables, now: clock, logger
   });
-  async function loginPayload() {
+  async function loginPayload(onFirstWeekLogin = null) {
     const taskLoginRepair = tasks.ensureLoginState();
     if (taskLoginRepair.changed) logger({ event: 'task_login_state_repaired', ...taskLoginRepair });
     const repairedLineups = lineups.ensureLoginState();
@@ -1175,7 +1181,6 @@ export function createLocalGame({
       binary(rankAchieveLogin.cross),
       binary(rankAchieveLogin.cross)
     ]);
-    modules.set(firstWeekGoal.moduleId, binary(firstWeekGoal.loginPayload(clock())));
     growthRoad.ensureLoginState(clock());
     modules.set(growthRoad.moduleId, binary(growthRoad.loginPayload(clock())));
     modules.set(functionManual.moduleId, binary(functionManual.loginPayload()));
@@ -1230,6 +1235,11 @@ export function createLocalGame({
       ...(activity.act_parallel_list ?? []).flatMap(group => (group.states_data ?? []).map(state => Number(state.act_id)))
     ]);
     const schedule = calendar.applyLoginSchedule(activity, loginSeconds);
+    const firstWeekLogin = calendar.mode === 'all-open'
+      ? { payload: firstWeekGoal.loginPayload(loginSeconds), activityId: null }
+      : firstWeekGoal.synchronizeLogin(activity, loginSeconds);
+    modules.set(firstWeekGoal.moduleId, binary(firstWeekLogin.payload));
+    onFirstWeekLogin?.(firstWeekLogin.activityId);
     const petLogin = await petActivity.synchronizeLogin(activity, loginSeconds);
     const heroDrawLogin = heroDrawActivity.synchronizeLogin(activity, loginSeconds);
     const currentArtifactId = currentRelicActivityId('artifact', null, loginSeconds);
@@ -1598,7 +1608,8 @@ export function createLocalGame({
     const id = crypto.randomUUID();
     const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 });
     let phase = 'verify', challenge, chain = Promise.resolve(), onlineGiftSessionAttempted = false;
-    let connectionRoleId = null, subscribedRoleId = null;
+    let connectionRoleId = null, subscribedRoleId = null, firstWeekActivityId = null;
+    const setFirstWeekActivityId = actId => { firstWeekActivityId = actId; };
     const push=(type,data)=>{if(!socket.destroyed)socket.write(encodeGameFrame(pack('pb_s2c',{type,data})));};
     const unsubscribe = () => {
       if (subscribedRoleId == null) return;
@@ -1762,7 +1773,7 @@ export function createLocalGame({
       if (firstWeekGoal.supports(type)) {
         try {
           const decoded = request.data?.length ? await decodeEtf(request.data) : undefined;
-          const result = firstWeekGoal.execute(type, decoded?.value ?? decoded);
+          const result = firstWeekGoal.execute(type, decoded?.improper === false ? decoded.value : decoded, { clientRequest: true });
           send(seq, result.data);
           log({ event: 'first_week_goal_command_committed', type, seq, ...result.value });
         } catch (error) {
@@ -1935,7 +1946,7 @@ export function createLocalGame({
           }
           connectionRoleId = state.roleId;
           socketRoles.set(socket, connectionRoleId);
-          const payload = await store.runWithRole(connectionRoleId, () => loginPayload());
+          const payload = await store.runWithRole(connectionRoleId, () => loginPayload(setFirstWeekActivityId));
           if (socket.destroyed) return;
           send(seq, payload); phase = 'ready'; subscribe(state.roleId);
           log({ event: 'login_dev_accepted', type, seq, roleId: state.roleId });
@@ -1972,7 +1983,7 @@ export function createLocalGame({
         const state = store.read(connectionRoleId);
         if (wallet) store.runWithRole(connectionRoleId, () => wallet.ensureAccount());
         onlineGiftSessionAttempted = true;
-        const payload = await store.runWithRole(connectionRoleId, () => loginPayload());
+        const payload = await store.runWithRole(connectionRoleId, () => loginPayload(setFirstWeekActivityId));
         if (socket.destroyed) return;
         send(seq, payload); phase = 'ready'; subscribe(connectionRoleId);
         log({ event: 'login_sent', moduleCount: state.state.modules.value.length, roleId: state.state.roleId, accountCreated: account.created }); return;
@@ -1996,7 +2007,12 @@ export function createLocalGame({
                 : Number(type) === 76003 ? unpack('pb_skin_wear_req', request.data ?? Buffer.alloc(0))
                   : Number(type) === 76006 ? unpack('pb_toggle_ignore_fantasy_skin_req', request.data ?? Buffer.alloc(0))
                     : undefined;
-          const result = await service.execute(type, { etf, request: parsed });
+          const result = await service.execute(type, {
+            etf, request: parsed, firstWeekActivityId
+          });
+          if (type === 53001 && result?.value?.firstWeekActivityId !== undefined) {
+            setFirstWeekActivityId(result.value.firstWeekActivityId);
+          }
           if (result?.etfTerm !== undefined) send(seq, await encodeEtf(result.etfTerm));
           else if (result?.data) send(seq, result.data);
           log({ event: 'role_support_command_committed', type, seq });

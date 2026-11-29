@@ -203,9 +203,11 @@ shop_id = floor(Item.tid / 10000000)
 <a id="first-week"></a>
 ## 12. 首周目标、成长之路与手册各有领奖身份
 
-67004进度奖、67005任务奖读取[FirstWeekGoalTable](../rules/tables/FirstWeekGoalTable.md)与[first-week-goal-service](../../../personal-server/game/first-week-goal-service.mjs)，登录module59015。当前候选活动要求`Activity.func=46`、目标version有表、server_day和开服时间min/max满足，且处于活动窗口，多个候选取version/id最高者。实例键为`activityId:start:end`，不是只用“第几天”或固定version。
+七日指引按服龄投放 `46003`（第 1 至 7 日）和 `46002`（第 8 至 14 日），开服时间早于 `1774818000` 的旧批次首期为 `46001`。角色按 FunOpen 1030 判断，新批次通关 `30203` 开启，旧批次保持原断言门槛。模块 92 活动行以 ETF BINARY 包装 `pb_first_week_goal`，在线 `53001` 的阶段进入直接传 protobuf。 [A3 七日指引修复](../../../agent/workflow/fixes/first-week-goal-client-contract-20261129.md)
 
-任务进度按TaskType权威来源核，任务奖励的积分物品匹配scoreTid后，**只有已成功领取的任务奖**计入可领进度奖的分数，不能把所有已达标但未领的任务先算成已得分。领取键含`role+periodKey+kind+itemId`，进度奖与任务奖不能共用一个无类型tid。空请求当前代表一键取全部可领项；重复tid拒绝，不通过请求列表重复累加积分。活动版本、领奖位、资源和积分投影都须重登一致。
+`67004` 原客户端参数为 `[dayTid,selection]`，普通奖传 0。`67005` 参数为 `[dayTid,taskTid]`，任务必须属于指定日且已解锁。任务和进度的登录领取位分别取 `taskTid % 1000`、`dayTid % 100`，SQLite 继续存完整 ID 和活动起止构成的期键。积分只累计当期实际已领任务奖的积分物品。选择奖、跨日挑战结算及尚缺权威进度的任务按原有受限范围处理。 [FirstWeekGoalTable](../rules/tables/FirstWeekGoalTable.md)
+
+日礼包由当期 `FirstWeekGoal.gift` 与 Recharge 行关联，`16005` 使用原物品价格和限购，购买后 flag 38 刷新任务和礼包状态。
 
 <a id="growth-road"></a>
 69001/69002读取[GrowthRoadTable](../rules/tables/GrowthRoadTable.md)与[growth-road-service](../../../personal-server/game/growth-road-service.mjs)，module53696。当前按`Activity.func=17`及关联活动/版本核窗口，分别保存`road_version/progress_value/rev_overdue`与`role+version+kind+itemId`领取行。TaskType1102—1110可读统计；1111—1113依赖progress_fun203/82等尚缺生产者，必须明确不可领，不能用角色等级或任意统计补足。`rev_overdue`是独立过期领取资格，不因窗口结束就默认发最高奖。

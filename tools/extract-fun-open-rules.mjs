@@ -34,11 +34,12 @@ const CONDITION_BINDINGS = new Map([
   [1514, new Set([955132601007])]
 ]);
 
-// These two assertion bodies have had their short-circuit truth tables checked
+// These assertion bodies have had their short-circuit truth tables checked
 // instruction by instruction. Other visually similar bodies remain closed until
 // their branch targets and negative cases are reviewed independently.
 const COMPOUND_CONDITION_BINDINGS = new Set([
   955132601006,
+  955132601030,
   955132601155
 ]);
 
@@ -49,6 +50,7 @@ const COMPOUND_CONDITION_BINDINGS = new Set([
 const NUMBER_THRESHOLD_BINDINGS = new Set([
   955132601006,
   955132601017,
+  955132601030,
   955132601155
 ]);
 
@@ -191,6 +193,16 @@ function compoundExpression(prototype, scriptId, dynamicArgGetters) {
   const instructions = prototype.instructions;
   const connector = (index, opcode) => instructions[index]?.name === opcode
     && instructions[index + 1]?.name === 'JMP';
+
+  // The current client returns the final comparison directly in this 43-op
+  // function. Each short-circuit jump must land on its proven branch target.
+  const jumps = [10, 21, 32].map(index =>
+    instructions[index]?.name === 'JMP' ? index + 1 + instructions[index].d - 32768 : null);
+  if (scriptId === 955132601030) return instructions.length === 43
+    && connector(9, 'ISF') && connector(20, 'IST') && connector(31, 'ISF')
+    && instructions[42].name === 'RET1' && instructions[42].a === 1
+    && jumps[0] === 22 && jumps[1] === 42 && jumps[2] === 42
+    ? { shape: 'any_all', starts: [0, 11, 22, 33] } : null;
 
   // The reviewed two-expression form is `a AND b`.
   if (instructions.length === 21 && connector(9, 'ISF')) {

@@ -58,7 +58,7 @@ const parseStoredPayload = json => reviveJsonBuffers(JSON.parse(json ?? '{}'));
 export function createWalletService({
   store, codec, tables, voucher, monthPermit, permitService, monthlyCard, diamondFund, permanentCard, petActivity, premiumActivity, heroDrawActivity,
   groupBuyActivity, buySkinActivity, wishTreasure, wishTree, weekHunt, rechargeBonus, lineFirstRecharge, rechargeExtraAward, minigameActivity,
-  regularGift,
+  regularGift, firstWeekGoal,
   accountId = 'local-1', phone = '19900000000', publish = () => {}, logger = () => {}, now = () => Math.floor(Date.now() / 1000)
 }) {
   const log = event => { try { logger(event); } catch {} };
@@ -968,6 +968,8 @@ export function createWalletService({
       const balance = walletRow.balance_cents;
       const chargeCents = Number(product.pay_type) === 0 ? balancePrice : 0;
 
+      const firstWeekGift = firstWeekGoal?.isGift(product_id)
+        ? firstWeekGoal.validateGiftPurchase({ db, model, product, buyNum: buy_num, at: purchasedAt }) : null;
       let dailyPlan = null;
       if (monthlyCard) {
         monthlyCards.assertPurchaseAvailable({
@@ -992,7 +994,7 @@ export function createWalletService({
       if (standardPermit) {
         standardPermits.assertPurchaseAvailable({ modules: new Map(model.state.modules.value), product });
       }
-      if (product.can_buy_times > 0) {
+      if (!firstWeekGift && product.can_buy_times > 0) {
         if (heroGift) {
           if (!heroDrawActivity.giftPurchaseAllowed(product_id, buy_num, db, purchasedAt)) {
             throw new GameError(307, 'Product purchase limit reached');
@@ -1107,6 +1109,7 @@ export function createWalletService({
         });
         extraRetList.push(heroDrawActivity.rechargeExtra(heroGift.activityId, db));
       }
+      if (firstWeekGift) extraRetList.push(firstWeekGoal.giftPurchaseExtra(db, model.state.roleId, firstWeekGift));
       if (regularGifts.supportsProduct(product_id)) {
         const latestModules = new Map(model.state.modules.value);
         const regularGiftInfo = regularGifts.purchaseExtra({ modules: latestModules, db, at: purchasedAt });

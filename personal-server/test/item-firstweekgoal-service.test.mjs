@@ -104,7 +104,8 @@ test('67004 claims score-gated progress once and 67005 claims all currently elig
   const { store, service } = setup(t, { progressForTask: () => 999 });
   service.execute(67005, [1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108]);
   const targetBefore = resource(store, 23300504);
-  const progress = service.execute(67004, [501]);
+  const progress = service.execute(67004, [501, 0], { clientRequest: true });
+  assert.deepEqual(Buffer.from(decodedInfo(progress.data).progress_award, 'base64'), Buffer.from([0x40]));
   assert.equal(progress.value.score, 40);
   assert.equal(resource(store, 23300504), targetBefore + 60n);
   assert.throws(() => service.execute(67004, [501]), error => error.code === 310);
@@ -159,6 +160,20 @@ test('response encoding and SQLite failures roll back reward and claim writes', 
 test('unrecovered task progress is a business rejection rather than a fixed success', t => {
   const { store, service } = setup(t);
   setStatistic(store, 999);
-  assert.throws(() => service.execute(67005, [1101]), error => error.code === 5 && /progress is unavailable/.test(error.message));
+  assert.throws(() => service.execute(67005, [1306]), error => error.code === 5 && /progress is unavailable/.test(error.message));
   assert.equal(claimCount(store), 0);
+});
+
+test('client reward pairs validate the configured day, future day and reward selection', t => {
+  const { store, service } = setup(t);
+  const wire = { clientRequest: true };
+  assert.throws(() => service.execute(67005, [501, 1201], wire), error => error.code === 1);
+  assert.throws(() => service.execute(67005, [201, 2101], wire), error => error.code === 1);
+  assert.throws(() => service.execute(67005, [504, 1401], wire), error => error.code === 5 && /locked/.test(error.message));
+  assert.throws(() => service.execute(67005, [501, 1151], wire), error => error.code === 5 && /settlement/.test(error.message));
+  assert.throws(() => service.execute(67004, [501, 1], wire), error => error.code === 1);
+  assert.equal(claimCount(store), 0);
+  const claimed = service.execute(67005, [501, 1101], wire);
+  assert.deepEqual(claimed.value.ids, [1101]);
+  assert.equal(claimed.value.score, 5);
 });
