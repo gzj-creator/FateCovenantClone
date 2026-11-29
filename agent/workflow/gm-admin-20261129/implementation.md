@@ -1,6 +1,6 @@
 # GM 后台与活动运营计划
 
-命运一服管理端监听 `127.0.0.1:18883`。现行页面已有钱包、代金券、充值订单、余额流水、活动实例及功能与活动覆盖。完整月历、玩家管理、通用道具邮件和统一审计入口是本轮补齐的范围。
+命运一服管理端监听 `127.0.0.1:18883`。本轮在钱包、代金券、充值订单、余额流水及活动覆盖的基础上，增加了活动月历、玩家管理、道具邮件、统一操作记录和英雄数值发布。
 
 1. **活动排期**。按区服查看月历和活动实例，从有服务端实现的通用任务和英雄签到模板创建单次或周期排期。支持编辑未开始的排期、停止后续场次及暂停、恢复、提前结束当期。场次独立记录领取和结算状态。
 2. **玩家管理**。按角色 ID、账号、昵称或手机号查找玩家，查看角色、钱包和在线状态。支持踢下线、永久或限时封禁及手动解封。封禁切断当前区服的连接，并拦截该角色重新进入。
@@ -31,7 +31,7 @@
 | 活动与重启 | 验证 `909103` 下发模块 `92/183`，`3304` 推送，`53002/53006` 激活和查询，`105701/110501` 领奖和防重复。覆盖 60 秒自动检查、暂停、恢复、提前结束、过期场次补记及下期领取状态独立。 |
 | Chromium | 桌面完成创建、编辑、取消排期和当期操作、玩家封禁/解封、发邮件及审计筛选。390 像素视口检查四个 GM 页面。 |
 | 独立发布目录 | 现有独立部署测试通过。启动五个临时端口，用 QuickSDK 完成空库首登和重登。 |
-| 正式一服与 APK | 正式一服在 `127.0.0.1:18883` 运行原管理页。新版待发布，APK 界面待验收。 |
+| 正式一服与 APK | 2026-11-29 14:21（UTC+8）上线新版 GM 后台。服务端健康检查通过，APK 界面待验收。 |
 
 ```bash
 cd personal-server
@@ -51,7 +51,7 @@ npm run test:deployment
 
 每服的 SQLite `hero_number_versions` 保存当版覆盖值。发布与审计使用同一事务，提交后切换运行时配置并清理阵容属性缓存。原始数值由发布包提供。代码升级若改变某个覆盖项的基础字段或技能效果定义，该项使用新版基础配置，GM 显示受影响项数。已开战的主线与精英战斗按开战时生成的结果结算，历史战报按原数据回放。客户端技能说明及 APK 本地计算的属性仍由客户端资源提供。 [数值发布实现](../../../personal-server/game/hero-numbers.mjs)
 
-Node.js 26.13.0 快速套件通过 640 项、跳过 5 项。定向回归通过 164 项，覆盖临时 HTTP/TCP、共同战斗模块、配置重开、命令派发审计和独立发布目录。Chromium 在独立公开模式进程上验证按名称和 ID 查找、品质切换、技能字段、数值校验、发布、历史回滚、操作记录及 390 像素布局。正式一服和 APK 界面待验收。 [快速套件](../../../analysis/test-runs/gm-admin-20261129/hero-numbers-fast.local-only.log) [回归日志](../../../analysis/test-runs/gm-admin-20261129/hero-numbers-regressions.local-only.log) [浏览器日志](../../../analysis/test-runs/gm-admin-20261129/hero-numbers-browser.local-only.log)
+Node.js 26.13.0 快速套件通过 640 项、跳过 5 项。定向回归通过 164 项，覆盖临时 HTTP/TCP、共同战斗模块、配置重开、命令派发审计和独立发布目录。Chromium 在独立公开模式进程上验证按名称和 ID 查找、品质切换、技能字段、数值校验、发布、历史回滚、操作记录及 390 像素布局。APK 界面待验收。 [快速套件](../../../analysis/test-runs/gm-admin-20261129/hero-numbers-fast.local-only.log) [回归日志](../../../analysis/test-runs/gm-admin-20261129/hero-numbers-regressions.local-only.log) [浏览器日志](../../../analysis/test-runs/gm-admin-20261129/hero-numbers-browser.local-only.log)
 
 ```bash
 cd personal-server
@@ -59,3 +59,13 @@ npm test
 node --test --test-concurrency=1 test/gm-admin.test.mjs test/hero-skill-selection.test.mjs
 npm run test:deployment
 ```
+
+## 命运一服部署
+
+2026-11-29 14:21:09（UTC+8），将已推送到 `origin/main` 的 `af656a2eae4cd44c490c8bea45c7230295959ab2` 部署到 `fate-covenant-realm-1@data-game.service`。用 `git archive <提交> personal-server` 构建发布目录，使用 Node.js 26.13.0 和 `npm ci --offline --omit=dev --no-audit --no-fund` 安装锁定依赖，核对 1637 个 Git 文件及一服的两份配置。沿用开服时间 `1795852476`、共享区服列表和管理密钥。
+
+- 在候选目录运行 `node scripts/audit-activity-schedule.mjs`，审计 0 错误。运行 `node scripts/deploy-realm.mjs smoke "$stage"`，其中候选目录为 `$stage/release`。独立空库的 QuickSDK 首登和重登均返回 156 个模块。另用现有数据库的副本验证升级、英雄数值发布及回滚。
+- 停止一服服务后，保留上一版发布目录并用 SQLite Backup API 保存一致快照。将候选目录切为 `/data/game/realms/1/release` 后启动原单元，继续使用 `/data/game/realms/1/data`。快照通过 `integrity_check`，正式库通过 `quick_check`，升级前的账号和角色均已核对。
+- 正式服务 PID 为 `2164649`，首轮活动调度完成，自动重启次数为 0。SDK、更新、区服列表、游戏网关握手和 GM 接口均通过。管理端监听 `127.0.0.1:18883`，可查询 77 名英雄，当前运行原始数值。发布与回滚实测使用隔离库，APK 界面待验收。
+
+上一版发布、SQLite 快照、校验摘要及验证日志保存在 `/data/game/backups/gm-admin-20261129T062109Z/`。回滚代码时，停止该单元，将当前发布目录移出后恢复 `previous-release`，再用原数据目录启动服务。
