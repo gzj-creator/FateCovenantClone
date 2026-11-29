@@ -1,7 +1,9 @@
 import { readActActivityTables } from '../config/act-activity-tables.mjs';
 import { activityWindow } from './activity-calendar.mjs';
-import { consumeResources, grantResources } from './resources.mjs';
+import { consumeResources, grantResources, isGrantableResource } from './resources.mjs';
 import { GameError } from './hero-progression.mjs';
+import { wrapEtfBinary } from './etf-binary.mjs';
+import { gameDayIndex } from './time.mjs';
 
 // Festivals, sign-in boards, limited-target events and the co-op activities with
 // the same reward shape (block H of docs/plans/remaining-gameplay-20261106/
@@ -19,6 +21,7 @@ import { GameError } from './hero-progression.mjs';
 // explicit error instead of inventing a fixed value.
 
 const DAY_SECONDS = 86400;
+const HERO_SIGN_FRAME_TYPE = 1073;
 // ItemTable row 1002 is the diamond currency consumed by the shop boards.
 const DIAMOND_ITEM = 1002;
 const STATE_TABLE = `CREATE TABLE IF NOT EXISTS act_reward_state (
@@ -88,6 +91,7 @@ export function createActRewardService({
   tables,
   actTables = readActActivityTables(),
   calendar,
+  canOperateScheduled = () => true,
   now = Date.now,
   random = Math.random,
   logger = () => {}
@@ -104,20 +108,25 @@ export function createActRewardService({
     return tables?.ActFrameAct?.get(Number(actId)) ?? tables?.Activity?.get(Number(actId)) ?? null;
   }
 
-  function resolve(actId) {
+  function resolve(actId, heroSign = false) {
     const id = positiveInt(actId, 'activity id');
     const config = configOf(id);
     if (!config) throw new GameError(1, 'Unknown activity');
     const version = Number(config.version);
     if (!Number.isSafeInteger(version) || version <= 0) throw new GameError(5, 'Activity version is not configured');
     const at = currentSeconds();
-    const window = activityWindow(config, serverOpenedAt, activityReferenceOpenedAt);
+    const occurrence = calendar?.occurrenceFor?.(id, at);
+    const scheduled = occurrence?.planId != null;
+    if (scheduled && (!heroSign || Number(config.type) !== HERO_SIGN_FRAME_TYPE || !canOperateScheduled(id, at))) {
+      throw new GameError(309, 'Activity is not running');
+    }
+    const window = scheduled ? occurrence : activityWindow(config, serverOpenedAt, activityReferenceOpenedAt);
     if (window && window.start > at) throw new GameError(309, 'Activity is not running');
     if (!allOpen && calendar?.isActivityRunning && !calendar.isActivityRunning(id, null, null, at)) {
       throw new GameError(309, 'Activity is not running');
     }
     const start = window ? Number(window.start) : (seconds(serverOpenedAt) || at);
-    return { actId: id, config, version, start, at };
+    return { actId: id, config, version, start, at, ...(scheduled ? { periodNo: occurrence.periodNo } : {}) };
   }
 
   function dayIndex(act) {
@@ -126,7 +135,8 @@ export function createActRewardService({
   }
 
   function periodOf(act, day) {
-    return day ? 'v' + act.version + ':d' + day : 'v' + act.version;
+    const period = act.periodNo == null ? `v${act.version}` : `v${act.version}:schedule:${act.periodNo}`;
+    return day ? `${period}:d${day}` : period;
   }
 
   function readState(db, roleId, actId) {
@@ -308,14 +318,27 @@ export function createActRewardService({
     });
   });
 
+  function heroSignRoleData(db, roleId, act) {
+    return { act_id: String(act.actId), sign_bit: packUint32List(claimedIds(db, roleId, act, periodOf(act))) };
+  }
+
+  function scheduledHeroSignLogin(actId, at) {
+    if (Number(tables.ActFrameAct?.get(actId)?.type) !== HERO_SIGN_FRAME_TYPE) return null;
+    const occurrence = calendar?.occurrenceFor?.(actId, at);
+    if (occurrence?.planId == null || !calendar.isActivityRunning(actId, null, null, at)) return null;
+    const roleId = store.currentRoleId();
+    const act = { actId, version: occurrence.version, periodNo: occurrence.periodNo };
+    return store.inspect(db => wrapEtfBinary(codec.pack('pb_hero_sign_act_role_data', heroSignRoleData(db, roleId, act))));
+  }
+
   // 110501 req_hero_sign_act_award. HeroSignActTable.Award holds one row per
   // version/day; the client sends the tids of the days it is claiming.
   handlers.set(110501, data => {
     const request = codec.unpack('pb_hero_sign_act_req', data ?? Buffer.alloc(0));
-    const act = resolve(request.act_id);
+    const act = resolve(request.act_id, true);
     const requested = idList(request.tid_list);
     if (!requested.length) throw new GameError(1, 'Hero sign award list is empty');
-    const today = dayIndex(act);
+    const today = gameDayIndex(act.at) - gameDayIndex(act.start) + 1;
     const roleId = store.state().roleId;
     return store.transaction((model, db) => {
       let awards = [];
@@ -328,7 +351,7 @@ export function createActRewardService({
       }
       const res = grant(model, awards);
       log({ event: 'hero_sign_award_committed', actId: act.actId, tids: requested });
-      const value = { act_data: { act_id: String(act.actId), sign_bit: packUint32List(claimedIds(db, roleId, act, periodOf(act))) }, res };
+      const value = { act_data: heroSignRoleData(db, roleId, act), res };
       return { value, data: codec.pack('pb_hero_sign_act_rev_back', value) };
     });
   });
@@ -1277,7 +1300,24 @@ export function createActRewardService({
     return handler(options.etf !== undefined ? options.etf : data, data);
   }
 
-  return { supports, execute, handlers, stateTable: STATE_TABLE };
+  function schedulingTemplates() {
+    const awardsByVersion = new Map();
+    for (const award of actTables.heroSign?.Award?.values() ?? []) {
+      const version = Number(award.version);
+      const rows = awardsByVersion.get(version) ?? [];
+      rows.push(award);
+      awardsByVersion.set(version, rows);
+    }
+    if (Number(tables.ActFrameType?.get(HERO_SIGN_FRAME_TYPE)?.data_type) !== 1) return [];
+    return [...(tables.ActFrameAct?.values() ?? [])].filter(config => {
+      if (Number(config.type) !== HERO_SIGN_FRAME_TYPE || config.stage?.length || config.asserts?.length) return false;
+      const rows = awardsByVersion.get(Number(config.version));
+      return rows?.length > 0 && rows.every(row => Array.isArray(row.award_list) && row.award_list.length
+        && row.award_list.every(([tid]) => isGrantableResource(tid, tables)));
+    });
+  }
+
+  return { supports, execute, handlers, stateTable: STATE_TABLE, schedulingTemplates, scheduledHeroSignLogin };
 }
 
 // Commands whose request body is an Erlang term rather than protobuf.

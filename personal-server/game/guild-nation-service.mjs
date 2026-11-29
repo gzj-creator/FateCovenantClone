@@ -58,7 +58,7 @@ function emptyTask() {
   return { task_list: [], phase: { cur_phase: 1, is_received: false } };
 }
 
-export function createGuildNationService({ store, codec, tables, heroTables, coopTables, now = Date.now, logger = () => {} }) {
+export function createGuildNationService({ store, codec, tables, heroTables, attributeTables, coopTables, now = Date.now, logger = () => {} }) {
   const config = coopTables.nation;
   const log = event => { try { logger(event); } catch {} };
   const supported = new Set(Object.values(GUILD_NATION_COMMANDS));
@@ -334,7 +334,7 @@ export function createGuildNationService({ store, codec, tables, heroTables, coo
           data = codec.pack('pb_guild_nation_team_tech_donation_back', { res: resOf(changes), node: { tid: techId, level: 1, progress: world.technologies[techId], up_lv_time: 0 } }); value = { technology: techId, progress: world.technologies[techId] }; break;
         }
         case 99228: {
-          const power = lineupPower(model, heroTables);
+          const power = lineupPower(model, heroTables, attributeTables);
           data = codec.pack('pb_guild_nation_power_info_rsp', { lineup_power: [{ type: 1, team_power: [{ index: 1, power }] }] }); value = { power }; break;
         }
         case 99230: {

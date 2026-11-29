@@ -390,7 +390,8 @@ export function createMartialClubService({
   now = Date.now,
   logger = () => {},
   enemyRoster = null,
-  globalAttrsForModel = () => ({})
+  globalAttrsForModel = () => ({}),
+  combatSnapshot = () => ({})
 }) {
   const log = event => { try { logger(event); } catch { /* logging must never fail a command */ } };
   const resourceTables = () => gameTables ?? readGameTables();
@@ -901,7 +902,8 @@ export function createMartialClubService({
       const humans = team.members.filter(member => !member.isBot);
       if (humans.some(member => !member.isReady)) fail(CODE_STATE, 'Martial club team member is not ready');
       if (!team.members.length) fail(CODE_STATE, 'Martial club team is empty');
-      const attacker = rosterFor({ model, lineupType: 1, globalAttrsForModel });
+      const { attributeTables, heroSkillMultipliers } = combatSnapshot();
+      const attacker = rosterFor({ model, lineupType: 1, globalAttrsForModel, attributeTables });
       let supplied = null;
       if (enemyRoster) supplied = enemyRoster({ bossTid: team.bossTid, fightTid: config.fightId, team: teamPacket(team, state) });
       const entries = Array.isArray(supplied) ? supplied : supplied?.entries;
@@ -911,6 +913,7 @@ export function createMartialClubService({
         codec,
         attacker,
         defender: { entries },
+        heroSkillMultipliers,
         seedText: ['martial-club', team.bossTid, roleId, nowSeconds, state.todayFightTimes].join(':')
       });
       const report = buildFightReport({

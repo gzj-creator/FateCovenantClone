@@ -1,6 +1,6 @@
 # Bug 记忆与防复发清单
 
-更新时间：2026-11-28（Asia/Singapore）
+更新时间：2026-11-29（Asia/Singapore）
 
 用户 2026-11-16 持久规则：**每个修过的 bug 都要记进持久记忆，之后不允许再犯同类错误。** 本文件是修复入口和防复发清单；逐项证据仍写在 `agent/workflow/fixes/` 下的单独文档里。
 
@@ -37,6 +37,7 @@
 
 - SQLite 权威表与登录模块快照必须在同一事务里重建；写回前先 materialize 派生模块，避免旧快照反复覆盖新数据（模块 10 招募问题）。[recruit-first-hero-ownership.md](recruit-first-hero-ownership.md)
 - 发奖、领取位、模块写回、订单记录放在同一事务；编码或数据库失败整体回滚。通知推送失败不回滚已提交订单。[wallet-balance.md](wallet-balance.md)
+- GM 批量邮件用第二名投递失败验证全批回滚；全服预览后出现新角色要重新确认。封禁校验置于新订单分支，已提交订单继续按原请求或订单号确认。[GM1](gm-operations-state-20261129.md)
 
 ### 3. 校验顺序与错误码
 
@@ -52,6 +53,8 @@
 - 登录模块 1 第 5 项 `ServerInfo.OpenTime` 使用活动日历的开服时间，不能用角色 `createdAt`；区服列表的 `release_time/show_time/open_time` 必须同一基准，不允许隐式回退 `now - 1`。[sprint-claim-expired.md](sprint-claim-expired.md)
 - Type 1085 梦中小屋必须按 `ServerInfo.OpenTime` 推导的开服天数判断：新区第 8 天起、老服世界时间期第 29 天起；不能按绝对公历日或旧 `refer_day=1` 行决定入口。新区只选择当前已到达的最新第 8/15/22 天代际，00:00—05:00 间隙不回退旧版本。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)
 - 新服历史配置的 `refer_day=1` 代表该版本的候选窗口。正式服按已确认的活动版本和配套 ID 选择，同一规则应用于模块 92、183、直接领奖/购买与持久实例。相同显示名的独立玩法或商店各按原窗口。前 90 天的同名重叠审计须通过。[activity-opening-versions-20261128.md](activity-opening-versions-20261128.md)
+- 通用任务与英雄签到的运营场次取 `ActFrameType.func_open`。覆盖、领取和结束都按期号，验证正常功能位、跨期重启、上一期表单提交及 `3304` 异步推送。[GM1](gm-operations-state-20261129.md)
+- `110501` 的 `Award.day` 用活动业务日差计算，选非 05:00 开场并跨越奖励配置日的 05:00 验证解锁。[GM1](gm-operations-state-20261129.md)
 - 2026-11-18 已由 `main@4e6f8ad` 部署并通过新进程、五端口、管理页、SQLite 和客户端启动检查；第 4 天登录隐藏 1085、第 8 天入口阶段和 `11502` 每日登录领奖仍须真机确认。[D1](dream-house-schedule-login-20261118.md)
 - ActFrame 的非空 `stage/stage_duration_day/stage_end_time` 必须按原 `GetStageTime` 的数组顺序和阶段 ID 比较生成窗口，并让登录 `stage_time_list`、持久实例和 scheduler 共用同一结果；不完整数组 fail closed。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)
 - `TaskType=1803` 是活动内“每日登录游戏”，与选英雄、选宠物、试炼战报等局部选择无关。客户端显示“奖励已过期”可能只是服务端 `311 任务未完成` 的文案映射，先核 1803 进度语义，不要用放开领奖时限掩盖。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)
@@ -91,6 +94,7 @@
 
 - `GetHeroStarAddAttrTid` 的参数为星级、品质、升星小段，索引为 `min(star,5)*10000+quality*100+star_progress`，与阵营无关。低星 `*_sum_add` 是累计平值，高星四维是百分比；基础成长除以 100，百分比才除以 10000。必须从原消费者核对参数和单位，禁止仅凭字段名推断。[vell-basic-attack-attributes-20261116.md](vell-basic-attack-attributes-20261116.md)
 - 属性缓存必须包含 `star_progress` 等全部实际贡献字段。回归固定原数值并覆盖阵营独立、小段升星、成长和高星比例，禁止把错误的当前输出写成正确期望。
+- GM 数值发布在事务提交后切换属性表并清除已缓存的阵容结果。回归先命中 `1316` 缓存、开战，再发布并复查同一连接的属性、原战报及结算。技能按效果序号改倍率，同号追加动作须保留自己的倍率。 [GM2](hero-number-publish-20261129.md)
 - 属性到主线/PvP 战斗的每次对象转换都要保留基础暴击、暴伤和阵营；明确的 0 不得被职业默认值覆盖。战报复用完整权威战力，不能只拿四维重算。[B2](combat-numeric-projection-20261117.md)
 - 养成测试必须验证扣料后的属性或技能结果；专精等级逐行累计、专精突破只取当前累计行、突破天赋逐级累计，并按 AttrType.exchange 处理聚合属性。[B3](hero-development-attribute-sources-20261117.md)
 - 明确传入技能列表的战斗主动只允许同号效果，禁止按目录 `Ultimate` 借稀有或其他状态技能。回归要装配真实角色、解码实际出招并核对执行选择，保留薇尔同号治疗对照。无同号效果仍是兼容，不算原版。[S01](hero-skill-corrections-20261119.md#s01-普通主动串技复发复盘)
@@ -167,6 +171,7 @@
 - 大整数必须沿发奖、养成查找、JSON/HTTP与显示整条链核对。数量尚为安全整数不代表乘面值后的金额安全；超出安全整数的JSON字段使用十进制字符串，显示直接格式化整数分。[N3](voucher-integer-precision-20261117.md)
 - JSON回执必须递归恢复所有Buffer字段，不能只修new_bin而漏extra；第一次、重试和重开库后的响应必须一致且只扣料一次。测试显式建立合法开服日/门禁和真实公会状态，不恢复已撤回的虚构业务来满足旧断言。[N2](item-receipt-and-audit-fixtures-20261117.md)
 - SQLite 的 int64 UID 列不能用裸 `SELECT *` 交给默认 Number 解码；查询用 `CAST(uid AS TEXT)`/`setReadBigInts(true)`，插入自增 ID 时单独读取返回行，业务层保持 BigInt 或十进制字符串。低 ID 可继续返回 Number，高 ID 必须返回字符串，禁止先转 Number 再查库。[N1](reward-quantity-boundaries-20261117.md)
+- SQLite `StatementSync.run()` 即使只使用 `changes`，也会读取 `lastInsertRowid`。全服邮件批量写入须在 `run()` 前启用 `setReadBigInts(true)`，并用 `2^53` 以上的邮件编号做投递和重登回归。[GM1](gm-operations-state-20261129.md#长邮件编号复盘)
 - 修复一个发奖入口不代表长 ID 链闭合；必须按“生成 → 执行命令 → 引用/消耗 → 重开库”反查所有下游服务。已验证的实例 UID 链路同样适用于邮件、拍卖、家园、三消、战报和英雄借用/租借。[N1](reward-quantity-boundaries-20261117.md)
 
 ### 11. 通行证进度与领取状态

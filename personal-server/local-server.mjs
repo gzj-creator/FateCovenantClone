@@ -179,12 +179,15 @@ const game = createLocalGame({
   maxConnections,
   logger
 });
-sdk.attachWallet(game.wallet);
+sdk.attachWallet(game.wallet, { isAccountBanned: game.playerOperations.isAccountBanned });
 const tokenPath=path.join(directory,'admin-key.local-only.txt');
 const admin=createAdminService({
   wallet:game.wallet, mail:game.mail, voucher:game.voucher,
   activityStore:game.activityStore, featureOverrides:game.featureOverrides,
   activityRuntime:game.activityRuntime, scheduler:game.scheduler,
+  realm: { id: activeServer?.id ?? 1, name: activeServer?.name ?? '命运一服' },
+  players: game.playerOperations, mailOperations: game.mailOperations, schedules: game.scheduleOperations,
+  heroNumbers: game.heroNumbers, logger,
   ...(fs.existsSync(tokenPath)?{token:fs.readFileSync(tokenPath,'utf8').trim()}:{})
 });
 if(!fs.existsSync(tokenPath))fs.writeFileSync(tokenPath,admin.token,{mode:0o600});

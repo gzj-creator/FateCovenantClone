@@ -1,6 +1,8 @@
 import { serverDayNumber } from './activity-calendar.mjs';
 import { activityGate, applyOverride, evaluateActivity } from './activity-lifecycle.mjs';
 import { applyActivityRuntimeLoginView } from './activity-online-sync.mjs';
+import { OPERATIONS_BASELINE } from './activity-schedule-operations.mjs';
+import { sqliteTransaction } from '../storage/sqlite-transaction.mjs';
 
 function seconds(value) {
   const number = Number(value);
@@ -23,8 +25,10 @@ export function createActivityRuntime({
   if (!activityStore?.upsertInstance) throw new TypeError('activityStore is required');
   const clock = () => Math.floor(Number(now()) / 1000);
   const log = event => { try { logger(event); } catch {} };
+  let lastTick = 0;
   const configFor = actId => tables?.ActFrameAct?.get(Number(actId)) ?? tables?.Activity?.get(Number(actId)) ?? null;
   const serverId = () => {
+    if (Number.isSafeInteger(store.serverId) && store.serverId > 0) return store.serverId;
     try { return Number(store.read().state.serverId ?? 1); } catch {
       return Number(store.inspect(db => db.prepare('SELECT server_id FROM roles LIMIT 1').get()?.server_id) ?? 1);
     }
@@ -39,12 +43,14 @@ export function createActivityRuntime({
     if (calendar.isLaunchActivitySelected?.(actId) === false) {
       return { status: 'closed', visible: false, reason: 'superseded_launch_version' };
     }
+    const effectiveWindow = window ?? calendar.windowFor?.(actId, activity, at) ?? null;
     return evaluateActivity({
       config,
       at,
       serverOpenedAt: calendar.serverOpenedAt,
       activityReferenceOpenedAt: calendar.activityReferenceOpenedAt,
-      windowOverride: window ?? calendar.windowFor?.(actId, activity, at) ?? null,
+      windowOverride: effectiveWindow,
+      functionId: effectiveWindow?.baseline === OPERATIONS_BASELINE ? calendar.managedFeatureId(actId) : null,
       override,
       funOpen,
       role,
@@ -54,6 +60,15 @@ export function createActivityRuntime({
 
   function instanceFor(actId, periodNo) {
     return activityStore.instance(serverId(), Number(actId), Number(periodNo));
+  }
+
+  function observeManaged(srv, occurrence) {
+    if (activityStore.instance(srv, occurrence.actId, occurrence.periodNo)) return;
+    activityStore.observeInstance({
+      ...occurrence, serverId: srv, family: String(configFor(occurrence.actId).type),
+      previewAt: occurrence.start, openAt: occurrence.start, closeAt: occurrence.end,
+      showUntil: occurrence.end, stage: 'scheduled'
+    });
   }
 
   // Persist the windows that module 92 is about to send. This is deliberately
@@ -104,7 +119,8 @@ export function createActivityRuntime({
         continue;
       }
       if (!window) continue;
-      const override = activityStore.activeOverride?.(srv, actId, at) ?? null;
+      const managed = occurrence?.baseline === OPERATIONS_BASELINE;
+      const override = activityStore.activeOverride?.(srv, actId, at, managed ? occurrence.periodNo : null) ?? null;
       // Server lifecycle and per-role access are separate concerns. A low-level
       // role must not roll a server-wide instance back to `closed`, and a
       // function lock is presented through pause state instead of deleting the
@@ -121,7 +137,8 @@ export function createActivityRuntime({
       const stageWindows = Array.isArray(timeline.stages)
         ? timeline.stages
         : Array.isArray(occurrence?.stages) ? occurrence.stages : null;
-      activityStore.observeInstance({
+      if (managed) observeManaged(srv, occurrence);
+      else activityStore.observeInstance({
         serverId: srv, actId, periodNo, family: String(config.type ?? config.func ?? ''),
         previewAt: effectiveWindow.start, openAt: effectiveWindow.start, closeAt: effectiveWindow.end,
         showUntil: effectiveWindow.end, stage: timeline.status, parentActId: occurrence?.parentActId ?? null,
@@ -157,6 +174,7 @@ export function createActivityRuntime({
   function tick(at = clock()) {
     const srv = serverId();
     const changes = [];
+    for (const occurrence of calendar.managedOccurrencesDue?.(Math.min(lastTick, at), at) ?? []) observeManaged(srv, occurrence);
     for (const row of activityStore.listInstances(srv)) {
       if (calendar.isLaunchActivitySelected?.(row.act_id) === false) {
         // Retire the stale projection. Its original window, settlement marker
@@ -169,7 +187,10 @@ export function createActivityRuntime({
         continue;
       }
       if (row.show_until == null && row.close_at == null) continue;
-      const occurrence = calendar.occurrenceFor?.(Number(row.act_id), at) ?? null;
+      const managed = row.baseline === OPERATIONS_BASELINE;
+      if (managed && row.settled_at != null) continue;
+      const currentOccurrence = calendar.occurrenceFor?.(Number(row.act_id), at) ?? null;
+      const occurrence = managed || currentOccurrence?.baseline === OPERATIONS_BASELINE ? null : currentOccurrence;
       let storedStages = [];
       try { storedStages = JSON.parse(row.stage_windows_json ?? '[]'); } catch {}
       const window = occurrence ?? {
@@ -178,23 +199,27 @@ export function createActivityRuntime({
         ...(Array.isArray(storedStages) && storedStages.length ? { stages: storedStages } : {})
       };
       if (!(window.start > 0 && window.end > window.start)) continue;
-      const override = activityStore.activeOverride?.(srv, Number(row.act_id), at) ?? null;
+      const override = activityStore.activeOverride?.(srv, Number(row.act_id), at, managed ? row.period_no : null) ?? null;
       // Pause and force-close are visibility switches, not lifecycle closure.
       // Keep the running instance intact so progress survives resume.
-      if (override?.kind === 'pause' || override?.kind === 'force_close') continue;
+      const paused = override?.kind === 'pause' || override?.kind === 'force_close';
+      if (paused && !managed) continue;
       const result = evaluate(Number(row.act_id), at, { window, override, ignorePlayerAccess: true });
-      if (result.status === row.stage) continue;
+      const nextStage = paused && at < window.end ? 'paused' : result.status;
+      if (nextStage === row.stage) continue;
       const previous = row.stage;
       const change = {
+        serverId: srv,
         actId: Number(row.act_id), periodNo: Number(row.period_no), from: previous,
-        to: result.status, at: Number(at),
+        to: nextStage, at: Number(at),
         window: { start: Number(window.start), end: Number(window.end) },
         stages: result.stages ?? occurrence?.stages ?? storedStages,
         occurrenceId: row.occurrence_id ?? occurrence?.occurrenceId ?? null,
-        instanceKey: row.instance_key ?? occurrence?.instanceKey ?? null
+        instanceKey: row.instance_key ?? occurrence?.instanceKey ?? null,
+        ...(managed ? { baseline: row.baseline } : {})
       };
-      if (previous === 'running' && result.status !== 'running') {
-        if (activityStore.settlementDone(srv, row.act_id, row.period_no, 0, 'lifecycle')) continue;
+      if (!managed && previous === 'running' && nextStage !== 'running'
+        && !activityStore.settlementDone(srv, row.act_id, row.period_no, 0, 'lifecycle')) {
         try { onSettle?.({ ...change, row: result }); } catch (error) {
           // Keep the instance in running so the next scheduler tick retries. A
           // failed backup or settlement must never advance the visible stage.
@@ -203,20 +228,29 @@ export function createActivityRuntime({
         }
         activityStore.markSettlement(srv, row.act_id, row.period_no, 0, 'lifecycle');
       }
-      activityStore.setStage(srv, row.act_id, row.period_no, result.status,
-        result.status === 'closed' ? at : null, result.stages ?? null);
-      activityStore.audit('scheduler', 'activity.stage', `${srv}:${row.act_id}:${row.period_no}`,
-        { stage: previous }, { stage: result.status, reason: result.reason ?? null }, 'activity lifecycle');
+      function recordTransition(db) {
+        if (managed && nextStage === 'closed') activityStore.markSettlement(srv, row.act_id, row.period_no, 0, 'lifecycle', db);
+        activityStore.setStage(srv, row.act_id, row.period_no, nextStage, nextStage === 'closed' ? at : null, result.stages ?? null);
+        activityStore.audit('scheduler', 'activity.stage', `${srv}:${row.act_id}:${row.period_no}`,
+          { stage: previous }, { stage: nextStage, reason: result.reason ?? null }, 'activity lifecycle');
+      }
+      if (managed) store.inspect(db => sqliteTransaction(db, recordTransition));
+      else recordTransition();
       changes.push(change);
       log({ event: 'activity_stage_changed', ...change });
       try { onStageChanged?.(change); } catch (error) { log({ event: 'activity_stage_callback_failed', message: error.message }); }
     }
+    lastTick = at;
     return changes;
   }
 
   function gate(actId, need, at = clock()) {
     if (calendar.isLaunchActivitySelected?.(actId) === false) return false;
-    const row = activityStore.instance(serverId(), Number(actId));
+    const occurrence = calendar.occurrenceFor?.(Number(actId), at);
+    if (occurrence?.baseline === OPERATIONS_BASELINE) {
+      return calendar.isActivityRunning(actId, null, null, at) && activityGate('running', need);
+    }
+    const row = activityStore.latestConfiguredInstance(serverId(), Number(actId));
     if (!row) return false;
     const override = activityStore.activeOverride?.(serverId(), Number(actId), at) ?? null;
     if (override?.kind === 'pause' || override?.kind === 'force_close') return false;

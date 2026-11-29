@@ -255,6 +255,7 @@ export function createActivityCalendar({
   windowPolicy = 'absolute',
   mode = 'schedule',
   explicitOccurrences = [],
+  operationsSchedule = null,
   currentFishingActivityId,
   now = Date.now
 }) {
@@ -319,6 +320,20 @@ export function createActivityCalendar({
       ?? [...list].reverse().find(occurrence => occurrence.start <= current)
       ?? list[0];
   };
+  const managedOccurrenceFor = (actId, at) => operationsSchedule?.()?.occurrenceFor(actId, at) ?? null;
+  const managedFeatureId = actId => {
+    const config = tables?.ActFrameAct?.get(Number(actId));
+    return Number(tables?.ActFrameType?.get(Number(config?.type))?.func_open) || 0;
+  };
+
+  function managedAppearance(actId, at) {
+    const ops = operationsSchedule?.();
+    const occurrence = ops?.latestFor(Number(actId), at);
+    if (!occurrence) return null;
+    const standard = explicitOccurrenceFor(actId, at) ?? activityWindow(activityConfig(tables, Number(actId)), openedAt, referenceOpenedAt, windowPolicy);
+    if (standard && at >= standard.start && at < standard.end) return null;
+    return { ...occurrence, running: ops.stage(occurrence, at) === 'running' };
+  }
   const configuredFishingIds = () => {
     const result = [];
     for (let actId = FISHING_ACT_FIRST; actId <= FISHING_ACT_LAST; actId++) {
@@ -371,6 +386,8 @@ export function createActivityCalendar({
     const config = activityConfig(tables, id);
     if (config && !serverEligibility(config, openedAt, at)) return false;
     if (config && !isSelectedActFrameGeneration(id, config, at)) return false;
+    const managed = managedAppearance(id, at);
+    if (managed) return managed.running;
     if (config || customActivity(activity, id)) {
       const window = scheduledWindow(id, activity, at);
       if (window) return at >= window.start && at < window.end;
@@ -381,6 +398,8 @@ export function createActivityCalendar({
 
   function scheduledWindow(actId, activity, at = currentSeconds()) {
     const id = Number(actId);
+    const managed = managedOccurrenceFor(id, at);
+    if (managed) return managed;
     const explicit = explicitOccurrenceFor(id, at);
     if (explicit) return explicit;
     const config = activityConfig(tables, id);
@@ -411,6 +430,29 @@ export function createActivityCalendar({
       if (window) return window;
     }
     return customWindow;
+  }
+
+  function configuredWindows(from, to) {
+    const ids = new Set([...(tables?.Activity?.keys() ?? []), ...(tables?.ActFrameAct?.keys() ?? [])]);
+    const result = [];
+    for (const actId of ids) {
+      const config = activityConfig(tables, actId);
+      if (!isLaunchActivitySelected(actId)) continue;
+      const explicit = explicitById.get(actId);
+      if (!explicit && (Number(config.time_fun) === 461 || [3, 4, 5].includes(Number(config.time_type)))) continue;
+      const windows = explicit ?? [activityWindow(config, openedAt, referenceOpenedAt, windowPolicy)];
+      for (const window of windows) {
+        if (!window || window.end <= window.start) continue;
+        const start = Math.max(window.start, openedAt);
+        const end = Math.min(window.end, seconds(config.discard_time) || window.end);
+        const firstVisible = Math.max(from, start);
+        if (firstVisible >= Math.min(to, end) || !serverEligibility(config, openedAt, firstVisible)
+          || !isSelectedActFrameGeneration(actId, config, firstVisible)) continue;
+        result.push({ actId, start, end, name: config.ref_name,
+          type: Number(config.type ?? config.func), version: Number(config.version ?? 0) });
+      }
+    }
+    return result;
   }
 
   function isActivityRunning(actId, stateData, activity, at = currentSeconds()) {
@@ -571,11 +613,14 @@ export function createActivityCalendar({
         module_login_data: Buffer.alloc(0)
       });
     }
-    const activeExplicit = [];
-    for (const [actId, list] of explicitById) {
-      const occurrence = list.find(entry => at >= entry.start && at < entry.end) ?? null;
-      if (!occurrence || pausedIds.has(actId)) continue;
-      activeExplicit.push(occurrence);
+    const activeExplicit = [...explicitById.values()].map(list => list.find(entry => at >= entry.start && at < entry.end)).filter(Boolean);
+    const managed = mode === 'schedule' ? operationsSchedule?.()?.active(at) ?? [] : [];
+    const activeIds = [];
+    for (const occurrence of [...activeExplicit, ...managed]) {
+      const actId = occurrence.actId;
+      if (pausedIds.has(actId)) continue;
+      if (occurrence.planId != null && !isScheduledActivity(actId, null, activity, at)) continue;
+      activeIds.push(actId);
       if (!hasLoginState(activity, actId)) {
         activity.act_list.push({
           state_data: {
@@ -603,7 +648,7 @@ export function createActivityCalendar({
     return {
       mode,
       fishingActivityIds: active.filter(entry => !pausedIds.has(entry.actId)).map(entry => entry.actId),
-      explicitActivityIds: activeExplicit.map(entry => entry.actId)
+      explicitActivityIds: activeIds
     };
   }
 
@@ -667,6 +712,7 @@ export function createActivityCalendar({
         end_time: String(end),
         cur_stage_id: stageId,
         is_pause: false,
+        ...(managedOccurrenceFor(id, current) ? { ignore_fix_time: true } : {}),
         loop_count: 0,
         stage_time_list: stageTimeList
       });
@@ -822,6 +868,7 @@ export function createActivityCalendar({
           end_time: String(end),
           cur_stage_id: stateId,
           is_pause: true,
+          ...(managedOccurrenceFor(id, current) ? { ignore_fix_time: true } : {}),
           loop_count: Number(serverRow.loop_count ?? 0),
           stage_time_list: [{ stage_id: stateId, start_time: String(enterTime), end_time: String(end) }]
         });
@@ -1010,7 +1057,6 @@ export function createActivityCalendar({
     windowPolicy,
     mode,
     currentSeconds,
-    isServerEligible: (actId, at = currentSeconds()) => serverEligibility(activityConfig(tables, Number(actId)), openedAt, at),
     isLaunchActivitySelected,
     launchActivityIds: at => useLaunchVersions
       ? SELECTED_LAUNCH_ACTIVITY_IDS.filter(id => activityConfig(tables, id) && isActivityRunning(id, null, null, at))
@@ -1019,7 +1065,10 @@ export function createActivityCalendar({
     // Expose the same custom/table window the login filter uses so the
     // lifecycle instance table and the client payload cannot drift apart.
     windowFor: (actId, activity = null, at = currentSeconds()) => scheduledWindow(Number(actId), activity, at),
-    occurrenceFor: (actId, at = currentSeconds()) => explicitOccurrenceFor(Number(actId), at),
+    occurrenceFor: (actId, at = currentSeconds()) => managedOccurrenceFor(Number(actId), at) ?? explicitOccurrenceFor(Number(actId), at),
+    managedOccurrencesDue: (from, at) => operationsSchedule?.()?.due(from, at) ?? [],
+    managedFeatureId,
+    managedAppearance,
     selectedVersionFor: (actId, at = currentSeconds()) => {
       const config = activityConfig(tables, Number(actId));
       return isLaunchActivitySelected(actId) && isSelectedActFrameGeneration(Number(actId), config, at)
@@ -1027,6 +1076,7 @@ export function createActivityCalendar({
         : null;
     },
     explicitOccurrences: Object.freeze([...explicitById.values()].flat()),
+    configuredWindows,
     filterLoginActivity,
     applyLoginSchedule,
     normalizeActFrameLogin,

@@ -158,7 +158,9 @@ export function buildActivityStagePush({ codec, tables, instance, change, at }) 
   const legacyConfig = tables?.Activity?.get(actId) ?? null;
   const config = frameConfig ?? legacyConfig;
   if (!config) return { ok: false, reason: 'missing_activity_config' };
-  const enterStage = activityClientStageId(change.to);
+  const managed = change.baseline === 'gm-schedule';
+  const paused = Boolean(managed && frameConfig && ['paused', 'closed'].includes(change.to));
+  const enterStage = activityClientStageId(paused ? 'running' : change.to);
   if (enterStage == null) return { ok: false, reason: 'closed_stage_not_mapped' };
   const start = Number(instance?.preview_at ?? instance?.previewAt ?? instance?.open_at ?? instance?.openAt);
   const end = Number(instance?.show_until ?? instance?.showUntil ?? instance?.close_at ?? instance?.closeAt);
@@ -187,8 +189,8 @@ export function buildActivityStagePush({ codec, tables, instance, change, at }) 
       start_time: String(window.start),
       end_time: String(window.end),
       cur_stage_id: enterStage,
-      is_pause: false,
-      ignore_fix_time: false,
+      is_pause: paused,
+      ignore_fix_time: managed,
       loop_count: 0,
       stage_time_list: stageTimeList
     };
@@ -225,7 +227,7 @@ export function createActivityOnlineSync({ codec, store, activityStore, tables, 
   };
 
   function projectStageChange(change) {
-    const instance = activityStore.instance(serverId(), Number(change?.actId), Number(change?.periodNo));
+    const instance = activityStore.instance(change?.serverId ?? serverId(), Number(change?.actId), Number(change?.periodNo));
     const result = buildActivityStagePush({ codec, tables, instance, change, at: Math.floor(Number(now()) / 1000) });
     if (!result.ok) {
       logger({ event: 'activity_stage_push_skipped', actId: Number(change?.actId), reason: result.reason });

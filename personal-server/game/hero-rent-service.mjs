@@ -65,7 +65,7 @@ function dayIndex(seconds) {
   return gameDayIndex(seconds);
 }
 
-export function createHeroRentService({ store, codec, tables, heroTables, now = () => Date.now(), logger = () => {} }) {
+export function createHeroRentService({ store, codec, tables, heroTables, attributeTables, now = () => Date.now(), logger = () => {} }) {
   void tables;
   const log = event => { try { logger(event); } catch {} };
   const rentTables = readHeroRentTables();
@@ -122,7 +122,7 @@ export function createHeroRentService({ store, codec, tables, heroTables, now = 
   function heroSnapshot(hero, ownedHeroes) {
     let power = 0;
     try {
-      power = Number(assembleHeroAttributes({ hero, heroTables, ownedHeroes }).power ?? 0);
+      power = Number(assembleHeroAttributes({ hero, heroTables, attributeTables, ownedHeroes }).power ?? 0);
     } catch (error) {
       // The compatibility power rule is a local convenience number; a hero whose
       // attribute configuration is incomplete still lists with power 0.

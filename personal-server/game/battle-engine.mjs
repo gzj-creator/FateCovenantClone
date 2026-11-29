@@ -917,7 +917,7 @@ function validateTeams(attackers, defenders) {
   }
 }
 
-export function simulateBattle({ attackers, defenders, seed = 1, maxRounds = 30 }) {
+export function simulateBattle({ attackers, defenders, seed = 1, maxRounds = 30, heroSkillMultipliers }) {
   validateTeams(attackers, defenders);
   if (!Number.isSafeInteger(maxRounds) || maxRounds < 1 || maxRounds > 100) throw new Error('maxRounds is invalid');
   const skillDatabase = loadSkillDatabase();
@@ -935,6 +935,7 @@ export function simulateBattle({ attackers, defenders, seed = 1, maxRounds = 30 
     actionOpen: false,
     round: 0,
     skillDatabase,
+    heroSkillMultipliers,
     allUnits,
     random: null,
     triggerDepth: 0,

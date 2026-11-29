@@ -65,6 +65,7 @@
     "gameplay-gateway.test.mjs",
     "general-dungeon-gateway.test.mjs",
     "general-dungeon-service.test.mjs",
+    "gm-admin.test.mjs",
     "group-buy-act-service.test.mjs",
     "guild-activity-service.test.mjs",
     "guild-coop-services.test.mjs",

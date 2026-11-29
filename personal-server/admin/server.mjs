@@ -5,6 +5,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 const assets = new Map([
   ['/', ['index.html', 'text/html;charset=utf-8']],
   ['/admin.js', ['admin.js', 'text/javascript;charset=utf-8']],
+  ['/gm.js', ['gm.js', 'text/javascript;charset=utf-8']],
   ['/pending-request.js', ['pending-request.js', 'text/javascript;charset=utf-8']],
   ['/numeric-format.js', ['numeric-format.js', 'text/javascript;charset=utf-8']],
   ['/admin.css', ['admin.css', 'text/css;charset=utf-8']]
@@ -13,14 +14,54 @@ const assets = new Map([
 export function createAdminService({
   wallet, mail, voucher, activityStore = null, featureOverrides = null,
   activityRuntime = null, scheduler = null,
+  realm = null, players = null, mailOperations = null, schedules = null,
+  heroNumbers = null,
+  now = Date.now, logger = () => {},
   token = randomBytes(32).toString('hex')
 }) {
   const bad = message => { const error = new Error(message); error.code = 1; throw error; };
   const serverId = value => {
-    const id = Number(value ?? 1);
+    const id = Number(value ?? realm?.id ?? 1);
     if (!Number.isSafeInteger(id) || id <= 0) bad('Invalid server ID');
+    if (realm && id !== realm.id) bad('请选择当前管理端对应的区服');
     return id;
   };
+  function activityOverride(input) {
+    const id = serverId(input.serverId);
+    const actId = Number(input.actId);
+    if (!Number.isSafeInteger(actId) || actId <= 0) bad('Invalid activity ID');
+    const current = Math.floor(now() / 1000);
+    const occurrence = schedules?.occurrenceFor(actId, current);
+    if (input.periodNo != null && input.periodNo !== occurrence?.periodNo) bad('当前场次已变化，请刷新活动月历');
+    if (occurrence) {
+      if (schedules.stage(occurrence, current) === 'closed') bad('该运营场次已结束');
+      if (!['pause', 'resume', 'close_early'].includes(input.kind)) bad('当前运营场次支持暂停、恢复或提前结束');
+    }
+    return { id, actId, current, occurrence };
+  }
+  const reads = new Map([
+    ['/api/realm', () => ({ realm, scheduling: Boolean(schedules), heroNumbers: Boolean(heroNumbers) })],
+    ['/api/players', players && (query => players.list({ query: query.get('q') ?? '', after: query.get('after') ?? 0 }))],
+    ['/api/player', players && (query => players.detail(query.get('roleId')))],
+    ['/api/audit', activityStore && (query => activityStore.listAudit(query.get('group') ?? '', query.get('before')))],
+    ['/api/mail/batches', mailOperations && (() => ({ batches: mailOperations.list() }))],
+    ['/api/mail/deliveries', mailOperations && (query => mailOperations.deliveries(query.get('id'), query.get('after') ?? 0))],
+    ['/api/activity/calendar', schedules && (query => schedules.view(query.get('from'), query.get('to')))],
+    ['/api/hero-numbers', heroNumbers?.list],
+    ['/api/hero-numbers/hero', heroNumbers && (query => heroNumbers.detail(query.get('heroId')))],
+    ['/api/hero-numbers/history', heroNumbers && (query => heroNumbers.history(query.get('before')))]
+  ]);
+  const writes = new Map([
+    ['/api/player/ban', players?.ban], ['/api/player/unban', players?.unban], ['/api/player/kick', players?.kick],
+    ['/api/mail/preview', mailOperations?.preview], ['/api/mail/send', mailOperations?.send],
+    ['/api/activity/schedule', schedules?.save], ['/api/activity/schedule/cancel', schedules?.cancel],
+    ['/api/hero-numbers/preview', heroNumbers?.preview], ['/api/hero-numbers/publish', heroNumbers?.publish]
+  ]);
+  const postPaths = new Set([
+    ...writes.keys(), '/api/credit', '/api/purchase', '/api/vouchers/issue',
+    '/api/activity/override', '/api/activity/override/revoke', '/api/activity/preview', '/api/activity/tick',
+    '/api/feature/override', '/api/feature/override/revoke', '/api/scheduler/run'
+  ]);
   const server = http.createServer(async (req, res) => {
     const send = (status, value) => {
       if (res.headersSent) return;
@@ -45,9 +86,15 @@ export function createAdminService({
       const received = Buffer.from(req.headers.authorization?.replace(/^Bearer /, '') ?? '');
       const expected = Buffer.from(token);
       if (received.length !== expected.length || !timingSafeEqual(received, expected)) return send(401, { error: 'Management key required' });
+      if (req.method === 'GET' && reads.has(url.pathname)) {
+        const read = reads.get(url.pathname);
+        return read ? send(200, read(url.searchParams)) : send(503, { error: '当前区服未启用该功能' });
+      }
       if (req.method === 'GET' && url.pathname === '/api/state') {
+        if (!wallet) return send(503, { error: 'Wallet service is not configured' });
         const state = wallet.snapshot();
         if (voucher) state.vouchers = voucher.snapshot();
+        if (realm) state.realm = realm;
         return send(200, state);
       }
       if (req.method === 'GET' && url.pathname === '/api/vouchers') {
@@ -71,11 +118,6 @@ export function createAdminService({
         if (!scheduler) return send(503, { error: 'Scheduler is not configured' });
         return send(200, { jobs: scheduler.list() });
       }
-      const postPaths = new Set([
-        '/api/credit', '/api/purchase', '/api/vouchers/issue',
-        '/api/activity/override', '/api/activity/override/revoke', '/api/activity/preview', '/api/activity/tick',
-        '/api/feature/override', '/api/feature/override/revoke', '/api/scheduler/run'
-      ]);
       if (req.method !== 'POST' || !postPaths.has(url.pathname)) return send(404, { error: 'Not found' });
       if (req.headers.origin && req.headers.origin !== 'http://' + host) return send(403, { error: 'Invalid origin' });
       if (!/^application\/json(?:;|$)/.test(req.headers['content-type'] ?? '')) return send(415, { error: 'JSON required' });
@@ -83,12 +125,17 @@ export function createAdminService({
       let size = 0;
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > 8192) return send(413, { error: 'Request too large' });
+        if (size > 24 * 1024) return send(413, { error: 'Request too large' });
         parts.push(chunk);
       }
       let input;
       try { input = JSON.parse(Buffer.concat(parts).toString()); }
       catch { return send(400, { error: 'Invalid JSON' }); }
+      if (!input || typeof input !== 'object' || Array.isArray(input)) return send(400, { error: 'Expected JSON object' });
+      if (writes.has(url.pathname)) {
+        const write = writes.get(url.pathname);
+        return write ? send(200, write(input)) : send(503, { error: '当前区服未启用该功能' });
+      }
       if (url.pathname === '/api/vouchers/issue') {
         if (!mail) return send(503, { error: 'Mail service is not configured' });
         return send(200, mail.issueVoucher(input));
@@ -96,19 +143,24 @@ export function createAdminService({
       if (url.pathname === '/api/activity/override') {
         if (!activityStore) return send(503, { error: 'Activity store is not configured' });
         if (['close_early', 'force_open'].includes(input.kind) && input.confirm !== true) bad('This override requires confirm=true');
-        return send(200, { id: activityStore.recordOverride({ ...input, serverId: serverId(input.serverId), operator: input.operator ?? 'admin' }) });
+        const { id, actId, occurrence } = activityOverride(input);
+        const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+        if (occurrence && (!reason || reason.length > 200)) bad('请填写操作原因，最多 200 字');
+        const overrideId = activityStore.recordOverride({ ...input, reason, actId, serverId: id, periodNo: occurrence?.periodNo ?? null,
+          operator: input.operator ?? 'admin' });
+        if (occurrence) activityRuntime?.tick();
+        return send(200, { id: overrideId });
       }
       if (url.pathname === '/api/activity/preview') {
         if (!activityStore || !activityRuntime) return send(503, { error: 'Activity runtime is not configured' });
-        const id = serverId(input.serverId), actId = Number(input.actId);
-        if (!Number.isSafeInteger(actId) || actId <= 0) bad('Invalid activity ID');
-        const row = activityStore.instance(id, actId);
-        const window = row ? { start: Number(row.open_at ?? row.preview_at), end: Number(row.show_until ?? row.close_at) } : null;
+        const { id, actId, current, occurrence } = activityOverride(input);
+        const row = occurrence ? activityStore.instance(id, actId, occurrence.periodNo) : activityStore.latestConfiguredInstance(id, actId);
+        const window = occurrence ?? (row ? { start: Number(row.open_at ?? row.preview_at), end: Number(row.show_until ?? row.close_at) } : null);
         return send(200, {
           before: row?.stage ?? null,
-          after: activityRuntime.evaluate(actId, Math.floor(Date.now() / 1000), {
+          after: activityRuntime.evaluate(actId, current, {
             window,
-            override: { kind: input.kind, startAt: input.startAt, endAt: input.endAt, conditions: input.conditions ?? [] }
+            override: { kind: input.kind, startAt: input.startAt, endAt: input.endAt, conditions: input.conditions ?? [], at: current }
           })
         });
       }
@@ -116,7 +168,8 @@ export function createAdminService({
         if (!activityStore) return send(503, { error: 'Activity store is not configured' });
         const id = Number(input.id);
         if (!Number.isSafeInteger(id) || id <= 0) bad('Invalid override ID');
-        activityStore.revokeOverride(id, input.operator ?? 'admin', input.reason ?? '');
+        activityStore.revokeOverride(id, input.operator ?? 'admin', input.reason ?? '', realm?.id);
+        if (schedules) activityRuntime?.tick();
         return send(200, { revoked: id });
       }
       if (url.pathname === '/api/activity/tick') {
@@ -139,14 +192,16 @@ export function createAdminService({
         return send(200, { processed: scheduler.runDue(job => {
           if (job.key === 'activity.tick' && activityRuntime) {
             activityRuntime.tick();
-            return { nextDueAt: Math.floor(Date.now() / 1000) + 60 };
+            return { nextDueAt: Math.floor(now() / 1000) + 60 };
           }
           return undefined;
         }) });
       }
       send(200, url.pathname === '/api/credit' ? wallet.credit(input) : wallet.buy(input));
     } catch (error) {
-      if (!res.headersSent) send(error.code ? 400 : 500, { error: error.code ? error.message : 'Internal error', code: error.code });
+      const handled = Number.isInteger(error.code);
+      if (!handled) logger({ event: 'admin_request_failed', method: req.method, message: error.message });
+      if (!res.headersSent) send(handled ? 400 : 500, handled ? { error: error.message, code: error.code } : { error: 'Internal error' });
       else res.destroy(error);
     }
   });

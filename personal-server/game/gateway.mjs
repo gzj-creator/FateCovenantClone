@@ -51,7 +51,10 @@ import { loadFunOpenRules } from './feature-rules.mjs';
 import { createCommandRegistry, loadCommandCatalog, loadCommandGateRules } from './command-registry.mjs';
 import { createR1FailClosedCommandService } from './r1-fail-closed-command-service.mjs';
 import { createActivityStore } from './activity-store.mjs';
+import { createHeroNumbers } from './hero-numbers.mjs';
 import { createActivityRuntime } from './activity-runtime.mjs';
+import { createActivityScheduleOperations, OPERATIONS_BASELINE } from './activity-schedule-operations.mjs';
+import { createPlayerOperations } from './player-operations.mjs';
 import { resolveR1ActivityOccurrences } from '../config/activity-explicit-occurrences.mjs';
 import { createActivitySettlementService } from './activity-settlement-service.mjs';
 import { createActivityOnlineSync, removeActivityLoginRows } from './activity-online-sync.mjs';
@@ -371,10 +374,15 @@ export function createLocalGame({
     throw new Error('Empty public realms require a named launch profile');
   }
   const heroTables = readHeroTables(), fantasyEquipTables = readFantasyEquipTables();
-  const attributeTables = readAttributeTables();
+  const activityStore = createActivityStore({ store, now: clock });
+  const attributePowerCache = createLineupAttributeCache();
+  const heroNumbers = createHeroNumbers({
+    store, serverId, heroTables, baseAttributeTables: readAttributeTables(), audit: activityStore.audit, now: clock,
+    onPublished: () => attributePowerCache.clear()
+  });
+  const { attributeTables, combatSnapshot } = heroNumbers;
   const tacticsTables = readTacticsTables();
   const tacticsGlobalAttrs = model => collectTacticsBaseValues({ model, codec, tables: tacticsTables });
-  const attributePowerCache = createLineupAttributeCache();
   const leaderEquipTables = readLeaderEquipTables(), tables = readGameTables();
   const onlineGiftTables = readOnlineGiftTables();
   const fantasyActTables = loadFantasyActTables();
@@ -386,6 +394,7 @@ export function createLocalGame({
       serverOpenedAt: openedAt ?? store.serverOpenedAt
     })
     : [];
+  let scheduleOperations = null;
   const calendar = createActivityCalendar({
     tables,
     serverOpenedAt: serverOpenedAt ?? store.serverOpenedAt,
@@ -395,6 +404,7 @@ export function createLocalGame({
     mode: activityMode,
     windowPolicy: activityWindowPolicy,
     explicitOccurrences,
+    operationsSchedule: () => scheduleOperations,
     currentFishingActivityId,
     now: clock
   });
@@ -641,7 +651,7 @@ export function createLocalGame({
   const heroDevelop = createHeroDevelopService({ store, codec, tables, heroTables, now: clock, logger });
   const heroBond = createHeroBondService({ store, codec, tables, heroTables, now: clock, logger });
   const heroSupport = createHeroSupportService({ store, codec, tables, heroTables, now: clock, logger });
-  const heroRent = createHeroRentService({ store, codec, tables, heroTables, now: clock, logger });
+  const heroRent = createHeroRentService({ store, codec, tables, heroTables, attributeTables, now: clock, logger });
   const heroLease = createHeroLeaseService({ store, codec, heroTables, now: clock, logger });
   const leaserStarUp = createLeaserStarUpService({
     store, codec, heroTables, resourceTables: tables, now: clock, logger
@@ -726,7 +736,7 @@ export function createLocalGame({
     tables: readHouseAssistantTables(),
     now: clock
   });
-  const ranks = createRankService({ codec, store, globalAttrsForModel: tacticsGlobalAttrs, now: clock, logger });
+  const ranks = createRankService({ codec, store, heroTables, attributeTables, globalAttrsForModel: tacticsGlobalAttrs, now: clock, logger });
   const rankAchieve = createRankAchieveService({
     store, codec, tables: readRankAchieveTables(), resourceTables: tables, now: clock, logger
   });
@@ -744,10 +754,6 @@ export function createLocalGame({
   // task list in its own SQLite table.
   const functionManual = createFunctionManualService({
     store, codec, tables: readFunctionManualTables(), gameTables: tables, now: clock, logger
-  });
-  const taskActivity = createTaskActivityService({
-    store, codec, tables: readTaskActivityTables(), gameTables: tables,
-    calendar, now: clock, logger
   });
   // FriendCmd 20001-20013. The login module slot for res_friend_login is not
   // recovered, so it stays out of the login container until the owner wires it.
@@ -791,6 +797,10 @@ export function createLocalGame({
     }),
     logger
   });
+  const canOperateScheduled = (actId, at) => {
+    const funId = calendar.managedFeatureId(actId);
+    return calendar.isActivityRunning(actId, null, null, at) && (funId <= 0 || features.openIds().has(funId));
+  };
   // The catalog is the 1407-command client registry recovered from Cmd.lua and
   // confirmed by the route probe. Startup fails if the shipped asset is short
   // or duplicated; gate rules are empty until the client command -> function
@@ -802,7 +812,10 @@ export function createLocalGame({
   });
   const commandRegistryHasGates = commandRegistry.coverage().requires > 0;
   const r1FailClosed = createR1FailClosedCommandService({ logger });
-  const activityStore = createActivityStore({ store });
+  const taskActivity = createTaskActivityService({
+    store, codec, tables: readTaskActivityTables(), gameTables: tables, activityStore,
+    calendar, canOperateScheduled, now: clock, logger
+  });
   const activityOnlineSync = createActivityOnlineSync({ codec, store, activityStore, tables, now: clock, logger });
   const scheduler = createScheduler({ store, now: clock, logger });
   let activitySettlement = null;
@@ -818,9 +831,15 @@ export function createLocalGame({
       logger({ event: 'activity_settled', ...change, backup: file });
     },
     onStageChanged: change => {
-      activitySettlement.onStageChanged(change);
+      if (change.baseline !== OPERATIONS_BASELINE) activitySettlement.onStageChanged(change);
       const pushed = activityOnlineSync.projectStageChange(change);
-      if (pushed) publish(pushed.type, pushed.data, { kind: 'server' });
+      if (pushed && change.baseline === OPERATIONS_BASELINE && change.to === 'running') {
+        for (const roleId of subscribers.keys()) {
+          if (store.runWithRole(roleId, () => canOperateScheduled(change.actId, change.at))) {
+            publish(pushed.type, pushed.data, roleId);
+          }
+        }
+      } else if (pushed) publish(pushed.type, pushed.data, { kind: 'server' });
       logger({ event: 'activity_stage_online_sync', ...change, pushType: pushed?.type ?? null, pushSource: pushed?.source ?? null });
     }
   });
@@ -870,7 +889,8 @@ export function createLocalGame({
     logger,
     now: clock,
     enemyRoster: martialClubRoster,
-    globalAttrsForModel: tacticsGlobalAttrs
+    globalAttrsForModel: tacticsGlobalAttrs,
+    combatSnapshot
   });
   // Card BATTLE-MARTIALCLUBACT: 84431-84432, awards driven by MartialClubActTable.
   const martialClubAct = createMartialClubActService({ store, codec, tables: readMartialClubActTables(), gameTables: tables, logger, now: clock });
@@ -883,7 +903,8 @@ export function createLocalGame({
     logger,
     now: clock,
     enemyRoster: tournamentRoster,
-    globalAttrsForModel: tacticsGlobalAttrs
+    globalAttrsForModel: tacticsGlobalAttrs,
+    combatSnapshot
   });
   // Card BATTLE-TOPARENA: 98500-98602, TopArenaTable local season frame.
   const topArena = createTopArenaService({ store, codec, tables: readTopArenaTables(), gameTables: tables, logger, now: clock });
@@ -950,7 +971,7 @@ export function createLocalGame({
   });
   const timeTemple=createTimeTempleService({store,codec,publish});
   const voucher=localWallet?createVoucherService({store,tables,logger}):undefined;
-  const mail=createMailService({store,codec,tables,voucher,publish,logger});
+  const mail=createMailService({store,codec,tables,voucher,publish,now:secondsClock,logger});
   activitySettlement=createActivitySettlementService({store,activityStore,mail,families:[],now:clock,logger});
   const standardPermit=createPermitService({codec,tables,now:secondsClock});
   const monthPermit=createMonthPermitService({codec,tables,calendar});
@@ -980,10 +1001,16 @@ export function createLocalGame({
     // Block J role/support services. GM surfaces stay disabled unless the
     // deployment opts in through the environment or role metadata.
     const gmEnabled = () => process.env.FC_ALLOW_GM_COMMANDS === '1' || store.read().state.gmEnabled === true;
-    const roleService = createRoleService({ store, codec, tables, heroTables, attributeTables, now: clock, logger, gmEnabled });
+    const roleService = createRoleService({
+      store, codec, tables, heroTables, attributeTables, now: clock, logger, gmEnabled,
+      heroNumberVersion: () => combatSnapshot().version
+    });
     const storyService = createStoryService({ store, codec, now: clock, logger });
     const cdkeyService = createCdkeyService({ store, codec, tables, now: clock, logger });
-    const actFrameService = createActFrameService({ store, codec, calendar, tables, now: clock, logger, gmEnabled });
+    const actFrameService = createActFrameService({
+      store, codec, calendar, tables, now: clock, logger, gmEnabled, canOperateScheduled,
+      scheduledLogin: (actId, at) => taskActivity.scheduledTaskLogin(actId, at) ?? actReward.scheduledHeroSignLogin(actId, at)
+    });
     const skinService = createSkinService({ store, codec, tables, now: clock, logger });
   const activityRead=createActivityReadService({codec,store,tables,calendar,logger,now:clock,random});
   const hundredDraw=createHundredDrawService({store,codec,tables,calendar,now:clock,random,logger});
@@ -1000,15 +1027,15 @@ export function createLocalGame({
   const cms=createCmsService({codec,store,tables,now:clock});
   const guildNationAssist=createGuildNationAssistService({codec,store,now:clock});
   const coopTables=readGuildCoopTables();
-  const guildBoss=createGuildBossService({store,codec,tables,heroTables,coopTables,now:clock,logger});
-  const guildJoint=createGuildJointService({store,codec,tables,heroTables,coopTables,now:clock,logger});
+  const guildBoss=createGuildBossService({store,codec,tables,heroTables,attributeTables,coopTables,now:clock,logger});
+  const guildJoint=createGuildJointService({store,codec,tables,heroTables,attributeTables,coopTables,now:clock,logger});
   const guildRuneStone=createGuildRuneStoneService({store,codec,tables,coopTables,now:clock,logger});
-  const guildGvg=createGuildGvgService({store,codec,tables,heroTables,coopTables,now:clock,logger});
+  const guildGvg=createGuildGvgService({store,codec,tables,heroTables,attributeTables,coopTables,now:clock,logger});
   const guildVote=createGuildVoteService({store,codec,tables,coopTables,now:clock,logger});
   const slgMap=createSlgMapService({store,codec,coopTables,now:clock,logger});
-  const guildNation=createGuildNationService({store,codec,tables,heroTables,coopTables,now:clock,logger});
+  const guildNation=createGuildNationService({store,codec,tables,heroTables,attributeTables,coopTables,now:clock,logger});
   const guildBargain=createGuildBargainService({store,codec,tables,coopTables,now:clock,logger});
-  const guildExpedition=createGuildExpeditionService({store,codec,tables,heroTables,coopTables,now:clock,logger});
+  const guildExpedition=createGuildExpeditionService({store,codec,tables,heroTables,attributeTables,coopTables,now:clock,logger});
   const channelEntry=createChannelEntryService({store,codec,coopTables,now:clock,logger});
   const guildHunt=createGuildHuntService({store,codec,tables,coopTables,now:clock,logger});
   const guildCrusade=createGuildCrusadeService({logger});
@@ -1023,7 +1050,13 @@ export function createLocalGame({
   const freePrivilegeAct=createFreePrivilegeActService({store,codec,tables,freePrivilegeTables:readFreePrivilegeActTables(),calendar,monthlyCard,now:clock,logger});
   const slotGameAct=createSlotGameActService({store,codec,tables,slotGameTables:readSlotGameActTables(),calendar,now:clock,random,logger});
   // Festival, sign-in, limited-target and co-op activity commands (#180-#211).
-  const actReward=createActRewardService({store,codec,tables,actTables:readActActivityTables(),calendar,now:clock,logger});
+  const actReward=createActRewardService({store,codec,tables,actTables:readActActivityTables(),calendar,canOperateScheduled,now:clock,logger});
+  if (activityMode === 'schedule') {
+    scheduleOperations = createActivityScheduleOperations({
+      store, serverId, calendar, activityStore, now: clock,
+      templates: [...taskActivity.schedulingTemplates(), ...actReward.schedulingTemplates()]
+    });
+  }
   // G2 exploration / mini-game block: puzzle, tile swap, mushroom monster,
   // gopher, tower, spirit courtyard, triple match, matching game, monopoly,
   // dream trial, diamond vein, source point, homeland album, homeland and
@@ -1278,6 +1311,14 @@ export function createLocalGame({
     // login snapshot. Run the calendar once more so those rows carry the same
     // rebased windows and state history as snapshot-backed activities.
     calendar.applyLoginSchedule(activity, loginSeconds);
+    const managedLogin = new Map();
+    for (const entry of activity.act_list ?? []) {
+      const actId = Number(entry.state_data?.act_id);
+      const data = taskActivity.scheduledTaskLogin(actId, loginSeconds) ?? actReward.scheduledHeroSignLogin(actId, loginSeconds);
+      if (!data) continue;
+      entry.module_login_data = data.toString('base64');
+      managedLogin.set(actId, entry.module_login_data);
+    }
     const runtimeLogin = activityRuntime.synchronizeLogin(activity, loginSeconds);
     const runtimeLoginView = activityRuntime.applyLoginVisibility(activity, runtimeLogin);
     const hiddenRebateIds = runtimeLoginView.hidden.filter(id => rechargeRebateReset.activityIds.includes(Number(id)));
@@ -1351,7 +1392,7 @@ export function createLocalGame({
     let premiumLogin = null;
     const premiumLoginPreview = premiumAct.openActivityIds(loginSeconds);
     const scheduledPremiumIds = premiumLoginPreview.filter(id => calendar.isActivityRunning(id, null, activity, loginSeconds));
-    if (loginActivities.length || storedModules.has(RELIC_ACTIVITY_LOGIN_MODULE_ID) || premiumLoginPreview.length) {
+    if (loginActivities.length || managedLogin.size || storedModules.has(RELIC_ACTIVITY_LOGIN_MODULE_ID) || premiumLoginPreview.length) {
       const merged = mergeRelicLoginContainer({
         codec,
         entry: storedModules.get(RELIC_ACTIVITY_LOGIN_MODULE_ID) ?? null,
@@ -1363,6 +1404,10 @@ export function createLocalGame({
             activity,
             runtimeStates: runtimeLogin
           });
+          for (const row of player.data_list) {
+            const data = managedLogin.get(Number(row.act_stage?.act_id));
+            if (data) row.module_login_data = data;
+          }
           premiumLogin = premiumAct.synchronizeLogin({ player, server }, loginSeconds);
           normalization.premiumActivityIds = premiumLogin.activityIds;
           return normalization;
@@ -1531,6 +1576,21 @@ export function createLocalGame({
   });
   const storyMissionArgument = data => singleIdArgument(data, 'Invalid story mission payload');
   const sockets = new Set();
+  const socketRoles = new Map();
+  const isRoleOnline = id => [...socketRoles].some(([socket, roleId]) => roleId === id && !socket.destroyed);
+  const mailOperations = mail.operations(serverId, activityStore.audit, () => subscribers.keys());
+  const playerOperations = createPlayerOperations({
+    store, serverId, now: clock, audit: activityStore.audit, isOnline: isRoleOnline,
+    disconnect(roleId) {
+      let count = 0;
+      for (const [socket, id] of socketRoles) {
+        if (id !== roleId || socket.destroyed) continue;
+        socket.destroy();
+        count++;
+      }
+      return count;
+    }
+  });
   const wireDumpDirectory = process.env.FATE_COVENANT_WIRE_DUMP_DIR;
   const server = net.createServer(socket => {
     if (sockets.size >= maxConnections) { socket.destroy(); return; }
@@ -1538,15 +1598,22 @@ export function createLocalGame({
     const id = crypto.randomUUID();
     const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 });
     let phase = 'verify', challenge, chain = Promise.resolve(), onlineGiftSessionAttempted = false;
-    let connectionRoleId = null, connectionAccountId = null;
+    let connectionRoleId = null, subscribedRoleId = null;
     const push=(type,data)=>{if(!socket.destroyed)socket.write(encodeGameFrame(pack('pb_s2c',{type,data})));};
+    const unsubscribe = () => {
+      if (subscribedRoleId == null) return;
+      const group = subscribers.get(subscribedRoleId);
+      group.delete(push);
+      if (!group.size) subscribers.delete(subscribedRoleId);
+      subscribedRoleId = null;
+    };
     const subscribe = roleId => {
       const id = Number(roleId);
-      for (const group of subscribers.values()) group.delete(push);
+      unsubscribe();
       if (!subscribers.has(id)) subscribers.set(id, new Set());
       subscribers.get(id).add(push);
+      subscribedRoleId = id;
     };
-    const unsubscribe = () => { for (const group of subscribers.values()) group.delete(push); };
     const log = event => logger({ connection: id, ...event });
     // protobufjs decodes an empty `bytes` field into a plain array, so rejection
     // and fallback logs must not assume the request payload is a Buffer.
@@ -1565,6 +1632,7 @@ export function createLocalGame({
       codec,
       logger: log,
       playbackEnabled: missionFightPlayback,
+      combatSnapshot,
       eliteBattle: createEliteMissionBattle({ store, codec, logger: log, now: clock, enemyProvider: eliteEnemies }),
       // BATTLE-REPORT: every committed journey win becomes the pass record that
       // ReportCmd 211 lists. pass_tid is the FightTable row the battle reported
@@ -1593,6 +1661,7 @@ export function createLocalGame({
     socket.on('error', error => log({ event: 'socket_error', code: error.code }));
     socket.on('close', () => {
       unsubscribe(); sockets.delete(socket);
+      socketRoles.delete(socket);
       if (onlineGiftSessionAttempted) {
         try {
           const closeSession = () => onlineGift.endSession();
@@ -1603,6 +1672,7 @@ export function createLocalGame({
       log({ event: 'game_closed' });
     });
     const send = (seq, data = Buffer.alloc(0), err) => {
+      if (socket.destroyed) return;
       const payload = pack('pb_s2c', { seq, ...(data.length ? { data } : {}), ...(err ? { err } : {}) });
       const frame = encodeGameFrame(payload);
       const diagnostics = {
@@ -1624,6 +1694,7 @@ export function createLocalGame({
       return socket.write(frame);
     };
     async function handle(payload) {
+      if (socket.destroyed) return;
       if (phase === 'verify') {
         if (!isInitialVerifyPayload(payload, Buffer.from('verify'))) throw new Error('Invalid verify');
         challenge = createServerHandshakeChallenge({ profile: LOCAL_AES_PROFILE, flags: { encryptC2S: false, encryptS2C: false, signature: false }, expectedApplicationVersion: '1.55.090365' });
@@ -1859,7 +1930,13 @@ export function createLocalGame({
             log({ event: 'login_dev_mismatch', type, seq, serverMatches, roleMatches });
             return;
           }
-          const payload = await loginPayload();
+          if (playerOperations.isBanned(state.roleId)) {
+            send(seq, Buffer.alloc(0), { err: -1, stacktrace: 'Account banned on this realm' }); return;
+          }
+          connectionRoleId = state.roleId;
+          socketRoles.set(socket, connectionRoleId);
+          const payload = await store.runWithRole(connectionRoleId, () => loginPayload());
+          if (socket.destroyed) return;
           send(seq, payload); phase = 'ready'; subscribe(state.roleId);
           log({ event: 'login_dev_accepted', type, seq, roleId: state.roleId });
         } catch (error) {
@@ -1878,18 +1955,25 @@ export function createLocalGame({
           log({ event: 'login_rejected', serverMatches, credentialFields: { uidLength: login.channel_uid.length, codeLength: login.verify_code.length, extraLength: login.channel_extra.length } });
           send(seq, Buffer.alloc(0), { err: -1, stacktrace: 'Local SDK session required' }); return;
         }
+        if (playerOperations.isAccountBanned(identity.userId)) {
+          send(seq, Buffer.alloc(0), { err: -1, stacktrace: 'Account banned on this realm' }); return;
+        }
         const account = resolveSession
           ? store.resolveAccount(identity.userId, {
             loginCode: identity.loginCode,
             phone: /^local-phone-([0-9]{11})$/.exec(identity.userId)?.[1] ?? ''
           })
           : { accountId: identity.userId, roleId: store.currentRoleId(), created: false };
-        connectionAccountId = account.accountId;
+        if (playerOperations.isBanned(account.roleId)) {
+          send(seq, Buffer.alloc(0), { err: -1, stacktrace: 'Account banned on this realm' }); return;
+        }
         connectionRoleId = account.roleId;
+        socketRoles.set(socket, connectionRoleId);
         const state = store.read(connectionRoleId);
         if (wallet) store.runWithRole(connectionRoleId, () => wallet.ensureAccount());
         onlineGiftSessionAttempted = true;
         const payload = await store.runWithRole(connectionRoleId, () => loginPayload());
+        if (socket.destroyed) return;
         send(seq, payload); phase = 'ready'; subscribe(connectionRoleId);
         log({ event: 'login_sent', moduleCount: state.state.modules.value.length, roleId: state.state.roleId, accountCreated: account.created }); return;
       }
@@ -3792,6 +3876,7 @@ export function createLocalGame({
     guildBargain, guildExpedition, channelEntry, guildHunt, guildCrusade, guildAuction, groupBuyAct,
     dragonLandAct, diamondBankAct, freePrivilegeAct, slotGameAct, minigameAct, message, hundredDraw,
     activityStore, activityRuntime, activityOnlineSync, scheduler, commandRegistry, featureOverrides,
+    scheduleOperations, playerOperations, mailOperations, heroNumbers,
     commandSupportOwners: () => ({
       accRecharge,
       actFrameService,

@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { sqliteTransaction } from '../storage/sqlite-transaction.mjs';
 
 export function ensureActivitySchema(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS activity_instance (
@@ -51,8 +52,12 @@ export function ensureActivitySchema(db) {
     reason TEXT NOT NULL DEFAULT '',
     operator TEXT NOT NULL DEFAULT '',
     at INTEGER NOT NULL,
-    revoked_at INTEGER
+    revoked_at INTEGER,
+    schedule_period_no INTEGER
   )`);
+  if (!db.prepare('PRAGMA table_info(activity_override)').all().some(column => column.name === 'schedule_period_no')) {
+    db.exec('ALTER TABLE activity_override ADD COLUMN schedule_period_no INTEGER');
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS activity_settlement (
     server_id INTEGER NOT NULL,
     act_id INTEGER NOT NULL,
@@ -274,6 +279,11 @@ export function createActivityStore({ store, now = Date.now }) {
       : db.prepare('SELECT * FROM activity_instance WHERE server_id=? AND act_id=? AND period_no=?').get(serverId, actId, periodNo));
   }
 
+  function latestConfiguredInstance(serverId, actId) {
+    return store.inspect(db => db.prepare(`SELECT * FROM activity_instance WHERE server_id=? AND act_id=? AND baseline IS NOT 'gm-schedule'
+      ORDER BY period_no DESC LIMIT 1`).get(serverId, actId));
+  }
+
   function listInstances(serverId) {
     return store.inspect(db => db.prepare('SELECT * FROM activity_instance WHERE server_id=? ORDER BY act_id, period_no').all(serverId));
   }
@@ -302,34 +312,39 @@ export function createActivityStore({ store, now = Date.now }) {
       .run(value, settledAt, stageWindows, stamp(), serverId, actId, periodNo));
   }
 
-  function recordOverride({ serverId, actId, kind, startAt = null, endAt = null, conditions = [], reason = '', operator = '' }) {
+  function recordOverride({ serverId, actId, kind, startAt = null, endAt = null, conditions = [], reason = '', operator = '', periodNo = null }) {
     const allowed = new Set(['shift', 'extend', 'close_early', 'pause', 'resume', 'force_open', 'condition']);
     if (!allowed.has(kind)) throw new GameError(1, 'Activity override kind is invalid');
     if (kind === 'force_open' && (startAt == null || endAt == null)) throw new GameError(1, 'force_open requires a bounded window');
-    const before = activeOverride(serverId, actId);
-    const id = store.inspect(db => {
-      const result = db.prepare(`INSERT INTO activity_override (server_id,act_id,kind,start_at,end_at,conditions_json,reason,operator,at,revoked_at)
-        VALUES (?,?,?,?,?,?,?,?,?,NULL)`)
+    return store.inspect(db => sqliteTransaction(db, () => {
+      const current = at();
+      const before = activeOverride(serverId, actId, current, periodNo);
+      const result = db.prepare(`INSERT INTO activity_override (server_id,act_id,kind,start_at,end_at,conditions_json,reason,operator,at,schedule_period_no)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`)
         .run(serverId, actId, kind, optionalInteger(startAt, 'startAt'), optionalInteger(endAt, 'endAt'),
-          JSON.stringify(Array.isArray(conditions) ? conditions : []), String(reason), String(operator), at());
-      return Number(result.lastInsertRowid);
-    });
-    audit(operator, `activity.${kind}`, `${serverId}:${actId}`, before ?? {}, { id, kind, startAt, endAt, conditions }, reason);
-    return id;
+          JSON.stringify(Array.isArray(conditions) ? conditions : []), String(reason), String(operator), current, periodNo);
+      const id = Number(result.lastInsertRowid);
+      audit(operator, `activity.${kind}`, `${serverId}:${actId}`, before ?? {}, { id, kind, startAt, endAt, conditions, periodNo }, reason);
+      return id;
+    }));
   }
 
-  function activeOverride(serverId, actId, atSeconds = at()) {
+  function activeOverride(serverId, actId, atSeconds = at(), periodNo = null) {
     const row = store.inspect(db => db.prepare(`SELECT * FROM activity_override
-      WHERE server_id=? AND act_id=? AND revoked_at IS NULL AND at<=?
-      ORDER BY id DESC LIMIT 1`).get(serverId, actId, atSeconds));
-    return row ? { ...row, startAt: row.start_at, endAt: row.end_at } : null;
+      WHERE server_id=? AND act_id=? AND revoked_at IS NULL AND schedule_period_no IS ? AND at<=?
+      ORDER BY id DESC LIMIT 1`).get(serverId, actId, periodNo, atSeconds));
+    return row ? { ...row, startAt: row.start_at, endAt: row.end_at, conditions: JSON.parse(row.conditions_json) } : null;
   }
 
-  function revokeOverride(id, operator = '', reason = '') {
-    const before = store.inspect(db => db.prepare('SELECT * FROM activity_override WHERE id=?').get(id));
-    if (!before) throw new GameError(1, 'Activity override was not found');
-    store.inspect(db => db.prepare('UPDATE activity_override SET revoked_at=? WHERE id=?').run(at(), id));
-    audit(operator, 'activity.override.revoke', String(id), before, { revokedAt: at() }, reason);
+  function revokeOverride(id, operator = '', reason = '', serverId = null) {
+    store.inspect(db => sqliteTransaction(db, () => {
+      const before = db.prepare('SELECT * FROM activity_override WHERE id=? AND (? IS NULL OR server_id=?)').get(id, serverId, serverId);
+      if (!before) throw new GameError(1, 'Activity override was not found');
+      if (before.revoked_at != null) return;
+      const revokedAt = at();
+      db.prepare('UPDATE activity_override SET revoked_at=? WHERE id=?').run(revokedAt, id);
+      audit(operator, 'activity.override.revoke', String(id), before, { revokedAt }, reason);
+    }));
   }
 
   function personalState(serverId, actId, periodNo, roleId, db = null) {
@@ -469,11 +484,21 @@ export function createActivityStore({ store, now = Date.now }) {
       .run(String(operator ?? ''), String(action ?? ''), String(target ?? ''), JSON.stringify(before ?? {}), JSON.stringify(after ?? {}), String(reason ?? ''), stamp()));
   }
 
+  function listAudit(group = '', before = null) {
+    if (!['', 'player', 'mail', 'schedule', 'activity', 'fun_open', 'hero_numbers'].includes(group)) throw new GameError(1, '无效的操作类型');
+    const cursor = before == null ? null : integer(before, '审计翻页位置', { min: 1 });
+    const rows = store.inspect(db => db.prepare(`SELECT id,operator,action,target,reason,at FROM ops_audit
+      WHERE ($before IS NULL OR id<$before) AND ($prefix='' OR instr(action,$prefix)=1)
+      ORDER BY id DESC LIMIT 51`).all({ before: cursor, prefix: group ? `${group}.` : '' }));
+    const entries = rows.slice(0, 50);
+    return { entries, next: rows.length > entries.length ? entries.at(-1).id : null };
+  }
+
   return {
-    upsertInstance, observeInstance, instance, listInstances, listOverrides, listSettlements, setStage,
+    upsertInstance, observeInstance, instance, latestConfiguredInstance, listInstances, listOverrides, listSettlements, setStage,
     recordOverride, activeOverride, revokeOverride, personalState, ensurePersonalState, savePersonalState,
     archivePersonalState, clearPersonalCurrency, replaceRankSnapshot, listRankSnapshot,
-    settlementDone, markSettlement, audit
+    settlementDone, markSettlement, audit, listAudit
   };
 }
 

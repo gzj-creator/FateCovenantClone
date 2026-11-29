@@ -134,14 +134,17 @@ test('Vell spends ordinary anger before Princess Arrives restores anger to the a
   const strike = { id: '1201010101', type: 'Normal', implementation: { effects: [
     { target: { targetType: 'single' }, effect: { type: 'damage', damageType: 'physical', multiplier: 1, canCrit: false, variance: 1 } },
   ] } };
-  for (const [recipientId, camp, recovery, anger] of [[101, 4, 180, 120], [102, 4, 180, 200], [102, 3, 120, 160]]) {
+  for (const [recipientId, camp, recovery, anger, multiplier] of [
+    [101, 4, 180, 120], [102, 4, 180, 200], [102, 3, 120, 160], [102, 4, 360, 200, 2.4]
+  ]) {
     const simulation = simulateBattle({
-      attackers: [{ id: 101, loc: recipientId === 101 ? 1 : 4, camp: 4, maxHp: 1000, attack: 100, speed: 100,
+      attackers: [{ id: 101, role: hero.tid, loc: recipientId === 101 ? 1 : 4, camp: 4, maxHp: 1000, attack: 100, speed: 100,
         initialEnergy: FIGHT_ENERGY_MAX, skills, ...actionIds },
       { id: 102, loc: recipientId === 101 ? 4 : 1, camp, maxHp: 1000, attack: 1, speed: 10,
         initialEnergy: 0, activeAbilityId: null, skills: [] }],
       defenders: [{ id: 201, loc: 1, maxHp: 10000, attack: 700, speed: 200,
         abilityId: Number(strike.id), activeAbilityId: null, skills: [strike] }],
+      heroSkillMultipliers: multiplier && new Map([[hero.tid, new Map([[actionIds.activeAbilityId, new Map([[0, multiplier]])]])]]),
       maxRounds: 1,
     });
     const report = { action_list: actionList(codec, simulation) };
@@ -1516,7 +1519,7 @@ test('Ayame quality 40 star 0 uses 2202060112 in 1316, Journey and PvP', () => {
 
 test('Calamus follows actual finisher kills with 150% hits, capped unless the original mutation is equipped', () => {
   for (const [quality, id, key, firstDamage] of [[40, 2202060112, 601501040, 2240], [50, 2202060113, 601501041, 2480]]) {
-    const play = (mutant, health) => {
+    const play = (mutant, health, multiplier) => {
       const hero = heroAt(2020601, { quality, mutant });
       const { skills, abilityIds } = buildHeroSkillLoadout({ hero, heroTables, skillDatabase: database });
       const actionIds = selectFightActionIds(abilityIds);
@@ -1529,6 +1532,7 @@ test('Calamus follows actual finisher kills with 150% hits, capped unless the or
           initialEnergy: FIGHT_ENERGY_MAX, skills, ...actionIds }],
         defenders: health.map((maxHp, index) => ({ id: 201 + index, loc: 1 + index, maxHp, attack: 1, speed: 1,
           critChance: 0, initialEnergy: 0, activeAbilityId: null, skills: [] })),
+        heroSkillMultipliers: multiplier === undefined ? undefined : new Map([[hero.tid, new Map([[id, new Map([[0, multiplier]])]])]]),
         maxRounds: 1, seed: 1,
       });
       const report = { action_list: actionList(codec, simulation) };
@@ -1554,6 +1558,7 @@ test('Calamus follows actual finisher kills with 150% hits, capped unless the or
     assert.deepEqual(play(0, allLethal), normal);
     assert.deepEqual(play(2, allLethal), normal);
     assert.deepEqual(play(1, allLethal), [...normal, [204, 1500], [205, 1500]]);
+    assert.deepEqual(play(0, allLethal, 3), [[201, 3000], [202, 1500], [203, 1500]]);
     assert.deepEqual(play(1, [5000, 10]), [[201, firstDamage]]);
     assert.deepEqual(play(1, [2100, 5000, 10]), [[201, firstDamage], [202, 1500]]);
   }

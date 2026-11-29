@@ -20,7 +20,7 @@ export const GUILD_JOINT_COMMANDS = Object.freeze({
 const SCOPE = 'guild_joint';
 const REQUEST_SCHEMAS = { 91608: 'pb_guild_j_set_pioneer_req', 91625: 'pb_guild_joint_rev_one_get_req' };
 
-export function createGuildJointService({ store, codec, tables, heroTables, coopTables, now = Date.now, logger = () => {} }) {
+export function createGuildJointService({ store, codec, tables, heroTables, attributeTables, coopTables, now = Date.now, logger = () => {} }) {
   const config = coopTables.joint;
   const log = event => { try { logger(event); } catch {} };
   const supported = new Set(Object.values(GUILD_JOINT_COMMANDS));
@@ -176,7 +176,7 @@ export function createGuildJointService({ store, codec, tables, heroTables, coop
       const monster = doc.monsters.find(entry => entry.node === node);
       if (!monster) throw new GameError(1, 'Joint monster does not exist');
       if (monster.dead) throw new GameError(5, 'Joint monster is already defeated');
-      const damage = damageFromPower(lineupPower(model, heroTables), config.attackPercent);
+      const damage = damageFromPower(lineupPower(model, heroTables, attributeTables), config.attackPercent);
       const applied = BigInt(damage) < BigInt(monster.nowHp) ? BigInt(damage) : BigInt(monster.nowHp);
       monster.nowHp = (BigInt(monster.nowHp) - applied).toString();
       person.nowNode = node;
@@ -216,7 +216,7 @@ export function createGuildJointService({ store, codec, tables, heroTables, coop
       const door = doc.doors.find(entry => entry.node === node);
       if (!door) throw new GameError(1, 'Joint door does not exist');
       if (BigInt(door.hp) <= 0n) throw new GameError(5, 'Joint door is already broken');
-      const damage = damageFromPower(lineupPower(model, heroTables), config.attackPercent);
+      const damage = damageFromPower(lineupPower(model, heroTables, attributeTables), config.attackPercent);
       door.hp = (BigInt(door.hp) - BigInt(damage) > 0n ? BigInt(door.hp) - BigInt(damage) : 0n).toString();
       appendEvent(db, { scope: SCOPE, guildId: context.guildId, roleId: context.roleId, kind: 'joint_door_damage', amount: Number(damage), details: { node }, at });
       writeDoc(db, SCOPE, context.guildId, '0', 'state', doc, at);
@@ -391,7 +391,7 @@ export function createGuildJointService({ store, codec, tables, heroTables, coop
       if (!monster) throw new GameError(1, 'Joint monster does not exist');
       if (monster.dead) throw new GameError(5, 'Joint monster is already defeated');
       if (!person.single || Number(person.single.node) !== node) ensureSingle(person, node, at);
-      const damage = damageFromPower(lineupPower(model, heroTables), config.attackPercent);
+      const damage = damageFromPower(lineupPower(model, heroTables, attributeTables), config.attackPercent);
       person.single.damage = (BigInt(person.single.damage ?? 0) + BigInt(damage)).toString();
       writeDoc(db, SCOPE, context.guildId, context.roleId, 'state', person, at);
       return { data: codec.pack('pb_guild_joint_role_map', roleMapView(person, doc)), value: { node, damage: person.single.damage } };
@@ -457,7 +457,7 @@ export function createGuildJointService({ store, codec, tables, heroTables, coop
       const doc = guildDoc(db, context.guildId, at);
       const person = personDoc(db, context.guildId, context.roleId, at);
       if (!person.single) ensureSingle(person, doc.monsters.find(monster => !monster.dead)?.node ?? config.nodes[0].node, at);
-      const damage = damageFromPower(lineupPower(model, heroTables), config.attackPercent);
+      const damage = damageFromPower(lineupPower(model, heroTables, attributeTables), config.attackPercent);
       person.single.doorDamage = (BigInt(person.single.doorDamage ?? 0) + BigInt(damage)).toString();
       writeDoc(db, SCOPE, context.guildId, context.roleId, 'state', person, at);
       return { data: codec.pack('pb_guild_joint_role_map', roleMapView(person, doc)), value: { node, damage: person.single.doorDamage } };
@@ -553,7 +553,7 @@ export function createGuildJointService({ store, codec, tables, heroTables, coop
       const ticks = Math.floor(elapsed / 60);
       let damage = 0;
       if (ticks > 0 && (doc.autoRoles ?? []).length) {
-        const perTick = damageFromPower(lineupPower(model, heroTables), Math.max(1, Math.floor(config.attackPercent / 3)));
+        const perTick = damageFromPower(lineupPower(model, heroTables, attributeTables), Math.max(1, Math.floor(config.attackPercent / 3)));
         for (const roleId of doc.autoRoles) {
           for (let tick = 0; tick < ticks; tick += 1) {
             const monster = doc.monsters.find(entry => !entry.dead);

@@ -363,7 +363,7 @@ function guideDemoBattleConfig(fightTid, fightTables = readJourneyFightTables(),
 // fighter assembly and action-stream generation. 'encounter' replaces the
 // journey section lookup with an authoritative fight config:
 // { mission: { fight }, enemies: [npc tids], tables: hero tables }.
-export function reportBattle(codec, model, mission, request, attributeTables, encounter = null) {
+export function reportBattle(codec, model, mission, request, attributeTables, encounter = null, heroSkillMultipliers) {
   const config = encounter ?? missionBattleConfig(mission.missionId);
   if (!config) throw new GameError(5, 'Mission enemy configuration missing');
   // Fight.atk_team is also consumed by client previews. Its presence alone
@@ -477,7 +477,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     baseModifiers: unit.baseModifiers,
     skills: unit.skills
   });
-  const simulation = simulateBattle({ attackers: attackers.map(combatUnit), defenders: defenders.map(combatUnit), seed });
+  const simulation = simulateBattle({ attackers: attackers.map(combatUnit), defenders: defenders.map(combatUnit), seed, heroSkillMultipliers });
   const finalHp = new Map([...simulation.attackers, ...simulation.defenders].map(unit => [unit.id, unit.hp]));
   for (const unit of attackers) unit.final_hp = finalHp.get(unit.id) ?? unit.final_hp;
   for (const unit of defenders) unit.final_hp = finalHp.get(unit.id) ?? 0;
@@ -645,7 +645,7 @@ function combinedChanges(...groups) {
 
 export const MISSION_FIGHT_COMMAND_TYPES = Object.freeze([201, 202, 203, 204, 207, 213, 503, 506]);
 
-export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, onSettlementCommitted = null }) {
+export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, onSettlementCommitted = null, combatSnapshot }) {
   const log = event => { try { logger(event); } catch {} };
   let pending = null, lastReport = null, lastSettlement = null, fightIds = 0;
 
@@ -765,11 +765,12 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     // then plays report.battle_list[].action_list (pb_generic -> pb_fat_*). Without a real action
     // stream the scene stalls on a nil FightStepScheduler, so refuse until report playback exists.
     if (!playbackEnabled) throw new GameError(5, 'Mission fight playback is not implemented yet');
+    const combat = combatSnapshot?.();
     // Elite stages and elite bosses share the 201/207 fight entry point. Their
     // own module owns progress, stamina and rewards, so hand the request over
     // before the journey payload is decoded.
     if (eliteBattle && eliteBattle.matches(request)) {
-      const elite = eliteBattle.start(request);
+      const elite = eliteBattle.start(request, combat);
       pending = null;
       lastSettlement = null;
       lastReport = elite.report ?? null;
@@ -823,7 +824,8 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       throw new GameError(5, `Mission is not unlocked (current ${current.mission_id}@${currentPosition}, requested ${mission.missionId}@${requestedPosition})`);
     }
     assertStaminaAvailable(store.read());
-    const reportBattleResult = reportBattle(codec, store.read(), mission, request, attributeTables);
+    const reportBattleResult = reportBattle(codec, store.read(), mission, request, combat?.attributeTables ?? attributeTables,
+      null, combat?.heroSkillMultipliers);
     const { simulation, ...battle } = reportBattleResult;
     const fightTid = Number(missionBattleConfig(mission.missionId)?.mission.fight ?? 0);
     const report = {
@@ -847,7 +849,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     pending = { stm, report, mission, result: simulation.result, committed: false, fightTid, rounds: simulation.overRound };
     lastReport = report;
     lastSettlement = null;
-    log({ event: 'mission_fight_started', missionId: mission.missionId, fightTid, reportType: report.type, previousMissionId: Number(current.mission_id ?? 0), settleType: request.stm_type, isAssistant: mission.isAssistant, bossTid: mission.bossTid, enemySource: 'Fight->Team->NpcAttr', attackerCount: battle.atk_brief_lineup.team_list[0].fighter_list.length, defenderCount: battle.def_brief_lineup.team_list[0].fighter_list.length, actionCount: battle.action_list.length, rounds: simulation.overRound, result: simulation.result, pendingRevives: simulation.pendingRevives, committed: false, reportFinish: report.finish });
+    log({ event: 'mission_fight_started', missionId: mission.missionId, fightTid, reportType: report.type, previousMissionId: Number(current.mission_id ?? 0), settleType: request.stm_type, isAssistant: mission.isAssistant, bossTid: mission.bossTid, enemySource: 'Fight->Team->NpcAttr', attackerCount: battle.atk_brief_lineup.team_list[0].fighter_list.length, defenderCount: battle.def_brief_lineup.team_list[0].fighter_list.length, actionCount: battle.action_list.length, rounds: simulation.overRound, result: simulation.result, pendingRevives: simulation.pendingRevives, committed: false, reportFinish: report.finish, heroNumberVersion: combat?.version });
     return { value: { stm, mission: previewValue }, data: codec.pack('pb_fight_response', { report, rsp: {}, stm }) };
   }
 

@@ -220,9 +220,9 @@ export async function decodeCoopRequest(codec, schemas, type, bytes) {
 // power, so a stronger account hits harder. The coefficient is a local policy
 // value: the client tables that would pin the original formula are not part of
 // the recovered evidence set.
-export function lineupPower(model, heroTables) {
+export function lineupPower(model, heroTables, attributeTables) {
   try {
-    const info = buildLineupAttrInfo({ model, lineupType: 1, heroTables });
+    const info = buildLineupAttrInfo({ model, lineupType: 1, heroTables, attributeTables });
     const power = Number(info.lineup_attr.lineup_power);
     return Number.isFinite(power) && power > 0 ? Math.floor(power) : 0;
   } catch {

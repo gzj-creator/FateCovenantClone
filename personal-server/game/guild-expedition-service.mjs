@@ -19,7 +19,7 @@ export const GUILD_EXPEDITION_COMMANDS = Object.freeze({
 const SCOPE = 'guild_expedition';
 const REQUEST_SCHEMAS = { 101609: 'pb_guild_expedition_guess_req', 101614: 'pb_guild_expedition_pos_fight_req' };
 
-export function createGuildExpeditionService({ store, codec, tables, heroTables, coopTables, now = Date.now, logger = () => {} }) {
+export function createGuildExpeditionService({ store, codec, tables, heroTables, attributeTables, coopTables, now = Date.now, logger = () => {} }) {
   const config = coopTables.expedition;
   const log = event => { try { logger(event); } catch {} };
   const supported = new Set(Object.values(GUILD_EXPEDITION_COMMANDS));
@@ -146,7 +146,7 @@ export function createGuildExpeditionService({ store, codec, tables, heroTables,
         case GUILD_EXPEDITION_COMMANDS.cityRank: {
           data = codec.pack('pb_guild_expedition_city_guild_rank', { rank_list: world.declare ? [{
             guild_id: context.guildId, guild_name: Buffer.from(context.guild.name ?? 'Local Guild'),
-            score: world.points, power: lineupPower(model, heroTables), role_num: context.members.length
+            score: world.points, power: lineupPower(model, heroTables, attributeTables), role_num: context.members.length
           }] : [] });
           value = { declared: Boolean(world.declare) };
           break;
@@ -205,7 +205,7 @@ export function createGuildExpeditionService({ store, codec, tables, heroTables,
           const buildTid = asInteger(input?.build_tid, 'build tid', { min: 1 });
           const pos = asInteger(input?.pos, 'position', { min: 1, max: config.posCount });
           const teamId = asInteger(input?.team_id, 'team id', { min: 1 });
-          const damage = damageFromPower(lineupPower(model, heroTables), config.fightPercent);
+          const damage = damageFromPower(lineupPower(model, heroTables, attributeTables), config.fightPercent);
           person.grass += damage;
           world.points += damage;
           world.positions[pos] = { roleId: context.roleId, teamId, guildId: context.guildId, buildTid };

@@ -136,7 +136,7 @@ const combatUnit = unit => ({
 
 // Runs one deterministic PvP battle and returns both the simulation and the
 // pb_fight_report_battle payload the client replays.
-export function simulatePvpBattle({ codec, attacker, defender, seedText, heroTables = readHeroTables() }) {
+export function simulatePvpBattle({ codec, attacker, defender, seedText, heroTables = readHeroTables(), heroSkillMultipliers }) {
   if (!attacker?.entries?.length) fail(5, 'PvP attacker lineup is empty');
   if (!defender?.entries?.length) fail(5, 'PvP defender lineup is empty');
   const attackers = fightersOf(attacker.entries, { team: 1, teamIndex: 1, idBase: 101, heroTables });
@@ -146,7 +146,8 @@ export function simulatePvpBattle({ codec, attacker, defender, seedText, heroTab
   const simulation = simulateBattle({
     attackers: attackers.map(combatUnit),
     defenders: defenders.map(combatUnit),
-    seed: battleSeed(seedText)
+    seed: battleSeed(seedText),
+    heroSkillMultipliers
   });
   const finalHp = new Map([...simulation.attackers, ...simulation.defenders].map(unit => [unit.id, unit.hp]));
   for (const unit of attackers) unit.final_hp = finalHp.get(unit.id) ?? unit.final_hp;

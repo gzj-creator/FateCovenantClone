@@ -1,5 +1,5 @@
 :root {
-  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
   color: #20272b;
   background: #f5f7f6;
   font-size: 14px;
@@ -263,8 +263,69 @@ th { padding: 13px 12px; border-bottom: 1px solid #dde5df; }
 td { max-width: 290px; overflow-wrap: anywhere; }
 .table-scroll { overflow: auto; }
 
-#status { min-height: 24px; margin-top: 24px; font-size: 13px; color: #1b745a; }
-#status.error { color: #b03c3c; }
+.gm-panel {
+  margin-top: 20px;
+  padding: 22px;
+  background: white;
+  border: 1px solid #dfe5e2;
+  border-radius: 4px;
+}
+
+.gm-panel h3, .table-title h3 { margin: 0 0 14px; font-size: 14px; }
+.gm-bar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
+.gm-bar label { margin: 0; }
+.gm-bar label:has(input[type=search]) { flex: 1 1 245px; max-width: 500px; }
+.gm-primary { background: #1d775e; color: white; border-color: #1d775e; }
+.gm-primary:hover { background: #155e49; }
+.gm-danger { color: #972f36; border-color: #e2bfc0; }
+.gm-danger:hover { background: #fbebed; }
+.gm-pagination { margin-top: 8px; }
+#ops-server { width: 90px; }
+#players-search { margin-bottom: 14px; }
+.gm-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 16px; }
+.gm-details dt { color: #596d61; }
+.gm-details dd { margin: 0; overflow-wrap: anywhere; }
+.gm-form + h3 { margin-top: 22px; }
+.gm-form fieldset { border: 1px solid #dfe5e2; margin: 0 0 18px; padding: 10px 14px 14px; }
+.gm-form legend { padding: 0 5px; color: #4c5e52; }
+.hero-number-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.hero-number-fields label { margin: 0; }
+#hero-numbers-edit .table-scroll, #hero-numbers-review .table-scroll { margin-bottom: 14px; }
+#hero-numbers-skills input { min-width: 90px; max-width: 130px; }
+#hero-numbers-samples table { min-width: 600px; }
+#hero-numbers-sample-rows td, #hero-numbers-changes td:nth-child(n+3) { white-space: nowrap; }
+.award-row { display: grid; align-items: end; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; margin-bottom: 10px; }
+.award-row label { margin: 0; }
+.calendar-tools { margin-bottom: 12px; }
+.calendar-tools #schedule-new { margin-left: auto; }
+.calendar-scroll { overflow-x: auto; }
+.calendar-grid { min-width: 510px; border: 1px solid #dfe5e2; border-radius: 4px; }
+.weekdays, .calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.weekdays { background: #edf3ef; color: #4c5e52; text-align: center; font-size: 12px; }
+.weekdays span { padding: 9px 4px; }
+.calendar-day {
+  min-height: 81px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  border: 0;
+  border-top: 1px solid #dfe5e2;
+  border-right: 1px solid #dfe5e2;
+  border-radius: 0;
+  padding: 7px 8px;
+  min-width: 0;
+}
+.calendar-day:nth-child(7n) { border-right: 0; }
+.calendar-day.outside { background: #f7f9f7; color: #7a887f; }
+.calendar-day[aria-pressed=true] { background: #e6f2ec; box-shadow: inset 0 0 0 2px #298368; }
+.calendar-event { display: block; font-size: 11px; color: #446658; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.calendar-event.managed { color: #14634d; font-weight: 700; }
+#calendar-day-heading { margin-top: 17px; }
+
+#status { margin: 0; font-size: 13px; color: #1b745a; }
+#status:not(:empty) { position: sticky; top: 0; z-index: 1; margin-bottom: 16px; padding: 10px 12px; background: #e6f2ec; border-radius: 4px; }
+#status.error { color: #a33535; background: #fbebed; }
 
 footer {
   margin-top: 38px;
@@ -305,4 +366,7 @@ footer {
   .form-row { grid-template-columns: 1fr; gap: 0; }
   .voucher-form { padding: 20px 18px 22px; }
   .voucher-note { border-left: 0; border-top: 2px solid #c8d8cf; padding: 20px 0 0; }
+  .gm-panel { padding: 14px; }
+  .hero-number-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .calendar-tools #schedule-new { margin-left: 0; }
 }

@@ -127,6 +127,10 @@ export function createSdkService(options = {}) {
   const sourceSessions = new Map();
   const sourceStamps = new Map();
   let wallet;
+  let isWalletAccountBanned = () => false;
+  const checkNewPayment = accountId => {
+    if (isWalletAccountBanned(accountId)) throw new RequestError(403, 403, 'Account banned on this realm');
+  };
   const log = event => {
     try { options.logger?.(Object.freeze(event)); } catch {}
   };
@@ -361,7 +365,9 @@ export function createSdkService(options = {}) {
           send(200,{rcode:0,rdesc:'Local balance purchase confirmed',result:{order_no:existing.order_id,status:1,balance_cents:existing.balance_cents}});
           log({event:'wallet_order_confirmed',productId:product.id,orderId:existing.order_id});return;
         }
-        let order;try{order=wallet.buy({account_id:fields.get('userid'),product_id:product.id,request_id:fields.get('cp_order')});}catch(error){throw new RequestError(400,error.code??400,error.message);}
+        let order;
+        try { order = wallet.buy({ account_id: fields.get('userid'), product_id: product.id, request_id: fields.get('cp_order') }, checkNewPayment); }
+        catch (error) { throw error instanceof RequestError ? error : new RequestError(400, error.code ?? 400, error.message); }
         send(200,{rcode:0,rdesc:'Local balance purchase completed',result:{order_no:order.order_id,status:1,balance_cents:order.balance_cents}});return;
       }
       if (route === 'userStatus') {
@@ -457,9 +463,9 @@ export function createSdkService(options = {}) {
         catch { throw new RequestError(400, 400, 'Invalid local payment role'); }
         if (String(roleInfo.server_id) !== '1' || String(roleInfo.game_role_id) !== String(owner.role_id)) throw new RequestError(400, 400, 'Local payment role does not match the account');
         let order;
-        try { order = wallet.buy({ account_id: session.userId, product_id: productId, request_id: payment.cp_order_id }); }
+        try { order = wallet.buy({ account_id: session.userId, product_id: productId, request_id: payment.cp_order_id }, checkNewPayment); }
         catch (error) {
-          const code = Number.isSafeInteger(error?.code) ? error.code : 400;
+          const code = error instanceof RequestError ? error.rcode : Number.isSafeInteger(error?.code) ? error.code : 400;
           send(200, quickSdkFailure(code, error?.message || 'Local payment failed'));
           log({ event: 'quick_order_pay_rejected', productId, code });
           return;
@@ -508,7 +514,11 @@ export function createSdkService(options = {}) {
   let listenPromise;
   let closePromise;
   return Object.freeze({
-    attachWallet(value) { if(!localTestOtp)throw new Error('Wallet requires explicit local test mode');wallet=value; },
+    attachWallet(value, { isAccountBanned } = {}) {
+      if (!localTestOtp) throw new Error('Wallet requires explicit local test mode');
+      wallet = value;
+      if (isAccountBanned) isWalletAccountBanned = isAccountBanned;
+    },
     resolveSession(userId, token) {
       const session = activeSessionFor(token, userId);
       return session ? Object.freeze({ userId: session.userId, loginCode: session.loginCode, nickname: session.nickname, expiresAt: session.expiresAt }) : null;

@@ -1,5 +1,5 @@
 import { GameError } from './hero-progression.mjs';
-import { grantResources } from './resources.mjs';
+import { grantResources, isGrantableResource } from './resources.mjs';
 import { readTaskActivityTables } from '../config/item-task-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { activityWindow, createActivityCalendar } from './activity-calendar.mjs';
@@ -73,6 +73,8 @@ export function createTaskActivityService({
   codec,
   tables = readTaskActivityTables(),
   gameTables = readGameTables(),
+  activityStore = null,
+  canOperateScheduled = () => true,
   serverOpenedAt,
   activityReferenceOpenedAt = null,
   calendar,
@@ -133,14 +135,27 @@ export function createTaskActivityService({
     return { version, rows };
   }
 
-  function stateOf(db, roleId, actId, version, at) {
+  function scheduledPeriod(actId, at) {
+    const occurrence = schedule.occurrenceFor?.(actId, at);
+    return occurrence?.planId == null ? null : occurrence.periodNo;
+  }
+
+  function stateOf(db, roleId, actId, version, periodNo) {
+    if (periodNo != null) {
+      const state = activityStore.personalState(store.serverId, actId, periodNo, roleId, db);
+      return { version, finished: state?.claims.finished ?? [] };
+    }
     const row = db.prepare('SELECT act_version,finished_json FROM task_activity_state WHERE role_id=? AND act_id=?').get(roleId, actId);
     if (!row) return { version, finished: [] };
     if (Number(row.act_version) !== version) fail(CODE_UNAVAILABLE, 'Task activity state version mismatches the configuration');
     return { version, finished: finishedList(row.finished_json) };
   }
 
-  function saveState(db, roleId, actId, state, at) {
+  function saveState(db, roleId, actId, state, at, periodNo) {
+    if (periodNo != null) {
+      activityStore.savePersonalState({ serverId: store.serverId, actId, periodNo, roleId, claims: { finished: state.finished } }, db);
+      return;
+    }
     db.prepare(`INSERT INTO task_activity_state (role_id,act_id,act_version,finished_json,updated_at)
       VALUES (?,?,?,?,?)
       ON CONFLICT(role_id,act_id) DO UPDATE SET
@@ -189,9 +204,12 @@ export function createTaskActivityService({
     const result = store.transaction((model, db) => {
       ensureTables(db);
       const roleId = model.state.roleId;
-      const act = runningActivity(actId, Math.floor(at / 1000));
+      const seconds = Math.floor(at / 1000);
+      const act = runningActivity(actId, seconds);
       const { version, rows } = tasksOf(act);
-      const state = stateOf(db, roleId, actId, version, at);
+      const periodNo = scheduledPeriod(actId, seconds);
+      if (periodNo != null && !canOperateScheduled(actId, seconds)) fail(CODE_NOT_RUNNING, 'Task activity is not available for this player');
+      const state = stateOf(db, roleId, actId, version, periodNo);
       const done = new Set(state.finished);
       const awards = [];
       let vitality = null;
@@ -207,7 +225,7 @@ export function createTaskActivityService({
         done.add(tid);
       }
       state.finished = [...done].sort((left, right) => left - right);
-      saveState(db, roleId, actId, state, at);
+      saveState(db, roleId, actId, state, at, periodNo);
       const reward = awards.length ? grantResources(model, awards, gameTables, { codec }) : { changes: [] };
       const value = {
         act_info: { version, finish_task_list: state.finished },
@@ -222,25 +240,29 @@ export function createTaskActivityService({
 
   // ActivityMgr decodes module_login_data with the activity's Lua entity, so the
   // role payload is ETF-wrapped the same way the group-buy activity stores it.
+  function loginData(info) {
+    return wrapEtfBinary(codec.pack('pb_task_activity_role_info', {
+      act_list: [{ version: info.version, finish_task_list: info.finished }]
+    }));
+  }
+
+  function scheduledTaskLogin(actId, at) {
+    const periodNo = scheduledPeriod(actId, at);
+    const act = gameTables.ActFrameAct?.get(actId);
+    if (periodNo == null || Number(act?.type) !== TASK_ACTIVITY_FRAME_TYPE || !schedule.isActivityRunning(actId, null, null, at)) return null;
+    return store.inspect(db => loginData(stateOf(db, store.currentRoleId(), actId, Number(act.version), periodNo)));
+  }
+
   function applyLoginEntry(activity, act, info, window) {
     activity.act_list ??= [];
     activity.act_parallel_list ??= [];
     activity.act_list = activity.act_list.filter(entry => Number(entry?.state_data?.act_id) !== Number(act.tid));
-    let entry = activity.act_list.find(candidate => Number(candidate?.state_data?.act_id) === Number(act.tid));
-    if (!entry) {
-      entry = { state_data: { act_id: Number(act.tid) }, module_login_data: '' };
-      activity.act_list.push(entry);
-    }
-    entry.state_data ??= {};
-    entry.state_data.act_id = Number(act.tid);
-    entry.state_data.cur_state_id = RUNNING_STATE_ID;
-    entry.state_data.history_time = Array.isArray(entry.state_data.history_time) ? entry.state_data.history_time : [];
-    const running = entry.state_data.history_time.find(item => Number(item?.state_id) === RUNNING_STATE_ID);
-    if (running) running.enter_time = window.start;
-    else entry.state_data.history_time.push({ state_id: RUNNING_STATE_ID, enter_time: window.start });
-    entry.module_login_data = wrapEtfBinary(codec.pack('pb_task_activity_role_info', {
-      act_list: [{ version: info.version, finish_task_list: info.finished }]
-    })).toString('base64');
+    const entry = {
+      state_data: { act_id: Number(act.tid), cur_state_id: RUNNING_STATE_ID,
+        history_time: [{ state_id: RUNNING_STATE_ID, enter_time: window.start }] },
+      module_login_data: loginData(info).toString('base64')
+    };
+    activity.act_list.push(entry);
     return entry;
   }
 
@@ -251,10 +273,7 @@ export function createTaskActivityService({
       const version = Number(act.version);
       if (!tables.versions.has(version)) continue;
       const roleId = store.state().roleId;
-      const info = store.inspect(db => {
-        ensureTables(db);
-        return stateOf(db, roleId, Number(act.tid), version, at * 1000);
-      });
+      const info = store.inspect(db => stateOf(db, roleId, Number(act.tid), version, scheduledPeriod(Number(act.tid), at)));
       applyLoginEntry(activity, act, info, window);
       applied.push(Number(act.tid));
     }
@@ -263,6 +282,17 @@ export function createTaskActivityService({
   }
 
   return {
+    schedulingTemplates: () => configured().filter(config => {
+      const tasks = tables.versions.get(Number(config.version));
+      return Number(gameTables.ActFrameType?.get(TASK_ACTIVITY_FRAME_TYPE)?.data_type) === 1
+        && !config.stage?.length && !config.asserts?.length && tasks?.size > 0 && [...tasks.values()].every(task => {
+          const type = gameTables.TaskType?.get(Number(task.type));
+          const supported = Number(type?.progress_type) === 2
+            || (Number(type?.progress_type) === 1 && Number(type.progress_fun) === SERVER_VITALITY_PROGRESS_FUN);
+          return supported && task.award.every(([tid]) => isGrantableResource(tid, gameTables));
+        });
+    }),
+    scheduledTaskLogin,
     supports: type => Number(type) === TASK_ACTIVITY_COMMANDS.finish || Number(type) === TASK_ACTIVITY_COMMANDS.data,
     // The 105702 request carries no fields and TaskActivityActMgr polls it for
     // the realm-wide active value; every running version reads the same

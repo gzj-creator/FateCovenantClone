@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>命运圣契 · 本机管理</title>
+  <title>命运圣契 · GM 管理后台</title>
   <link rel="stylesheet" href="/admin.css">
   <script src="/admin.js" type="module"></script>
 </head>
@@ -13,10 +13,10 @@
     <div class="connection"><span class="dot"></span><span id="connection">正在连接</span><button id="refresh" class="icon" title="刷新" aria-label="刷新">↻</button></div>
   </header>
   <main>
-    <div class="page-title"><div><p class="eyebrow">SERVER OPERATIONS</p><h1>账户与代金券</h1></div><span class="env">LOCAL SERVER</span></div>
+    <div class="page-title"><h1>GM 管理后台</h1><span id="realm-name" class="env" hidden></span></div>
     <form id="auth" hidden><label>管理密钥<input id="key" type="password" autocomplete="off" required></label><button type="submit">连接</button></form>
 
-    <div class="metrics">
+    <div class="metrics" id="wallet-metrics">
       <div><span>账户余额</span><strong id="balance">¥ 0.00</strong><small id="account-short">—</small></div>
       <div><span>可用代金券</span><strong id="voucher-available">¥ 0.00</strong><small id="voucher-count">0 张</small></div>
       <div><span>待领取</span><strong id="voucher-pending">¥ 0.00</strong><small id="voucher-pending-count">0 封邮件</small></div>
@@ -24,16 +24,21 @@
     </div>
 
     <nav aria-label="管理页面">
-      <button id="wallet-tab" class="tab active" type="button">账户管理</button>
+      <button id="wallet-tab" class="tab active" type="button" aria-current="page">账户管理</button>
       <button id="vouchers-tab" class="tab" type="button">代金券</button>
       <button id="orders-tab" class="tab" type="button">充值订单</button>
       <button id="ledger-tab" class="tab" type="button">余额流水</button>
-      <button id="ops-tab" class="tab" type="button">活动与开放</button>
+      <button id="ops-tab" class="tab" type="button">活动运营</button>
+      <button id="players-tab" class="tab" type="button">玩家管理</button>
+      <button id="hero-numbers-tab" class="tab" type="button" hidden>英雄数值</button>
+      <button id="mail-tab" class="tab" type="button">道具与邮件</button>
+      <button id="audit-tab" class="tab" type="button">操作记录</button>
     </nav>
+    <p id="status" role="status" aria-live="polite"></p>
 
     <section id="wallet-view">
       <div class="section-title"><h2>当前账户</h2><span class="muted">人民币 · CNY</span></div>
-      <div class="account-row"><div class="avatar" aria-hidden="true">L</div><div><strong id="nickname">Local Adventurer</strong><p id="account-meta">local-1 · 19900000000</p></div><span class="pill">可用</span></div>
+      <div class="account-row"><div class="avatar" aria-hidden="true">L</div><div><strong id="nickname"></strong><p id="account-meta"></p></div></div>
       <div class="forms">
         <form id="credit-form">
           <h2>增加账户余额</h2>
@@ -99,7 +104,44 @@
 
     <section id="ops-view" hidden>
       <div class="section-title"><h2>活动与功能开放</h2><span class="muted">区服级覆盖 · 全部写入审计</span></div>
-      <form id="ops-server-form" class="inline-form"><label>区服 ID<input id="ops-server" type="number" min="1" step="1" value="1" required></label><button type="submit" class="secondary">刷新运营数据</button><button type="button" id="ops-tick" class="secondary">立即检查活动阶段</button></form>
+      <form id="ops-server-form" class="gm-bar"><label>区服 ID<input id="ops-server" type="number" min="1" step="1" value="1" required></label><button type="submit">刷新运营数据</button><button type="button" id="ops-tick">立即检查活动阶段</button></form>
+      <section id="schedule-area" class="gm-panel" aria-labelledby="schedule-heading" hidden>
+        <div class="section-title"><h2 id="schedule-heading">活动排期</h2><span class="muted">UTC+8</span></div>
+        <div class="gm-bar calendar-tools">
+          <button id="calendar-prev" type="button" aria-label="上个月">‹</button>
+          <label>月份<input id="calendar-month" type="month" min="2020-01" max="2105-12" required></label>
+          <button id="calendar-next" type="button" aria-label="下个月">›</button>
+          <button id="calendar-today" type="button">本月</button>
+          <button id="schedule-new" class="gm-primary" type="button" disabled>新建排期</button>
+        </div>
+        <div class="calendar-scroll"><div class="calendar-grid" aria-label="活动月历">
+          <div class="weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+          <div id="calendar-days" class="calendar-days"></div>
+        </div></div>
+        <h3 id="calendar-day-heading"></h3>
+        <div class="table-scroll"><table><thead><tr><th>活动</th><th>起止时间</th><th>来源</th><th>状态</th><th>操作</th></tr></thead><tbody id="calendar-events"></tbody></table></div>
+        <form id="schedule-form" class="gm-panel gm-form" hidden>
+          <h3 id="schedule-form-heading">新建排期</h3>
+          <label>活动版本<select id="schedule-template" required></select></label>
+          <div class="form-row"><label>开始时间（UTC+8）<input id="schedule-start" type="datetime-local" required></label><label>结束时间（UTC+8）<input id="schedule-end" type="datetime-local" required></label></div>
+          <label>频率<select id="schedule-frequency"><option value="once">单次</option><option value="daily">每天</option><option value="weekly">每周</option><option value="custom">自定义天数</option></select></label>
+          <div class="form-row" id="schedule-repeat" hidden><label id="schedule-interval-label" hidden>间隔天数<input id="schedule-interval" type="number" min="1" max="365" value="7"></label><label>总期数<input id="schedule-count" type="number" min="2" max="120" value="2"></label></div>
+          <label>排期原因<input id="schedule-reason" maxlength="200" required></label>
+          <div class="gm-bar"><button class="gm-primary" type="submit">保存排期</button><button type="button" id="schedule-dismiss">返回日历</button></div>
+        </form>
+        <form id="schedule-cancel-form" class="gm-panel gm-form" hidden>
+          <h3>停止后续场次</h3>
+          <p class="muted" id="schedule-cancel-details"></p>
+          <label>操作原因<input id="schedule-cancel-reason" maxlength="200" required></label>
+          <div class="gm-bar"><button class="gm-danger" type="submit">确认停止</button><button type="button" id="schedule-cancel-dismiss">返回日历</button></div>
+        </form>
+        <form id="schedule-stage-form" class="gm-panel gm-form" hidden>
+          <h3 id="schedule-stage-heading"></h3>
+          <p class="muted" id="schedule-stage-details"></p>
+          <label>操作原因<input id="schedule-stage-reason" maxlength="200" required></label>
+          <div class="gm-bar"><button id="schedule-stage-submit" type="submit"></button><button type="button" id="schedule-stage-dismiss">返回日历</button></div>
+        </form>
+      </section>
       <div class="forms">
         <form id="feature-form">
           <h2>功能开放覆盖</h2>
@@ -112,14 +154,14 @@
           <h2>活动覆盖</h2>
           <label>活动 ID<input id="activity-id" type="number" min="1" step="1" required></label>
           <label>类型<select id="activity-kind"><option value="force_open">强制开放</option><option value="close_early">提前结束</option><option value="pause">暂停</option><option value="resume">恢复</option><option value="extend">延长</option><option value="shift">平移</option><option value="condition">追加条件</option></select></label>
-          <div class="form-row"><label>开始时间<input id="activity-start" type="datetime-local"></label><label>结束时间<input id="activity-end" type="datetime-local"></label></div>
+          <div class="form-row"><label>开始时间（UTC+8）<input id="activity-start" type="datetime-local"></label><label>结束时间（UTC+8）<input id="activity-end" type="datetime-local"></label></div>
           <label>原因<input id="activity-reason" maxlength="200" placeholder="事故处理"></label>
           <label class="check"><input id="activity-confirm" type="checkbox"> 提前结束/强制开放需二次确认</label>
           <div class="form-row"><button type="button" id="activity-preview" class="secondary">预演</button><button type="submit" class="primary">写入覆盖</button></div>
           <p id="activity-preview-result" class="quote">尚未预演</p>
         </form>
       </div>
-      <div class="section-title table-title"><h2>活动实例</h2><span class="muted">最近 500 行</span></div>
+      <div class="section-title table-title"><h2>活动实例</h2></div>
       <div class="table-scroll"><table><thead><tr><th>活动</th><th>期号</th><th>阶段</th><th>开始</th><th>结束</th><th>结算</th></tr></thead><tbody id="ops-instances"></tbody></table></div>
       <div class="section-title table-title"><h2>活动覆盖</h2><span class="muted">含已撤销</span></div>
       <div class="table-scroll"><table><thead><tr><th>ID</th><th>活动</th><th>类型</th><th>窗口</th><th>原因</th><th>状态</th></tr></thead><tbody id="ops-activity-overrides"></tbody></table></div>
@@ -127,7 +169,102 @@
       <div class="table-scroll"><table><thead><tr><th>ID</th><th>功能</th><th>模式</th><th>原因</th><th>状态</th></tr></thead><tbody id="ops-feature-overrides"></tbody></table></div>
     </section>
 
-    <p id="status" role="status" aria-live="polite"></p>
+    <section id="players-view" hidden>
+      <h2>玩家管理</h2>
+      <form id="players-search" class="gm-bar">
+        <label>查找玩家<input id="players-query" type="search" maxlength="128" placeholder="角色 ID、账号、昵称或手机号"></label>
+        <button class="gm-primary" type="submit">搜索</button>
+      </form>
+      <div class="table-scroll"><table><thead><tr><th>角色 ID</th><th>昵称</th><th>账号</th><th>手机号</th><th>等级</th><th>状态</th><th>操作</th></tr></thead><tbody id="players-list"></tbody></table></div>
+      <div class="gm-bar gm-pagination"><button id="players-prev" type="button" hidden>上一页</button><button id="players-next" type="button" hidden>下一页</button></div>
+      <section class="gm-panel" id="player-detail" aria-labelledby="player-heading" hidden>
+        <div class="section-title"><h3 id="player-heading">角色详情</h3><button id="player-mail" type="button">发邮件</button></div>
+        <dl id="player-details" class="gm-details"></dl>
+        <form id="player-ban-form" class="gm-form">
+          <div class="form-row">
+            <label id="player-ban-until-label">解封时间（UTC+8，留空为永久）<input id="player-ban-until" type="datetime-local"></label>
+            <label>操作原因<input id="player-ban-reason" maxlength="200" required></label>
+          </div>
+          <div class="gm-bar"><button id="player-ban-submit" class="gm-danger" type="submit">封禁</button><button id="player-kick" type="submit" hidden>踢下线</button></div>
+        </form>
+        <h3>最近玩家操作</h3>
+        <div class="table-scroll"><table><thead><tr><th>时间</th><th>操作</th><th>操作端</th><th>原因</th></tr></thead><tbody id="player-audit"></tbody></table></div>
+      </section>
+    </section>
+
+    <section id="mail-view" hidden>
+      <h2>道具与邮件</h2>
+      <form id="gm-mail-form" class="gm-panel gm-form">
+        <div class="form-row"><label>收件范围<select id="gm-mail-scope"><option value="single">指定玩家</option><option value="batch">多个玩家</option><option value="realm">全服已有角色</option></select></label><label>有效期（UTC+8，留空为长期）<input id="gm-mail-expires" type="datetime-local"></label></div>
+        <label id="gm-mail-ids-label">角色 ID<textarea id="gm-mail-ids" rows="2" placeholder="多个 ID 用逗号、空格或换行分隔" required></textarea></label>
+        <label>邮件标题<input id="gm-mail-title" maxlength="80" required></label>
+        <label>邮件正文<textarea id="gm-mail-content" maxlength="1000" rows="3"></textarea></label>
+        <fieldset><legend>道具附件</legend><div id="gm-mail-awards"></div><button id="gm-mail-add" type="button">添加道具</button></fieldset>
+        <label>发放原因<input id="gm-mail-reason" maxlength="200" required></label>
+        <div class="gm-bar"><button id="gm-mail-preview" type="submit">预览发放</button><button class="gm-primary" id="gm-mail-send" type="button" disabled>确认发放</button></div>
+        <p id="gm-mail-review" class="quote" aria-live="polite">可发送纯文本邮件，带附件的道具由玩家在邮件中领取。</p>
+      </form>
+      <div class="section-title table-title"><h3>发放记录</h3><span class="muted">最近 100 次</span></div>
+      <div class="table-scroll"><table><thead><tr><th>时间</th><th>邮件</th><th>范围</th><th>收件人数</th><th>道具</th><th>原因</th><th>操作</th></tr></thead><tbody id="gm-mail-history"></tbody></table></div>
+      <section id="gm-mail-delivery" class="gm-panel" aria-labelledby="gm-mail-delivery-heading" hidden>
+        <h3 id="gm-mail-delivery-heading">投递明细</h3>
+        <div class="table-scroll"><table><thead><tr><th>角色 ID</th><th>邮件 ID</th><th>查看</th><th>附件状态</th></tr></thead><tbody id="gm-mail-rows"></tbody></table></div>
+        <div class="gm-bar gm-pagination"><button id="gm-mail-prev" type="button" hidden>上一页</button><button id="gm-mail-next" type="button" hidden>下一页</button></div>
+      </section>
+    </section>
+
+    <section id="hero-numbers-view" hidden>
+      <div class="section-title"><h2>英雄数值</h2><span id="hero-numbers-version" class="muted"></span></div>
+      <form id="hero-numbers-search" class="gm-bar">
+        <label>英雄名称或 ID<input id="hero-numbers-query" type="search" maxlength="80"></label>
+        <label>英雄<select id="hero-numbers-picker"></select></label>
+        <button type="submit">查看数值</button>
+      </form>
+      <p id="hero-numbers-notice" class="quote" hidden></p>
+
+      <form id="hero-numbers-edit" class="gm-panel gm-form" novalidate hidden>
+        <h3 id="hero-numbers-name"></h3>
+        <div class="gm-bar"><label>品质档位<select id="hero-numbers-quality"></select></label></div>
+        <div id="hero-numbers-attributes"></div>
+        <p class="muted">成长值以百分之一为单位。每级增加 34 点时填写 3400。</p>
+        <h3>技能倍率</h3>
+        <div class="table-scroll">
+          <table><thead><tr><th>技能</th><th>技能 ID</th><th>效果</th><th>生效倍率</th><th>修改倍率</th></tr></thead><tbody id="hero-numbers-skills"></tbody></table>
+        </div>
+        <button type="submit">预览修改</button>
+      </form>
+
+      <section id="hero-numbers-review" class="gm-panel" aria-labelledby="hero-numbers-review-title" hidden>
+        <h3 id="hero-numbers-review-title">发布预览</h3>
+        <p id="hero-numbers-scope" class="quote" aria-live="polite"></p>
+        <p id="hero-numbers-rollback-notice" class="quote" hidden></p>
+        <div class="table-scroll"><table><thead><tr><th>英雄</th><th>字段</th><th>当前值</th><th>发布后</th></tr></thead><tbody id="hero-numbers-changes"></tbody></table></div>
+        <div id="hero-numbers-samples" hidden>
+          <p class="muted">属性样例采用 0 星、无额外养成加成的英雄。单元格显示修改前后数值。</p>
+          <div class="table-scroll" tabindex="0" aria-label="等级属性与战力样例"><table><thead><tr><th>英雄</th><th>品质</th><th>等级</th><th>生命</th><th>攻击</th><th>物防</th><th>魔防</th><th>战力</th></tr></thead><tbody id="hero-numbers-sample-rows"></tbody></table></div>
+        </div>
+        <form id="hero-numbers-publish" class="gm-form">
+          <label>发布原因<input id="hero-numbers-reason" maxlength="200" required></label>
+          <div class="gm-bar"><button id="hero-numbers-confirm" class="gm-primary" type="submit">发布到本服</button><button id="hero-numbers-cancel" type="button">取消预览</button></div>
+          <p class="muted">发布仅更新服务端数值。客户端技能说明和本地面板使用 APK 内的资源。</p>
+        </form>
+      </section>
+
+      <div class="section-title table-title"><h3>发布版本</h3><button id="hero-numbers-baseline" type="button" hidden>预览恢复原始数值</button></div>
+      <div class="table-scroll"><table><thead><tr><th>版本</th><th>发布时间（UTC+8）</th><th>修改项</th><th>原因</th><th>操作</th></tr></thead><tbody id="hero-numbers-history"></tbody></table></div>
+      <div class="gm-bar gm-pagination"><button id="hero-numbers-prev" type="button" hidden>上一页</button><button id="hero-numbers-next" type="button" hidden>下一页</button></div>
+    </section>
+
+    <section id="audit-view" hidden>
+      <h2>操作记录</h2>
+      <form id="audit-filter" class="gm-bar">
+        <label>操作类型<select id="audit-group"><option value="">全部</option><option value="schedule">活动排期</option><option value="activity">活动与阶段</option><option value="fun_open">功能开关</option><option value="player">玩家管理</option><option value="mail">道具与邮件</option><option value="hero_numbers">英雄数值</option></select></label>
+        <button type="submit">筛选</button>
+      </form>
+      <div class="table-scroll"><table><thead><tr><th>时间（UTC+8）</th><th>操作</th><th>对象</th><th>操作端</th><th>原因</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
+      <div class="gm-bar gm-pagination"><button id="audit-prev" type="button" hidden>上一页</button><button id="audit-next" type="button" hidden>下一页</button></div>
+    </section>
+
     <footer>Fate Covenant · Personal Server</footer>
   </main>
 </body>

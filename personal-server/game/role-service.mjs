@@ -169,6 +169,7 @@ export function createRoleService(options) {
   const {
     store, codec, tables, heroTables, attributeTables,
     now = Date.now, logger = () => {}, gmEnabled = () => false,
+    heroNumberVersion = () => 0,
     veteranConfig = { min_level: 10, min_days: 7, skip_awards: [] }
   } = options;
   const log = event => { try { logger(event); } catch {} };
@@ -574,6 +575,19 @@ export function createRoleService(options) {
     return tables?.FigureRank?.get?.(Number(rank)) ?? null;
   }
 
+  function lineupPower(model) {
+    const info = buildLineupAttrInfo({ model, lineupType: 1, heroTables, attributeTables, codec });
+    return String(info.lineup_attr?.lineup_power ?? '0');
+  }
+
+  function currentPower(model) {
+    const saved = model.state.rolePower;
+    // Current rank gates read live power after a configuration change. The
+    // last recorded power remains available to historical power awards.
+    if (saved && (saved.hero_number_version ?? 0) !== heroNumberVersion()) return lineupPower(model);
+    return String(saved?.power ?? '0');
+  }
+
   function upRank() {
     return store.transaction(model => {
       const figure = ensureFigure(model.role);
@@ -583,7 +597,7 @@ export function createRoleService(options) {
       if (Number(model.role.level ?? 0) < Number(next.level ?? 0)) {
         throw new GameError(430, 'Role level is too low for the next rank');
       }
-      const power = Number(model.state.rolePower?.power ?? 0);
+      const power = Number(currentPower(model));
       if (!Number.isSafeInteger(power) || power < Number(next.power ?? 0)) {
         throw new GameError(431, 'Role power is too low for the next rank');
       }
@@ -623,7 +637,7 @@ export function createRoleService(options) {
         awards.push([levelAward, levelAwardNum]);
         bits = setBit(bits, levelBit);
       }
-      if (powerAward > 0 && powerAwardNum > 0 && Number(model.state.rolePower?.power ?? 0) >= Number(row.power ?? 0) && !hasBit(bits, powerBit)) {
+      if (powerAward > 0 && powerAwardNum > 0 && !hasBit(bits, powerBit) && Number(currentPower(model)) >= Number(row.power ?? 0)) {
         awards.push([powerAward, powerAwardNum]);
         bits = setBit(bits, powerBit);
       }
@@ -641,9 +655,8 @@ export function createRoleService(options) {
 
   function refreshPower() {
     return store.transaction(model => {
-      const info = buildLineupAttrInfo({ model, lineupType: 1, heroTables, attributeTables, codec });
-      const power = String(info.lineup_attr?.lineup_power ?? '0');
-      model.state.rolePower = { lineup_type: 1, power, computed_at: currentSeconds() };
+      const power = lineupPower(model);
+      model.state.rolePower = { lineup_type: 1, power, computed_at: currentSeconds(), hero_number_version: heroNumberVersion() };
       return { value: { power }, data: null };
     });
   }
@@ -888,7 +901,7 @@ export function createRoleService(options) {
           role_id: roleId,
           level: Number(model.role.level ?? 0),
           name: roleName(model.role),
-          power: String(model.state.rolePower?.power ?? '0')
+          power: currentPower(model)
         };
       } else if (command === 'grant') {
         const tid = Number(args.tid ?? 0);

@@ -1,10 +1,13 @@
 import { createPendingRequest } from './pending-request.js';
 import { money, quantity } from './numeric-format.js';
+import { createGmViews, realmEpoch, realmTime } from './gm.js';
 
 const $ = id => document.getElementById(id);
 const fromHash = new URLSearchParams(location.hash.slice(1)).get('key');
 let token = fromHash || sessionStorage.getItem('fc-admin-key') || '';
 let state;
+let info;
+let currentTab = 'wallet';
 let ops = { instances: [], overrides: [], settlements: [], feature: [] };
 const pending = { credit: null, purchase: null, voucher: null };
 if (fromHash) {
@@ -84,7 +87,7 @@ function opsRows(target, items, render, columns, revoke = null) {
   }
 }
 
-const epoch = value => value ? Math.floor(new Date(value).getTime() / 1000) : null;
+const gm = createGmViews({ api, message, openTab, loadOps });
 
 async function loadOps() {
   const id = Number($('ops-server').value) || 1;
@@ -97,12 +100,12 @@ async function loadOps() {
 
 function renderOps() {
   opsRows('ops-instances', ops.instances, item => [
-    '#' + item.act_id, item.period_no, item.stage,
-    time(item.open_at), time(item.show_until ?? item.close_at), item.settled_at ? time(item.settled_at) : '—'
+    '#' + item.act_id, item.baseline === 'gm-schedule' ? `排期 ${item.occurrence_id}` : item.period_no, item.stage,
+    realmTime(item.open_at), realmTime(item.show_until ?? item.close_at), realmTime(item.settled_at)
   ], 6);
   opsRows('ops-activity-overrides', ops.overrides, item => [
     '#' + item.id, '#' + item.act_id, item.kind,
-    item.start_at || item.end_at ? `${time(item.start_at)} → ${time(item.end_at)}` : '—',
+    item.start_at || item.end_at ? `${realmTime(item.start_at)} 至 ${realmTime(item.end_at)}` : '—',
     item.reason || '—', item.revoked_at ? '已撤销' : '生效中'
   ], 6, async item => {
     await api('/api/activity/override/revoke', { id: item.id, reason: '管理端撤销' });
@@ -194,8 +197,8 @@ function render() {
   $('voucher-pending-count').textContent = `${vouchers?.totals?.pending_count || 0} 封邮件`;
   $('credited').textContent = money(state.totals.credited_cents);
   $('order-count').textContent = `${state.totals.order_count} 笔订单`;
-  $('nickname').textContent = account?.nickname || 'Local Adventurer';
-  $('account-meta').textContent = [account?.account_id, account?.phone, '角色 ' + account?.role_id].filter(Boolean).join(' · ');
+  $('nickname').textContent = account ? account.nickname || '角色 #' + account.role_id : '暂无账号';
+  $('account-meta').textContent = account ? [account.account_id, account.phone, '角色 ' + account.role_id].filter(Boolean).join(' · ') : '';
 
   fillAccounts($('credit-account'));
   fillAccounts($('voucher-account'));
@@ -226,14 +229,49 @@ async function load() {
   render();
 }
 
+const tabs = ['wallet', 'vouchers', 'orders', 'ledger', 'ops', 'players', 'hero-numbers', 'mail', 'audit'];
+const walletTabs = new Set(['wallet', 'vouchers', 'orders', 'ledger']);
+
 async function refresh() {
-  try {
-    await load();
-  } catch (error) {
-    $('connection').textContent = '连接未就绪';
-    message(error.message, true);
-    throw error;
+  info = await api('/api/realm');
+  $('auth').hidden = true;
+  $('connection').textContent = '服务在线';
+  if (info.realm) {
+    $('realm-name').textContent = `${info.realm.name} · ${info.realm.id} 服`;
+    $('realm-name').hidden = false;
+    $('ops-server').value = info.realm.id;
+    $('ops-server').readOnly = true;
   }
+  $('schedule-area').hidden = !info.scheduling;
+  $('hero-numbers-tab').hidden = !info.heroNumbers;
+  await loadTab();
+}
+
+async function loadTab() {
+  if (walletTabs.has(currentTab)) return load();
+  if (currentTab === 'players') return gm.loadPlayers();
+  if (currentTab === 'hero-numbers') return gm.loadHeroNumbers(info.realm);
+  if (currentTab === 'mail') return gm.loadMail();
+  if (currentTab === 'audit') return gm.loadAudit();
+  await Promise.all([loadOps(), info.scheduling ? gm.loadCalendar() : null]);
+}
+
+function showError(error) {
+  if (!info) $('connection').textContent = '连接未就绪';
+  message(error.message, true);
+}
+
+function openTab(name) {
+  currentTab = name;
+  for (const tab of tabs) {
+    $(tab + '-view').hidden = tab !== name;
+    $(tab + '-tab').classList.toggle('active', tab === name);
+    if (tab === name) $(tab + '-tab').setAttribute('aria-current', 'page');
+    else $(tab + '-tab').removeAttribute('aria-current');
+  }
+  $('wallet-metrics').hidden = !walletTabs.has(name);
+  message('');
+  (info ? loadTab() : refresh()).catch(showError);
 }
 
 async function submit(form, path, getData, kind, success) {
@@ -314,10 +352,10 @@ $('auth').addEventListener('submit', event => {
   event.preventDefault();
   token = $('key').value;
   sessionStorage.setItem('fc-admin-key', token);
-  refresh().catch(() => {});
+  refresh().catch(showError);
 });
 
-$('refresh').onclick = () => refresh().catch(() => {});
+$('refresh').onclick = () => refresh().catch(showError);
 $('product').onchange = selectProduct;
 $('voucher-amount').oninput = updateVoucherPreview;
 $('voucher-deduction').oninput = updatePurchaseQuote;
@@ -331,23 +369,15 @@ $('use-max-voucher').onclick = () => {
 for (const element of document.querySelectorAll('[data-amount]')) {
   element.onclick = () => { $('amount').value = Number(element.dataset.amount).toFixed(2); };
 }
-for (const name of ['wallet', 'vouchers', 'orders', 'ledger', 'ops']) {
-  $(name + '-tab').onclick = () => {
-    for (const other of ['wallet', 'vouchers', 'orders', 'ledger', 'ops']) {
-      $(other + '-view').hidden = other !== name;
-      $(other + '-tab').classList.toggle('active', other === name);
-    }
-    if (name === 'ops') loadOps().catch(error => message(error.message, true));
-  };
-}
+for (const name of tabs) $(name + '-tab').onclick = () => openTab(name);
 
 $('ops-server-form').addEventListener('submit', event => {
-  event.preventDefault(); loadOps().then(() => message('运营数据已刷新')).catch(error => message(error.message, true));
+  event.preventDefault(); loadTab().then(() => message('运营数据已刷新')).catch(showError);
 });
 $('ops-tick').onclick = async () => {
   try {
     const result = await api('/api/activity/tick', {});
-    await loadOps();
+    await loadTab();
     message(`活动阶段检查完成，变更 ${result.changes.length} 项`);
   } catch (error) { message(error.message, true); }
 };
@@ -371,12 +401,12 @@ $('activity-form').addEventListener('submit', async event => {
       serverId: Number($('ops-server').value) || 1,
       actId: Number($('activity-id').value),
       kind,
-      startAt: epoch($('activity-start').value),
-      endAt: epoch($('activity-end').value),
+      startAt: realmEpoch($('activity-start').value),
+      endAt: realmEpoch($('activity-end').value),
       reason: $('activity-reason').value,
       confirm: $('activity-confirm').checked
     });
-    await loadOps(); message(`活动覆盖 #${result.id} 已写入`);
+    await loadTab(); message(`活动覆盖 #${result.id} 已写入`);
   } catch (error) { message(error.message, true); }
 });
 $('activity-preview').onclick = async () => {
@@ -385,10 +415,10 @@ $('activity-preview').onclick = async () => {
       serverId: Number($('ops-server').value) || 1,
       actId: Number($('activity-id').value),
       kind: $('activity-kind').value,
-      startAt: epoch($('activity-start').value), endAt: epoch($('activity-end').value)
+      startAt: realmEpoch($('activity-start').value), endAt: realmEpoch($('activity-end').value)
     });
     $('activity-preview-result').textContent = `当前：${result.before ?? '无实例'} → 预演：${result.after.status}${result.after.reason ? '（' + result.after.reason + '）' : ''}`;
   } catch (error) { message(error.message, true); }
 };
 
-refresh().catch(() => {});
+refresh().catch(showError);

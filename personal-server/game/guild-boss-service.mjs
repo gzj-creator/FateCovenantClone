@@ -36,7 +36,7 @@ const REQUEST_SCHEMAS = {
   91305: 'pb_req_batch_claim_boss_award'
 };
 
-export function createGuildBossService({ store, codec, tables, heroTables, coopTables, now = Date.now, logger = () => {} }) {
+export function createGuildBossService({ store, codec, tables, heroTables, attributeTables, coopTables, now = Date.now, logger = () => {} }) {
   const config = coopTables.boss;
   const log = event => { try { logger(event); } catch {} };
   const supported = new Set(Object.values(GUILD_BOSS_COMMANDS));
@@ -241,7 +241,7 @@ export function createGuildBossService({ store, codec, tables, heroTables, coopT
       const person = personDoc(db, context.guildId, context.roleId, at);
       if (!doc.mapRoles.includes(context.roleId)) doc.mapRoles = [...doc.mapRoles, context.roleId];
       writeDoc(db, SCOPE, context.guildId, '0', 'state', doc, at);
-      const power = lineupPower(model, heroTables);
+      const power = lineupPower(model, heroTables, attributeTables);
       const view = guildView(doc, context, power);
       return { data: codec.pack('pb_guild_boss_guild', view), value: { stage: doc.bossTid, mapRoles: doc.mapRoles.length, joined: joinTime(person) > 0 } };
     });
@@ -291,7 +291,7 @@ export function createGuildBossService({ store, codec, tables, heroTables, coopT
       const entry = person.skills[String(skillId)] ?? { count: 0, lastUse: 0 };
       const lastUse = Number(entry.lastUse ?? 0);
       if (lastUse && at - lastUse < config.skillCooldown) throw new GameError(5, 'Skill is cooling down');
-      const power = lineupPower(model, heroTables);
+      const power = lineupPower(model, heroTables, attributeTables);
       const damage = damageFromPower(power, config.skillPercent);
       const applied = addDamage(doc, context.roleId, damage, at);
       person.skills[String(skillId)] = { count: Number(entry.count ?? 0) + 1, lastUse: at, lastEnterCdTime: lastUse, tid: skillId };

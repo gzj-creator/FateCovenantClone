@@ -1,6 +1,7 @@
 import { GameError } from './hero-progression.mjs';
-import { grantResources, partitionGrantableResources } from './resources.mjs';
+import { grantResources, partitionGrantableResources, rewardHandlerFor } from './resources.mjs';
 import { INT64_MAX, int64 } from './develop-support.mjs';
+import { sqliteTransaction } from '../storage/sqlite-transaction.mjs';
 
 const MAIL_COMMANDS = new Set([3000, 3001, 3002, 3003, 3004, 3005, 3006]);
 // MailTable.data row 11400 is the first ordinary (type=1) system mail. tid=0 is
@@ -11,6 +12,8 @@ const MAIL_CONFIG_TID = 11400;
 // ResMgr.Parse, which dispatches each pb_res_change by tid to MailRes.ResChange.
 // new_bin is a packed pb_mail; new_num=0 means delete, any nonzero value adds.
 const MAIL_RESOURCE_TID = 1400;
+const MAX_MAIL_AWARD_COUNT = 1000000000;
+const MAX_GM_BEADS_PER_MAIL = 100;
 const fail = (code, message) => { throw new GameError(code, message); };
 const integer = (value, min, max, message) => {
   if (!Number.isSafeInteger(value) || value < min || value > max) fail(1, message);
@@ -36,7 +39,7 @@ function awards(value) {
   if (!Array.isArray(value) || value.length === 0 || value.length > 32) fail(1, 'Invalid mail awards');
   return value.map(row => ({
     tid: integer(Number(row?.tid ?? row?.id), 1, 2147483647, 'Invalid mail award item'),
-    count: integer(Number(row?.count ?? row?.num), 1, 1000000000, 'Invalid mail award count')
+    count: integer(Number(row?.count ?? row?.num), 1, MAX_MAIL_AWARD_COUNT, 'Invalid mail award count')
   }));
 }
 
@@ -64,14 +67,15 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
     if (!row) fail(5, 'Mail does not exist');
     return row;
   }
-  function expiry(value) {
+  function expiry(value, allowExpired = false) {
     if (value === undefined || value === null || value === '' || value === 0 || value === '0') return 0;
     let seconds;
     if (typeof value === 'number') seconds = value;
     else if (typeof value === 'string' && /^\d+$/.test(value)) seconds = Number(value);
     else if (typeof value === 'string') seconds = Math.floor(Date.parse(value) / 1000);
     else fail(1, 'Invalid mail expiry');
-    if (!Number.isSafeInteger(seconds) || seconds <= now()) fail(1, 'Mail expiry must be in the future');
+    if (!Number.isSafeInteger(seconds) || seconds <= 0) fail(1, 'Invalid mail expiry');
+    if (!allowExpired && seconds <= now()) fail(1, 'Mail expiry must be in the future');
     return seconds;
   }
   function brief(row, current = now()) {
@@ -109,13 +113,16 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
     }
   }
 
-  function normalizeIssue({ request_id, title = '代金券到账', content = '', awards: rawAwards, expire_at = 0, send_name = '系统', voucherGrant = null }) {
+  function normalizeIssue(
+    { request_id, title = '代金券到账', content = '', awards: rawAwards, expire_at = 0, send_name = '系统', voucherGrant = null },
+    { allowEmpty = false, allowExpired = false } = {}
+  ) {
     requestKey(request_id);
-    const normalizedAwards = awards(rawAwards);
+    const normalizedAwards = allowEmpty && Array.isArray(rawAwards) && !rawAwards.length ? [] : awards(rawAwards);
     text(title, 'title', 80);
     if (typeof content !== 'string' || content.length > 1000) fail(1, 'Invalid mail content');
     text(send_name, 'sender', 40);
-    const expireAt = expiry(expire_at);
+    const expireAt = expiry(expire_at, allowExpired);
     assertGrantableMailAwards(normalizedAwards, tables);
     if (voucherGrant) {
       if (!voucher) fail(5, 'Voucher mail service is unavailable');
@@ -134,6 +141,10 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
     const id = integer(Number(roleId), 1, Number.MAX_SAFE_INTEGER, 'Invalid mail role ID');
     if (!db.prepare('SELECT 1 FROM roles WHERE role_id=?').get(id)) fail(5, 'Unknown role for mail');
     const normalized = normalizeIssue(message);
+    return insertMailForRole(db, id, normalized);
+  }
+
+  function insertMailForRole(db, id, normalized) {
     const old = db.prepare(`SELECT CAST(mail_id AS TEXT) AS mail_id, title, content, award_json, expire_at
       FROM game_mails WHERE role_id=? AND request_id=?`).get(id, normalized.request_id);
     if (old) {
@@ -149,11 +160,11 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
       };
     }
     const sendTime = now();
-    const insertMail = db.prepare('INSERT INTO game_mails(role_id,request_id,tid,send_name,title,content,send_time,expire_at,read,received,deleted,award_json,created_at) VALUES (?,?,?,?,?,?,?,?,0,0,0,?,?)');
-    insertMail.setReadBigInts(true);
-    insertMail.run(id, normalized.request_id, MAIL_CONFIG_TID, normalized.send_name, normalized.title, normalized.content,
-      sendTime, normalized.expireAt, JSON.stringify(normalized.awards), new Date().toISOString());
-    const mailId = mailIdValue(db.prepare('SELECT CAST(last_insert_rowid() AS TEXT) AS mail_id').get().mail_id);
+    const row = db.prepare(`INSERT INTO game_mails(role_id,request_id,tid,send_name,title,content,send_time,expire_at,award_json,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING CAST(mail_id AS TEXT) mail_id`)
+      .get(id, normalized.request_id, MAIL_CONFIG_TID, normalized.send_name, normalized.title, normalized.content,
+        sendTime, normalized.expireAt, JSON.stringify(normalized.awards), new Date(sendTime * 1000).toISOString());
+    const mailId = mailIdValue(row.mail_id);
     if (normalized.voucherGrant) voucher.recordGrant({ db, mailId, roleId: id, quantity: normalized.voucherGrant.quantity });
     return {
       mail_id: mailId, duplicate: false, role_id: id, awards: normalized.awards,
@@ -192,6 +203,150 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
       voucherGrant: { item_tid: sku.item_tid, face_value_cents: sku.face_value_cents, quantity: count } });
   }
 
+  function operations(serverId, audit, onlineRoleIds) {
+    const keyPrefix = 'gm-mail.';
+    store.inspect(db => db.exec(`CREATE TABLE IF NOT EXISTS gm_mail_batches (
+      request_id TEXT PRIMARY KEY,
+      server_id INTEGER NOT NULL,
+      scope TEXT NOT NULL,
+      title TEXT NOT NULL,
+      content TEXT NOT NULL,
+      award_json TEXT NOT NULL,
+      expire_at INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      recipient_count INTEGER NOT NULL,
+      signature TEXT NOT NULL,
+      sent_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS gm_mail_recipients ON game_mails(request_id,role_id)
+      WHERE request_id GLOB 'gm-mail.*';`));
+
+    function normalize(input, requestId) {
+      const scope = input.scope;
+      if (!['single', 'batch', 'realm'].includes(scope)) fail(1, '请选择收件范围');
+      const ids = Array.isArray(input.roleIds) ? [...new Set(input.roleIds.map(value => {
+        if (typeof value !== 'number' && (typeof value !== 'string' || !/^[1-9]\d*$/.test(value))) fail(1, '无效的角色 ID');
+        return integer(Number(value), 1, Number.MAX_SAFE_INTEGER, '无效的角色 ID');
+      }))].sort((a, b) => a - b) : [];
+      if ((scope === 'single' && ids.length !== 1) || (scope === 'batch' && (ids.length < 1 || ids.length > 500))
+        || (scope === 'realm' && ids.length)) fail(1, '单人需要 1 个角色 ID，批量最多 500 个，全服无需填写角色 ID');
+      const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+      text(reason, 'reason', 200);
+      const normalized = normalizeIssue({
+        request_id: keyPrefix + requestId, title: typeof input.title === 'string' ? input.title.trim() : '', content: input.content,
+        awards: input.awards ?? [], expire_at: input.expireAt
+      }, { allowEmpty: true, allowExpired: true });
+      if (normalized.expireAt > 4294967295) fail(1, '有效期超出游戏支持范围');
+      const totals = new Map();
+      for (const { tid, count } of normalized.awards) {
+        if (tid === voucher?.itemTid) fail(1, '代金券请从代金券页面发放');
+        totals.set(tid, integer((totals.get(tid) ?? 0) + count, 1, MAX_MAIL_AWARD_COUNT, '单种道具数量超出上限'));
+      }
+      let beadCount = 0;
+      for (const [tid, count] of totals) {
+        const kind = rewardHandlerFor(tid, tables).kind;
+        if ((kind === 'pet' || kind === 'elves') && count !== 1) fail(1, `道具 #${tid} 每封邮件只能发放 1 个`);
+        if (kind === 'elvesBead') beadCount += count;
+      }
+      if (beadCount > MAX_GM_BEADS_PER_MAIL) fail(1, `每封邮件最多可发放 ${MAX_GM_BEADS_PER_MAIL} 个灵珠`);
+      normalized.awards = [...totals].sort(([left], [right]) => left - right).map(([tid, count]) => ({ tid, count }));
+      return { scope, roleIds: ids, reason, mail: normalized };
+    }
+
+    function recipients(db, scope, ids) {
+      if (scope === 'realm') {
+        // The high-water mark freezes the set of existing characters reviewed for a realm delivery.
+        const row = db.prepare('SELECT count(*) count, coalesce(max(role_id),0) max_role_id FROM roles WHERE server_id=?').get(serverId);
+        return { ...row, role_ids: null };
+      }
+      const rows = db.prepare(`SELECT role_id FROM roles WHERE server_id=? AND role_id IN (${ids.map(() => '?').join(',')}) ORDER BY role_id`)
+        .all(serverId, ...ids).map(row => row.role_id);
+      if (rows.length !== ids.length) fail(1, `该区服没有以下角色 ID：${ids.filter(id => !rows.includes(id)).join('、')}`);
+      return { count: rows.length, role_ids: rows };
+    }
+
+    function preview(input) {
+      const { scope, roleIds, mail } = normalize(input, 'preview');
+      if (mail.expireAt > 0) expiry(mail.expireAt);
+      return store.inspect(db => ({ ...recipients(db, scope, roleIds), server_id: serverId, scope, awards: mail.awards }));
+    }
+
+    function batchResponse(row, duplicate) {
+      const { signature, award_json, ...rest } = row;
+      return { ...rest, awards: JSON.parse(award_json), duplicate };
+    }
+
+    function insertRealmMails(db, mail, sentAt, maxRoleId) {
+      const insert = db.prepare(`INSERT INTO game_mails (role_id,request_id,tid,send_name,title,content,send_time,expire_at,award_json,created_at)
+        SELECT role_id,?,?,?,?,?,?,?,?,? FROM roles WHERE server_id=? AND role_id<=? ORDER BY role_id`);
+      insert.setReadBigInts(true);
+      const result = insert.run(mail.request_id, MAIL_CONFIG_TID, mail.send_name, mail.title, mail.content, sentAt, mail.expireAt,
+        JSON.stringify(mail.awards), new Date(sentAt * 1000).toISOString(), serverId, maxRoleId);
+      return Number(result.changes);
+    }
+
+    function send(input) {
+      const requestId = requestKey(input.request_id);
+      if (requestId.length > 100) fail(1, 'Invalid mail batch request ID');
+      const { scope, roleIds, reason, mail } = normalize(input, requestId);
+      const signature = JSON.stringify({ scope, roleIds, reason, mail });
+      const result = store.inspect(db => sqliteTransaction(db, () => {
+        const previous = db.prepare('SELECT * FROM gm_mail_batches WHERE request_id=?').get(requestId);
+        if (previous) {
+          if (previous.signature !== signature) fail(1, '该发放请求编号已用于其他邮件');
+          return batchResponse(previous, true);
+        }
+        if (mail.expireAt > 0) expiry(mail.expireAt);
+        const selection = recipients(db, scope, roleIds);
+        if (!selection.count) fail(1, '该区服还没有可投递的角色');
+        if (scope === 'realm' && (input.confirm !== true || input.recipientCount !== selection.count
+          || input.maxRoleId !== selection.max_role_id)) fail(1, '请重新预览全服收件人数并确认发放');
+        const sentAt = now();
+        const delivered = scope === 'realm'
+          ? insertRealmMails(db, mail, sentAt, selection.max_role_id)
+          : roleIds.filter(roleId => !insertMailForRole(db, roleId, mail).duplicate).length;
+        if (delivered !== selection.count) fail(1, '该发放请求编号已被使用');
+        const row = db.prepare(`INSERT INTO gm_mail_batches (request_id,server_id,scope,title,content,award_json,expire_at,
+          reason,recipient_count,signature,sent_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING *`)
+          .get(requestId, serverId, scope, mail.title, mail.content, JSON.stringify(mail.awards), mail.expireAt,
+            reason, selection.count, signature, sentAt);
+        audit('admin', 'mail.send', requestId, {}, { scope, recipient_count: selection.count, awards: mail.awards }, reason);
+        return batchResponse(row, false);
+      }));
+      if (!result.duplicate) {
+        const deliveries = store.inspect(db => {
+          const find = db.prepare('SELECT CAST(mail_id AS TEXT) mail_id,role_id FROM game_mails WHERE role_id=? AND request_id=?');
+          return [...onlineRoleIds()].map(roleId => find.get(roleId, mail.request_id)).filter(Boolean);
+        });
+        for (const delivery of deliveries) publishNewMail(delivery.mail_id, delivery.role_id);
+      }
+      return result;
+    }
+
+    function list() {
+      return store.inspect(db => db.prepare('SELECT * FROM gm_mail_batches WHERE server_id=? ORDER BY rowid DESC LIMIT 100')
+        .all(serverId).map(row => batchResponse(row, false)));
+    }
+
+    function deliveries(requestId, after = 0) {
+      const id = requestKey(requestId);
+      const cursor = integer(Number(after), 0, Number.MAX_SAFE_INTEGER, '无效的角色 ID');
+      return store.inspect(db => {
+        const batch = db.prepare('SELECT * FROM gm_mail_batches WHERE request_id=? AND server_id=?').get(id, serverId);
+        if (!batch) fail(1, '找不到此发放记录');
+        const rows = db.prepare(`SELECT CAST(mail_id AS TEXT) mail_id,role_id,read,received,deleted,expire_at FROM game_mails
+          WHERE request_id GLOB 'gm-mail.*' AND request_id=? AND role_id>? ORDER BY role_id LIMIT 51`).all(keyPrefix + id, cursor);
+        return {
+          batch: batchResponse(batch, false),
+          deliveries: rows.slice(0, 50).map(row => ({ ...row, mail_id: mailIdValue(row.mail_id) })),
+          next: rows.length > 50 ? rows[49].role_id : null
+        };
+      });
+    }
+
+    return { preview, send, list, deliveries };
+  }
+
   function loginPayload(roleId = store.read().state.roleId) {
     const rows = store.inspect(db => db.prepare(`SELECT ${MAIL_COLUMNS} FROM game_mails
       WHERE role_id=? AND deleted=0 ORDER BY send_time DESC, mail_id DESC`).all(roleId));
@@ -226,7 +381,8 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
       if (row.received) fail(5, 'Mail award already received');
       if (row.expire_at > 0 && now() > row.expire_at) fail(5, 'Mail has expired');
       const award = JSON.parse(row.award_json);
-      const result = grantResources(model, award.map(item => [item.tid, item.count]), tables);
+      if (!award.length) fail(5, 'Mail has no awards');
+      const result = grantResources(model, award.map(item => [item.tid, item.count]), tables, { codec, db, now: () => now() * 1000 });
       db.prepare('UPDATE game_mails SET received=1,read=1 WHERE mail_id=?').run(row.mail_id);
       db.prepare('UPDATE voucher_grants SET claimed_at=? WHERE mail_id=? AND claimed_at IS NULL').run(new Date().toISOString(), row.mail_id);
       const value = { res: result, award: awardMessage(award) };
@@ -245,7 +401,7 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
       if (!rows.length) fail(5, 'No mail awards available');
       const totals = new Map();
       for (const row of rows) for (const item of JSON.parse(row.award_json)) totals.set(String(item.tid), (totals.get(String(item.tid)) ?? 0) + item.count);
-      const result = grantResources(model, [...totals].map(([tid, count]) => [Number(tid), count]), tables);
+      const result = grantResources(model, [...totals].map(([tid, count]) => [Number(tid), count]), tables, { codec, db, now: () => now() * 1000 });
       const timestamp = new Date().toISOString(), current = now(), claimed = [];
       for (const row of rows) {
         db.prepare('UPDATE game_mails SET received=1,read=1 WHERE mail_id=?').run(row.mail_id);
@@ -295,7 +451,7 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
   }
 
   return {
-    supports: type => MAIL_COMMANDS.has(type), issue, issueVoucher,
+    supports: type => MAIL_COMMANDS.has(type), issue, issueVoucher, operations,
     enqueueToRoleInTransaction, publishNewMail,
     loginPayload, read, readOneKey, claim, claimOneKey, delete: del, deleteOneKey: delOneKey, detail
   };

@@ -427,7 +427,8 @@ export function createWalletService({
     return heroDrawActivity?.giftConfig(productId) ?? null;
   }
   function snapshot() {
-    const currentAccountId = accountIdFor();
+    const hasRoles = store.hasRoles?.() !== false;
+    const currentAccountId = hasRoles ? accountIdFor() : null;
     return store.inspect(db => ({
       accounts: db.prepare(`SELECT w.account_id,w.role_id,w.balance_cents,
         coalesce(a.phone,'') phone,r.profile_json
@@ -451,7 +452,7 @@ export function createWalletService({
         order_count: db.prepare('SELECT count(*) n FROM recharge_orders').get().n,
         voucher_redeemed_cents: db.prepare('SELECT coalesce(sum(amount_cents),0) n FROM voucher_redemptions').get().n,
         voucher_order_count: db.prepare('SELECT count(*) n FROM voucher_redemptions').get().n },
-      products: supportedProducts().map(row => {
+      products: (hasRoles ? supportedProducts() : []).map(row => {
         const buySkinProduct = buySkinActivity?.isConfiguredProduct?.(row);
         const purchaseCount = buySkinProduct
           ? buySkinActivity.productInfo(row, currentAccountId)?.purchased ?? 0
@@ -567,11 +568,11 @@ export function createWalletService({
     ));
     if (purchaseCount >= product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
   }
-  function buy(options = {}) {
+  function buy(options = {}, beforeNewOrder = () => {}) {
     const account_id = options.account_id ?? accountIdFor();
     const ownerRoleId = roleIdForAccount(account_id);
     if (store.currentRoleId() !== ownerRoleId) {
-      return store.runWithRole(ownerRoleId, () => buy({ ...options, account_id }));
+      return store.runWithRole(ownerRoleId, () => buy({ ...options, account_id }, beforeNewOrder));
     }
     const { product_id, request_id, voucher_count = 0, voucher_amount_cents, voucher_item_tid, extra_buy = false, activity_id, activity_version, period = 0, day_index = 0, buy_skin_tid = null } = options;
     if (typeof account_id !== 'string' || !key(request_id) || !Number.isSafeInteger(product_id)) throw new GameError(1, 'Invalid local purchase');
@@ -618,6 +619,7 @@ export function createWalletService({
         if (old.product_id !== product_id || (oldPayload.voucher_quantity ?? 0) !== quote.quantity) throw new GameError(1, 'Purchase request ID already used');
         return { ...oldPayload, duplicate: true };
       }
+      beforeNewOrder(account_id);
       const limitModules = new Map(model.state.modules.value);
       let dailyPlan = null;
       const buySkinPurchase = buySkinProduct

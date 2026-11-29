@@ -82,7 +82,7 @@ export function createVoucherService({ store, tables, now = () => Math.floor(Dat
   }
 
   function snapshot() {
-    const currentBalance = balance();
+    const currentBalance = store.hasRoles?.() === false ? { quantity: 0, amount_cents: 0 } : balance();
     const currentSku = sku();
     return store.inspect(db => {
       const grants = db.prepare(`SELECT CAST(g.mail_id AS TEXT) AS mail_id, g.grant_id, g.role_id, g.sku_id,

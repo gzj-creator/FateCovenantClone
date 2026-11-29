@@ -147,6 +147,7 @@ export function evaluateActivity({
   activityReferenceOpenedAt = null,
   override = null,
   funOpen = null,
+  functionId = null,
   role = null,
   parent = null,
   windowOverride = null,
@@ -191,7 +192,7 @@ export function evaluateActivity({
   if (!state.visible) return state;
 
   if (!ignorePlayerAccess) {
-    const funId = Number(config.jump_func ?? config.func ?? 0);
+    const funId = Number(functionId ?? config.jump_func ?? config.func ?? 0);
     if (!overrideResult.forcedOpen && funId > 0 && funOpen && !funOpen.has(funId)) return closed('function_locked');
     // A verified server occurrence already owns overall/stage timing. Numeric
     // ActFrame assertions such as 1037001's DynamicArg462<=90 are evaluated by

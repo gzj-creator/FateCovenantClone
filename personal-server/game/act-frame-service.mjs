@@ -21,7 +21,10 @@ function activityRows(activity) {
   return rows;
 }
 
-export function createActFrameService({ store, codec, calendar, tables, now = Date.now, logger = () => {}, gmEnabled = () => false }) {
+export function createActFrameService({
+  store, codec, calendar, tables, now = Date.now, logger = () => {}, gmEnabled = () => false,
+  canOperateScheduled = () => false, scheduledLogin = () => null
+}) {
   const log = event => { try { logger(event); } catch {} };
   const currentSeconds = () => Math.floor(now() / 1000);
   const stamp = () => new Date(now()).toISOString();
@@ -132,8 +135,9 @@ export function createActFrameService({ store, codec, calendar, tables, now = Da
   function stageChange(input) {
     const ids = requestIds(input);
     return store.transaction((model, db) => {
-      const roleId = model.state.roleId;
-      const { activity, changes } = reconcile(model, db, ids);
+      const at = currentSeconds();
+      const managed = new Map(ids.map(id => [id, calendar.managedAppearance?.(id, at)]).filter(([, occurrence]) => occurrence));
+      const { activity, changes } = reconcile(model, db, ids.filter(id => !managed.has(id)));
       const changeList = changes.map(change => {
         const row = activityRows(activity).find(entry => Number(entry.state.act_id) === change.act_id);
         const loginData = row?.entry?.module_login_data ? Buffer.from(String(row.entry.module_login_data), 'base64') : Buffer.alloc(0);
@@ -149,6 +153,11 @@ export function createActFrameService({ store, codec, calendar, tables, now = Da
           is_fail: false
         };
       });
+      for (const [actId, occurrence] of managed) {
+        const data = occurrence.running && canOperateScheduled(actId, at) ? scheduledLogin(actId, at) : null;
+        changeList.push({ act_id: actId, exit_stage: STATES.ENDED, enter_stage: data ? STATES.RUNNING : STATES.ENDED,
+          login_data: data ?? Buffer.alloc(0), is_login: Boolean(data), is_fail: false });
+      }
       return { value: { changes: changeList.length, actIds: ids }, data: codec.pack('pb_act_role_stage_change_back', { change_list: changeList }) };
     });
   }
@@ -160,20 +169,22 @@ export function createActFrameService({ store, codec, calendar, tables, now = Da
       const activity = readActivity(db, roleId);
       const pause = new Set((activity.act_pause_list ?? []).map(Number));
       const custom = new Map((activity.act_custom_list ?? []).map(row => [Number(row.act_id), row]));
+      const at = currentSeconds();
+      const managed = new Map(ids.map(id => [id, calendar.managedAppearance?.(id, at)]).filter(([, occurrence]) => occurrence));
       const rows = activityRows(activity);
       const known = new Set(rows.map(row => Number(row.state.act_id)));
-      const unknown = ids.filter(actId => !known.has(actId));
+      const unknown = ids.filter(actId => !known.has(actId) && !managed.has(actId));
       if (unknown.length) throw new GameError(1, `Unknown activity ids: ${unknown.join(',')}`);
-      const rowsById = new Map(rows.map(row => [Number(row.state.act_id), row]));
       const actStageList = ids.map(actId => {
+        const scheduled = managed.get(actId);
         const stored = stageRow(db, roleId, actId);
         const config = tables?.ActFrameAct?.get?.(actId) ?? tables?.Activity?.get?.(actId) ?? null;
-        const occurrence = calendar.occurrenceFor?.(actId, currentSeconds()) ?? null;
-        const window = occurrence ?? calendar.windowFor?.(actId, activity, currentSeconds()) ?? null;
+        const occurrence = scheduled ?? calendar.occurrenceFor?.(actId, at) ?? null;
+        const window = occurrence ?? calendar.windowFor?.(actId, activity, at) ?? null;
         const customRow = custom.get(actId);
         const start = Number(window?.start ?? customRow?.start_time ?? 0);
         const end = Number(window?.end ?? customRow?.end_time ?? 0);
-        const activeStage = occurrence?.stages?.find(stage => currentSeconds() >= stage.start && currentSeconds() < stage.end);
+        const activeStage = occurrence?.stages?.find(stage => at >= stage.start && at < stage.end);
         const current = Number(activeStage?.stageId) || (stored ? Number(stored.stage_id) : STATES.RUNNING);
         const stageTimeList = Array.isArray(occurrence?.stages) && occurrence.stages.length
           ? occurrence.stages.map(stage => ({
@@ -186,8 +197,8 @@ export function createActFrameService({ store, codec, calendar, tables, now = Da
           start_time: String(start),
           end_time: String(end),
           cur_stage_id: current,
-          is_pause: pause.has(actId),
-          ignore_fix_time: Boolean(customRow && !window),
+          is_pause: scheduled ? !scheduled.running || !canOperateScheduled(actId, at) : pause.has(actId),
+          ignore_fix_time: Boolean(scheduled || (customRow && !window)),
           loop_count: Number(stored?.loop_count ?? 0),
           stage_time_list: stageTimeList
         };

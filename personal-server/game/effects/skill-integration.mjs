@@ -7,12 +7,26 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EffectExecutor } from './effect-executor.mjs';
 import { selectNormalAttackTargets, TargetSelector } from './target-selector.mjs';
-import { TARGET_TYPES, DURATION_TYPES, TRIGGER_TYPES } from './effect-types.mjs';
+import { DAMAGE_TYPES, HEAL_TYPES, TARGET_TYPES, DURATION_TYPES, TRIGGER_TYPES } from './effect-types.mjs';
 import { commonSkillEffect, commonSkillEffects, commonSkillStatModifier, commonSkillTriggerType } from './common-skill-rules.mjs';
 import { proprietarySkillEffects, proprietaryTriggerAllowed } from './proprietary-rules.mjs';
 import { isTianjiAbility } from '../../config/fight-ability-types.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const heroActionSources = new Set(['ability-level:normal', 'ability-level:active', 'hero-tianji']);
+const attackScaledDamageTypes = [DAMAGE_TYPES.PHYSICAL, DAMAGE_TYPES.MAGICAL, DAMAGE_TYPES.TRUE];
+const scaledHealTypes = [
+  HEAL_TYPES.PERCENT_ATTACK, HEAL_TYPES.PERCENT_MAX_HP, HEAL_TYPES.PERCENT_MISSING_HP, HEAL_TYPES.PERCENT_DAMAGE_DEALT
+];
+
+export function editableHeroSkillMultiplier(skill, effect) {
+  if (!heroActionSources.has(skill?.skillSource) || skill.status !== 'Executable' || skill.killFollowUp
+      || ['project fallback', 'metadata fallback'].includes(skill.category) || !skill.implementation?.effects?.length
+      || !Number.isFinite(effect?.multiplier) || effect.multiplier <= 0) return null;
+  if (effect.type === 'damage' && !effect.damageBasis && attackScaledDamageTypes.includes(effect.damageType)) return 'damage';
+  if (effect.type === 'heal' && scaledHealTypes.includes(effect.healType)) return 'heal';
+  return null;
+}
 
 /**
  * Load skill database
@@ -208,7 +222,15 @@ function executorEffect(effectDefinition, sourceSkill) {
 
 export function prepareSkillAction(skill, actor, allUnits, state) {
   const skillDatabase = state.skillDatabase || (skill && loadSkillDatabase());
-  const definitions = skillDatabase ? skillToEffects(skill, skillDatabase).filter(definition => definition?.effect) : [];
+  const effects = skillDatabase ? skillToEffects(skill, skillDatabase) : [];
+  const overrides = state.heroSkillMultipliers?.get(actor.role)?.get(Number(skill?.id));
+  for (const [index, multiplier] of overrides ?? []) {
+    const definition = effects[index];
+    if (editableHeroSkillMultiplier(skill, definition?.effect)) {
+      effects[index] = { ...definition, effect: { ...definition.effect, multiplier } };
+    }
+  }
+  const definitions = effects.filter(definition => definition?.effect);
   const selector = new TargetSelector(state);
   const selections = new Map();
   const targetsFor = definition => {

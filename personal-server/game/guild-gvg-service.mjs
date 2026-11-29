@@ -25,7 +25,7 @@ const REQUEST_SCHEMAS = {
   97016: 'pb_guild_gvg_req', 97017: 'pb_guild_gvg_req', 97018: 'pb_guild_gvg_req'
 };
 
-export function createGuildGvgService({ store, codec, tables, heroTables, coopTables, now = Date.now, logger = () => {} }) {
+export function createGuildGvgService({ store, codec, tables, heroTables, attributeTables, coopTables, now = Date.now, logger = () => {} }) {
   const config = coopTables.gvg;
   const log = event => { try { logger(event); } catch {} };
   const supported = new Set(Object.values(GUILD_GVG_COMMANDS));
@@ -115,7 +115,7 @@ export function createGuildGvgService({ store, codec, tables, heroTables, coopTa
           const monster = world.monsters[node];
           if (!monster) throw new GameError(1, 'GVG monster does not exist');
           if (command === GUILD_GVG_COMMANDS.pickMonster && !monster.dead) {
-            const damage = damageFromPower(lineupPower(model, heroTables), config.attackPercent);
+            const damage = damageFromPower(lineupPower(model, heroTables, attributeTables), config.attackPercent);
             monster.hp = bigSub(monster.hp, damage).toString();
             monster.dead = BigInt(monster.hp) === 0n;
             appendEvent(db, { scope: SCOPE, guildId: context.guildId, roleId: context.roleId, kind: 'gvg_damage', amount: damage, details: { node }, at });
@@ -164,7 +164,7 @@ export function createGuildGvgService({ store, codec, tables, heroTables, coopTa
         }
         case GUILD_GVG_COMMANDS.pvp: {
           const node = optionalInteger(args[0], 'map node id', { min: 1 });
-          const score = Math.max(1, Math.floor(lineupPower(model, heroTables) / 100));
+          const score = Math.max(1, Math.floor(lineupPower(model, heroTables, attributeTables) / 100));
           appendEvent(db, { scope: SCOPE, guildId: context.guildId, roleId: context.roleId, kind: 'gvg_pvp', amount: score, details: { node }, at });
           world.occupied += 1;
           value = { node, score };

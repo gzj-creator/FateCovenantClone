@@ -189,7 +189,7 @@ export function createEliteMissionBattle({
     }
   }
 
-  function start(request) {
+  function start(request, { attributeTables: fightAttributeTables = attributeTables, heroSkillMultipliers } = {}) {
     const target = parseRequest(codec, request);
     if (!target) throw new GameError(1, 'Invalid elite mission fight request');
     const model = store.read();
@@ -199,7 +199,7 @@ export function createEliteMissionBattle({
     const enemies = resolveEnemies(resolved);
     const encounter = { mission: { fight: resolved.fightTid }, enemies, tables: missionTables, fallback: null };
     const mission = { missionId: resolved.missionId, bossTid: resolved.kind === 'boss' ? resolved.missionId : 0 };
-    const battle = reportBattle(codec, model, mission, request, attributeTables, encounter);
+    const battle = reportBattle(codec, model, mission, request, fightAttributeTables, encounter, heroSkillMultipliers);
     const { simulation, ...battleReport } = battle;
     const report = {
       id: String(++fightIds),
