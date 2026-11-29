@@ -1,6 +1,8 @@
 import { readArtifactTables } from '../config/artifact-tables.mjs';
 import { createGameCodec, rawBinary } from '../protocol/game-codec.mjs';
 
+export const ARTIFACT_FORGE_TYPES = 3;
+
 let defaultCodec;
 
 export function artifactModuleBytes(model) {
@@ -16,6 +18,22 @@ export function readArtifactInfo(model, codec) {
 
 export function artifactStar(row, config) {
   return Number(row.star ?? config?.init_star ?? 0);
+}
+
+export function artifactResourceRow(row, config, quality) {
+  return {
+    tid: String(row.tid ?? 0),
+    num: Number(row.num ?? 0),
+    star: artifactStar(row, config),
+    star_node: Number(row.star_node ?? 0),
+    forge_list: Array.from({ length: ARTIFACT_FORGE_TYPES }, (_, index) => Number(row.forge_list?.[index] ?? 0)),
+    stage: Number(row.stage ?? 0),
+    quality: Number(row.quality) || Number(quality ?? 0),
+    level: Number(row.level ?? 0),
+    break_level: Number(row.break_level ?? 0),
+    is_fly_up: Boolean(row.is_fly_up),
+    artifact_skin: Number(row.artifact_skin ?? 0)
+  };
 }
 
 export function artifactFetterMet(row, owned) {

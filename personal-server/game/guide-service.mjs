@@ -4,6 +4,7 @@ import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { readGuideTables } from '../config/guide-tables.mjs';
 import { setBit, hasBit } from './bit-block.mjs';
 import { openFeatureIds } from './feature-service.mjs';
+import { readArtifactInfo } from './artifact-rules.mjs';
 
 // Guide progress is one authority: 8000 req_save_guide_process stores
 // key_id -> process_id in the guides table, and the award path reads the same
@@ -14,6 +15,7 @@ export const GUIDE_LOGIN_MODULE_ID = 16;
 
 const AWARD_ID_KEYS = ['award_tid', 'awardTid', 'award_id', 'awardId'];
 const MODULE_KEYS = ['module', 'module_id', 'moduleId', 'guide_module', 'guideModule'];
+const TOUCH_AWARD = { awardTid: 11, processId: 206, keyId: 206002, artifactTid: 200110 };
 
 export function guideProcessIsOver(processId, keyId, tables = readGuideTables()) {
   const keys = tables.Process.get(Number(processId))?.keys;
@@ -248,6 +250,29 @@ export function createGuideService({ store, codec, tables, awards = {}, guideTab
     });
   }
 
+  // The award can commit just before the client loses its callback. Restore
+  // only this award checkpoint on login using the committed grant as evidence.
+  function restoreTouchCheckpoint() {
+    const { awardTid, processId, keyId, artifactTid } = TOUCH_AWARD;
+    const claimKey = processId + ':' + keyId + ':' + awardTid;
+    const roleId = store.currentRoleId();
+    const needsCheck = store.inspect(db => db.prepare(`
+      SELECT 1 FROM reward_claims
+      WHERE role_id=? AND claim_type=? AND claim_key=?
+        AND NOT EXISTS (SELECT 1 FROM guides WHERE role_id=? AND process_id=?)
+    `).get(roleId, GUIDE_CLAIM_TYPE, claimKey, roleId, processId));
+    if (!needsCheck) return false;
+    return store.transaction(model => {
+      const { login } = readLogin(model, codec);
+      if ((login.process_list ?? []).some(row => Number(row.process_id) === processId)) return false;
+      if (!hasBit(Buffer.from(login.award ?? '', 'base64'), awardTid)) return false;
+      const artifact = readArtifactInfo(model, codec).artifact_list?.find(row => Number(row.tid) === artifactTid);
+      if (!(Number(artifact?.num) > 0)) return false;
+      saveGuideProcesses({ model, codec, reqList: [{ process_id: processId, key_id: keyId }], guideTables });
+      return true;
+    });
+  }
+
   function checkNet(input) {
     // GuideCmd:req_check_guide_net has no response schema and no c2s_back
     // registration; GuideMgr only uses its callback for NET_CONNECT_ERR, so the
@@ -264,5 +289,5 @@ export function createGuideService({ store, codec, tables, awards = {}, guideTab
     throw new GameError(1, 'Unsupported guide command');
   }
 
-  return { supports: type => supported.has(Number(type)), execute, award, checkNet };
+  return { supports: type => supported.has(Number(type)), execute, award, checkNet, restoreTouchCheckpoint };
 }

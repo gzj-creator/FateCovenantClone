@@ -2,7 +2,9 @@ import { GameError } from './hero-progression.mjs';
 import { consumeResources } from './resources.mjs';
 import { readArtifactTables, UR_STAR_STONE_TID } from '../config/artifact-tables.mjs';
 import { serializedBinary } from '../protocol/game-codec.mjs';
-import { artifactFetterMet, artifactStar, readArtifactInfo } from './artifact-rules.mjs';
+import {
+  ARTIFACT_FORGE_TYPES, artifactFetterMet, artifactResourceRow, artifactStar, readArtifactInfo
+} from './artifact-rules.mjs';
 
 // ArtifactCmd 37060-37075 (see agent/workflow/gameplay-completion/EQUIP-ARTIFACT).
 //
@@ -42,7 +44,6 @@ const ARTIFACT_SCHEMA = 'pb_artifact_info';
 const INVALID = 1;
 const UNAVAILABLE = 5;
 const INSUFFICIENT = 301;
-const FORGE_TYPES = 3;
 
 function fail(code, message) { throw new GameError(code, message); }
 
@@ -67,22 +68,6 @@ function emptyInfo() {
   };
 }
 
-function arenaRow(row) {
-  return {
-    tid: String(row.tid ?? 0),
-    num: Number(row.num ?? 0),
-    star: Number(row.star ?? 0),
-    star_node: Number(row.star_node ?? 0),
-    forge_list: Array.from({ length: FORGE_TYPES }, (_, index) => Number(row.forge_list?.[index] ?? 0)),
-    stage: Number(row.stage ?? 0),
-    quality: Number(row.quality ?? 0),
-    level: Number(row.level ?? 0),
-    break_level: Number(row.break_level ?? 0),
-    is_fly_up: Boolean(row.is_fly_up),
-    artifact_skin: Number(row.artifact_skin ?? 0)
-  };
-}
-
 export function createArtifactService({ store, codec, tables = readArtifactTables(), logger = () => {} }) {
   if (!store?.transaction || !store?.inspect) throw new Error('Artifact store is unavailable');
   const log = event => { try { logger(event); } catch {} };
@@ -103,23 +88,14 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
     model.state.modules.value = [...modules];
   }
 
-  // Artifact rows arrive from grantArtifact() as {tid,num}. The artifact
-  // manager supplies the remaining defaults locally from ArtifactTable;
-  // the server persists them so every later command and the login payload
-  // agree on the same authoritative state.
   function ownedRow(info, tid) {
     const config = tables.artifact(tid);
     if (!config) fail(UNAVAILABLE, 'Unknown artifact ' + tid);
     const row = (info.artifact_list ?? []).find(entry => Number(entry.tid) === tid);
     if (!row) fail(UNAVAILABLE, 'Artifact ' + tid + ' is not owned');
-    const before = JSON.stringify(arenaRow(row));
-    const normalized = arenaRow(row);
-    if (!normalized.quality) normalized.quality = tables.qualityOf(tid) ?? 0;
+    const before = JSON.stringify(artifactResourceRow(row));
+    const normalized = artifactResourceRow(row, config, tables.qualityOf(tid));
     if (!normalized.quality) fail(UNAVAILABLE, 'Artifact quality is not recovered for ' + tid);
-    normalized.star = artifactStar(row, config);
-    if (row.stage === undefined || row.stage === null) normalized.stage = 0;
-    if (row.level === undefined || row.level === null) normalized.level = 0;
-    if (row.break_level === undefined || row.break_level === null) normalized.break_level = 0;
     Object.assign(row, normalized);
     return { row, config, changed: before !== JSON.stringify(normalized) };
   }
@@ -170,7 +146,7 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
     const tid = positiveInteger(input?.tid, 'tid');
     const requests = input?.forge_list;
     if (!Array.isArray(requests) || requests.length === 0) fail(INVALID, 'Artifact forge list is empty');
-    if (requests.length > FORGE_TYPES) fail(INVALID, 'Artifact forge list is too large');
+    if (requests.length > ARTIFACT_FORGE_TYPES) fail(INVALID, 'Artifact forge list is too large');
     return store.transaction(model => {
       const { modules, info } = readInfo(model);
       const { row } = ownedRow(info, tid);
@@ -179,7 +155,7 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
       const requirements = new Map((stageConfig.forge_count ?? []).map(entry => [Number(entry[0]), Number(entry[1])]));
       const requested = new Map();
       for (const entry of requests) {
-        const type = positiveInteger(entry?.type, 'forge type', FORGE_TYPES);
+        const type = positiveInteger(entry?.type, 'forge type', ARTIFACT_FORGE_TYPES);
         const count = positiveInteger(entry?.forge_count, 'forge count', 1000000);
         requested.set(type, (requested.get(type) ?? 0) + count);
       }

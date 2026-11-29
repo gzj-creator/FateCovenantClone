@@ -10,6 +10,8 @@ import {
 import { GameError } from './hero-progression.mjs';
 import { addRoleExp } from './role-level.mjs';
 import { emitRoleLevelUp } from './event-bus.mjs';
+import { readArtifactTables } from '../config/artifact-tables.mjs';
+import { artifactResourceRow } from './artifact-rules.mjs';
 
 const ITEM_GROUP_HANDLERS = new Map([
   // Module 6 containers are selected by the exact client resource type and
@@ -319,9 +321,13 @@ function grantArtifact(modules, id, amount, codec) {
   data.artifact_list ??= [];
   let row = data.artifact_list.find(entry => Number(entry.tid) === id);
   if (!row) { row = { tid: String(id), num: 0 }; data.artifact_list.push(row); }
-  row.num = Number(checkedQuantity(row.num, amount, INT32_MAX));
+  const tables = readArtifactTables();
+  const config = tables.artifact(id);
+  const updated = artifactResourceRow(row, config, tables.qualityOf(id));
+  updated.num = Number(checkedQuantity(updated.num, amount, INT32_MAX));
+  Object.assign(row, updated);
   writeSerialized(modules, 50, 0, 'pb_artifact_info', data, codec);
-  return String(row.num);
+  return { newNum: String(row.num), newBin: codec.pack('pb_artifact', row) };
 }
 
 function grantSkin(modules, id, amount, codec) {
@@ -462,7 +468,12 @@ export function grantResources(model, awards, tables, options = {}) {
       }
       case 'figure': newNum = grantFigure(model, id, amount, handler); break;
       case 'relic': newNum = grantRelic(modules, id, amount, codec); break;
-      case 'artifact': newNum = grantArtifact(modules, id, amount, codec); break;
+      case 'artifact': {
+        const result = grantArtifact(modules, id, amount, codec);
+        newNum = result.newNum;
+        changeExtra = { new_bin: result.newBin };
+        break;
+      }
       case 'skin': newNum = grantSkin(modules, id, amount, codec); break;
       case 'pet':
         newNum = grantUniqueEntity(modules, 158, 0, 'pb_pet_develop_data', 'pets', id,

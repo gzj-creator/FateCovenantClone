@@ -277,7 +277,9 @@ test('genre selection persists and the star task uses the selected lineup id', t
   assert.equal(Number(artifactChange.diff_num), 1);
   const artifactModule = new Map(env.store.state().modules.value).get(50);
   const artifacts = codec.unpack('pb_artifact_info', rawBinary(artifactModule.value[0]));
-  assert.equal(Number(artifacts.artifact_list.find(row => Number(row.tid) === 200110).num), Number(artifactChange.new_num));
+  const artifact = artifacts.artifact_list.find(row => Number(row.tid) === 200110);
+  assert.equal(artifact.num, Number(artifactChange.new_num));
+  assert.deepEqual(codec.unpack('pb_artifact', artifactChange.new_bin), artifact);
   assert.doesNotThrow(() => env.heroDraw.claimTask(24));
   assert.doesNotThrow(() => env.heroDraw.claimTask(25));
   assert.throws(() => env.heroDraw.claimTask(7), error => error.code === 310);

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { once } from 'node:events';
-import { createGameCodec, decodeEtf, rawBinary } from '../protocol/game-codec.mjs';
+import { createGameCodec, decodeEtf, encodeEtfInteger, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
 import { createLocalGame } from '../local-game.mjs';
 import { createSeed } from './helpers/game-fixture.mjs';
@@ -152,6 +152,75 @@ test('a fresh role settles the tutorial battle from its first 201 after saving t
   assert.equal(completed.is_over, true);
   assert.equal(events.filter(event => event.event === 'mission_fight_started').length, 1);
   assert.equal(events.filter(event => event.event === 'mission_fight_committed').length, 1);
+});
+
+test('the four-pillar touch award returns a live artifact and resumes at its checkpoint after reconnect', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-guide-touch-gateway-'));
+  const databasePath = path.join(directory, 'game.sqlite');
+  const options = {
+    emptyRealm: true,
+    launchProfileId: 'guide-touch-gateway-test',
+    activityWindowPolicy: 'absolute',
+    resolveSession: () => ({ userId: 'local-user' }),
+    missionFightPlayback: true
+  };
+  let game = openGame(databasePath, options);
+  t.after(async () => {
+    await game.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  let client = await connectClient(t, game);
+  const decodeLogin = async () => new Map((await decodeEtf(client.payloadOf(client.login)))[2].value);
+  const roleId = Number((await decodeLogin()).get(1)[1]);
+  const checkpoint = (seq, processId, keyId) => client.request(8000, seq, codec.pack('pb_req_save_process', {
+    req_list: [{ process_id: processId, key_id: keyId }]
+  }));
+  game.store.transaction(model => {
+    const module8 = new Map(model.state.modules.value).get(8);
+    const mission = codec.unpack('pb_mission', rawBinary(module8.value[0]));
+    module8.value[0] = serializedBinary(codec.pack('pb_mission', { ...mission, mission_id: '30204' }));
+  }, roleId);
+  assert.equal(client.errorCode(await client.request(8001, 80, encodeEtfInteger(11))), 1);
+  const demoComplete = await checkpoint(81, 235, 235015);
+  assert.equal(client.errorCode(demoComplete), 0);
+  assert.deepEqual(codec.unpack('pb_req_save_process_back', client.payloadOf(demoComplete)).process_list,
+    [{ process_id: 235, key_id: 235015, is_over: true }]);
+  const awardRequest = encodeEtfInteger(11);
+  assert.equal(awardRequest.length, 3);
+  const touched = await client.request(8001, 82, awardRequest);
+  assert.equal(client.errorCode(touched), 0);
+  const [change] = codec.unpack('pb_res_to_client', client.payloadOf(touched)).changes;
+  assert.equal(change.tid, '200110');
+  assert.equal(change.new_num, '1');
+  assert.equal(change.diff_num, '1');
+  const artifact = codec.unpack('pb_artifact', Buffer.from(change.new_bin, 'base64'));
+  assert.equal(artifact.quality, 40);
+  assert.equal(artifact.num, 1);
+  assert.equal(game.store.state(roleId).guides['206002'], undefined);
+
+  // Simulate the old release persisting only tid and num while the client
+  // disconnects before sending its guide checkpoint.
+  game.store.transaction(model => {
+    const module50 = new Map(model.state.modules.value).get(50);
+    module50.value[0] = serializedBinary(codec.pack('pb_artifact_info', {
+      artifact_list: [{ tid: '200110', num: 1 }]
+    }));
+  }, roleId);
+  await game.close();
+  game = openGame(databasePath, options);
+  client = await connectClient(t, game);
+  const login = await decodeLogin();
+  const progress = codec.unpack('pb_guide', Buffer.from(login.get(16).value)).process_list;
+  assert.deepEqual(progress.find(row => row.process_id === 206), { process_id: 206, key_id: 206002 });
+  const artifactInfo = codec.unpack('pb_artifact_info', Buffer.from(login.get(50).value[0].value));
+  assert.equal(artifactInfo.artifact_list.length, 1);
+  assert.equal(artifactInfo.artifact_list[0].num, 1);
+  assert.equal(artifactInfo.artifact_list[0].quality, 40);
+  assert.equal(client.errorCode(await client.request(8001, 83, awardRequest)), 310);
+  const resumed = await checkpoint(84, 206, 206009);
+  assert.equal(client.errorCode(resumed), 0);
+  assert.deepEqual(codec.unpack('pb_req_save_process_back', client.payloadOf(resumed)).process_list,
+    [{ process_id: 206, key_id: 206009 }]);
 });
 
 test('ReportCmd/CommonMapCmd/StarMissionCmd answer over the temporary handshake and survive a reopen', async t => {

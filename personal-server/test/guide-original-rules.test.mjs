@@ -11,6 +11,7 @@ import { createLineupService } from '../game/lineup-service.mjs';
 const codec = createGameCodec(), tables = readGameTables(), guides = readGuideTables(), awards = readGuideAwards();
 const guideLogin = store => codec.unpack('pb_guide', rawBinary(new Map(store.state().modules.value).get(16)));
 const hero = (store, tid) => store.read().heroInfo.hero_list.find(hero => Number(hero.tid) === tid);
+const artifactLogin = store => codec.unpack('pb_artifact_info', rawBinary(new Map(store.state().modules.value).get(50).value[0]));
 const claims = store => store.inspect(db => db.prepare("SELECT claim_key FROM reward_claims WHERE claim_type='guide_award'").all());
 
 function setup(t, extra = {}) {
@@ -238,7 +239,15 @@ test('first-key awards use recovered feature and completed-guide gates rather th
   setMission(store, 30204);
   await assert.rejects(() => service.execute(8001, 11), /not completed/);
   save(store, [{ process_id: 235, key_id: 235015 }]);
-  await service.execute(8001, 11);
+  const result = await service.execute(8001, 11);
+  const [change] = codec.unpack('pb_res_to_client', result.data).changes;
+  assert.equal(change.tid, '200110');
+  assert.equal(change.diff_num, '1');
+  assert.ok(change.new_bin, 'the live reward must carry the artifact object');
+  const artifact = codec.unpack('pb_artifact', Buffer.from(change.new_bin, 'base64'));
+  assert.equal(artifact.quality, 40);
+  assert.equal(artifact.num, 1);
+  assert.deepEqual(artifactLogin(store).artifact_list, [artifact]);
   assert.equal(store.state().guides['206002'], undefined);
   await assert.rejects(() => service.execute(8001, 16), /not completed/);
   save(store, [{ process_id: 10390, key_id: 365104 }]);
@@ -247,6 +256,34 @@ test('first-key awards use recovered feature and completed-guide gates rather th
   await service.execute(8001, 16);
   assert.equal(store.state().guides['365106'], undefined);
   assert.equal(claims(store).length, 2);
+});
+
+test('relogin restores a committed touch checkpoint from the claim, bit and artifact', async t => {
+  const { store, fixture, service } = setup(t);
+  setMission(store, 30204);
+  save(store, [{ process_id: 235, key_id: 235015 }]);
+  const before = store.state();
+  assert.equal(service.restoreTouchCheckpoint(), false);
+  assert.deepEqual(store.state(), before);
+
+  await service.execute(8001, 11);
+  const grantedArtifact = artifactLogin(store).artifact_list[0];
+  const reopened = fixture.open();
+  const reopenedService = createGuideService({ store: reopened, codec, tables, awards });
+  assert.equal(reopened.state().guides['206002'], undefined);
+  assert.equal(reopenedService.restoreTouchCheckpoint(), true);
+  assert.deepEqual(guideLogin(reopened).process_list.find(row => row.process_id === 206),
+    { process_id: 206, key_id: 206002 });
+  assert.equal(reopened.state().guides['206002'], 206);
+  assert.deepEqual(artifactLogin(reopened).artifact_list, [grantedArtifact]);
+  assert.deepEqual(claims(reopened).map(row => row.claim_key), ['206:206002:11']);
+  assert.equal(reopenedService.restoreTouchCheckpoint(), false);
+  await assert.rejects(() => reopenedService.execute(8001, 11), /already claimed/);
+
+  save(reopened, [{ process_id: 206, key_id: 206012 }]);
+  assert.equal(reopenedService.restoreTouchCheckpoint(), false);
+  assert.deepEqual(guideLogin(reopened).process_list.find(row => row.process_id === 206),
+    { process_id: 206, key_id: 206012, is_over: true });
 });
 
 test('rewards without a recovered triggering path stay explicitly unavailable', async t => {

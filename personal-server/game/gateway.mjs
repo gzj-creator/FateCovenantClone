@@ -724,8 +724,7 @@ export function createLocalGame({
     createElvesBeadService({ store, codec, now: clock }),
     createDevelopExtraService({ store, codec, now: clock })
   ];
-  // ArtifactCmd 37060-37075. The artifact login payload is module 50 slot 0, so
-  // ensureLoginState only normalises rows that grantArtifact() stored as {tid,num}.
+  // ArtifactCmd 37060-37075 also normalizes historical module 50 grant rows.
   const artifact = createArtifactService({ store, codec, logger });
   const relic = createRelicService({ store, codec, tables: readRelicTables(), resourceTables: tables, random, now });
   const cabin = createCabinService({ store, codec, heroTables });
@@ -1135,6 +1134,7 @@ export function createLocalGame({
     heroFavor.ensureLoginState();
     heroExtra.ensureLoginState();
     artifact.ensureLoginState();
+    if (guide.restoreTouchCheckpoint()) logger({ event: 'guide_touch_checkpoint_restored' });
     for (const service of heroCommandServices) service.ensureLoginState?.();
     for (const service of itemCommandServices) service.ensureLoginState?.();
     teamSuggest.ensureLoginState();
