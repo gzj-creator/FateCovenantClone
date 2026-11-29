@@ -44,6 +44,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | B11 | 两名初始英雄同队漏算羁绊，首战容错偏低 | [journey-starter-fetter-20261128.md](journey-starter-fetter-20261128.md) | R9 已在命运一服部署。空库首次 `201` 成功和结算已验证，首次点击回大厅仍待 APK 对照。 |
 | B12 | 图鉴、非初始上阵及助阵羁绊漏算 | [hero-fetters-combat-20261128.md](hero-fetters-combat-20261128.md) | R10 属性、助阵校验已在命运一服部署。同场技能及 APK 待验。 |
 | B13 | 圣器培养属性和上阵技能未进入战斗数据 | [artifact-combat-20261128.md](artifact-combat-20261128.md) | R11 已在命运一服部署。养成属性、羁绊和主动技 ID 已接入，实际施放及 APK 待验。 |
+| B14 | 蜜雪儿前一关 20204 中途退出、需要重打 | [新手战斗调查](journey-starter-fetter-20261128.md#b14) | 隐藏 Bug，按用户要求暂缓。两场战报内容相同，已确认首次收到客户端强退并重打通过，触发点待客户端日志。 |
 | S02 | 按 ID 首位误判主动或被动 | [角色技能纠错清单](hero-skill-corrections-20261119.md#s02-动作类型复盘) | 10,466 行原类型随包；梦魅和引导反例已修，专项 102/102；未部署/未做 APK |
 | S03 | 离线表提取丢失整个技能数组 | [角色技能纠错清单](hero-skill-corrections-20261119.md#s03-原引用丢失复盘) | 77 角色/333 NPC 原数组一致，按成员建引用，验证原分片；未改手工效果、未部署 |
 | S04 | 星档等级只开槽却不换号 | [角色技能纠错清单](hero-skill-corrections-20261119.md#s04-技能档位复盘) | 847 档逐项一致，影之菖蒲三路同号，专项 38/38；未部署/未做 APK |
@@ -117,6 +118,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | L2 | 主服首次签发或重置后从服 SDK 登录失败 | [realm-reset-sdk-sessions-20261128.md](realm-reset-sdk-sessions-20261128.md) | 持续检查配置的会话来源，部署时使用稳定的外部账号标识 |
 | L3 | systemd 启动中误报 `kill EPERM` | [realm-deploy-systemd-startup-20261128.md](realm-deploy-systemd-startup-20261128.md) | 等待同一 PID 写就绪文件，保留退出和超时检测 |
 | A2 | 通用任务、消消乐等历史新服版本同时开放 | [activity-opening-versions-20261128.md](activity-opening-versions-20261128.md) | R8 当期选择贯通登录、领奖、商品和定时器。前 90 天审计、临时 TCP 及命运一服部署通过，APK 待验收 |
+| A3 | 低等级角色收到钻石储蓄罐活动，免费特权功能位与活动状态不一致 | [new-account-activity-popups-20261129.md](new-account-activity-popups-20261129.md) | 修复正式排期的角色门槛。储蓄罐角色 20 级且当期开放，免费特权从开服第 1 日可用。未部署，APK 弹出时机待确认。 |
 | GM1 | GM 页面空库读取、排期功能门槛、玩家查询和投递一致性 | [gm-operations-state-20261129.md](gm-operations-state-20261129.md) | 独立 HTTP/TCP 和 Chromium 通过，正式一服已部署，APK 待验收 |
 | GM2 | 英雄数值发布时的属性缓存和同号技能效果 | [hero-number-publish-20261129.md](hero-number-publish-20261129.md) | 同连接属性与战报、持久化和回滚通过，正式一服已部署，APK 待验收 |
 

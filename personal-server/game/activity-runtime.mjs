@@ -50,7 +50,7 @@ export function createActivityRuntime({
       serverOpenedAt: calendar.serverOpenedAt,
       activityReferenceOpenedAt: calendar.activityReferenceOpenedAt,
       windowOverride: effectiveWindow,
-      functionId: effectiveWindow?.baseline === OPERATIONS_BASELINE ? calendar.managedFeatureId(actId) : null,
+      functionId: tables?.ActFrameType?.get(Number(config.type))?.func_open,
       override,
       funOpen,
       role,

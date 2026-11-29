@@ -801,6 +801,12 @@ export function createLocalGame({
     const funId = calendar.managedFeatureId(actId);
     return calendar.isActivityRunning(actId, null, null, at) && (funId <= 0 || features.openIds().has(funId));
   };
+  const canAccessBenefitActivity = (actId, at) => {
+    if (calendar.mode === 'all-open') return true;
+    if (!canOperateScheduled(actId, at)) return false;
+    const override = activityStore.activeOverride(store.serverId, actId, at);
+    return activityRuntime.evaluate(actId, at, { override }).visible;
+  };
   // The catalog is the 1407-command client registry recovered from Cmd.lua and
   // confirmed by the route probe. Startup fails if the shipped asset is short
   // or duplicated; gate rules are empty until the client command -> function
@@ -833,9 +839,12 @@ export function createLocalGame({
     onStageChanged: change => {
       if (change.baseline !== OPERATIONS_BASELINE) activitySettlement.onStageChanged(change);
       const pushed = activityOnlineSync.projectStageChange(change);
-      if (pushed && change.baseline === OPERATIONS_BASELINE && change.to === 'running') {
+      const bank = diamondBankAct.isBankActivity(change.actId) && calendar.mode === 'schedule';
+      if (pushed && (bank || (change.baseline === OPERATIONS_BASELINE && change.to === 'running'))) {
         for (const roleId of subscribers.keys()) {
-          if (store.runWithRole(roleId, () => canOperateScheduled(change.actId, change.at))) {
+          if (store.runWithRole(roleId, () => bank
+            ? features.openIds().has(calendar.managedFeatureId(change.actId))
+            : canOperateScheduled(change.actId, change.at))) {
             publish(pushed.type, pushed.data, roleId);
           }
         }
@@ -961,6 +970,15 @@ export function createLocalGame({
     if (notifications.length) {
       eventBus.afterCommit(() => {
         for (const notification of notifications) publish(notification.type, notification.data, { kind: 'role', roleId: event.roleId });
+        if (calendar.mode === 'schedule') store.runWithRole(event.roleId, () => {
+          const at = secondsClock();
+          if (!diamondBankAct.activityIds.some(id => added.includes(calendar.managedFeatureId(id)))) return;
+          const bank = diamondBankAct.currentActivity(at);
+          if (!bank || !canAccessBenefitActivity(bank.actId, at)) return;
+          const periodNo = Math.max(1, serverDayNumber(calendar.serverOpenedAt, bank.start));
+          const push = activityOnlineSync.projectStageChange({ actId: bank.actId, periodNo, from: 'closed', to: 'running' });
+          if (push) publish(push.type, push.data, { kind: 'role', roleId: event.roleId });
+        });
         logger({
           event: 'role_level_up_feature_push', roleId: event.roleId, from: event.from, to: event.to,
           funOpenIds: added, pushTypes: notifications.map(item => item.type), targetRoleId: event.roleId
@@ -1009,6 +1027,10 @@ export function createLocalGame({
     const cdkeyService = createCdkeyService({ store, codec, tables, now: clock, logger });
     const actFrameService = createActFrameService({
       store, codec, calendar, tables, now: clock, logger, gmEnabled, canOperateScheduled,
+      roleGatedActivity: (actId, at) => calendar.mode === 'schedule' && diamondBankAct.isBankActivity(actId) ? {
+        running: canAccessBenefitActivity(actId, at),
+        loginData: () => diamondBankAct.stageLoginData(actId, at)
+      } : null,
       scheduledLogin: (actId, at) => taskActivity.scheduledTaskLogin(actId, at) ?? actReward.scheduledHeroSignLogin(actId, at)
     });
     const skinService = createSkinService({ store, codec, tables, now: clock, logger });
@@ -1046,8 +1068,8 @@ export function createLocalGame({
   const missionExtra = createMissionExtraService({ store, codec, now: clock, logger });
   const accRecharge=createAccRechargeService({store,codec,tables,calendar,logger});
   const dragonLandAct=createDragonLandActService({store,codec,tables,dragonLandTables:readDragonLandTables(),calendar,now:clock,logger});
-  const diamondBankAct=createDiamondBankActService({store,codec,tables,diamondBankTables:readDiamondBankActTables(),calendar,now:clock,logger});
-  const freePrivilegeAct=createFreePrivilegeActService({store,codec,tables,freePrivilegeTables:readFreePrivilegeActTables(),calendar,monthlyCard,now:clock,logger});
+  const diamondBankAct=createDiamondBankActService({store,codec,tables,diamondBankTables:readDiamondBankActTables(),calendar,canOperate:canAccessBenefitActivity,now:clock,logger});
+  const freePrivilegeAct=createFreePrivilegeActService({store,codec,tables,freePrivilegeTables:readFreePrivilegeActTables(),calendar,canOperate:canAccessBenefitActivity,monthlyCard,now:clock,logger});
   const slotGameAct=createSlotGameActService({store,codec,tables,slotGameTables:readSlotGameActTables(),calendar,now:clock,random,logger});
   // Festival, sign-in, limited-target and co-op activity commands (#180-#211).
   const actReward=createActRewardService({store,codec,tables,actTables:readActActivityTables(),calendar,canOperateScheduled,now:clock,logger});
@@ -1321,6 +1343,12 @@ export function createLocalGame({
     }
     const runtimeLogin = activityRuntime.synchronizeLogin(activity, loginSeconds);
     const runtimeLoginView = activityRuntime.applyLoginVisibility(activity, runtimeLogin);
+    // A locked bank must not send a running row and its EnterState payload.
+    // The surrounding module containers and the shared server instance remain.
+    const hiddenIds = new Set(runtimeLoginView.hidden);
+    const lockedBankIds = new Set(diamondBankAct.activityIds
+      .filter(id => hiddenIds.has(id) || !canAccessBenefitActivity(id, loginSeconds)));
+    if (lockedBankIds.size) removeActivityLoginRows(activity, lockedBankIds);
     const hiddenRebateIds = runtimeLoginView.hidden.filter(id => rechargeRebateReset.activityIds.includes(Number(id)));
     if (hiddenRebateIds.length) {
       const removal = removeActivityLoginRows(activity, hiddenRebateIds);
@@ -1398,6 +1426,8 @@ export function createLocalGame({
         entry: storedModules.get(RELIC_ACTIVITY_LOGIN_MODULE_ID) ?? null,
         activities: loginActivities,
         normalize: ({ player, server }) => {
+          player.data_list = player.data_list.filter(row => !lockedBankIds.has(Number(row.act_stage?.act_id)));
+          server.act_stage_list = server.act_stage_list.filter(row => !lockedBankIds.has(Number(row.act_id)));
           const normalization = calendar.normalizeActFrameLogin(player, server, loginSeconds, {
             activityIds: [...afterActivityIds, ...scheduledPremiumIds],
             activityGroups: hundredDrawActFrameGroups,

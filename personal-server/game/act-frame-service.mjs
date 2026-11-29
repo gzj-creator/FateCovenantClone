@@ -23,7 +23,7 @@ function activityRows(activity) {
 
 export function createActFrameService({
   store, codec, calendar, tables, now = Date.now, logger = () => {}, gmEnabled = () => false,
-  canOperateScheduled = () => false, scheduledLogin = () => null
+  canOperateScheduled = () => false, scheduledLogin = () => null, roleGatedActivity = () => null
 }) {
   const log = event => { try { logger(event); } catch {} };
   const currentSeconds = () => Math.floor(now() / 1000);
@@ -69,6 +69,7 @@ export function createActFrameService({
   function desiredState(activity, state) {
     const actId = Number(state?.act_id);
     if (calendar.mode === 'all-open') return STATES.RUNNING;
+    if (roleGatedActivity(actId, currentSeconds())?.running === false) return STATES.ENDED;
     return calendar.isActivityRunning(actId, state, activity) ? STATES.RUNNING : STATES.ENDED;
   }
 
@@ -137,7 +138,8 @@ export function createActFrameService({
     return store.transaction((model, db) => {
       const at = currentSeconds();
       const managed = new Map(ids.map(id => [id, calendar.managedAppearance?.(id, at)]).filter(([, occurrence]) => occurrence));
-      const { activity, changes } = reconcile(model, db, ids.filter(id => !managed.has(id)));
+      const roleGated = new Map(ids.map(id => [id, roleGatedActivity(id, at)]).filter(([, access]) => access));
+      const { activity, changes } = reconcile(model, db, ids.filter(id => !managed.has(id) && !roleGated.has(id)));
       const changeList = changes.map(change => {
         const row = activityRows(activity).find(entry => Number(entry.state.act_id) === change.act_id);
         const loginData = row?.entry?.module_login_data ? Buffer.from(String(row.entry.module_login_data), 'base64') : Buffer.alloc(0);
@@ -158,6 +160,11 @@ export function createActFrameService({
         changeList.push({ act_id: actId, exit_stage: STATES.ENDED, enter_stage: data ? STATES.RUNNING : STATES.ENDED,
           login_data: data ?? Buffer.alloc(0), is_login: Boolean(data), is_fail: false });
       }
+      for (const [actId, access] of roleGated) {
+        const data = access.running ? access.loginData() : null;
+        changeList.push({ act_id: actId, exit_stage: STATES.ENDED, enter_stage: data ? STATES.RUNNING : STATES.ENDED,
+          login_data: data ?? Buffer.alloc(0), is_login: Boolean(data), is_fail: false });
+      }
       return { value: { changes: changeList.length, actIds: ids }, data: codec.pack('pb_act_role_stage_change_back', { change_list: changeList }) };
     });
   }
@@ -171,12 +178,14 @@ export function createActFrameService({
       const custom = new Map((activity.act_custom_list ?? []).map(row => [Number(row.act_id), row]));
       const at = currentSeconds();
       const managed = new Map(ids.map(id => [id, calendar.managedAppearance?.(id, at)]).filter(([, occurrence]) => occurrence));
+      const roleGated = new Map(ids.map(id => [id, roleGatedActivity(id, at)]).filter(([, access]) => access));
       const rows = activityRows(activity);
       const known = new Set(rows.map(row => Number(row.state.act_id)));
-      const unknown = ids.filter(actId => !known.has(actId) && !managed.has(actId));
+      const unknown = ids.filter(actId => !known.has(actId) && !managed.has(actId) && !roleGated.has(actId));
       if (unknown.length) throw new GameError(1, `Unknown activity ids: ${unknown.join(',')}`);
       const actStageList = ids.map(actId => {
         const scheduled = managed.get(actId);
+        const gated = roleGated.get(actId);
         const stored = stageRow(db, roleId, actId);
         const config = tables?.ActFrameAct?.get?.(actId) ?? tables?.Activity?.get?.(actId) ?? null;
         const occurrence = scheduled ?? calendar.occurrenceFor?.(actId, at) ?? null;
@@ -197,7 +206,7 @@ export function createActFrameService({
           start_time: String(start),
           end_time: String(end),
           cur_stage_id: current,
-          is_pause: scheduled ? !scheduled.running || !canOperateScheduled(actId, at) : pause.has(actId),
+          is_pause: gated ? !gated.running : scheduled ? !scheduled.running || !canOperateScheduled(actId, at) : pause.has(actId),
           ignore_fix_time: Boolean(scheduled || (customRow && !window)),
           loop_count: Number(stored?.loop_count ?? 0),
           stage_time_list: stageTimeList

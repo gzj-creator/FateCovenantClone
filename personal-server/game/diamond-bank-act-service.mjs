@@ -88,6 +88,7 @@ export function createDiamondBankActService({
   tables,
   diamondBankTables = readDiamondBankActTables(),
   calendar,
+  canOperate = () => true,
   now = Date.now,
   logger = () => {}
 }) {
@@ -119,6 +120,8 @@ export function createDiamondBankActService({
     return { actId: Number(actId), config: row, version };
   }
 
+  const activityIds = [...(tables?.ActFrameAct?.keys?.() ?? [])].filter(id => actConfig(id));
+
   function withWindow(act) {
     return { ...act, window: activityWindow(act.config, serverOpenedAt, activityReferenceOpenedAt) };
   }
@@ -132,10 +135,7 @@ export function createDiamondBankActService({
   // newest period whose configured window already started rather than the first
   // table row; all-open mode keeps every configured act visible.
   function selectActivity(activity = null, at = currentSeconds()) {
-    const candidates = [...(tables?.ActFrameAct?.values?.() ?? [])]
-      .map(row => actConfig(row.tid))
-      .filter(Boolean)
-      .map(withWindow);
+    const candidates = activityIds.map(id => withWindow(actConfig(id)));
     if (!candidates.length) return null;
     if (calendar?.mode === 'all-open') {
       const startedActs = candidates
@@ -159,6 +159,7 @@ export function createDiamondBankActService({
     if (calendar?.isActivityRunning && !calendar.isActivityRunning(resolved.actId, null, null, at)) {
       throw new GameError(309, 'Diamond bank activity is not running');
     }
+    if (!canOperate(resolved.actId, at)) throw new GameError(309, 'Diamond bank is not unlocked');
     return { ...resolved, start: Number(resolved.window?.start ?? serverOpenedAt) };
   }
 
@@ -279,9 +280,19 @@ export function createDiamondBankActService({
     const entry = { state_data: { act_id: act.actId }, module_login_data: '' };
     entry.state_data.cur_state_id = RUNNING_STATE_ID;
     entry.state_data.history_time = [{ state_id: RUNNING_STATE_ID, enter_time: Number(act.start ?? currentSeconds()) }];
-    entry.module_login_data = wrapEtfBinary(codec.pack('pb_diamond_bank_act_role_data', rolePb)).toString('base64');
+    entry.module_login_data = encodeRolePayload(rolePb).toString('base64');
     activity.act_list.push(entry);
     return entry;
+  }
+
+  function encodeRolePayload(rolePb) {
+    return wrapEtfBinary(codec.pack('pb_diamond_bank_act_role_data', rolePb));
+  }
+
+  function stageLoginData(actId, at) {
+    const act = actConfig(actId);
+    if (!act || !canOperate(actId, at)) return null;
+    return store.inspect(db => encodeRolePayload(rolePayload(db, store.currentRoleId(), act)));
   }
 
   function synchronizeLogin(activity, at = currentSeconds()) {
@@ -551,6 +562,9 @@ export function createDiamondBankActService({
     moduleId: ACTIVITY_LOGIN_MODULE,
     supports: type => [TASK_TYPE, AWARD_TYPE, BUY_TYPE].includes(Number(type)),
     currentActivity: (at = currentSeconds()) => selectActivity(loadActivity(), at),
+    activityIds,
+    isBankActivity: actId => activityIds.includes(Number(actId)),
+    stageLoginData,
     synchronizeLogin,
     execute(type, data, argument = null) {
       switch (Number(type)) {
