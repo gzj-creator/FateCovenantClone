@@ -166,6 +166,21 @@ export function createLineFirstRechargeService({ store, codec, tables, now = Dat
     return store.transaction(synchronizeModel);
   }
 
+  function repairExistingWindows() {
+    const staleRoles = store.inspect(db => db.prepare(`
+      SELECT roles.role_id, roles.created_at, login_modules.payload_json
+      FROM roles JOIN login_modules USING (role_id)
+      WHERE login_modules.module_id=? AND roles.server_id=?
+    `).all(MODULE_ID, store.serverId).filter(row => {
+      const info = readInfo(new Map([[MODULE_ID, JSON.parse(row.payload_json)]]), codec);
+      return Number(info.tid) > 0 && Number(info.open_time) < row.created_at;
+    }));
+    for (const row of staleRoles) {
+      const repaired = store.transaction(synchronizeModel, row.role_id);
+      if (repaired.changed) log({ event: 'line_first_recharge_window_repaired', roleId: row.role_id });
+    }
+  }
+
   function assertStageOpen(info, group, at) {
     if (!group || at < Number(info.open_time) || at < Number(group.start_time)
       || (Number(group.end_time) > 0 && at >= Number(group.end_time))
@@ -282,6 +297,7 @@ export function createLineFirstRechargeService({ store, codec, tables, now = Dat
     supports: type => type === SELECT_COMMAND || type === CLAIM_COMMAND,
     execute(type, value) { return type === SELECT_COMMAND ? select(value) : claim(value); },
     ensureLoginState,
+    repairExistingWindows,
     synchronizeModel,
     assertPurchaseAvailable,
     purchase,

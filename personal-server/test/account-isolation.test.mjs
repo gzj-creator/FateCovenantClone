@@ -5,9 +5,10 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
-import { createGameCodec, decodeEtf, encodeEtf, rawBinary } from '../protocol/game-codec.mjs';
+import { createGameCodec, decodeEtf, encodeEtf, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
-import { createSeed } from './helpers/game-fixture.mjs';
+import { createSeed, fixtureModules } from './helpers/game-fixture.mjs';
+import { repairCapturedLoginModules } from '../game/new-account-state.mjs';
 import { createLocalGame } from '../local-game.mjs';
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
 import { HANDSHAKE_FIXED_IV, LOCAL_AES_PROFILE, localAesBeforeFinal } from '../game-handshake.mjs';
@@ -83,7 +84,7 @@ function assertStarterAccount(store, roleId, {
       ? group.value.length === 0
       : group.bits === 8 && group.value?.data?.length === 0));
     assert.ok(starterModule(modules, 10).slice(1).every(value => value.length === 0));
-    for (const id of [3, 12, 16, 21, 26, 29, 65, 90]) assertEmptyModule(modules, id);
+    for (const id of [3, 12, 16, 21, 26, 29, 65, 90, 162, 164, 524, 546, 547, 553]) assertEmptyModule(modules, id);
     assert.deepEqual([...model.resources.keys()], ['100012900']);
   } else {
     assert.equal(model.resources.has('198830'), false);
@@ -197,6 +198,38 @@ test('v20 repairs only the broken level-one fixture account', t => {
   store = createGameStore({ databasePath, seed, codec, now: () => createdAt * 1000 });
   assert.equal(store.read(preserved.roleId).role.level, 12);
   assert.equal(store.inspect(db => db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE name='new-account-starter-state-v20'").get().n), 1);
+});
+
+test('template cleanup clears exact captured payloads and leaves account-specific data intact', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-template-cleanup-'));
+  const databasePath = path.join(directory, 'game.sqlite');
+  const store = createGameStore({ databasePath, codec, seed: options => createSeed(codec, options) });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const template = new Map(fixtureModules().value);
+  const ids = [162, 164, 524, 546, 553];
+  const roleId = store.currentRoleId();
+  const stamp = new Date(1700000000 * 1000).toISOString();
+  store.inspect(db => db.prepare(`
+    INSERT INTO accounts (account_id,role_id,login_code,phone,created_at,updated_at)
+    VALUES ('original-account',?,'original-account','',?,?)
+  `).run(roleId, stamp, stamp));
+  const other = store.resolveAccount('played-account');
+  const existing = { role_info: { intimacy: '12', intimacy_lv: '1' }, guild_info: {} };
+  const updated = serializedBinary(codec.pack('pb_spirit_courtyard_login', existing));
+  store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(553, updated);
+    model.state.modules.value = [...modules];
+  }, other.roleId);
+
+  const repaired = store.inspect(db => repairCapturedLoginModules(db, template));
+  assert.deepEqual(repaired.map(row => row.moduleId), ids);
+  const modules = new Map(store.read(roleId).state.modules.value);
+  for (const id of ids) assertEmptyModule(modules, id);
+  assert.deepEqual(new Map(store.read(other.roleId).state.modules.value).get(553), updated);
+  assert.deepEqual(modules.get(14), template.get(14));
+  assert.deepEqual(store.inspect(db => repairCapturedLoginModules(db, template)), []);
+  assert.equal(store.accountCount(), 2);
 });
 
 function client(socket) {

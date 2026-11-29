@@ -252,7 +252,7 @@ import { createServerHandshakeChallenge, LOCAL_AES_PROFILE } from '../game-hands
 import { parseActivityCalendarTimestamp } from '../config/activity-calendar-config.mjs';
 import { relocateLaunchActivityWindows } from './launch-profile.mjs';
 import { readJsonAsset, tableAsset } from '../assets.mjs';
-import { createNewAccountModules, readStarterConfig } from './new-account-state.mjs';
+import { createNewAccountModules, readStarterConfig, repairCapturedLoginModules } from './new-account-state.mjs';
 
 export { encodeEtf, decodeEtf, binary, revive, loadGameSchemas } from '../protocol/game-codec.mjs';
 export const DEFAULT_MAX_CONNECTIONS = 8;
@@ -328,11 +328,14 @@ export function createLocalGame({
     emptyRealm: emptyRealm === true
   });
   const starterConfig = readStarterConfig(readJsonAsset(tableAsset('RoleTable.data.lua.json')).tables);
-  function seed({ freshAccount = false } = {}) {
+  function capturedModules() {
     const capture = JSON.parse(fs.readFileSync(capturePath));
     const template = capture.privateFlows.find(x => x.messageId === 'game:tcp-69:s2c:103')?.decoded;
     if (!template || template[0] !== 1) throw new Error('Verified login structure missing');
-    let modules = new Map(template[2].value);
+    return new Map(template[2].value);
+  }
+  function seed({ freshAccount = false } = {}) {
+    let modules = capturedModules();
     if (persistedLaunchProfile && activityWindowPolicy === 'rebase') modules = relocateLaunchActivityWindows({
       modules,
       codec,
@@ -373,6 +376,21 @@ export function createLocalGame({
   });
   if (store.empty && launchProfileId == null) {
     throw new Error('Empty public realms require a named launch profile');
+  }
+  if (store.empty && store.hasRoles()) {
+    const template = capturedModules();
+    const repaired = store.inspect(db => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const result = repairCapturedLoginModules(db, template);
+        db.exec('COMMIT');
+        return result;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    });
+    if (repaired.length) logger({ event: 'captured_login_modules_repaired', modules: repaired });
   }
   const heroTables = readHeroTables(), fantasyEquipTables = readFantasyEquipTables();
   const activityStore = createActivityStore({ store, now: clock });
@@ -643,6 +661,7 @@ export function createLocalGame({
   });
   const rechargeBonus = createRechargeBonusService({ store, codec, tables, calendar, now: clock, logger });
   const lineFirstRecharge = createLineFirstRechargeService({ store, codec, tables, now: clock, logger });
+  if (store.empty) lineFirstRecharge.repairExistingWindows();
   const rechargeRebateReset = createRechargeRebateResetService({ store, codec, tables, calendar, now: clock, logger });
   const rechargeExtraAward = createRechargeExtraAwardService({ codec, tables, logger });
   const progression = createHeroProgression({ store, codec, tables: heroTables });
@@ -1059,8 +1078,7 @@ export function createLocalGame({
   const hundredDraw=createHundredDrawService({store,codec,tables,calendar,now:clock,random,logger});
   // BonusDrawCmd 101901/101902/101904. The reward pools come from the shipped
   // BonusDrawTable; the draw command mirrors the client's pool bookkeeping.
-  // There is no recovered login slot for BonusDrawMgr, so this service answers
-  // commands only and keeps its state in its own tables.
+  // Module 546 projects the same SQLite state used by the draw commands.
   const bonusDraw=createBonusDrawService({store,codec,tables,now:clock,random,logger});
   // F-block draw activities with recovered table evidence (DRAW-TURNTABLEACT,
   // DRAW-CAPSULETOY draw, DRAW-THREEADMONITION extra draws).
@@ -1261,6 +1279,8 @@ export function createLocalGame({
     modules.set(109, binary(swapArena.loginPayload()));
     modules.set(113, arenaContest.loginPayloads().map((entry) => binary(entry)));
     modules.set(121, binary(hunterArena.loginPayload()));
+    modules.set(546, binary(bonusDraw.loginPayload(loginSeconds)));
+    modules.set(553, binary(minigameAct.spiritLoginPayload(state.roleId)));
     let activity;
     try {
       activity = storedModules.get(92)
