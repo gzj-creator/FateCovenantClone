@@ -505,6 +505,8 @@
 
 当前[line-first-recharge-service](../../../personal-server/game/line-first-recharge-service.mjs)已有选择/购买/领取路径；两项award的日次/档位含义和绝对end_time不得省略。选择不能发英雄、换组不能重置已首充记录，父期窗口与旧期漏领奖待逐版对照。[LineFirstRechargeTable](../rules/tables/LineFirstRechargeTable.md)。
 
+新服通关 30203 后由功能 1413 开启线性首充。版本组按开服时间固定，模块 547 的个人期限按每档实际解锁时间和原表 duration 计算，有限组以原绝对结束时间为上限。 [R14 线性首充入口与礼包时间窗](../../../agent/workflow/fixes/line-first-recharge-entrance-20261129.md#r14-线性首充入口与礼包时间窗)
+
 ## PAY-MONTHPERMIT：既有月战令
 
 **执行裁定：** [PAY-MONTHPERMIT 的唯一R1决定](../rules/final-rule-register.md#pay-monthpermit)。本节数值与现代码描述须按该裁定使用。

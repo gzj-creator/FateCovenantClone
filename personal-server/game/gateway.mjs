@@ -229,7 +229,7 @@ import { createWishTreeService } from './wish-tree-service.mjs';
 import { createWeekHuntService } from './week-hunt-service.mjs';
 import { createFirstRechargeService } from './first-recharge-service.mjs';
 import { createRechargeBonusService } from './recharge-bonus-service.mjs';
-import { createLineFirstRechargeService } from './line-first-recharge-service.mjs';
+import { createLineFirstRechargeService, LINE_FIRST_RECHARGE_FEATURE_ID, LINE_FIRST_RECHARGE_SECTION } from './line-first-recharge-service.mjs';
 import { createRechargeRebateResetService } from './recharge-rebate-reset-service.mjs';
 import { createRechargeExtraAwardService } from './recharge-extra-award-service.mjs';
 import { createTimeTempleService } from './time-temple-service.mjs';
@@ -368,7 +368,8 @@ export function createLocalGame({
     codec,
     serverOpenedAt: openedAt,
     launchProfile: persistedLaunchProfile,
-    eventBus
+    eventBus,
+    now: clock
   });
   if (store.empty && launchProfileId == null) {
     throw new Error('Empty public realms require a named launch profile');
@@ -795,6 +796,11 @@ export function createLocalGame({
     sprintPreview,
     rules: loadFunOpenRules(),
     overrides: serverId => featureOverrides.activeFor(serverId),
+    extraForOpen(funId, model, db) {
+      if (funId !== LINE_FIRST_RECHARGE_FEATURE_ID) return [];
+      const { info, group } = lineFirstRecharge.synchronizeModel(model, db);
+      return group ? [{ flag: funId, data: codec.pack('pb_line_first_recharge', info) }] : [];
+    },
     context: ({ model }) => ({
       serverOpenTime: calendar.serverOpenedAt,
       serverDay: serverDayNumber(calendar.serverOpenedAt, Math.floor(clock() / 1000)),
@@ -971,7 +977,7 @@ export function createLocalGame({
     if (!model) throw new Error('role.levelUp fired without a role transaction');
     const added = features.reconcileModel(model);
     attributePowerCache.invalidate(event.roleId);
-    const notifications = features.onlineNotificationsForIds(added, model);
+    const notifications = store.inspect(db => features.onlineNotificationsForIds(added, model, db));
     if (notifications.length) {
       eventBus.afterCommit(() => {
         for (const notification of notifications) publish(notification.type, notification.data, { kind: 'role', roleId: event.roleId });
@@ -991,6 +997,15 @@ export function createLocalGame({
       });
     }
     logger({ event: 'role_level_up_reconciled', roleId: event.roleId, from: event.from, to: event.to, source: event.source, funOpenIds: added });
+  });
+  eventBus.on('mission.progress', ({ roleId, previous, completed }) => {
+    if (previous >= LINE_FIRST_RECHARGE_SECTION || completed < LINE_FIRST_RECHARGE_SECTION) return;
+    const model = eventBus.currentModel();
+    const added = features.reconcileModel(model, { only: LINE_FIRST_RECHARGE_FEATURE_ID });
+    const notifications = store.inspect(db => features.onlineNotificationsForIds(added, model, db));
+    eventBus.afterCommit(() => {
+      for (const notification of notifications) publish(notification.type, notification.data, { kind: 'role', roleId });
+    });
   });
   const timeTemple=createTimeTempleService({store,codec,publish});
   const voucher=localWallet?createVoucherService({store,tables,logger}):undefined;
@@ -1149,7 +1164,6 @@ export function createLocalGame({
     norseRune.ensureLoginState();
     everyTasks.ensureLoginState();
     timeTemple.ensureLoginState();
-    lineFirstRecharge.ensureLoginState();
     cabin.ensureLoginState();
     const houseAssistantRepair = houseAssistant.ensureLoginState();
     if (houseAssistantRepair.defaults.length || houseAssistantRepair.expired.length) {
@@ -1163,7 +1177,10 @@ export function createLocalGame({
     rechargeBonus.synchronize();
     onlineGift.beginSession();
     rankAchieve.ensureLoginState();
-    features.reconcile();
+    store.transaction((model, db) => {
+      features.reconcileModel(model);
+      lineFirstRecharge.synchronizeModel(model, db);
+    });
     const state = store.state();
     const storedModules = new Map(state.modules.value);
     features.maskLogin(storedModules);
@@ -1673,6 +1690,7 @@ export function createLocalGame({
       store,
       codec,
       logger: log,
+      now: clock,
       playbackEnabled: missionFightPlayback,
       combatSnapshot,
       eliteBattle: createEliteMissionBattle({ store, codec, logger: log, now: clock, enemyProvider: eliteEnemies }),

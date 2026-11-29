@@ -21,7 +21,7 @@ import { energyMaxForRole, refreshEnergyResources } from './energy.mjs';
 import { buildHeroSkillLoadout, buildNpcSkillLoadout, selectFightActionIds } from './hero-skill-loadout.mjs';
 import { FAT_ACTION, PROMPT } from './effects/report-codes.mjs';
 import { addRoleExp } from './role-level.mjs';
-import { emitRoleLevelUp } from './event-bus.mjs';
+import { emitModelEvent, emitRoleLevelUp } from './event-bus.mjs';
 
 // Ordinary journey (mission) fights.
 // Evidence: FightCmd.fight_start sends pb_fight_request.req = Codec.EncodePB('mission_fight_req');
@@ -738,7 +738,10 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
         if (completedPosition >= 0 && (previousPosition < 0 || completedPosition >= previousPosition)) {
           // pb_mission.mission_id is the last cleared node. The client derives
           // the visible next fight from this value and advances it locally.
-          if (completedPosition > previousPosition) current.mission_id = String(completed);
+          if (completedPosition > previousPosition) {
+            current.mission_id = String(completed);
+            emitModelEvent(model, 'mission.progress', { previous, completed });
+          }
           if (!current.pass_count) current.pass_count = { flush_time: 0, count: 0 };
           if (completedPosition > previousPosition) current.pass_count.count = Number(current.pass_count.count ?? 0) + 1;
           const section = missionTables.sections.get(completed);
