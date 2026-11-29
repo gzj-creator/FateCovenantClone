@@ -6,8 +6,10 @@ import path from 'node:path';
 import net from 'node:net';
 import { once } from 'node:events';
 import {
-  createGameCodec, decodeEtf, encodeEtfInteger, encodeEtfIntegerTuple, serializedBinary
+  createGameCodec, decodeEtf, encodeEtf, encodeEtfInteger, encodeEtfIntegerTuple, serializedBinary
 } from '../protocol/game-codec.mjs';
+import { emitRoleLevelUp } from '../game/event-bus.mjs';
+import { openFeatureIds } from '../game/feature-service.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
 import { createLocalGame } from '../local-game.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
@@ -51,7 +53,7 @@ function seedDatabase(databasePath) {
   store.close();
 }
 
-function openGame(databasePath) {
+function openGame(databasePath, options = {}) {
   return createLocalGame({
     databasePath,
     statePath: path.join(path.dirname(databasePath), 'absent.json'),
@@ -59,12 +61,13 @@ function openGame(databasePath) {
     verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
     serverOpenedAt: OPENED_AT,
     activityMode: 'all-open',
-    now: () => NOW_MS
+    now: () => NOW_MS,
+    ...options
   });
 }
 
-async function connectClient(t, game) {
-  const address = await game.listen(0);
+async function connectClient(t, game, address = null) {
+  address ??= await game.listen(0);
   const socket = net.connect(address.port, '127.0.0.1');
   t.after(() => socket.destroy());
   const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 }), queue = [], waiters = [];
@@ -109,13 +112,16 @@ async function connectClient(t, game) {
   };
 }
 
-async function loginActivity(client) {
+async function loginModules(client) {
   const loginModuleEntries = (await decodeEtf(client.payloadOf(client.login)))[2].value;
-  const loginModules = new Map(loginModuleEntries.map(entry => {
+  return new Map(loginModuleEntries.map(entry => {
     const pair = Array.isArray(entry) ? entry : entry.value;
     return [Number(pair[0]), pair[1]];
   }));
-  const activityModule = loginModules.get(92);
+}
+
+async function loginActivity(client) {
+  const activityModule = (await loginModules(client)).get(92);
   assert.ok(activityModule, 'login module 92 is missing');
   return codec.unpack('pb_act_login', Array.from(activityModule.value));
 }
@@ -131,6 +137,94 @@ function bankEntry(activity) {
 
 const taskRequest = ids => codec.pack('pb_diamond_bank_act_base_req', {
   act_id: String(ACT_ID), value: ids.map(String)
+});
+
+test('scheduled diamond bank waits for role level 20 while free privilege is open from day one', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-diamond-bank-gate-'));
+  const databasePath = path.join(directory, 'game.sqlite');
+  const openedAt = Date.parse('2026-11-28T15:54:36+08:00') / 1000;
+  const privilegeId = 1060013;
+  const actArgument = await encodeEtf([ACT_ID]);
+  let at = openedAt + 60;
+  const game = openGame(databasePath, {
+    emptyRealm: true, launchProfileId: 'diamond-bank-gate', roleId: 1,
+    resolveSession: () => ({ userId: 'local-user' }),
+    serverOpenedAt: openedAt, activityMode: 'schedule', now: () => at * 1000
+  });
+  t.after(async () => {
+    await game.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const address = await game.listen(0);
+  const relogin = async () => {
+    const client = await connectClient(t, game, address);
+    const modules = await loginModules(client);
+    const [player, server] = modules.get(183).value;
+    const access = openFeatureIds(codec.unpack('res_fun_open_login', Buffer.from(modules.get(3).value)));
+    const activity = codec.unpack('pb_act_login', Buffer.from(modules.get(92).value));
+    const roleRows = codec.unpack('pb_act_role_login', Buffer.from(player.value)).data_list;
+    const serverRows = codec.unpack('pb_act_server_data', Buffer.from(server.value)).act_stage_list;
+    return { client, access, activity, roleRows, serverRows };
+  };
+  const assertBankLocked = async ({ client, access, activity, roleRows, serverRows }) => {
+    assert.equal(access.has(1601), false);
+    assert.equal(activity.act_list.some(row => row.state_data.act_id === ACT_ID), false);
+    assert.equal(roleRows.some(row => row.act_stage.act_id === ACT_ID), false);
+    assert.equal(serverRows.some(row => row.act_id === ACT_ID), false);
+    for (const [type, data] of [
+      [110201, taskRequest([101])],
+      [110202, encodeEtfInteger(ACT_ID)],
+      [110203, encodeEtfInteger(ACT_ID)]
+    ]) {
+      assert.equal(client.errorCode(await client.request(type, type, data)), 309);
+    }
+    const paused = await client.request(53006, 8, actArgument);
+    assert.equal(codec.unpack('pb_act_frame_stage_push', client.payloadOf(paused)).act_stage_list[0].is_pause, true);
+    const gated = await client.request(53002, 9, actArgument);
+    const stage = codec.unpack('pb_act_role_stage_change_back', client.payloadOf(gated)).change_list[0];
+    assert.equal(stage.enter_stage, 40);
+    assert.equal(stage.login_data ?? '', '');
+  };
+  const newbie = await relogin();
+  assert.equal(game.store.read(1).role.level, 1);
+  await assertBankLocked(newbie);
+  assert.ok(newbie.access.has(1612));
+  assert.equal(newbie.activity.act_pause_list.includes(privilegeId), false);
+  assert.ok(newbie.activity.act_list.find(row => row.state_data.act_id === privilegeId).module_login_data);
+  assert.ok(newbie.serverRows.some(row => row.act_id === privilegeId && !row.is_pause));
+  assert.equal((await newbie.client.request(110602, 2, encodeEtfInteger(privilegeId))).err, undefined);
+
+  at += 86400;
+  game.store.transaction(model => {
+    model.role.level = 19;
+    grantResources(model, [[DIAMOND, 5000]], tables, { codec });
+  });
+  const beforeUnlock = await relogin();
+  await assertBankLocked(beforeUnlock);
+  game.store.transaction(model => {
+    model.role.level = 20;
+    emitRoleLevelUp(model, { from: 19, to: 20, source: 'test' });
+  });
+  const entered = await beforeUnlock.client.request(53002, 10, actArgument);
+  const stage = codec.unpack('pb_act_role_stage_change_back', beforeUnlock.client.payloadOf(entered)).change_list[0];
+  assert.equal(stage.enter_stage, 50);
+  assert.equal(stage.is_login, true);
+  assert.equal(Number(codec.unpack('pb_diamond_bank_act_role_data', Buffer.from(stage.login_data, 'base64').subarray(6)).act_tid), ACT_ID);
+  assert.ok(beforeUnlock.client.pushes.some(frame => frame.type === 3304
+    && codec.unpack('pb_act_frame_stage_push', beforeUnlock.client.payloadOf(frame)).act_stage_list
+      .some(row => row.act_id === ACT_ID && !row.is_pause)));
+  const unlocked = await relogin();
+  assert.ok(unlocked.access.has(1601));
+  assert.equal(unlocked.activity.act_pause_list.includes(ACT_ID), false);
+  assert.equal(Number(bankEntry(unlocked.activity).payload.act_tid), ACT_ID);
+  assert.ok(unlocked.roleRows.find(row => row.act_stage.act_id === ACT_ID));
+  assert.ok(unlocked.serverRows.some(row => row.act_id === ACT_ID && !row.is_pause));
+  assert.equal((await unlocked.client.request(110203, 3, encodeEtfInteger(ACT_ID))).err, undefined);
+  const bankEnd = activityWindow(tables.ActFrameAct.get(ACT_ID), openedAt).end;
+  at = bankEnd;
+  const expired = await relogin();
+  assert.equal(expired.activity.act_list.some(row => row.state_data.act_id === ACT_ID), false);
+  assert.equal(expired.client.errorCode(await expired.client.request(110203, 4, encodeEtfInteger(ACT_ID))), 309);
 });
 
 test('DiamondBankActCmd 110201-110203 answer over the temporary handshake and survive a reopen', async t => {

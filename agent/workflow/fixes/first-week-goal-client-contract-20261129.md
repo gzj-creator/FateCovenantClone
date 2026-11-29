@@ -1,4 +1,4 @@
-# A3 新号七日指引未初始化、领奖协议不匹配
+# A4 新号七日指引未初始化、领奖协议不匹配
 
 2026-11-29（Asia/Singapore）。基线 `origin/main@47ec505`，worktree `fix/first-week-goal-text-20261129`。
 

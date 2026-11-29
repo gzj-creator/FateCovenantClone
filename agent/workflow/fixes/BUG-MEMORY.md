@@ -28,7 +28,7 @@
 
 - 登录模块编号按客户端 `ModuleTable` 查证：星火是模块 107，不是 100；模块号写错时客户端读到空字节并显示未激活。[destiny-star-regression-handoff.md](destiny-star-regression-handoff.md)
 - 模块 92、183 的 `module_login_data` 必须用 `0x836d + uint32BE length + protobuf` 包装，客户端会再执行 `Codec.DecodeErl`；写入裸 protobuf 会导致活动空白或静默失败。[hundred-draw-spirit-star-20261111.md](hundred-draw-spirit-star-20261111.md)
-- 七日指引模块 92 的首周活动要按同一角色和当期版本初始化。新号通关后同连接走 `7000→53001`，重登核 `909103` 模块 92；`53001` 的进入/退出分别核裸 `pb_first_week_goal` 和 `pb_first_week_goal_back`。客户端 `67005`、`67004` 的双参数和 `taskTid % 1000`、`dayTid % 100` 领取位须端到端验证。钻石礼包限购从实际订单重建，`16005` 回执核 flag 38。发布候选必须跑该 TCP 回归，避免本地补丁未合入而再次缺失。 [A3](first-week-goal-client-contract-20261129.md)
+- 七日指引模块 92 的首周活动要按同一角色和当期版本初始化。新号通关后同连接走 `7000→53001`，重登核 `909103` 模块 92；`53001` 的进入/退出分别核裸 `pb_first_week_goal` 和 `pb_first_week_goal_back`。客户端 `67005`、`67004` 的双参数和 `taskTid % 1000`、`dayTid % 100` 领取位须端到端验证。钻石礼包限购从实际订单重建，`16005` 回执核 flag 38。发布候选必须跑该 TCP 回归，避免本地补丁未合入而再次缺失。 [A4](first-week-goal-client-contract-20261129.md)
 - 资源发放的 `pb_res_change` 要带完整 `pb_res_obj` 的 `new_bin`，否则服务端已扣款发券，客户端券对象仍不刷新。[recruit-purchase-ticket-sync.md](recruit-purchase-ticket-sync.md)
 - 601 首获和 614 合成的 `pb_res_change` 必须用英雄本体 TID 触发 `HeroRes`，`extra` 是含英雄 PB 的 ETF 列表，不能挂在碎片变化上。重复抽取才转碎片；同连接用回包中的 UID 测 209，另测重登模块 10，不能用存档替代实时回包。[R3](recruit-squad-live-sync-20261118.md)
 - `snapshot_val` 按客户端 `CalcItemState` 的语义填写，不能把当前 `mission_id` 直接当快照值。[linear-task-snapshot.md](linear-task-snapshot.md)
@@ -55,6 +55,7 @@
 - Type 1085 梦中小屋必须按 `ServerInfo.OpenTime` 推导的开服天数判断：新区第 8 天起、老服世界时间期第 29 天起；不能按绝对公历日或旧 `refer_day=1` 行决定入口。新区只选择当前已到达的最新第 8/15/22 天代际，00:00—05:00 间隙不回退旧版本。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)
 - 新服历史配置的 `refer_day=1` 代表该版本的候选窗口。正式服按已确认的活动版本和配套 ID 选择，同一规则应用于模块 92、183、直接领奖/购买与持久实例。相同显示名的独立玩法或商店各按原窗口。前 90 天的同名重叠审计须通过。[activity-opening-versions-20261128.md](activity-opening-versions-20261128.md)
 - 通用任务与英雄签到的运营场次取 `ActFrameType.func_open`。覆盖、领取和结束都按期号，验证正常功能位、跨期重启、上一期表单提交及 `3304` 异步推送。[GM1](gm-operations-state-20261129.md)
+- 常规场次同样沿 `ActFrameAct.type → ActFrameType.func_open` 查角色门槛。用正式排期回归模块 3/92/183、`53002/53006`、直接操作命令和跨过等级门槛后的在线状态。区服当前窗口不因单个角色被锁而关闭。[A4](new-account-activity-popups-20261129.md)
 - `110501` 的 `Award.day` 用活动业务日差计算，选非 05:00 开场并跨越奖励配置日的 05:00 验证解锁。[GM1](gm-operations-state-20261129.md)
 - 2026-11-18 已由 `main@4e6f8ad` 部署并通过新进程、五端口、管理页、SQLite 和客户端启动检查；第 4 天登录隐藏 1085、第 8 天入口阶段和 `11502` 每日登录领奖仍须真机确认。[D1](dream-house-schedule-login-20261118.md)
 - ActFrame 的非空 `stage/stage_duration_day/stage_end_time` 必须按原 `GetStageTime` 的数组顺序和阶段 ID 比较生成窗口，并让登录 `stage_time_list`、持久实例和 scheduler 共用同一结果；不完整数组 fail closed。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)

@@ -45,10 +45,9 @@ export function createActivityRuntime({
       return { status: 'closed', visible: false, reason: 'superseded_launch_version' };
     }
     const effectiveWindow = window ?? calendar.windowFor?.(actId, activity, at) ?? null;
-    const functionId = effectiveWindow?.baseline === OPERATIONS_BASELINE
-      ? calendar.managedFeatureId(actId)
-      : config.type == null && Number(config.func) === FIRST_WEEK_GOAL_ACTIVITY_FUNC
-        ? FIRST_WEEK_GOAL_FEATURE_ID : null;
+    const functionId = config.type == null && Number(config.func) === FIRST_WEEK_GOAL_ACTIVITY_FUNC
+      ? FIRST_WEEK_GOAL_FEATURE_ID
+      : tables?.ActFrameType?.get(Number(config.type))?.func_open;
     return evaluateActivity({
       config,
       at,

@@ -48,6 +48,7 @@ export function createFreePrivilegeActService({
   tables,
   freePrivilegeTables = readFreePrivilegeActTables(),
   calendar,
+  canOperate = () => true,
   monthlyCard = null,
   now = Date.now,
   logger = () => {}
@@ -117,6 +118,7 @@ export function createFreePrivilegeActService({
     if (calendar?.isActivityRunning && !calendar.isActivityRunning(resolved.actId, null, null, at)) {
       throw new GameError(309, 'Free privilege activity is not running');
     }
+    if (!canOperate(resolved.actId, at)) throw new GameError(309, 'Free privilege is not unlocked');
     return { ...resolved, start: Number(resolved.window?.start ?? serverOpenedAt) };
   }
 
