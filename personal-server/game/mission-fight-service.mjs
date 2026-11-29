@@ -724,6 +724,10 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     return store.transaction((model, db) => {
       const { module, value: current } = currentMission(model);
       const previous = Number(current.mission_id ?? 0);
+      if (pending.interrupted && (pending.previousMissionId !== previous
+        || pending.report.atk_role_id !== String(model.state.roleId))) {
+        throw new GameError(1, 'Interrupted journey no longer matches the current progress');
+      }
       const [staminaItem, staminaCost] = staminaRequirement();
       const spent = consumeStamina(model, staminaItem, staminaCost, 301);
       let res = { changes: spent.changes, is_overflow: false };
@@ -755,7 +759,9 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
         model.state.modules.value = [...modules];
       }
       const value = missionValue(current, pending.mission, pending.result, res);
-      return { value, stm: { result: pending.result, stm_data: codec.pack('mission_to_client', value), exception: false }, previousMissionId: previous };
+      const stm = { result: pending.result, stm_data: codec.pack('mission_to_client', value), exception: false };
+      const data = codec.pack('pb_fight_settlement_response', { stm });
+      return { stm, data, previousMissionId: previous };
     });
   }
 
@@ -805,7 +811,8 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     }
     const mission = missionRequest(request.req);
     if (!mission) throw new GameError(5, 'Only ordinary mission fights are implemented');
-    const current = currentMission(store.read()).value;
+    const model = store.read();
+    const current = currentMission(model).value;
     const currentMissionId = Number(current.mission_id ?? 0);
     // A new account starts with mission_id=0. That is a valid "no cleared
     // node" sentinel and is one position before the first configured stage.
@@ -823,16 +830,23 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     if (!isReplay && !isUnclearedSuccessor) {
       throw new GameError(5, `Mission is not unlocked (current ${current.mission_id}@${currentPosition}, requested ${mission.missionId}@${requestedPosition})`);
     }
-    assertStaminaAvailable(store.read());
-    const reportBattleResult = reportBattle(codec, store.read(), mission, request, combat?.attributeTables ?? attributeTables,
-      null, combat?.heroSkillMultipliers);
+    assertStaminaAvailable(model);
+    if (pending?.interrupted && !pending.committed && pending.previousMissionId === currentMissionId
+      && pending.report.atk_role_id === String(model.state.roleId) && pending.startRequest.equals(bytes)) {
+      log({ event: 'mission_fight_replayed_after_interruption', missionId: mission.missionId, fightId: pending.report.id });
+      return pending.startResponse;
+    }
+    const encounter = missionBattleConfig(mission.missionId, undefined, fightTables);
+    if (!encounter) throw new GameError(5, 'Mission enemy configuration missing');
+    const reportBattleResult = reportBattle(codec, model, mission, request, combat?.attributeTables ?? attributeTables,
+      encounter, combat?.heroSkillMultipliers);
     const { simulation, ...battle } = reportBattleResult;
-    const fightTid = Number(missionBattleConfig(mission.missionId)?.mission.fight ?? 0);
+    const fightTid = Number(encounter.mission.fight);
     const report = {
       id: String(++fightIds),
       tid: String(fightTid),
       type: REPORT_TYPE_CLIENT,
-      atk_role_id: String(store.read().state.roleId),
+      atk_role_id: String(model.state.roleId),
       def_role_id: '0',
       battle_list: [battle],
       time: String(Math.floor(Date.now() / 1000)),
@@ -846,17 +860,25 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     };
     const previewValue = missionValue(current, mission, simulation.result, { changes: [], is_overflow: false });
     const stm = { result: simulation.result, stm_data: codec.pack('mission_to_client', previewValue), exception: false };
-    pending = { stm, report, mission, result: simulation.result, committed: false, fightTid, rounds: simulation.overRound };
+    const response = { value: { stm, mission: previewValue }, data: codec.pack('pb_fight_response', { report, rsp: {}, stm }) };
+    pending = {
+      stm, report, mission, result: simulation.result, committed: false, fightTid, rounds: simulation.overRound,
+      canExit: encounter.fight.exit !== false, previousMissionId: currentMissionId,
+      startRequest: Buffer.from(bytes), startResponse: response
+    };
     lastReport = report;
     lastSettlement = null;
     log({ event: 'mission_fight_started', missionId: mission.missionId, fightTid, reportType: report.type, previousMissionId: Number(current.mission_id ?? 0), settleType: request.stm_type, isAssistant: mission.isAssistant, bossTid: mission.bossTid, enemySource: 'Fight->Team->NpcAttr', attackerCount: battle.atk_brief_lineup.team_list[0].fighter_list.length, defenderCount: battle.def_brief_lineup.team_list[0].fighter_list.length, actionCount: battle.action_list.length, rounds: simulation.overRound, result: simulation.result, pendingRevives: simulation.pendingRevives, committed: false, reportFinish: report.finish, heroNumberVersion: combat?.version });
-    return { value: { stm, mission: previewValue }, data: codec.pack('pb_fight_response', { report, rsp: {}, stm }) };
+    return response;
   }
 
-  function settlement() {
+  function settlement(bytes) {
     if (eliteBattle && eliteBattle.hasPending()) return eliteBattle.settlement();
     if (!pending && lastSettlement) return lastSettlement;
     if (!pending) throw new GameError(1, 'No pending fight settlement');
+    if (pending.interrupted && codec.unpack('pb_fight_settlement_request', bytes).fight_type !== REPORT_TYPE_CLIENT) {
+      throw new GameError(1, 'Settlement type does not match the interrupted journey');
+    }
     if (pending.committed) return lastSettlement;
     if (pending.kind === 'guide_demo') {
       const stm = { result: pending.result, stm_data: codec.pack('mission_to_client', {
@@ -871,7 +893,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     const committed = commitSettlement(), missionId = pending.mission.missionId, previousMissionId = committed.previousMissionId;
     pending.stm = committed.stm;
     pending.committed = true;
-    lastSettlement = { value: { stm: committed.stm }, data: codec.pack('pb_fight_settlement_response', { stm: committed.stm }) };
+    lastSettlement = { value: { stm: committed.stm }, data: committed.data };
     // BATTLE-REPORT: a committed journey win is the authoritative pass record
     // that ReportCmd 211 lists. The hook runs in its own transaction so a
     // report-log failure cannot roll back the settlement itself.
@@ -887,9 +909,17 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
   }
 
   function exit(bytes) {
-    let isForce = false;
-    try { isForce = Boolean(codec.unpack('pb_fight_exit', bytes).is_force); } catch {}
+    let request;
+    try { request = codec.unpack('pb_fight_exit', bytes); } catch {}
+    const isForce = Boolean(request?.is_force);
     if (eliteBattle) eliteBattle.exit();
+    // OnLeave sends a forced exit even when Fight.exit disables the exit
+    // button. Acknowledge the scene cleanup and preserve that fight for 207.
+    if (isForce && request.fight_type === REPORT_TYPE_CLIENT && pending?.canExit === false && !pending.committed) {
+      pending.interrupted = true;
+      log({ event: 'mission_fight_interrupted', missionId: pending.mission.missionId, fightId: pending.report.id, fightTid: pending.fightTid });
+      return { value: {}, data: Buffer.alloc(0) };
+    }
     if (pending) log({ event: 'mission_fight_exited', ...(pending.mission ? { missionId: pending.mission.missionId } : { fightTid: pending.fightTid }), kind: pending.kind ?? 'mission', isForce, result: pending.result, committed: pending.committed });
     // fight_exit acknowledges scene teardown. It must never bypass 207; an
     // uncommitted exit also clears any older settlement replay value.
@@ -1097,7 +1127,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       if (type === 503) return sweepPassed(bytes);
       if (type === 201) return start(bytes);
       if (type === 202) return exit(bytes);
-      if (type === 207) return settlement();
+      if (type === 207) return settlement(bytes);
       return reports(codec.unpack('pb_get_fight_report', bytes).fight_id);
     }
   };

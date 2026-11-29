@@ -223,6 +223,69 @@ test('the four-pillar touch award returns a live artifact and resumes at its che
     [{ process_id: 206, key_id: 206009 }]);
 });
 
+test('an interrupted non-exitable journey can settle its original report while an exitable fight can be abandoned', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-journey-interruption-'));
+  const databasePath = path.join(directory, 'game.sqlite');
+  seedDatabase(databasePath);
+  const game = openGame(databasePath, { missionFightPlayback: true });
+  t.after(async () => {
+    await game.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const { request, errorCode, payloadOf } = await connectClient(t, game);
+  const readMission = () => codec.unpack('pb_mission', rawBinary(new Map(game.store.state().modules.value).get(8).value[0]));
+  game.store.transaction(model => {
+    const module = new Map(model.state.modules.value).get(8);
+    const mission = codec.unpack('pb_mission', rawBinary(module.value[0]));
+    module.value[0] = serializedBinary(codec.pack('pb_mission', { ...mission, mission_id: '30205' }));
+  });
+  const stamina = () => game.store.read().resources.get('100012900').num;
+  const before = stamina();
+  const firstClearCount = () => game.store.inspect(db => db.prepare(
+    "SELECT count(*) AS n FROM reward_claims WHERE claim_type='mission_first_clear' AND claim_key='40201'"
+  ).get().n);
+  const start = (seq, fightTid, missionId) => request(201, seq, codec.pack('pb_fight_request', {
+    fight_tid: fightTid,
+    req: codec.pack('mission_fight_req', { mission_id: missionId })
+  }));
+  const exit = seq => request(202, seq, codec.pack('pb_fight_exit', { fight_type: 1, is_force: true }));
+  const settle = (seq, fightType = 1) => request(207, seq, codec.pack('pb_fight_settlement_request', { fight_type: fightType }));
+
+  const first = await start(25, 401, 40201);
+  assert.equal(errorCode(first), 0);
+  const { report } = codec.unpack('pb_fight_response', payloadOf(first));
+  assert.equal(report.tid, '401');
+  assert.equal(report.final_result, 1);
+  assert.ok(report.battle_list[0].action_list.length > 0);
+  assert.equal(errorCode(await exit(27)), 0);
+  assert.equal(readMission().mission_id, '30205');
+  assert.equal(stamina(), before);
+  assert.equal(firstClearCount(), 0);
+
+  const retry = await start(30, 401, 40201);
+  assert.equal(errorCode(retry), 0);
+  assert.deepEqual(payloadOf(retry), payloadOf(first), 'retry must use the original report');
+  assert.equal(errorCode(await exit(31)), 0);
+  assert.equal(errorCode(await settle(32, 6)), 1);
+  assert.equal(readMission().mission_id, '30205');
+  assert.equal(stamina(), before);
+  const settled = await settle(33);
+  assert.equal(errorCode(settled), 0);
+  assert.deepEqual(payloadOf(await settle(34)), payloadOf(settled));
+  assert.equal(readMission().mission_id, '40201');
+  assert.equal(firstClearCount(), 1);
+  const stm = codec.unpack('pb_fight_settlement_response', payloadOf(settled)).stm;
+  const mission = codec.unpack('mission_to_client', Buffer.from(stm.stm_data, 'base64'));
+  assert.equal(mission.res.changes.find(change => change.tid === '100012900').diff_num, '-5');
+  const after = stamina();
+
+  assert.equal(errorCode(await start(35, 402, 40202)), 0);
+  assert.equal(errorCode(await exit(36)), 0);
+  assert.equal(errorCode(await settle(37)), 1);
+  assert.equal(readMission().mission_id, '40201');
+  assert.equal(stamina(), after);
+});
+
 test('ReportCmd/CommonMapCmd/StarMissionCmd answer over the temporary handshake and survive a reopen', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-battle-core-gateway-'));
   const databasePath = path.join(directory, 'game.sqlite');
