@@ -321,10 +321,10 @@ export function createBonusDrawService({
     }
   }
 
-  // Read-only snapshot used by tests and by any future login slot wiring.
+  // Module 546 uses the same pool indexes and records as the command replies.
   function loginPayload(at = seconds()) {
-    const records = store.transaction((model, db) => {
-      const roleId = model.state.roleId;
+    const roleId = store.currentRoleId();
+    const records = store.inspect(db => {
       const list = [];
       for (const drawTid of [...(bonusTables.BonusDraw?.keys() ?? [])]) {
         let config;

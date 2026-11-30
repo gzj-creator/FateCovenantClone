@@ -294,7 +294,10 @@ test('time temple login initialization rolls back the whole save when SQLite abo
 
   service.ensureLoginState();
   assert.equal(fixture.store.read().resources.has(probeTid), true);
-  fixture.store.inspect(db => db.prepare('DELETE FROM resources WHERE tid = ?').run(probeTid));
+  fixture.store.inspect(db => {
+    db.prepare('DELETE FROM resources WHERE tid = ?').run(probeTid);
+    db.prepare('DELETE FROM login_modules WHERE module_id = 159').run();
+  });
   const rowsBefore = fixture.store.inspect(db => db.prepare('SELECT COUNT(*) AS n FROM login_modules').get().n);
 
   fixture.store.inspect(db => db.exec(
@@ -306,5 +309,7 @@ test('time temple login initialization rolls back the whole save when SQLite abo
   assert.equal(fixture.store.read().resources.has(probeTid), false);
   assert.equal(fixture.store.inspect(db => db.prepare('SELECT COUNT(*) AS n FROM login_modules').get().n), rowsBefore);
   fixture.store.inspect(db => db.exec('DROP TRIGGER fc_fail_time_temple'));
+  assert.equal(fixture.store.readLoginModule(159).module, undefined);
+  createTimeTempleService({ store: fixture.store, codec }).ensureLoginState();
   assert.equal(new Map(fixture.open().state().modules.value).has(159), true);
 });

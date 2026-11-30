@@ -7,6 +7,7 @@ import { createGameCodec, rawBinary, serializedBinary } from '../protocol/game-c
 import { createGameStore } from '../storage/game-store.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { createLineFirstRechargeService } from '../game/line-first-recharge-service.mjs';
+import { createGameFixture } from './helpers/game-fixture.mjs';
 
 const codec = createGameCodec(), tables = readGameTables();
 const capture = JSON.parse(fs.readFileSync(new URL('../fixtures/login-modules.seed.json', import.meta.url)));
@@ -67,4 +68,57 @@ test('login backfills a previously committed linear first-recharge order into mo
   info = codec.unpack('pb_line_first_recharge', rawBinary(new Map(store.state().modules.value).get(547)));
   assert.equal(info.buy_list.length, 1);
   assert.deepEqual(Buffer.from(info.buy_list[0].rev_bin, 'base64'), Buffer.from([0x40]));
+});
+
+
+test('relogin repairs a pre-creation window from first clear and keeps its real expiry', t => {
+  const createdAt = Date.parse('2026-11-28T10:02:21Z') / 1000;
+  const clearedAt = Date.parse('2026-11-29T12:59:27Z');
+  let now = clearedAt + 86400000;
+  const fixture = createGameFixture(t, codec, {
+    seed: { createdAt }, serverOpenedAt: createdAt - 3600, now: () => now
+  });
+  const make = () => createLineFirstRechargeService({ store: fixture.store, codec, tables, now: () => now });
+  let service = make();
+  assert.equal(Number(readStage().end_time), 1795320238, 'reproduce the captured window');
+  fixture.store.transaction((model, db) => {
+    db.prepare('INSERT INTO reward_claims VALUES (?,?,?,?)')
+      .run(model.state.roleId, 'mission_first_clear', '30203', new Date(clearedAt).toISOString());
+  });
+
+  function readStage() {
+    return codec.unpack('pb_line_first_recharge', rawBinary(new Map(fixture.store.state().modules.value).get(547)));
+  }
+  service.ensureLoginState();
+  const repaired = readStage();
+  assert.equal(repaired.tid, '31');
+  assert.equal(Number(repaired.open_time), clearedAt / 1000);
+  assert.equal(Number(repaired.end_time) - Number(repaired.open_time), 28 * 86400);
+  assert.deepEqual(repaired.buy_list, []);
+
+  now = Number(repaired.end_time) * 1000;
+  fixture.open();
+  service = make();
+  assert.equal(service.ensureLoginState().changed, false);
+  assert.deepEqual(readStage(), repaired);
+  assert.throws(() => service.execute(102101, [3101]), error => error.code === 309);
+});
+
+test('the realm opening fixes the group and a finite group closes new sales at its configured end', t => {
+  const group = tables.LineFirstRechargeGroup.get(3);
+  const openedAt = Number(group.end_time) - 86400;
+  const endsAt = Number(group.end_time);
+  let now = (endsAt - 1) * 1000;
+  const fixture = createGameFixture(t, codec, { seed: { createdAt: openedAt }, serverOpenedAt: openedAt, now: () => now });
+  const service = createLineFirstRechargeService({ store: fixture.store, codec, tables, now: () => now });
+  const opened = service.ensureLoginState();
+  assert.equal(opened.info.tid, 21);
+  assert.equal(Number(opened.info.end_time), endsAt);
+  assert.doesNotThrow(() => service.execute(102101, [2101]));
+
+  now = endsAt * 1000;
+  const closed = service.ensureLoginState();
+  assert.equal(closed.info.tid, 21);
+  assert.equal(closed.changed, false);
+  assert.throws(() => service.execute(102101, [2101]), error => error.code === 309);
 });

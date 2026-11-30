@@ -10,10 +10,16 @@ import { createLocalGame } from '../local-game.mjs';
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
 import { HANDSHAKE_FIXED_IV, LOCAL_AES_PROFILE, localAesBeforeFinal } from '../game-handshake.mjs';
 import { hasBit } from '../game/bit-block.mjs';
+import { openFeatureIds } from '../game/feature-service.mjs';
+import { readMissionTables } from '../config/mission-tables.mjs';
 
 const codec = createGameCodec();
 const capturePath = new URL('../fixtures/login-modules.seed.json', import.meta.url);
-const FIXED_NOW = Date.parse('2026-10-31T10:30:00Z');
+const FIXED_NOW = Date.parse('2026-11-29T12:59:27Z');
+const featureId = 1413;
+const loginRequest = codec.pack('login', {
+  server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
+});
 
 test('linear first-recharge purchase synchronizes module 547 and exposes both activity commands', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-line-first-recharge-'));
@@ -24,8 +30,13 @@ test('linear first-recharge purchase synchronizes module 547 and exposes both ac
     statePath: path.join(directory, 'absent.json'),
     capturePath,
     localWallet: true,
+    missionFightPlayback: true,
+    emptyRealm: true,
+    launchProfileId: 'line-first-recharge-realm',
+    serverOpenedAt: FIXED_NOW / 1000 - 86400,
     now: () => clockNow,
-    verifySession: (uid, code) => uid === 'local-user' && code === 'test-session'
+    random: () => 0.5,
+    resolveSession: (uid, code) => uid === 'local-user' && code === 'test-session' ? { userId: uid } : null
   });
   let socket;
   t.after(async () => {
@@ -58,19 +69,80 @@ test('linear first-recharge purchase synchronizes module 547 and exposes both ac
     parsed.rawFlags,
     Buffer.from('1.55.090365')
   ]));
+  const pushes = [];
   const request = async (type, seq, data) => {
     send(codec.pack('pb_c2s', { type, seq, data }));
-    return codec.unpack('pb_s2c', await next());
+    for (;;) {
+      const frame = codec.unpack('pb_s2c', await next());
+      if (frame.seq === seq) return frame;
+      pushes.push(frame);
+    }
   };
+  const loginModules = async response => {
+    const payload = await decodeEtf(Buffer.from(response.data, 'base64'));
+    assert.equal(payload[0], 1);
+    return new Map(payload[2].value);
+  };
+  const openLine = modules => openFeatureIds(
+    codec.unpack('res_fun_open_login', Buffer.from(modules.get(3).value))
+  ).has(featureId);
 
-  const login = await request(909103, 1, codec.pack('login', {
-    server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
-  }));
-  assert.equal((await decodeEtf(Buffer.from(login.data, 'base64')))[0], 1);
+  const firstLogin = await loginModules(await request(909103, 1, loginRequest));
+  assert.equal(openLine(firstLogin), false);
+  const locked = await request(102101, 19, await encodeEtf([3101]));
+  assert.equal(locked.err.err, 309);
+  assert.equal(codec.unpack('pb_line_first_recharge', Buffer.from(firstLogin.get(547).value)).tid ?? '0', '0');
+  assert.equal(Buffer.from(firstLogin.get(162).value).length, 0, 'fresh role has no captured mystery offers');
+  assert.equal(Buffer.from(firstLogin.get(524).value).length, 0, 'fresh role has no captured energy burst');
+  const courtyard = codec.unpack('pb_spirit_courtyard_login', Buffer.from(firstLogin.get(553).value));
+  assert.deepEqual(courtyard.role_info.entrust_task_list, []);
+  assert.deepEqual(courtyard.role_info.land_list.map(land => land.id), ['1']);
+  const bonusDraw = codec.unpack('pb_bonus_draw_all', Buffer.from(firstLogin.get(546).value));
+  assert.ok(bonusDraw.list.length > 0);
+  assert.ok(bonusDraw.list.every(row => row.cur_pool === 1));
+  const boss = codec.unpack('pb_world_boss_server', Buffer.from(firstLogin.get(164).value[0].value));
+  assert.deepEqual(boss.damage_list, []);
+  assert.deepEqual(boss.map_role_list, []);
 
-  game.store.transaction((model, db) => {
-    db.prepare('UPDATE local_wallets SET balance_cents=5000 WHERE account_id=?').run('local-1');
+  game.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const mission = modules.get(8);
+    mission.value[0] = serializedBinary(codec.pack('pb_mission', { mission_id: '30202' }));
+    model.state.modules.value = [...modules];
+    model.role.level = 55;
+    for (const hero of model.heroInfo.hero_list) hero.level = 55;
   });
+  clockNow += 60000;
+  const { fight: fightTid } = readMissionTables().sections.get(30203);
+  const start = await request(201, 20, codec.pack('pb_fight_request', {
+    fight_tid: fightTid, stm_type: 0, req: codec.pack('mission_fight_req', { mission_id: 30203 })
+  }));
+  assert.equal(start.err, undefined);
+  assert.equal(codec.unpack('pb_fight_response', Buffer.from(start.data, 'base64')).stm.result, 1);
+  const settle = await request(207, 21, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));
+  assert.equal(settle.err, undefined);
+  assert.equal(game.store.read().role.level, 55, 'mission progress unlocks 1413 without a level-up');
+  const opened = pushes.filter(frame => frame.type === 7201)
+    .map(frame => codec.unpack('res_notify_fun_open', Buffer.from(frame.data, 'base64')))
+    .filter(change => change.target_tid === featureId);
+  assert.equal(opened.length, 1);
+  const extra = opened[0].extra_ret_list.find(entry => entry.flag === featureId);
+  assert.ok(extra, 'live unlock carries module 547');
+  const unlocked = codec.unpack('pb_line_first_recharge', Buffer.from(extra.data, 'base64'));
+  assert.equal(unlocked.tid, '31');
+  assert.equal(unlocked.choose_tid, '3101');
+  assert.equal(Number(unlocked.open_time), clockNow / 1000);
+  assert.equal(Number(unlocked.end_time) - Number(unlocked.open_time), 28 * 86400);
+  const confirmed = await request(7000, 23, await encodeEtf([featureId]));
+  assert.equal(confirmed.err, undefined);
+  const confirmation = codec.unpack('res_fun_open', Buffer.from(confirmed.data, 'base64'));
+  const confirmedExtra = confirmation.extra_ret_list.find(entry => entry.flag === featureId);
+  assert.deepEqual(codec.unpack('pb_line_first_recharge', Buffer.from(confirmedExtra.data, 'base64')), unlocked);
+  const newLogin = await loginModules(await request(909103, 22, loginRequest));
+  assert.equal(openLine(newLogin), true);
+  assert.deepEqual(codec.unpack('pb_line_first_recharge', Buffer.from(newLogin.get(547).value)), unlocked);
+
+  game.wallet.credit({ account_id: 'local-user', amount_cents: 5000, request_id: 'line-gateway-credit' });
   const rechargeBefore = Number(codec.unpack('res_recharge_login', rawBinary(new Map(game.store.state().modules.value).get(19))).total_amount ?? 0);
 
   send(codec.pack('pb_c2s', { type: 16004, seq: 2, data: await encodeEtf([600078, binary(Buffer.from('[]')), 0]) }));
@@ -110,11 +182,8 @@ test('linear first-recharge purchase synchronizes module 547 and exposes both ac
     modules.set(547, serializedBinary(codec.pack('pb_line_first_recharge', stale)));
     model.state.modules.value = [...modules];
   });
-  const relogin = await request(909103, 4, codec.pack('login', {
-    server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
-  }));
-  const reloginPayload = await decodeEtf(Buffer.from(relogin.data, 'base64'));
-  const restoredModule = new Map(reloginPayload[2].value).get(547);
+  const relogin = await loginModules(await request(909103, 4, loginRequest));
+  const restoredModule = relogin.get(547);
   const restored = codec.unpack('pb_line_first_recharge', Buffer.from(restoredModule.value));
   assert.equal(String(restored.tid), '32');
   assert.deepEqual(restored.buy_list.map(entry => String(entry.tid)), ['31']);
@@ -125,11 +194,11 @@ test('linear first-recharge purchase synchronizes module 547 and exposes both ac
   const claimResponse = codec.unpack('pb_line_first_recharge_rev_back', Buffer.from(claimed.data, 'base64'));
   assert.ok(hasBit(Buffer.from(claimResponse.buy_info.rev_bin, 'base64'), 1));
 
-  const balanceBeforeRetry = game.store.inspect(db => db.prepare('SELECT balance_cents FROM local_wallets WHERE account_id=?').get('local-1').balance_cents);
+  const balanceBeforeRetry = game.store.inspect(db => db.prepare('SELECT balance_cents FROM local_wallets WHERE role_id=?').get(game.store.currentRoleId()).balance_cents);
   const repeated = await request(16004, 6, await encodeEtf([600078, binary(Buffer.from('[]')), 0]));
   assert.equal(repeated.err.err, 5);
   game.store.inspect(db => {
     assert.equal(db.prepare('SELECT count(*) n FROM recharge_orders WHERE product_id=600078').get().n, 1);
-    assert.equal(db.prepare('SELECT balance_cents FROM local_wallets WHERE account_id=?').get('local-1').balance_cents, balanceBeforeRetry);
+    assert.equal(db.prepare('SELECT balance_cents FROM local_wallets WHERE role_id=?').get(game.store.currentRoleId()).balance_cents, balanceBeforeRetry);
   });
 });

@@ -11,7 +11,9 @@ import { readHeroTables } from '../config/hero-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { createHeroMasteryService, heroMasteryView } from '../game/hero-mastery-service.mjs';
 import { buildHeroSkillLoadout } from '../game/hero-skill-loadout.mjs';
-import { assembleHeroAttributes, FIGHT_ATTR } from '../game/attribute-service.mjs';
+import { assembleHeroAttributes, assembleLineup, FIGHT_ATTR } from '../game/attribute-service.mjs';
+import { readTacticsTables } from '../config/tactics-tables.mjs';
+import { collectTacticsBaseValues } from '../game/tactics-state.mjs';
 import { grantResources } from '../game/resources.mjs';
 import { createLocalGame } from '../local-game.mjs';
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
@@ -237,8 +239,13 @@ test('gateway routes 659 and 660 over a temporary TCP connection', async t => {
   const trained = assembleHeroAttributes({ hero: hero(game.store), heroTables });
   assert.ok(trained.stats.hp > beforeAttributes.stats.hp);
   assert.ok(trained.power > beforeAttributes.power);
+  const model = game.store.read();
+  const globalAttrs = collectTacticsBaseValues({ model, codec, tables: readTacticsTables() });
+  const lineupHero = assembleLineup({ model, heroTables, codec, globalAttrs }).entries
+    .find(entry => String(entry.hero.uid) === String(hero(game.store).uid));
+  assert.ok(lineupHero.stats.hp > trained.stats.hp, 'the seeded lineup includes shared HP sources');
   const target = await readAttributes(5);
-  assert.equal(Number(target.fight_attr_list.find(row => Number(row.key) === FIGHT_ATTR.HP).value), trained.stats.hp);
+  assert.equal(Number(target.fight_attr_list.find(row => Number(row.key) === FIGHT_ATTR.HP).value), lineupHero.stats.hp);
 
   const secondBreak = await request(660, 6, await encodeEtf([HERO_TID]));
   assert.equal(secondBreak.err ?? 0, 0);

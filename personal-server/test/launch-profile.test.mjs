@@ -275,6 +275,18 @@ test('explicit replay exposes white-ribbon at server day 16 with the same five-d
   });
   t.after(async () => { await game.close(); fs.rmSync(directory, { recursive: true, force: true }); });
 
+  const whiteRibbonGate = game.calendar.managedFeatureId(1102010);
+  assert.equal(whiteRibbonGate, 1633);
+  const serverId = game.store.serverId;
+  const locked = game.featureOverrides.set({
+    serverId, funId: whiteRibbonGate, mode: 'force_close',
+    reason: 'white-ribbon feature remains closed despite its jump target', operator: 'test'
+  });
+  game.featureOverrides.set({
+    serverId, funId: 30395, mode: 'force_open',
+    reason: 'white-ribbon jump target alone does not grant activity access', operator: 'test'
+  });
+
   const initial = await decodeEtf(await game.loginPayload());
   const initialModules = new Map(initial[2].value.map(entry => [Number(entry[0]), entry[1]]));
   const initialActivity = codec.unpack('pb_act_login', Buffer.from(initialModules.get(ACTIVITY_LOGIN_MODULE_ID).value));
@@ -285,9 +297,10 @@ test('explicit replay exposes white-ribbon at server day 16 with the same five-d
   assert.equal(serverDayNumber(PUBLIC_SERVER_OPENED_AT, at), 16);
   assert.equal(initialIds.has(1102010), true, 'the protocol row is retained for structural compatibility');
   assert.equal((initialActivity.act_pause_list ?? []).map(Number).includes(1102010), true,
-    'an unproven function lock must present the activity as paused');
+    'the original ActFrameType.func_open lock pauses the activity');
 
-  for (const funId of [30395, 2463, 30302]) game.featureOverrides.set({
+  game.featureOverrides.revoke(locked, 'test', 'white-ribbon gate replay');
+  for (const funId of [whiteRibbonGate, 1539, 1541]) game.featureOverrides.set({
     serverId: game.store.read().state.serverId,
     funId,
     mode: 'force_open',

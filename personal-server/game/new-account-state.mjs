@@ -8,6 +8,10 @@ export const STARTER_ROLE_LEVEL = 1;
 export const STARTER_STAMINA = 120;
 export const DEFAULT_STARTER_HEROES = Object.freeze([2010101, 2010201]);
 
+// Each slot has independent evidence of captured player data. Do not use
+// a blanket equality check across modules: several valid defaults match.
+const CAPTURED_PLAYER_MODULES = [162, 164, 524, 546, 553];
+
 function readModule(modules, id) {
   const entry = modules.get(id);
   if (!entry) throw new Error(`Login module ${id} is missing from the account template`);
@@ -23,6 +27,26 @@ function clearModule(modules, id) {
   modules.set(id, Array.isArray(entry.value) && typeof entry.improper === 'boolean'
     ? { ...entry, value: entry.value.map(emptySerialized) }
     : emptySerialized());
+}
+
+export function repairCapturedLoginModules(db, template) {
+  const replace = db.prepare(`
+    UPDATE login_modules SET payload_json=?
+    WHERE module_id=? AND payload_json=?
+  `);
+  const repaired = [];
+  for (const id of CAPTURED_PLAYER_MODULES) {
+    const captured = template.get(id);
+    if (!captured) continue;
+    const modules = new Map([[id, captured]]);
+    clearModule(modules, id);
+    const target = JSON.stringify(modules.get(id));
+    const original = JSON.stringify(captured);
+    if (target === original) continue;
+    const { changes } = replace.run(target, id, original);
+    if (changes) repaired.push({ moduleId: id, changes });
+  }
+  return repaired;
 }
 
 function resetHeroes(modules, codec, starterHeroes) {
@@ -161,6 +185,10 @@ function resetStaleProgress(modules, codec, nowSeconds) {
   // Feature unlocks are account progression too. A new role starts from an
   // empty bitmap and the server-side rule engine fills the level-1 entries.
   for (const id of [3, 12, 16, 21, 26, 29, 65, 90, 108, 165]) clearModule(modules, id);
+  for (const id of CAPTURED_PLAYER_MODULES) {
+    if (modules.has(id)) clearModule(modules, id);
+  }
+  modules.set(547, emptySerialized());
   resetPermits(modules, codec, nowSeconds);
 }
 

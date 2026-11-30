@@ -685,6 +685,12 @@ export function createMinigameActService({
   function spiritGuild() {
     return { entrust_task_list: [], banquet_total_score: 0, banquet_role_list: [], update_time: '0', reward_type: 0, fruit_lib_types: [], order_id: 0 };
   }
+  function spiritLoginPayload(roleId) {
+    return store.inspect(db => codec.pack('pb_spirit_courtyard_login', {
+      role_info: spiritRole(spiritState({ db, roleId })),
+      guild_info: spiritGuild()
+    }));
+  }
   function spiritOutputFor(crop) {
     return t.spirit.CropOutput.rows.find(row => Number(row.belong) === Number(crop.type))
       ?? t.spirit.CropOutput.rows[0];
@@ -2795,6 +2801,7 @@ export function createMinigameActService({
     decode,
     execute,
     synchronizeLogin,
+    spiritLoginPayload,
     runningActIds
   };
 }

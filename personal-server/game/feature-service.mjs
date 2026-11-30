@@ -47,7 +47,7 @@ export function openFeatureIds(login) {
 
 export function createFeatureService({
   store, codec, sprintPreview = false, rules = [], context = () => ({}),
-  overrides = () => [], logger = () => {}
+  overrides = () => [], extraForOpen = () => [], logger = () => {}
 }) {
   const log = event => { try { logger(event); } catch {} };
   const ruleList = Array.isArray(rules) ? rules : [];
@@ -69,14 +69,18 @@ export function createFeatureService({
     return map;
   };
   function commit(ids, denied = []) {
-    return store.transaction(model => {
+    return store.transaction((model, db) => {
       const modules = new Map(model.state.modules.value);
       const raw = modules.get(3) ?? Buffer.alloc(0);
       const login = codec.unpack('res_fun_open_login', rawBinary(raw));
       updateBits(login, ids);
       modules.set(3, serializedBinary(codec.pack('res_fun_open_login', login)));
       model.state.modules.value = [...modules];
-      const value = { target_list: login.target_list, fail_id_list: denied };
+      const value = {
+        target_list: login.target_list,
+        fail_id_list: denied,
+        extra_ret_list: ids.flatMap(funId => extraForOpen(funId, model, db))
+      };
       return { schema: 'res_fun_open', value, data: codec.pack('res_fun_open', value) };
     });
   }
@@ -119,7 +123,7 @@ export function createFeatureService({
     if (ids.length) commit(ids);
   }
 
-  function reconcileModel(model) {
+  function reconcileModel(model, { only } = {}) {
     const modules = new Map(model.state.modules.value);
     const login = codec.unpack('res_fun_open_login', rawBinary(modules.get(3) ?? Buffer.alloc(0)));
     const current = openFeatureIds(login);
@@ -141,6 +145,10 @@ export function createFeatureService({
         .filter(id => current.has(id) && !evaluation.open.has(id) && forced.get(id) !== 'force_open');
       if (evaluation.denied.length) log({ event: 'fun_open_rule_denied', denied: evaluation.denied });
     }
+    if (only !== undefined) {
+      add = add.filter(funId => funId === only);
+      remove = remove.filter(funId => funId === only);
+    }
     if (add.length || remove.length) {
       updateBits(login, add);
       clearBits(login, remove);
@@ -154,9 +162,8 @@ export function createFeatureService({
   // FunOpenMgr.RevFunOpenNotify passes {target_tid} directly to
   // OpenFunAndNotify, which expects full function IDs and sets their bits.
   // Unlike the login/7000 target_list, 7201 therefore names one function (1001),
-  // not its target group (1). extra_ret_list carries custom function data, not
-  // the target bitmap. Do not invent such data or enable times.
-  function onlineNotificationsForIds(ids, model = store.read()) {
+  // not its target group (1). Only registered functions supply custom data.
+  function onlineNotificationsForIds(ids, model = store.read(), db) {
     const wanted = new Set((ids ?? []).map(Number).filter(Number.isSafeInteger));
     if (!wanted.size) return [];
     const login = codec.unpack('res_fun_open_login', rawBinary(new Map(model.state.modules.value).get(3) ?? Buffer.alloc(0)));
@@ -170,7 +177,7 @@ export function createFeatureService({
         funId,
         data: codec.pack('res_notify_fun_open', {
           target_tid: funId,
-          extra_ret_list: []
+          extra_ret_list: extraForOpen(funId, model, db)
         })
       });
     }

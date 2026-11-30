@@ -583,11 +583,14 @@ export function createWalletService({
       return;
     }
     if (lineFirstRecharge?.supportsProduct(product)) {
-      lineFirstRecharge.assertPurchaseAvailable({
-        modules: new Map(store.state().modules.value),
+      const state = store.state();
+      store.inspect(db => lineFirstRecharge.assertPurchaseAvailable({
+        modules: new Map(state.modules.value),
+        role: state,
         product,
-        at: now()
-      });
+        at: now(),
+        db
+      }));
       return;
     }
     const heroGift = heroGiftForPurchase(product_id, activity_version);
@@ -721,10 +724,11 @@ export function createWalletService({
       } else if (standardPermits.supports(product)) {
         standardPermits.assertPurchaseAvailable({ modules: limitModules, product });
       }
-      if (product.can_buy_times > 0) {
-        if (lineFirstRecharge?.supportsProduct(product)) {
-          lineFirstRecharge.assertPurchaseAvailable({ modules: limitModules, product, at: purchasedAt });
-        } else if (buySkinProduct) {
+      const linePurchase = lineFirstRecharge?.supportsProduct(product)
+        ? lineFirstRecharge.assertPurchaseAvailable({ modules: limitModules, role: model.state, product, at: purchasedAt, db })
+        : null;
+      if (product.can_buy_times > 0 && !linePurchase) {
+        if (buySkinProduct) {
           // BuySkin is checked above against activity_purchases inside this
           // transaction; recharge_orders is a different account-scoped store.
         } else if (heroGift) {
@@ -858,8 +862,8 @@ export function createWalletService({
         extraRetList.push(heroDrawActivity.rechargeExtra(heroGift.activityId, db));
       }
       rechargeBonus?.recordRecharge({ model, modules, at: purchasedAt });
-      if (lineFirstRecharge?.supportsProduct(product)) {
-        const purchase = lineFirstRecharge.purchase({ modules, product, at: purchasedAt });
+      if (linePurchase) {
+        const purchase = lineFirstRecharge.purchase({ modules, at: purchasedAt, context: linePurchase });
         extraRetList.push(...purchase.extraRetList);
       }
       if (rechargeExtraAward) {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { channel } from 'node:diagnostics_channel';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
@@ -229,7 +230,7 @@ import { createWishTreeService } from './wish-tree-service.mjs';
 import { createWeekHuntService } from './week-hunt-service.mjs';
 import { createFirstRechargeService } from './first-recharge-service.mjs';
 import { createRechargeBonusService } from './recharge-bonus-service.mjs';
-import { createLineFirstRechargeService } from './line-first-recharge-service.mjs';
+import { createLineFirstRechargeService, LINE_FIRST_RECHARGE_FEATURE_ID, LINE_FIRST_RECHARGE_SECTION } from './line-first-recharge-service.mjs';
 import { createRechargeRebateResetService } from './recharge-rebate-reset-service.mjs';
 import { createRechargeExtraAwardService } from './recharge-extra-award-service.mjs';
 import { createTimeTempleService } from './time-temple-service.mjs';
@@ -252,10 +253,12 @@ import { createServerHandshakeChallenge, LOCAL_AES_PROFILE } from '../game-hands
 import { parseActivityCalendarTimestamp } from '../config/activity-calendar-config.mjs';
 import { relocateLaunchActivityWindows } from './launch-profile.mjs';
 import { readJsonAsset, tableAsset } from '../assets.mjs';
-import { createNewAccountModules, readStarterConfig } from './new-account-state.mjs';
+import { createNewAccountModules, readStarterConfig, repairCapturedLoginModules } from './new-account-state.mjs';
 
 export { encodeEtf, decodeEtf, binary, revive, loadGameSchemas } from '../protocol/game-codec.mjs';
 export const DEFAULT_MAX_CONNECTIONS = 8;
+const responseTiming = channel('fate-covenant.gateway.response');
+
 export function createLocalGame({
   databasePath,
   statePath,
@@ -329,11 +332,14 @@ export function createLocalGame({
     emptyRealm: emptyRealm === true
   });
   const starterConfig = readStarterConfig(readJsonAsset(tableAsset('RoleTable.data.lua.json')).tables);
-  function seed({ freshAccount = false } = {}) {
+  function capturedModules() {
     const capture = JSON.parse(fs.readFileSync(capturePath));
     const template = capture.privateFlows.find(x => x.messageId === 'game:tcp-69:s2c:103')?.decoded;
     if (!template || template[0] !== 1) throw new Error('Verified login structure missing');
-    let modules = new Map(template[2].value);
+    return new Map(template[2].value);
+  }
+  function seed({ freshAccount = false } = {}) {
+    let modules = capturedModules();
     if (persistedLaunchProfile && activityWindowPolicy === 'rebase') modules = relocateLaunchActivityWindows({
       modules,
       codec,
@@ -369,10 +375,26 @@ export function createLocalGame({
     codec,
     serverOpenedAt: openedAt,
     launchProfile: persistedLaunchProfile,
-    eventBus
+    eventBus,
+    now: clock
   });
   if (store.empty && launchProfileId == null) {
     throw new Error('Empty public realms require a named launch profile');
+  }
+  if (store.empty && store.hasRoles()) {
+    const template = capturedModules();
+    const repaired = store.inspect(db => {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const result = repairCapturedLoginModules(db, template);
+        db.exec('COMMIT');
+        return result;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    });
+    if (repaired.length) logger({ event: 'captured_login_modules_repaired', modules: repaired });
   }
   const heroTables = readHeroTables(), fantasyEquipTables = readFantasyEquipTables();
   const activityStore = createActivityStore({ store, now: clock });
@@ -652,6 +674,7 @@ export function createLocalGame({
   });
   const rechargeBonus = createRechargeBonusService({ store, codec, tables, calendar, now: clock, logger });
   const lineFirstRecharge = createLineFirstRechargeService({ store, codec, tables, now: clock, logger });
+  if (store.empty) lineFirstRecharge.repairExistingWindows();
   const rechargeRebateReset = createRechargeRebateResetService({ store, codec, tables, calendar, now: clock, logger });
   const rechargeExtraAward = createRechargeExtraAwardService({ codec, tables, logger });
   const progression = createHeroProgression({ store, codec, tables: heroTables });
@@ -805,6 +828,11 @@ export function createLocalGame({
     sprintPreview,
     rules: loadFunOpenRules(),
     overrides: serverId => featureOverrides.activeFor(serverId),
+    extraForOpen(funId, model, db) {
+      if (funId !== LINE_FIRST_RECHARGE_FEATURE_ID) return [];
+      const { info, group } = lineFirstRecharge.synchronizeModel(model, db);
+      return group ? [{ flag: funId, data: codec.pack('pb_line_first_recharge', info) }] : [];
+    },
     context: ({ model }) => ({
       serverOpenTime: calendar.serverOpenedAt,
       serverDay: serverDayNumber(calendar.serverOpenedAt, Math.floor(clock() / 1000)),
@@ -981,7 +1009,7 @@ export function createLocalGame({
     if (!model) throw new Error('role.levelUp fired without a role transaction');
     const added = features.reconcileModel(model);
     attributePowerCache.invalidate(event.roleId);
-    const notifications = features.onlineNotificationsForIds(added, model);
+    const notifications = store.inspect(db => features.onlineNotificationsForIds(added, model, db));
     if (notifications.length) {
       eventBus.afterCommit(() => {
         for (const notification of notifications) publish(notification.type, notification.data, { kind: 'role', roleId: event.roleId });
@@ -1001,6 +1029,15 @@ export function createLocalGame({
       });
     }
     logger({ event: 'role_level_up_reconciled', roleId: event.roleId, from: event.from, to: event.to, source: event.source, funOpenIds: added });
+  });
+  eventBus.on('mission.progress', ({ roleId, previous, completed }) => {
+    if (previous >= LINE_FIRST_RECHARGE_SECTION || completed < LINE_FIRST_RECHARGE_SECTION) return;
+    const model = eventBus.currentModel();
+    const added = features.reconcileModel(model, { only: LINE_FIRST_RECHARGE_FEATURE_ID });
+    const notifications = store.inspect(db => features.onlineNotificationsForIds(added, model, db));
+    eventBus.afterCommit(() => {
+      for (const notification of notifications) publish(notification.type, notification.data, { kind: 'role', roleId });
+    });
   });
   const timeTemple=createTimeTempleService({store,codec,publish});
   const voucher=localWallet?createVoucherService({store,tables,logger}):undefined;
@@ -1054,8 +1091,7 @@ export function createLocalGame({
   const hundredDraw=createHundredDrawService({store,codec,tables,calendar,now:clock,random,logger});
   // BonusDrawCmd 101901/101902/101904. The reward pools come from the shipped
   // BonusDrawTable; the draw command mirrors the client's pool bookkeeping.
-  // There is no recovered login slot for BonusDrawMgr, so this service answers
-  // commands only and keeps its state in its own tables.
+  // Module 546 projects the same SQLite state used by the draw commands.
   const bonusDraw=createBonusDrawService({store,codec,tables,now:clock,random,logger});
   // F-block draw activities with recovered table evidence (DRAW-TURNTABLEACT,
   // DRAW-CAPSULETOY draw, DRAW-THREEADMONITION extra draws).
@@ -1159,7 +1195,6 @@ export function createLocalGame({
     norseRune.ensureLoginState();
     everyTasks.ensureLoginState();
     timeTemple.ensureLoginState();
-    lineFirstRecharge.ensureLoginState();
     cabin.ensureLoginState();
     const houseAssistantRepair = houseAssistant.ensureLoginState();
     if (houseAssistantRepair.defaults.length || houseAssistantRepair.expired.length) {
@@ -1173,7 +1208,10 @@ export function createLocalGame({
     rechargeBonus.synchronize();
     onlineGift.beginSession();
     rankAchieve.ensureLoginState();
-    features.reconcile();
+    store.transaction((model, db) => {
+      features.reconcileModel(model);
+      lineFirstRecharge.synchronizeModel(model, db);
+    });
     const state = store.state();
     const storedModules = new Map(state.modules.value);
     features.maskLogin(storedModules);
@@ -1254,6 +1292,8 @@ export function createLocalGame({
     modules.set(109, binary(swapArena.loginPayload()));
     modules.set(113, arenaContest.loginPayloads().map((entry) => binary(entry)));
     modules.set(121, binary(hunterArena.loginPayload()));
+    modules.set(546, binary(bonusDraw.loginPayload(loginSeconds)));
+    modules.set(553, binary(minigameAct.spiritLoginPayload(state.roleId)));
     let activity;
     try {
       activity = storedModules.get(92)
@@ -1748,6 +1788,12 @@ export function createLocalGame({
         diagnostics.dumpFile = filename;
       }
       log(diagnostics);
+      timing.responded = true;
+      if (responseTiming.hasSubscribers) responseTiming.publish({
+        type: timing.type, seq, queueMs: diagnostics.queueMs, handlerMs: diagnostics.handlerMs,
+        outcome: timing.gated ? 'gated' : err ? 'error' : data.length ? 'body' : 'empty',
+        errorCode: diagnostics.errCode
+      });
       return socket.write(frame);
     };
     async function handle(payload) {
@@ -1764,6 +1810,7 @@ export function createLocalGame({
       const request = requestType.decode(payload);
       const { type, seq } = request;
       timing.type = type;
+      timing.seq = seq;
       log({ event: 'command', type, seq, bytes: request.data?.length ?? 0 });
       // Heartbeat is one-way. A zero-length S2C frame leaves the client's
       // TcpConnectionWorker receive stream at offset 4 and corrupts the next frame.
@@ -1800,6 +1847,7 @@ export function createLocalGame({
           event: 'fun_open_command_denied', type, access: commandGate.access,
           requires: commandGate.requires, missing: commandGate.missing
         });
+        timing.gated = true;
         if (commandGate.access === 'read') send(seq, Buffer.alloc(0));
         else send(seq, Buffer.alloc(0), { err: 309 });
         return;
@@ -3928,6 +3976,12 @@ export function createLocalGame({
           ? handle(payload)
           : store.runWithRole(connectionRoleId, () => handle(payload)));
       } finally {
+        if (responseTiming.hasSubscribers && timing.type !== undefined && !timing.responded) {
+          responseTiming.publish({
+            type: timing.type, seq: timing.seq, outcome: 'no-reply',
+            queueMs: timing.started - timing.received, handlerMs: performance.now() - timing.started
+          });
+        }
         timing = undefined;
       }
     };
