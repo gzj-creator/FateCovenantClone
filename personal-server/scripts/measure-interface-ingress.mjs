@@ -110,7 +110,7 @@ const list = createServerListService({
   ]
 });
 const admin = createAdminService({
-  wallet: game.wallet, voucher: game.voucher, activityStore: game.activityStore, featureOverrides: game.featureOverrides,
+  wallet: game.wallet, mail: game.mail, voucher: game.voucher, activityStore: game.activityStore, featureOverrides: game.featureOverrides,
   activityRuntime: game.activityRuntime, scheduler: game.scheduler, players: game.playerOperations,
   mailOperations: game.mailOperations, schedules: game.scheduleOperations, heroNumbers: game.heroNumbers,
   realm: { id: 1, name: 'Fixture' }, now
