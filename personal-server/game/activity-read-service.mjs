@@ -131,7 +131,7 @@ export function createActivityReadService({ codec, store, tables, calendar, logg
   const sample = () => Math.max(0, Math.min(1 - Number.EPSILON, Number(random()) || 0));
 
   function storedActivity() {
-    const module = new Map(store.state().modules.value).get(92);
+    const { module } = store.readLoginModule(92);
     if (!module) return null;
     try {
       return codec.unpack('pb_act_login', rawBinary(module));
@@ -264,7 +264,7 @@ export function createActivityReadService({ codec, store, tables, calendar, logg
     if (db.prepare('SELECT 1 FROM reward_claims WHERE role_id=? AND claim_type=? AND claim_key=?').get(model.state.roleId, claimType, claimKey)) {
       return { changes: [] };
     }
-    const res = grantResources(model, [[Number(version.ticket_item), Number(version.free_item_num)]], tables);
+    const res = grantResources(model, [[Number(version.ticket_item), Number(version.free_item_num)]], tables, { codec });
     db.prepare('INSERT INTO reward_claims VALUES (?,?,?,?)').run(model.state.roleId, claimType, claimKey, nowIso());
     return { changes: res.changes };
   }

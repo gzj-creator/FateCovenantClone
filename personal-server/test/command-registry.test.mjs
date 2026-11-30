@@ -45,7 +45,12 @@ test('gate applies only to commands with an explicit requirement', () => {
   assert.equal(registry.gate(7000, new Set([1001])).allowed, true);
   const denied = registry.gate(7000, new Set());
   assert.deepEqual(denied, { allowed: false, access: 'read', requires: [1001], missing: [1001] });
-  assert.equal(registry.gate(7001, new Set()), null);
+  let reads = 0;
+  const readBitmap = () => { reads += 1; return new Set([1001]); };
+  assert.equal(registry.gate(7001, readBitmap), null);
+  assert.equal(reads, 0);
+  assert.equal(registry.gate(7000, readBitmap).allowed, true);
+  assert.equal(reads, 1);
 });
 
 test('invalid gate rules fail startup', () => {

@@ -426,10 +426,8 @@ test('QuickSDK order payment validates its carrier, product, role and amount bef
   const orders = new Map();
   const calls = [];
   const wallet = {
-    snapshot: () => ({
-      accounts: [{ account_id: PHONE_USER_ID, role_id: 100001 }],
-      products: [{ id: 40009, price_cents: 600, type: 46 }]
-    }),
+    paymentAccount: id => id === PHONE_USER_ID ? { role_id: 100001 } : null,
+    paymentProduct: id => id === 40009 ? { id, price_cents: 600 } : null,
     buy: input => {
       calls.push(input);
       if (input.product_id !== 40009) throw Object.assign(new Error('Unsupported product'), { code: 5 });
@@ -489,7 +487,7 @@ test('QuickSDK order payment validates its carrier, product, role and amount bef
 
 test('local payment tips require an active signed SDK session and advertise payment methods', async t => {
   const f = await fixture(t, { localTestOtp: true });
-  f.service.attachWallet({ snapshot: () => ({ accounts: [], products: [] }) });
+  f.service.attachWallet({ paymentAccount: () => null, paymentProduct: () => null });
   const request = fields => f.raw('/pay/recharge/paytips', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
@@ -519,10 +517,8 @@ test('QuickSDK order payment maps wallet failures to an ApiResult error', async 
   const f = await fixture(t, { localTestOtp: true, quickSdk });
   let failure = Object.assign(new Error('Account balance is insufficient'), { code: 301 });
   f.service.attachWallet({
-    snapshot: () => ({
-      accounts: [{ account_id: PHONE_USER_ID, role_id: 100001 }],
-      products: [{ id: 40009, price_cents: 600, type: 46 }]
-    }),
+    paymentAccount: id => id === PHONE_USER_ID ? { role_id: 100001 } : null,
+    paymentProduct: id => id === 40009 ? { id, price_cents: 600 } : null,
     buy: () => { throw failure; }
   });
   const login = await f.post('/user/phoneLogin', { appid: configuration.appId, phone: '19900000000', verifyCode: '1234' });

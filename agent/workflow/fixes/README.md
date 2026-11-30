@@ -30,6 +30,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | W6 | 限时招募礼包显示不可操作 | [limited-recruit-gift-week-hunt-20261110.md](limited-recruit-gift-week-hunt-20261110.md) | 40008/40010 的已关闭 Week Hunt 上下文只跳过任务记账；真实 16004 购买成功，全量 2808 项 0 失败，待部署 |
 | W7 | 必买返利红点有提示却无法领、每日特惠补到开服前 | [daily-discount-rebate-and-makeup-20261129.md](daily-discount-rebate-and-makeup-20261129.md) | 按本角色成功订单恢复返利；补买只计已开服的最近 20 个历史业务日内的漏买档。 |
 | P1 | 636/82601/640/503 后期养成与扫荡 | [endgame-progression.md](endgame-progression.md) | 四接口已实现并集成部署；228/228 测试通过；四项 APK 操作与视觉验收待完成 |
+| PF1 | 领奖、代金券支付和通用接口延迟 | [server-latency-20261201.md](server-latency-20261201.md) | 直查商品和角色模块，精简事务写回和活动快照。临时 TCP 已复测，线上待部署。 |
 | P2 | 点击激活星火显示“仅显示物品不可操作” | [destiny-activation-20261129.md](destiny-activation-20261129.md) | `82601→1022` 按主线 3-4（30204）开放，修正 LuaJIT 常量提取。组件与临时 TCP 69/69，待部署与 APK 验收 |
 | L1 | 团长装备穿戴返回未开放 | [leader-equip-wear.md](leader-equip-wear.md) | 98401 已接模块 175 事务穿戴、替换与持久化；315/315 通过，未部署、未做 APK 验收 |
 | F5 | 线性任务缺少星火阶段进度 | [f5-linear-task-destiny-progress.md](f5-linear-task-destiny-progress.md) | 5901/155 读取模块 107 的原始 `cur_stage`；六个任务、临时 TCP 与 307/307 测试通过；未部署、未做 APK 验收 |

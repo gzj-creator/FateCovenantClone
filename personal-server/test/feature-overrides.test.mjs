@@ -65,11 +65,13 @@ test('client-confirmed target 1 requests commit even with an evidence gap; force
   assert.ok(openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(modules.get(3)))).has(1054));
 
   overrideStore.set({ serverId: 1, funId: 1054, mode: 'force_close', reason: 'test', operator: 'ops' });
+  assert.equal(service.openIds().has(1054), false);
   service.maskLogin(modules);
   assert.equal(openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(modules.get(3)))).has(1054), false);
   // The persisted bitmap is untouched; revoking restores the original view.
   assert.ok(openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(new Map(store.state().modules.value).get(3)))).has(1054));
   for (const row of overrideStore.activeFor(1)) overrideStore.revoke(row.id, 'ops', 'test');
+  assert.equal(service.openIds().has(1054), true);
   const restored = new Map(store.state().modules.value);
   service.maskLogin(restored);
   assert.ok(openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(restored.get(3)))).has(1054));

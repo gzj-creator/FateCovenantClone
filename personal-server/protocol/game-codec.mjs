@@ -73,9 +73,27 @@ export function loadGameSchemas() {
   for (const name of fs.readdirSync(directory).filter(name => name.endsWith('.proto.bin'))) protobuf.parse(fs.readFileSync(new URL(name, directory), 'utf8'), root, { keepCase: true });
   return root.resolveAll();
 }
-export function createGameCodec(root = loadGameSchemas()) {
+let defaultRoot;
+export function createGameCodec(root = (defaultRoot ??= loadGameSchemas())) {
+  const types = new Map();
+  function messageType(name) {
+    let type = types.get(name);
+    if (!type) {
+      type = root.lookupType(name);
+      types.set(name, type);
+    }
+    return type;
+  }
+  const objectOptions = { longs: String, bytes: String, arrays: true };
   return { root,
-    pack(name, object) { const type = root.lookupType(name); return Buffer.from(type.encode(type.fromObject(object)).finish()); },
-    unpack(name, bytes) { const type = root.lookupType(name); return type.toObject(type.decode(bytes), { longs: String, bytes: String, arrays: true }); }
+    pack(name, object) {
+      const type = messageType(name);
+      const bytes = type.encode(type.fromObject(object)).finish();
+      return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+    },
+    unpack(name, bytes) {
+      const type = messageType(name);
+      return type.toObject(type.decode(bytes), objectOptions);
+    }
   };
 }

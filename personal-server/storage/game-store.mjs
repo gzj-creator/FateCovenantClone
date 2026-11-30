@@ -75,7 +75,10 @@ function modelFromState(state, codec) {
 
 // Snapshot modules retain unknown fields; authoritative mutable entities live in tables.
 export function materializeState(model, codec) {
-  const state = structuredClone(model.state);
+  return projectState(structuredClone(model.state), model, codec);
+}
+
+function projectState(state, model, codec) {
   const modules = new Map(state.modules.value);
   state.rolePb = codec.pack('to_client_role_info', model.role).toString('base64');
   const lineupBytes = synchronizeLineupLoginModule(modules, codec, model.lineups, model.playLineups);
@@ -214,6 +217,7 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
     CREATE TABLE IF NOT EXISTS local_wallets (account_id TEXT PRIMARY KEY, role_id INTEGER NOT NULL UNIQUE REFERENCES roles(role_id), balance_cents INTEGER NOT NULL DEFAULT 0 CHECK(balance_cents>=0));
     CREATE TABLE IF NOT EXISTS wallet_ledger (entry_id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES local_wallets(account_id), kind TEXT NOT NULL, delta_cents INTEGER NOT NULL, balance_cents INTEGER NOT NULL, created_at TEXT NOT NULL, details_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS recharge_orders (order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES local_wallets(account_id), request_id TEXT NOT NULL, product_id INTEGER NOT NULL, price_cents INTEGER NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0, UNIQUE(account_id,request_id));
+    CREATE INDEX IF NOT EXISTS recharge_orders_account_product_idx ON recharge_orders(account_id,product_id);
     CREATE TABLE IF NOT EXISTS activity_claims (role_id INTEGER NOT NULL REFERENCES roles(role_id), act_id INTEGER NOT NULL, task_id INTEGER NOT NULL, period TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(role_id,act_id,task_id,period));
     CREATE TABLE IF NOT EXISTS buy_skin_free_claims (
       role_id INTEGER NOT NULL REFERENCES roles(role_id), act_id INTEGER NOT NULL,
@@ -300,27 +304,38 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
       PRIMARY KEY(role_id,version));
     CREATE INDEX IF NOT EXISTS battle_pass_records_lookup_idx ON battle_pass_records(pass_tid,business_id,pass_score);
   `);
+  const selectModules = db.prepare('SELECT module_id,payload_json FROM login_modules WHERE role_id=? ORDER BY module_id');
+  const writeRole = db.prepare('INSERT OR REPLACE INTO roles VALUES (?,?,?,?,?)');
+  const writeModule = db.prepare('INSERT OR REPLACE INTO login_modules VALUES (?,?,?)');
+  const writeLineup = db.prepare('INSERT OR REPLACE INTO lineups VALUES (?,?)');
+  const resetRoleRows = ['heroes', 'hero_cells', 'resources', 'guides', 'play_lineups']
+    .map(table => db.prepare('DELETE FROM ' + table + ' WHERE role_id=?'));
+  const heroInsert = db.prepare('INSERT INTO heroes VALUES (?,?,?,?,?,?,?,?)');
+  const cellInsert = db.prepare('INSERT INTO hero_cells VALUES (?,?,?,?,?)');
+  const resourceInsert = db.prepare('INSERT INTO resources VALUES (?,?,?,?,?)');
+  const playInsert = db.prepare('INSERT INTO play_lineups VALUES (?,?,?)');
+  const guideInsert = db.prepare('INSERT INTO guides VALUES (?,?,?)');
+
   const writeModel = model => {
     const { state, role, heroInfo, resources, lineups, playLineups } = model;
     const { modules, rolePb, guides = {}, lineups: ignored, ...metadata } = state;
-    db.prepare('INSERT OR REPLACE INTO roles VALUES (?,?,?,?,?)').run(state.roleId, state.serverId, state.createdAt, JSON.stringify(role), JSON.stringify(metadata));
-    const moduleInsert = db.prepare('INSERT OR REPLACE INTO login_modules VALUES (?,?,?)');
+    writeRole.run(state.roleId, state.serverId, state.createdAt, JSON.stringify(role), JSON.stringify(metadata));
     const storedModules = new Map(modules.value);
     synchronizeLineupLoginModule(storedModules, codec, lineups, playLineups);
     synchronizeHeroInfoModule(storedModules, codec, heroInfo);
-    for (const [key, value] of storedModules) moduleInsert.run(state.roleId, key, JSON.stringify(value));
-    for (const table of ['heroes', 'hero_cells', 'resources', 'guides']) db.prepare('DELETE FROM ' + table + ' WHERE role_id=?').run(state.roleId);
-    const heroInsert = db.prepare('INSERT INTO heroes VALUES (?,?,?,?,?,?,?,?)');
+    // Read the rows inside the write transaction so direct SQL from the
+    // action and updates to other roles never leave a stale comparison.
+    const previousModules = new Map(selectModules.all(state.roleId).map(row => [row.module_id, row.payload_json]));
+    for (const [key, value] of storedModules) {
+      const payload = JSON.stringify(value);
+      if (payload !== previousModules.get(Number(key))) writeModule.run(state.roleId, key, payload);
+    }
+    for (const reset of resetRoleRows) reset.run(state.roleId);
     for (const hero of heroInfo.hero_list) heroInsert.run(state.roleId, String(hero.uid), String(hero.tid), hero.level ?? 1, hero.star ?? 0, hero.star_progress ?? 0, hero.breakthrough_level ?? 0, JSON.stringify(hero));
-    const cellInsert = db.prepare('INSERT INTO hero_cells VALUES (?,?,?,?,?)');
     for (const cell of heroInfo.cell_list) cellInsert.run(state.roleId, cell.index, cell.level ?? 1, cell.break_level ?? 0, JSON.stringify(cell));
-    const resourceInsert = db.prepare('INSERT INTO resources VALUES (?,?,?,?,?)');
     for (const { location, ...resource } of resources.values()) resourceInsert.run(state.roleId, String(resource.tid), String(resource.num), JSON.stringify(location), JSON.stringify(resource));
-    db.prepare('INSERT OR REPLACE INTO lineups VALUES (?,?)').run(state.roleId, JSON.stringify(lineups));
-    db.prepare('DELETE FROM play_lineups WHERE role_id=?').run(state.roleId);
-    const playInsert = db.prepare('INSERT INTO play_lineups VALUES (?,?,?)');
+    writeLineup.run(state.roleId, JSON.stringify(lineups));
     for (const lineup of playLineups) playInsert.run(state.roleId, lineup.type, JSON.stringify(lineup));
-    const guideInsert = db.prepare('INSERT INTO guides VALUES (?,?,?)');
     for (const [key, process] of Object.entries(guides)) guideInsert.run(state.roleId, key, process);
   };
   try {
@@ -857,9 +872,25 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
   } catch (error) { db.close(); throw error; }
 
   const roleContext = new AsyncLocalStorage();
-  const hasRoles = () => Boolean(db.prepare('SELECT 1 FROM roles LIMIT 1').get());
+  const selectAnyRole = db.prepare('SELECT role_id FROM roles ORDER BY role_id LIMIT 1');
+  const selectRole = db.prepare('SELECT * FROM roles WHERE role_id=?');
+  const selectRoleExists = db.prepare('SELECT 1 FROM roles WHERE role_id=?');
+  const selectLoginModule = db.prepare(`
+    SELECT r.server_id, m.payload_json FROM roles r
+    LEFT JOIN login_modules m ON m.role_id=r.role_id AND m.module_id=?
+    WHERE r.role_id=?
+  `);
+  const selectGuides = db.prepare('SELECT * FROM guides WHERE role_id=?');
+  const selectHeroes = db.prepare('SELECT * FROM heroes WHERE role_id=? ORDER BY rowid');
+  const selectCells = db.prepare('SELECT * FROM hero_cells WHERE role_id=? ORDER BY cell_index');
+  const selectResources = db.prepare('SELECT * FROM resources WHERE role_id=?');
+  const selectLineup = db.prepare('SELECT payload_json FROM lineups WHERE role_id=?');
+  const selectPlayLineups = db.prepare('SELECT payload_json FROM play_lineups WHERE role_id=? ORDER BY lineup_type');
+  const selectAccount = db.prepare('SELECT * FROM accounts WHERE account_id=?');
+  const selectRoleAccount = db.prepare('SELECT account_id,login_code,phone FROM accounts WHERE role_id=?');
+  const hasRoles = () => Boolean(selectAnyRole.get());
   function defaultRoleId() {
-    const row = db.prepare('SELECT role_id FROM roles ORDER BY role_id LIMIT 1').get();
+    const row = selectAnyRole.get();
     if (!row) throw new Error('Game database has no role');
     return Number(row.role_id);
   }
@@ -872,22 +903,22 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
   }
   function accountRow(accountId) {
     if (typeof accountId !== 'string' || accountId.length === 0) return null;
-    return db.prepare('SELECT * FROM accounts WHERE account_id=?').get(accountId) ?? null;
+    return selectAccount.get(accountId) ?? null;
   }
   function read(explicitRoleId) {
     const id = activeRoleId(explicitRoleId);
-    const row = db.prepare('SELECT * FROM roles WHERE role_id=?').get(id);
+    const row = selectRole.get(id);
     if (!row) throw new Error('Unknown role ' + id);
     const metadata = JSON.parse(row.metadata_json);
     const state = { ...metadata, roleId: id, serverId: row.server_id, createdAt: row.created_at,
       serverOpenedAt: Number(metadata.serverOpenedAt ?? row.created_at),
-      modules: { value: db.prepare('SELECT * FROM login_modules WHERE role_id=? ORDER BY module_id').all(id).map(module => [module.module_id, JSON.parse(module.payload_json)]), improper: false },
-      guides: Object.fromEntries(db.prepare('SELECT * FROM guides WHERE role_id=?').all(id).map(guide => [guide.guide_key, guide.process_id])) };
-    const hero_list = db.prepare('SELECT * FROM heroes WHERE role_id=? ORDER BY rowid').all(id).map(hero => ({ ...JSON.parse(hero.payload_json), uid: hero.uid, tid: hero.tid, level: hero.level, star: hero.star, star_progress: hero.star_progress, breakthrough_level: hero.break_level }));
-    const cell_list = db.prepare('SELECT * FROM hero_cells WHERE role_id=? ORDER BY cell_index').all(id).map(cell => ({ ...JSON.parse(cell.payload_json), index: cell.cell_index, level: cell.level, break_level: cell.break_level }));
-    const resources = new Map(db.prepare('SELECT * FROM resources WHERE role_id=?').all(id).map(resource => [resource.tid, { ...JSON.parse(resource.payload_json), tid: resource.tid, num: resource.amount, location: JSON.parse(resource.location_json) }]));
-    return { state, role: JSON.parse(row.profile_json), heroInfo: { hero_list, cell_list }, resources, lineups: JSON.parse(db.prepare('SELECT payload_json FROM lineups WHERE role_id=?').get(id).payload_json),
-      playLineups: db.prepare('SELECT payload_json FROM play_lineups WHERE role_id=? ORDER BY lineup_type').all(id).map(row => JSON.parse(row.payload_json)) };
+      modules: { value: selectModules.all(id).map(module => [module.module_id, JSON.parse(module.payload_json)]), improper: false },
+      guides: Object.fromEntries(selectGuides.all(id).map(guide => [guide.guide_key, guide.process_id])) };
+    const hero_list = selectHeroes.all(id).map(hero => ({ ...JSON.parse(hero.payload_json), uid: hero.uid, tid: hero.tid, level: hero.level, star: hero.star, star_progress: hero.star_progress, breakthrough_level: hero.break_level }));
+    const cell_list = selectCells.all(id).map(cell => ({ ...JSON.parse(cell.payload_json), index: cell.cell_index, level: cell.level, break_level: cell.break_level }));
+    const resources = new Map(selectResources.all(id).map(resource => [resource.tid, { ...JSON.parse(resource.payload_json), tid: resource.tid, num: resource.amount, location: JSON.parse(resource.location_json) }]));
+    return { state, role: JSON.parse(row.profile_json), heroInfo: { hero_list, cell_list }, resources, lineups: JSON.parse(selectLineup.get(id).payload_json),
+      playLineups: selectPlayLineups.all(id).map(row => JSON.parse(row.payload_json)) };
   }
   function resolveAccount(accountId, { loginCode = accountId, phone = '' } = {}) {
     if (typeof accountId !== 'string' || accountId.length === 0 || accountId.length > 512) {
@@ -934,7 +965,7 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
     return Number(row.role_id);
   }
   function accountForRole(roleId = activeRoleId()) {
-    const row = db.prepare('SELECT account_id,login_code,phone FROM accounts WHERE role_id=?').get(activeRoleId(roleId));
+    const row = selectRoleAccount.get(activeRoleId(roleId));
     return row ? { accountId: row.account_id, loginCode: row.login_code, phone: row.phone } : null;
   }
   const initialModel = emptyRealm ? null : read();
@@ -942,7 +973,7 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
     databasePath, read, resolveAccount, roleForAccount, accountForRole,
     runWithRole(roleId, action) {
       const id = activeRoleId(roleId);
-      if (!db.prepare('SELECT 1 FROM roles WHERE role_id=?').get(id)) throw new Error('Unknown role ' + id);
+      if (!selectRoleExists.get(id)) throw new Error('Unknown role ' + id);
       if (typeof action !== 'function') throw new TypeError('role action must be a function');
       return roleContext.run({ roleId: id }, action);
     },
@@ -953,10 +984,17 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
     serverId: Number(initialModel?.state.serverId ?? launchProfile?.serverId),
     serverOpenedAt: Number(initialModel?.state.serverOpenedAt ?? launchProfile?.serverOpenedAt),
     inspect(action) { return action(db); },
+    readLoginModule(moduleId, roleId) {
+      const id = activeRoleId(roleId);
+      const row = selectLoginModule.get(moduleId, id);
+      if (!row) throw new Error('Unknown role ' + id);
+      return { serverId: row.server_id, module: row.payload_json == null ? undefined : JSON.parse(row.payload_json) };
+    },
     state(roleId) {
       const model = read(roleId);
       refreshEnergyResources(model, { missionTables, now: clock });
-      return materializeState(model, codec);
+      // read() gives this call a fresh, private model assembled from SQLite.
+      return projectState(model.state, model, codec);
     },
     transaction(action, roleId) {
       const id = activeRoleId(roleId);

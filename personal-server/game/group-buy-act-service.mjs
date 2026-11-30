@@ -77,7 +77,7 @@ export function createGroupBuyActService({
   }
 
   function loadActivity() {
-    const module = new Map(store.state().modules.value).get(ACTIVITY_LOGIN_MODULE);
+    const { module } = store.readLoginModule(ACTIVITY_LOGIN_MODULE);
     if (!module) return null;
     const bytes = rawBinary(module);
     if (!bytes.length) return null;
@@ -389,14 +389,14 @@ export function createGroupBuyActService({
     });
   }
 
-  function giftConfig(productId, activityId = null) {
+  function giftConfig(productId, activityId = null, select = () => selectActivity(loadActivity(), currentSeconds())) {
     const rechargeId = Number(productId);
     if (!Number.isSafeInteger(rechargeId) || rechargeId <= 0) return null;
     const product = tables.Recharge?.get(rechargeId);
     const config = groupBuyTables.gifts.get(rechargeId);
     if (!product || Number(product.type) !== GROUP_BUY_RECHARGE_TYPE || !config) return null;
 
-    const act = selectActivity(loadActivity(), currentSeconds());
+    const act = select();
     if (!act || !versionGiftIds(act).includes(rechargeId)) return null;
     const requestedActivityId = activityId === undefined || activityId === null ? 0 : Number(activityId);
     if (requestedActivityId > 0 && requestedActivityId !== act.actId) return null;
@@ -405,6 +405,15 @@ export function createGroupBuyActService({
 
   function isGiftRunning(productId) {
     return Boolean(giftConfig(productId));
+  }
+
+  function giftAvailability() {
+    let activity;
+    const select = () => {
+      if (activity === undefined) activity = selectActivity(loadActivity(), currentSeconds()) ?? null;
+      return activity;
+    };
+    return productId => Boolean(giftConfig(productId, null, select));
   }
 
   function assertGiftAvailable(productId, activityId = null) {
@@ -466,7 +475,7 @@ export function createGroupBuyActService({
     supports: type => type === SERVER_DATA_TYPE || type === GROUP_AWARD_TYPE,
     currentActivity: (at = currentSeconds()) => selectActivity(loadActivity(), at),
     giftConfig,
-    isGiftRunning,
+    isGiftRunning, giftAvailability,
     assertGiftAvailable,
     giftPurchaseCount,
     synchronizeLogin,

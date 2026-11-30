@@ -355,8 +355,10 @@ export function createSdkService(options = {}) {
           throw new RequestError(401,1001,'Invalid local payment signature');
         }
         if(!hasActiveSessionFor(fields.get('userid')))throw new RequestError(401,1003,'Local SDK session required');
-        const state=wallet.snapshot(),owner=state.accounts.find(x=>x.account_id===fields.get('userid')),product=state.products.find(x=>String(x.id)===fields.get('product_id'));
-        if(!owner||!product||fields.get('server')!=='1'||fields.get('role_id')!==String(owner.role_id)||!/^\d+(?:[.]\d{1,2})?$/.test(fields.get('amount'))||Math.round(Number(fields.get('amount'))*100)!==product.price_cents)throw new RequestError(400,400,'Invalid local product, role or amount');
+        const owner = wallet.paymentAccount(fields.get('userid'));
+        const productId = fields.get('product_id');
+        const product = wallet.paymentProduct(Number(productId));
+        if(!owner||!product||String(product.id)!==productId||fields.get('server')!=='1'||fields.get('role_id')!==String(owner.role_id)||!/^\d+(?:[.]\d{1,2})?$/.test(fields.get('amount'))||Math.round(Number(fields.get('amount'))*100)!==product.price_cents)throw new RequestError(400,400,'Invalid local product, role or amount');
         // quickOrderPay already committed this order and published its reward.
         // cp_order is that order_id, so confirmation must not buy a second one.
         const existing=wallet.findOrder(fields.get('cp_order'));
@@ -446,9 +448,8 @@ export function createSdkService(options = {}) {
           throw new RequestError(400, 400, 'Local payment product identifiers do not match');
         }
         if (!/^[A-Za-z0-9_.:-]{1,120}$/.test(payment.cp_order_id) || payment.count !== 1) throw new RequestError(400, 400, 'Invalid local payment order');
-        const state = wallet.snapshot();
-        const owner = state.accounts.find(value => value.account_id === session.userId);
-        const product = state.products.find(value => value.id === productId);
+        const owner = wallet.paymentAccount(session.userId);
+        const product = wallet.paymentProduct(productId);
         if (!owner || !product) {
           log({ event: 'quick_order_pay_product_unavailable', productId, productExists: Boolean(product), ownerExists: Boolean(owner), code: 400, message: 'Unsupported local payment product' });
           throw new RequestError(400, 400, 'Unsupported local payment product');

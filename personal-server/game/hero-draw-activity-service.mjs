@@ -134,7 +134,7 @@ export function createHeroDrawActivityService({
   }
 
   function readActivity() {
-    const raw = new Map(store.state().modules.value).get(ACTIVITY_MODULE);
+    const { module: raw } = store.readLoginModule(ACTIVITY_MODULE);
     if (!raw) return emptyActivity();
     return codec.unpack('pb_act_login', rawBinary(raw));
   }

@@ -406,7 +406,7 @@ export function createWalletService({
     && Number(row.price) > 0
     && Number(row.sync_handle ?? 0) === 0
     && rewardsAreHandled(row);
-  const supported = row => {
+  const supported = (row, availability = liveAvailability) => {
     if (!row) return false;
     if (diamondFunds.supports(row)) return true;
     if (permanentCards.supports(row)) return true;
@@ -414,22 +414,46 @@ export function createWalletService({
     // Only cash monthly cards are advertised to the SDK/native 16004 payment
     // list. Free and resource-priced cards still use the shared 16005 path.
     if (monthlyCards.supports(row)) return ordinaryCashProduct(row);
-    if (Number(row.type) === 76) return Boolean(petActivity?.isGiftRunning?.(row.tid)) && ordinaryCashProduct(row);
+    if (Number(row.type) === 76) return Boolean(availability.pet(row.tid)) && ordinaryCashProduct(row);
     if (premiumActivity?.isConfiguredGift(row.tid)) {
-      return Boolean(premiumActivity.isGiftRunning?.(row.tid)) && ordinaryCashProduct(row);
+      return Boolean(availability.premium(row.tid)) && ordinaryCashProduct(row);
     }
-    if (buySkinActivity?.isConfiguredProduct?.(row)) return Boolean(buySkinActivity.isRunning());
+    if (buySkinActivity?.isConfiguredProduct?.(row)) return Boolean(availability.skin());
     if (Number(row.type) === 107 && groupBuyActivity) {
-      return Boolean(groupBuyActivity.isGiftRunning?.(row.tid)) && ordinaryCashProduct(row);
+      return Boolean(availability.groupBuy(row.tid)) && ordinaryCashProduct(row);
     }
     if (Number(row.type) === 113) return Boolean(lineFirstRecharge?.supportsProduct(row)) && ordinaryCashProduct(row);
-    if (Boolean(heroDrawActivity?.giftConfig(row.tid)) && ordinaryCashProduct(row)) return true;
     return standardPermits.supports(row) || ordinaryCashProduct(row);
   };
-  // Activity services learn their live act ids during login. Compute this list
-  // per snapshot so a mall opened after wallet construction cannot expose a
-  // stale product set (or retain one after the activity closes).
-  const supportedProducts = () => [...tables.Recharge.values()].filter(supported);
+  const liveAvailability = {
+    pet: id => petActivity?.isGiftRunning?.(id),
+    premium: id => premiumActivity?.isGiftRunning?.(id),
+    skin: () => buySkinActivity?.isRunning(),
+    groupBuy: id => groupBuyActivity?.isGiftRunning?.(id)
+  };
+  function snapshotGiftCheck(activity, liveCheck) {
+    let check;
+    return id => (check ??= activity?.giftAvailability?.() ?? liveCheck)(id);
+  }
+  function supportedProducts() {
+    // Resolve each live activity once per admin snapshot. The next snapshot
+    // re-evaluates its windows for the current role and server clock.
+    let skinRunning;
+    const availability = {
+      pet: snapshotGiftCheck(petActivity, liveAvailability.pet),
+      premium: snapshotGiftCheck(premiumActivity, liveAvailability.premium),
+      skin: () => (skinRunning ??= liveAvailability.skin()),
+      groupBuy: snapshotGiftCheck(groupBuyActivity, liveAvailability.groupBuy)
+    };
+    return [...tables.Recharge.values()].filter(product => supported(product, availability));
+  }
+  function paymentProduct(productId) {
+    const product = tables.Recharge.get(productId);
+    return supported(product) ? { id: product.tid, price_cents: product.price } : null;
+  }
+  function paymentAccount(accountId) {
+    return store.inspect(db => db.prepare('SELECT role_id FROM local_wallets WHERE account_id=?').get(accountId)) ?? null;
+  }
 
   const payloadOf = row => {
     try { return JSON.parse(row.payload_json ?? '{}'); } catch { return {}; }
@@ -480,47 +504,50 @@ export function createWalletService({
   function snapshot() {
     const hasRoles = store.hasRoles?.() !== false;
     const currentAccountId = hasRoles ? accountIdFor() : null;
-    return store.inspect(db => ({
-      accounts: db.prepare(`SELECT w.account_id,w.role_id,w.balance_cents,
-        coalesce(a.phone,'') phone,r.profile_json
-        FROM local_wallets w
-        LEFT JOIN accounts a ON a.account_id=w.account_id
-        LEFT JOIN roles r ON r.role_id=w.role_id
-        ORDER BY w.account_id`).all().map(row => {
-          let nickname = '';
-          try {
-            const profile = JSON.parse(row.profile_json);
-            nickname = profile.nick_name ? Buffer.from(profile.nick_name, 'base64').toString() : '';
-          } catch {}
-          return { account_id: row.account_id, role_id: row.role_id, balance_cents: row.balance_cents, phone: row.phone, nickname };
-        }),
-      ledger: db.prepare('SELECT * FROM wallet_ledger ORDER BY rowid DESC LIMIT 100').all().map(row => ({ ...row, details: JSON.parse(row.details_json), details_json: undefined })),
-      orders: db.prepare(`SELECT o.order_id,o.account_id,o.product_id,o.price_cents,o.created_at,o.acknowledged,
-        coalesce(r.quantity,0) voucher_quantity, coalesce(r.amount_cents,0) voucher_amount_cents,
-        o.price_cents-coalesce(r.amount_cents,0) balance_paid_cents
-        FROM recharge_orders o LEFT JOIN voucher_redemptions r ON r.order_id=o.order_id ORDER BY o.rowid DESC LIMIT 100`).all(),
-      totals: { credited_cents: db.prepare("SELECT coalesce(sum(delta_cents),0) n FROM wallet_ledger WHERE kind='credit'").get().n,
-        order_count: db.prepare('SELECT count(*) n FROM recharge_orders').get().n,
-        voucher_redeemed_cents: db.prepare('SELECT coalesce(sum(amount_cents),0) n FROM voucher_redemptions').get().n,
-        voucher_order_count: db.prepare('SELECT count(*) n FROM voucher_redemptions').get().n },
-      products: (hasRoles ? supportedProducts() : []).map(row => {
-        const buySkinProduct = buySkinActivity?.isConfiguredProduct?.(row);
-        const purchaseCount = buySkinProduct
-          ? buySkinActivity.productInfo(row, currentAccountId)?.purchased ?? 0
-          : store.inspect(db => {
-            return db.prepare('SELECT count(*) AS purchase_count FROM recharge_orders WHERE account_id=? AND product_id=?').get(currentAccountId, row.tid).purchase_count;
-          });
-        return {
-          id: row.tid,
-          price_cents: row.price,
-          rewards: row.reward_tid.map((tid,i) => ({ tid, count: row.reward_count[i] })),
-          type: row.type,
-          can_buy_times: row.can_buy_times,
-          purchased: purchaseCount,
-          available: row.can_buy_times > 0 ? Math.max(0, row.can_buy_times - purchaseCount) : 0
-        };
-      })
-    }));
+    return store.inspect(db => {
+      const productCounts = new Map(currentAccountId == null ? [] : db.prepare(
+        'SELECT product_id, count(*) AS purchase_count FROM recharge_orders WHERE account_id=? GROUP BY product_id'
+      ).all(currentAccountId).map(row => [row.product_id, row.purchase_count]));
+      return {
+        accounts: db.prepare(`SELECT w.account_id,w.role_id,w.balance_cents,
+          coalesce(a.phone,'') phone,r.profile_json
+          FROM local_wallets w
+          LEFT JOIN accounts a ON a.account_id=w.account_id
+          LEFT JOIN roles r ON r.role_id=w.role_id
+          ORDER BY w.account_id`).all().map(row => {
+            let nickname = '';
+            try {
+              const profile = JSON.parse(row.profile_json);
+              nickname = profile.nick_name ? Buffer.from(profile.nick_name, 'base64').toString() : '';
+            } catch {}
+            return { account_id: row.account_id, role_id: row.role_id, balance_cents: row.balance_cents, phone: row.phone, nickname };
+          }),
+        ledger: db.prepare('SELECT * FROM wallet_ledger ORDER BY rowid DESC LIMIT 100').all().map(row => ({ ...row, details: JSON.parse(row.details_json), details_json: undefined })),
+        orders: db.prepare(`SELECT o.order_id,o.account_id,o.product_id,o.price_cents,o.created_at,o.acknowledged,
+          coalesce(r.quantity,0) voucher_quantity, coalesce(r.amount_cents,0) voucher_amount_cents,
+          o.price_cents-coalesce(r.amount_cents,0) balance_paid_cents
+          FROM recharge_orders o LEFT JOIN voucher_redemptions r ON r.order_id=o.order_id ORDER BY o.rowid DESC LIMIT 100`).all(),
+        totals: { credited_cents: db.prepare("SELECT coalesce(sum(delta_cents),0) n FROM wallet_ledger WHERE kind='credit'").get().n,
+          order_count: db.prepare('SELECT count(*) n FROM recharge_orders').get().n,
+          voucher_redeemed_cents: db.prepare('SELECT coalesce(sum(amount_cents),0) n FROM voucher_redemptions').get().n,
+          voucher_order_count: db.prepare('SELECT count(*) n FROM voucher_redemptions').get().n },
+        products: (hasRoles ? supportedProducts() : []).map(row => {
+          const buySkinProduct = buySkinActivity?.isConfiguredProduct?.(row);
+          const purchaseCount = buySkinProduct
+            ? buySkinActivity.productInfo(row, currentAccountId)?.purchased ?? 0
+            : productCounts.get(row.tid) ?? 0;
+          return {
+            id: row.tid,
+            price_cents: row.price,
+            rewards: row.reward_tid.map((tid,i) => ({ tid, count: row.reward_count[i] })),
+            type: row.type,
+            can_buy_times: row.can_buy_times,
+            purchased: purchaseCount,
+            available: row.can_buy_times > 0 ? Math.max(0, row.can_buy_times - purchaseCount) : 0
+          };
+        })
+      };
+    });
   }
   function credit({ account_id, amount_cents, request_id, note = '' }) {
     const ownerRoleId = typeof account_id === 'string' ? roleIdForAccount(account_id) : null;
@@ -1239,7 +1266,7 @@ export function createWalletService({
     });
   }
   return {
-    snapshot, credit, assertPurchaseAvailable, buy, purchaseGift, acknowledge, findOrder, ensureAccount: synchronizeAccount,
+    snapshot, paymentProduct, paymentAccount, credit, assertPurchaseAvailable, buy, purchaseGift, acknowledge, findOrder, ensureAccount: synchronizeAccount,
     get accountId() { return accountIdFor(); },
     isPetGift: productId => Boolean(petActivity?.isConfiguredGift?.(productId)),
     isPremiumGift: productId => Boolean(premiumActivity?.isConfiguredGift(productId)),

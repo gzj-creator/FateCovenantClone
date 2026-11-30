@@ -297,6 +297,29 @@ test('unrivaled awakening validates the captured selected stone type without tru
   assert.deepEqual(env.store.state(), before);
 });
 
+test('persists only modified login rows and retains the changed module on reopen', t => {
+  const env = setup(t);
+  const originalModule = env.store.readLoginModule(3).module;
+  env.store.inspect(db => db.exec(`
+    CREATE TEMP TABLE written_modules (module_id);
+    CREATE TEMP TRIGGER track_module_writes BEFORE INSERT ON login_modules
+    BEGIN INSERT INTO written_modules VALUES (NEW.module_id); END;
+  `));
+  env.store.transaction(() => {});
+  assert.deepEqual(env.store.inspect(db => db.prepare('SELECT module_id FROM written_modules').all()), []);
+
+  const features = createFeatureService({ store: env.store, codec });
+  const moduleId = 3;
+  const featureId = 1999;
+  features.execute(7000, { value: [featureId] });
+  assert.deepEqual(env.store.inspect(db => db.prepare('SELECT module_id FROM written_modules').all()
+    .map(row => row.module_id)), [moduleId]);
+  const currentModule = env.store.readLoginModule(moduleId).module;
+  assert.notDeepEqual(currentModule, originalModule);
+  env.reopen();
+  assert.deepEqual(env.store.readLoginModule(moduleId).module, currentModule);
+});
+
 test('exception and response-encoding failure roll back resource and hero mutations', t => {
   const env = setup(t), before = env.store.state();
   assert.throws(() => env.store.transaction(model => { model.resources.get('101800').num = '0'; throw new Error('Injected write failure'); }));

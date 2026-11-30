@@ -86,8 +86,7 @@ export function createPremiumActService({
   function readStoredActFrame() {
     let entry;
     try {
-      const modules = new Map(store.state().modules.value);
-      entry = modules.get(RELIC_ACTIVITY_LOGIN_MODULE_ID);
+      entry = store.readLoginModule(RELIC_ACTIVITY_LOGIN_MODULE_ID).module;
     } catch { return null; }
     const values = Array.isArray(entry?.value) ? entry.value : [];
     if (values.length < 2) return null;
@@ -182,12 +181,14 @@ export function createPremiumActService({
       .some(row => premiumTables.Version.has(Number(row.version)));
   }
 
-  function isGiftRunning(productId) {
-    const id = int(productId);
-    if (!isConfiguredGift(id)) return false;
+  function giftAvailability() {
     const openVersions = new Set(openActivityIds().map(versionOf));
-    return (premiumTables.configsByGift?.get(id) ?? [])
+    return productId => (premiumTables.configsByGift?.get(int(productId)) ?? [])
       .some(row => openVersions.has(Number(row.version)));
+  }
+
+  function isGiftRunning(productId) {
+    return isConfiguredGift(productId) && giftAvailability()(productId);
   }
 
   function assertGiftAvailable(productId, activityId = null) {
@@ -309,7 +310,7 @@ export function createPremiumActService({
   return {
     rechargeHandle,
     isConfiguredGift,
-    isGiftRunning,
+    isGiftRunning, giftAvailability,
     giftConfig,
     assertGiftAvailable,
     giftPurchaseCount,

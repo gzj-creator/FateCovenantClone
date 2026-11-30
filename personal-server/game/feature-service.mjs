@@ -235,12 +235,13 @@ export function createFeatureService({
       return closed;
     },
     overrideMode(funId) {
-      return overridesFor(store.state().serverId).get(Number(funId)) ?? null;
+      return overridesFor(store.readLoginModule(3).serverId).get(Number(funId)) ?? null;
     },
     openIds() {
-      const login = codec.unpack('res_fun_open_login', rawBinary(new Map(store.state().modules.value).get(3) ?? Buffer.alloc(0)));
+      const { serverId, module } = store.readLoginModule(3);
+      const login = module == null ? null : codec.unpack('res_fun_open_login', rawBinary(module));
       const open = openFeatureIds(login);
-      for (const [id, mode] of overridesFor(store.state().serverId)) {
+      for (const [id, mode] of overridesFor(serverId)) {
         if (mode === 'force_open') open.add(id);
         else if (mode === 'force_close') open.delete(id);
       }

@@ -1101,6 +1101,7 @@ test('gateway draws WishTree rebates over real TCP, persists them, and rejects a
 
   game.store.transaction(model => grantResources(model, [[701500, 50]], readGameTables()));
   const before = Number(game.store.read().resources.get('701500').num);
+  game.wallet.snapshot = () => assert.fail('A single purchase must not read the admin snapshot');
   const denied = await request(16004, 85, await encodeEtf([40010, binary(Buffer.from(JSON.stringify([{}, [true, 0, 20773]]))), 701500]));
   assert.equal(denied.err?.err, 16016);
   assert.equal(Number(game.store.read().resources.get('701500').num), before);

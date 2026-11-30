@@ -165,7 +165,8 @@ export function createCommandRegistry({
     gate(type, openFunIds = new Set()) {
       const command = commands.get(Number(type));
       if (!command || !command.requires.length) return null;
-      const open = openFunIds instanceof Set ? openFunIds : new Set(openFunIds);
+      const ids = typeof openFunIds === 'function' ? openFunIds() : openFunIds;
+      const open = ids instanceof Set ? ids : new Set(ids);
       const missing = command.requires.filter(id => !open.has(id));
       return { allowed: missing.length === 0, access: command.access, requires: command.requires, missing };
     }

@@ -70,4 +70,7 @@ test('gateway denies unopened write commands and empties read commands', async t
   const write = await request(636, 3, codec.pack('pb_hero_up_lv_req', { hero_uid: '2020601', cell_index: 4, up_lv_count: 1 }));
   assert.equal(write.err.err, 309);
   assert.equal(events.some(event => event.event === 'fun_open_command_denied' && event.type === 636 && event.access === 'write'), true);
+  const timing = events.find(event => event.event === 's2c_frame_sent' && event.seq === 3);
+  assert.equal(timing.type, 636);
+  for (const field of ['queueMs', 'handlerMs']) assert.ok(Number.isFinite(timing[field]) && timing[field] >= 0);
 });

@@ -292,6 +292,7 @@ export function createLocalGame({
   logger = () => {}
 }) {
   const codec = createGameCodec(), { root, pack, unpack } = codec;
+  const requestType = root.lookupType('pb_c2s');
   const clock = () => Number(now());
   const openedAt = serverOpenedAt == null ? null : parseActivityCalendarTimestamp(serverOpenedAt, 'serverOpenedAt');
   const anchor = activityWindowAnchor == null
@@ -430,8 +431,9 @@ export function createLocalGame({
 
   function parseActivityLogin(model = null) {
     try {
-      const source = model ? model.state.modules : store.state().modules;
-      const entry = new Map(source.value).get(92);
+      const entry = model
+        ? new Map(model.state.modules.value).get(92)
+        : store.readLoginModule(92).module;
       return entry ? unpack('pb_act_login', rawBinary(entry)) : { act_list: [], act_parallel_list: [], act_pause_list: [], act_custom_list: [] };
     } catch (error) {
       logger({ event: 'relic_activity_login_parse_failed', message: error.message });
@@ -486,12 +488,20 @@ export function createLocalGame({
     const override = relicActivityOverrides.get(kind);
     if (override !== undefined) return override;
     const activity = parseActivityLogin(model);
-    const fromLogin = activityStateRows(activity)
-      .filter(row => activityKindForId(row.state?.act_id) === kind)
-      .filter(row => activityIsOpen(kind, row.state?.act_id, model, seconds))
-      .map(row => Number(row.state.act_id));
-    if (fromLogin.length) return fromLogin.at(-1);
-    return relicActivityIds(kind).find(id => activityIsOpen(kind, id, model, seconds)) ?? null;
+    const rows = activityStateRows(activity);
+    const states = new Map();
+    for (const { state } of rows) {
+      const id = Number(state?.act_id);
+      if (!states.has(id)) states.set(id, state);
+    }
+    const isOpen = id => relicActivityConfig(kind, id)
+      && calendar.isActivityRunning(id, states.get(id) ?? null, activity, seconds);
+    const fromLogin = rows.findLast(({ state }) => {
+      const id = Number(state?.act_id);
+      return activityKindForId(id) === kind && isOpen(id);
+    });
+    if (fromLogin) return Number(fromLogin.state.act_id);
+    return relicActivityIds(kind).find(isOpen) ?? null;
   }
 
   function relicActivityWindow(actTid) {
@@ -1640,6 +1650,7 @@ export function createLocalGame({
     const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 });
     let phase = 'verify', challenge, chain = Promise.resolve(), onlineGiftSessionAttempted = false;
     let connectionRoleId = null, subscribedRoleId = null, firstWeekActivityId = null;
+    let timing;
     const setFirstWeekActivityId = actId => { firstWeekActivityId = actId; };
     const push=(type,data)=>{if(!socket.destroyed)socket.write(encodeGameFrame(pack('pb_s2c',{type,data})));};
     const unsubscribe = () => {
@@ -1724,6 +1735,9 @@ export function createLocalGame({
         payloadBytes: payload.length,
         frameBytes: frame.length,
         header: frame.subarray(0, 4).toString('hex'),
+        type: timing.type,
+        queueMs: Math.round((timing.started - timing.received) * 100) / 100,
+        handlerMs: Math.round((performance.now() - timing.started) * 100) / 100,
         frameSha256: crypto.createHash('sha256').update(frame).digest('hex')
       };
       if (wireDumpDirectory && payload.length >= 1024) {
@@ -1746,8 +1760,9 @@ export function createLocalGame({
         if (!challenge.verifyReply(payload).ok) throw new Error('Invalid handshake');
         phase = 'login'; log({ event: 'handshake_accepted' }); return;
       }
-      const request = root.lookupType('pb_c2s').decode(payload);
+      const request = requestType.decode(payload);
       const { type, seq } = request;
+      timing.type = type;
       log({ event: 'command', type, seq, bytes: request.data?.length ?? 0 });
       // Heartbeat is one-way. A zero-length S2C frame leaves the client's
       // TcpConnectionWorker receive stream at offset 4 and corrupts the next frame.
@@ -1773,7 +1788,7 @@ export function createLocalGame({
       // A first login creates the account/role below. Looking up its function
       // bitmap before that point disconnects a genuinely empty realm.
       const commandGate = phase === 'ready' && commandRegistryHasGates
-        ? commandRegistry.gate(type, features.openIds()) : null;
+        ? commandRegistry.gate(type, features.openIds) : null;
       // Block I refusal families describe a missing original rule. Checking them
       // before FunOpen keeps that documented refusal reachable instead of
       // masking it with 309; the branch neither reads nor mutates state, so it
@@ -2860,7 +2875,7 @@ export function createLocalGame({
             // RechargeMgr sends zero for normal balance payment.
             order = wallet.buy({ account_id: wallet.accountId, product_id: productId, request_id: 'native:' + id + ':' + seq, extra_buy: options.is_extra_buy, activity_id: options.activity_id, activity_version: options.activity_version, period: options.period, day_index: options.day_index, buy_skin_tid: options.buy_skin_tid });
           } else {
-            const product = wallet.snapshot().products.find(value => value.id === productId);
+            const product = wallet.paymentProduct(productId);
             if (!product) throw new GameError(5, 'Unsupported voucher recharge product');
             const sku = voucher.sku();
             if (itemTid !== sku.item_tid) throw new GameError(5, 'Unsupported voucher item');
@@ -3905,11 +3920,21 @@ export function createLocalGame({
       log({ event: 'unsupported_command', type, seq, payloadHead: payloadBytes(request.data, 64) });
       send(seq, Buffer.alloc(0), { err: -1, stacktrace: 'LOCAL_NOT_IMPLEMENTED:' + type });
     }
-    const handleInRole = payload => connectionRoleId == null
-      ? handle(payload)
-      : store.runWithRole(connectionRoleId, () => handle(payload));
+    const handleInRole = async (payload, received) => {
+      timing = { received, started: performance.now() };
+      try {
+        await (connectionRoleId == null
+          ? handle(payload)
+          : store.runWithRole(connectionRoleId, () => handle(payload)));
+      } finally {
+        timing = undefined;
+      }
+    };
     socket.on('data', chunk => {
-      try { for (const payload of decoder.push(chunk)) chain = chain.then(() => handleInRole(payload)); }
+      const received = performance.now();
+      try {
+        for (const payload of decoder.push(chunk)) chain = chain.then(() => handleInRole(payload, received));
+      }
       catch (error) { socket.destroy(); log({ event: 'frame_error', message: error.message }); }
       chain = chain.catch(error => { log({ event: 'handler_error', message: error.message }); socket.destroy(); });
     });

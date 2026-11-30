@@ -69,7 +69,7 @@ export function createPetActivityService({
   }
 
   function loginActivity() {
-    const raw = new Map(store.state().modules.value).get(ACTIVITY_LOGIN_MODULE);
+    const { module: raw } = store.readLoginModule(ACTIVITY_LOGIN_MODULE);
     if (!raw) return { act_list: [], act_parallel_list: [], act_pause_list: [], act_custom_list: [] };
     return codec.unpack('pb_act_login', rawBinary(raw));
   }
@@ -234,11 +234,17 @@ export function createPetActivityService({
     return Number(product?.type) === 76 && Boolean(activityIdsByGift.get(id)?.length);
   }
 
-  function isGiftRunning(productId) {
+  function isGiftRunning(productId, readActivity = loginActivity, at = currentSeconds()) {
     const id = integer(productId);
     if (!isConfiguredGift(id)) return false;
-    const activity = loginActivity();
-    return (activityIdsByGift.get(id) ?? []).some(actId => openState(actId, activity));
+    const activity = readActivity();
+    return (activityIdsByGift.get(id) ?? []).some(actId => openState(actId, activity, at));
+  }
+
+  function giftAvailability() {
+    let activity;
+    const at = currentSeconds();
+    return productId => isGiftRunning(productId, () => (activity ??= loginActivity()), at);
   }
 
   function giftConfig(productId, activityId = null) {
@@ -347,7 +353,7 @@ export function createPetActivityService({
     queryShops,
     purchaseShop,
     isConfiguredGift,
-    isGiftRunning,
+    isGiftRunning, giftAvailability,
     giftConfig,
     assertGiftAvailable,
     giftPurchaseCount,
