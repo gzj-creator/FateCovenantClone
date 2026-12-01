@@ -50,4 +50,5 @@ received damage. Her configured skill is a front-row area attack.
 - 将两个同号主动效果指定为 `priority-enemy-row`，与格蕾丝职业兼容动作共用活前排/活后排整排选择。施法内复用首次选择，不因上一段致死改排。正常有前排时不跨排。固定前排被动、我方前排及显式特殊目标保持原义。
 - 保留 [R5](../../../docs/gameplay-operations/16-normal-targeting-r5-amendment.md) 的默认普攻对位顺序；无特殊规则的单体主动和影之菖蒲的兼容追击也优先前排，不凭职业寻找最低血量。影之菖蒲已有同号首击与追击、格蕾丝两档倍率与盾不变，见 [R6](../../../docs/gameplay-operations/17-priority-row-r6-amendment.md)。
 - `battle-report-consistency.test.mjs` 解码两档同号和兼容路径的 `101/106` 并对照活前排、空前排、动作前阵亡、同次施法击杀。`hero-skill-selection.test.mjs` 保留真实技能档位、伤害、护盾持续时间及主线/PvP 装配断言。没有改引导回包、数值表、正式库或 APK；尚无真机验收。
+- 早期工作区专项 90/90，另有主线和精英临时 TCP 2/2。并行快速套件一项租赁升星 TCP 超时，单独串行复跑通过。
 - 发布基线上的战斗、目标选择、技能档位、主线及战报专项 147/147。未把旧快照的组件结果算作当前发布验收。

@@ -203,7 +203,7 @@ shop_id = floor(Item.tid / 10000000)
 <a id="first-week"></a>
 ## 12. 首周目标、成长之路与手册各有领奖身份
 
-七日指引按服龄投放 `46003`（第 1 至 7 日）和 `46002`（第 8 至 14 日），开服时间早于 `1774818000` 的旧批次首期为 `46001`。角色按 FunOpen 1030 判断，新批次通关 `30203` 开启，旧批次保持原断言门槛。模块 92 活动行以 ETF BINARY 包装 `pb_first_week_goal`，在线 `53001` 的阶段进入直接传 protobuf。 [A4 七日指引修复](../../../agent/workflow/fixes/first-week-goal-client-contract-20261129.md)
+七日指引按服龄投放 `46003`（第 1 至 7 日）和 `46002`（第 8 至 14 日），开服时间早于 `1774818000` 的旧批次首期为 `46001`。角色按 FunOpen 1030 判断，新批次通关 `30203` 开启，旧批次保持原断言门槛。模块 92 活动行以 ETF BINARY 包装 `pb_first_week_goal`，在线 `53001` 的阶段进入直接传 protobuf。`92027` 是模块 92 的子模块，`59015` 是显示名 ID。 [A4 七日指引修复](../../../agent/workflow/fixes/first-week-goal-client-contract-20261129.md)
 
 `67004` 原客户端参数为 `[dayTid,selection]`，普通奖传 0。`67005` 参数为 `[dayTid,taskTid]`，任务必须属于指定日且已解锁。任务和进度的登录领取位分别取 `taskTid % 1000`、`dayTid % 100`，SQLite 继续存完整 ID 和活动起止构成的期键。积分只累计当期实际已领任务奖的积分物品。选择奖、跨日挑战结算及尚缺权威进度的任务按原有受限范围处理。 [FirstWeekGoalTable](../rules/tables/FirstWeekGoalTable.md)
 
