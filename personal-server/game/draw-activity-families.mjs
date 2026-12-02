@@ -1,3 +1,4 @@
+import { setBit } from './bit-block.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { activityRows } from '../config/draw-activities-tables.mjs';
 
@@ -450,7 +451,12 @@ export function createDrawFamilies(engine) {
       if (Number(state.counters.draw_num ?? 0) < Number(achievement.condition)) fail(311, 'Raffle achievement is not reached');
       markClaimed(state, 'achievements', tid);
       const granted = grantResources(model, pairs(achievement.award), tables);
-      const data = { award_state: Buffer.alloc(0), choose_tid: 0, draw_num: String(state.counters.draw_num ?? 0),
+      let awardState = Buffer.alloc(0);
+      for (const claimedTid of Array.isArray(state.claims.achievements) ? state.claims.achievements : []) {
+        const bit = Number(claimedTid) - 1;
+        if (Number.isSafeInteger(bit) && bit >= 0) awardState = setBit(awardState, bit);
+      }
+      const data = { award_state: awardState, choose_tid: 0, draw_num: String(state.counters.draw_num ?? 0),
         award_phase_num: String(tid), data_version: 1 };
       return packed(codec, 'pb_raffle_ticket_phase_award_back', { raffle_ticket_data: data, res_change: res(granted.changes) }, { value: data, tid, changes: granted.changes });
     });

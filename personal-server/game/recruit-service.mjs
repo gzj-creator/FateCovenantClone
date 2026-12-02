@@ -1,7 +1,9 @@
 import { encodeEtfBinaryList, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { activityRows, readActivityTables } from '../config/draw-activities-tables.mjs';
 import { readRecruitHeroExclusionGroups } from '../config/recruit-hero-groups.mjs';
+import { setBit } from './bit-block.mjs';
 import { GameError } from './hero-progression.mjs';
-import { gameDayIndex } from './time.mjs';
+import { gameDay, gameDayIndex } from './time.mjs';
 import {
   RECRUIT_RULE_VERSION,
   SUPPORTED_RECRUIT_LIBS,
@@ -34,6 +36,24 @@ const DEMIGOD_FORMATION_INDEX = 1;
 const DEMIGOD_DRAW_INDEX = 2;
 const LEADER_EQUIP_MODULE_ID = 175;
 const LEADER_EQUIP_DRAW_TYPE = 1031;
+const RAFFLE_TICKET_PUSH_TYPE = 8701;
+const RAFFLE_TICKET_WEIGHTS = Object.freeze([
+  Object.freeze([140, 110]),
+  Object.freeze([3333, 111]),
+  Object.freeze([16666, 112]),
+  Object.freeze([79860, 113])
+]);
+const DRAW_ACTIVITY_STATE_DDL = `CREATE TABLE IF NOT EXISTS draw_activity_state (
+  role_id INTEGER NOT NULL REFERENCES roles(role_id),
+  module TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  counters_json TEXT NOT NULL DEFAULT '{}',
+  claims_json TEXT NOT NULL DEFAULT '{}',
+  selections_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (role_id, module, version)
+);`;
 export const GUIDE_FIRST_RECRUIT_HERO_TID = 4030801;
 const supportedLibs = new Set(SUPPORTED_RECRUIT_LIBS);
 
@@ -226,6 +246,34 @@ export function createRecruitService({
     if (!heroTables.DrawAchievementLib.has(awardLib)) throw new Error(`Recruitment achievement tier ${awardLib} is missing`);
   }
   const demigodBuyConfig = fantasyEquipTables?.DrawNormal?.get(DEMIGOD_DRAW_NORMAL_TID);
+  const raffleDraw = (() => {
+    let raffleTables = null;
+    try { raffleTables = readActivityTables('RaffleTicketTable'); } catch { return null; }
+    const cfg = activityRows(raffleTables, 'Const').get(1);
+    const lib = Number(cfg?.draw_lib ?? 0);
+    const drawConfig = lib > 0 ? heroTables.Draw.get(lib) : null;
+    if (!cfg || !drawConfig) return null;
+    const awardByTid = activityRows(raffleTables, 'Award');
+    const resolveAwards = tids => (Array.isArray(tids) ? tids : [tids])
+      .map(tid => awardByTid?.get(Number(tid)))
+      .filter(row => row && Number(row.award) > 0 && Number(row.award_n) > 0);
+    const groups = new Map([
+      [Number(cfg.special_award), resolveAwards(cfg.show_best_award)],
+      [Number(cfg.first_award), resolveAwards(cfg.show_first_award)],
+      [Number(cfg.sec_award), resolveAwards(cfg.show_sec_award)],
+      [Number(cfg.third_award), resolveAwards(cfg.show_third_award)]
+    ]);
+    if ([...groups.values()].some(list => list.length === 0)) return null;
+    const guaranteedNum = Number(heroTables.Guaranteed.get(Number(drawConfig.guaranteed))?.guaranteed_num ?? 0);
+    return {
+      lib,
+      drawConfig,
+      guaranteedNum,
+      specialGroup: Number(cfg.special_award),
+      groups,
+      weights: RAFFLE_TICKET_WEIGHTS
+    };
+  })();
   const leaderDraws = new Map();
   if (leaderEquipTables) {
     const items = [...leaderEquipTables.LeaderEquip.values()];
@@ -279,7 +327,9 @@ export function createRecruitService({
     drawCount,
     guaranteedCount,
     dailyDrawCount = null,
-    dailyCanDrawNum = null
+    dailyCanDrawNum = null,
+    freeCount = null,
+    dailyFlushTime = null
   }) {
     const { modules, module } = module10(model);
     const drawInfo = codec.unpack('pb_hero_draw_info', Buffer.from(module.value[2]?.value?.data ?? []));
@@ -293,6 +343,8 @@ export function createRecruitService({
     info.high_guaranteed_count = info.guaranteed_count;
     if (dailyDrawCount !== null) info.daily_draw_count = nonNegativeInteger(dailyDrawCount);
     if (dailyCanDrawNum !== null) info.daily_can_draw_num = nonNegativeInteger(dailyCanDrawNum);
+    if (freeCount !== null) info.free_count = nonNegativeInteger(freeCount);
+    if (dailyFlushTime !== null) info.daily_flush_time = nonNegativeInteger(dailyFlushTime);
     info.data_version = 1;
     drawInfo.recruit_list = drawInfo.recruit_list.filter(candidate =>
       Number(candidate.tid) !== Number(recordTid) && Number(candidate.draw_lib) !== Number(lib)
@@ -639,6 +691,23 @@ export function createRecruitService({
         guaranteedCount: demigodThreshold > 0 ? demigod.draw.total_draw_times % demigodThreshold : 0
       });
     }
+    if (raffleDraw) {
+      const existing = drawRecord(model, raffleDraw.lib);
+      const currentDayStart = gameDay(seconds);
+      const prevFlush = Number(existing?.daily_flush_time ?? 0);
+      const sameDay = prevFlush > 0 && gameDayIndex(prevFlush) === gameDayIndex(seconds);
+      const dailyFree = nonNegativeInteger(raffleDraw.drawConfig.daily_free_count);
+      const nextFree = sameDay ? Math.min(nonNegativeInteger(existing?.free_count), dailyFree) : dailyFree;
+      upsertDrawRecord(model, {
+        lib: raffleDraw.lib,
+        drawCount: nonNegativeInteger(existing?.draw_count),
+        guaranteedCount: nonNegativeInteger(existing?.guaranteed_count),
+        dailyDrawCount: sameDay ? nonNegativeInteger(existing?.daily_draw_count) : 0,
+        dailyCanDrawNum: nonNegativeInteger(raffleDraw.drawConfig.max_draw_count) || 1000,
+        freeCount: nextFree,
+        dailyFlushTime: sameDay ? prevFlush : currentDayStart
+      });
+    }
     return { draw: readState(model), normal, magic };
   }
 
@@ -845,9 +914,135 @@ export function createRecruitService({
     };
   }
 
-  function draw(model, request, seconds) {
+  function drawRaffleTicket(model, db, request, seconds) {
+    const config = raffleDraw.drawConfig;
+    const lib = raffleDraw.lib;
+    const pointCount = n(request.point_draw_num);
+    const maxCount = config.can_draw_any_num
+      ? Math.max(1, nonNegativeInteger(config.max_draw_count) || nonNegativeInteger(config.most_draw_count) || 1)
+      : Math.max(1, nonNegativeInteger(config.most_draw_count) || 1);
+    const count = pointCount > 0 ? pointCount : n(request.draw_type) === 1 ? Math.max(1, nonNegativeInteger(config.most_draw_count)) : 1;
+    integer(count, 1, maxCount, 'Invalid raffle draw count');
+
+    const existing = drawRecord(model, lib);
+    const currentDayStart = gameDay(seconds);
+    const prevFlush = Number(existing?.daily_flush_time ?? 0);
+    const sameDay = prevFlush > 0 && gameDayIndex(prevFlush) === gameDayIndex(seconds);
+    const dailyFree = nonNegativeInteger(config.daily_free_count);
+    const availableFree = sameDay ? Math.min(nonNegativeInteger(existing?.free_count), dailyFree) : dailyFree;
+    const usedFree = (count === 1 || config.most_use_free) ? Math.min(count, availableFree) : 0;
+    const paidCount = count - usedFree;
+    const changes = [];
+    if (paidCount > 0) {
+      const specified = n(request.specify_item_tid);
+      const configuredCosts = (config.cost_item ?? []).map((tid, index) => ({
+        tid: Number(tid),
+        amount: Number(config.cost_item_count?.[index] ?? 1) * paidCount
+      }));
+      if (specified && !configuredCosts.some(cost => cost.tid === specified)) fail(1, 'The selected draw item is not configured');
+      const costs = specified ? configuredCosts.filter(cost => cost.tid === specified) : configuredCosts;
+      if (!costs.length || costs.some(cost => !cost.tid || !Number.isSafeInteger(cost.amount))) fail(5, 'Draw cost configuration is missing');
+      changes.push(...consumeResources(model, costs.map(cost => [cost.tid, cost.amount]), 301).changes);
+    }
+
+    let guaranteeCount = nonNegativeInteger(existing?.guaranteed_count);
+    const totalWeight = raffleDraw.weights.reduce((sum, [weight]) => sum + Number(weight), 0);
+    const results = [];
+    for (let index = 0; index < count; index++) {
+      guaranteeCount += 1;
+      let groupId = raffleDraw.specialGroup;
+      let guaranteed = false;
+      if (raffleDraw.guaranteedNum > 0 && guaranteeCount >= raffleDraw.guaranteedNum) {
+        guaranteed = true;
+        guaranteeCount = 0;
+      } else {
+        let point = randomUnit(random) * totalWeight;
+        for (const [weight, candidateGroup] of raffleDraw.weights) {
+          point -= Number(weight);
+          if (point < 0) {
+            groupId = Number(candidateGroup);
+            break;
+          }
+        }
+        if (groupId === raffleDraw.specialGroup) guaranteeCount = 0;
+      }
+      const poolItems = raffleDraw.groups.get(groupId) ?? raffleDraw.groups.get(raffleDraw.specialGroup);
+      const chosen = poolItems[Math.min(poolItems.length - 1, Math.floor(randomUnit(random) * poolItems.length))];
+      const granted = grantResources(model, [[Number(chosen.award), Number(chosen.award_n)]], tables, { codec });
+      changes.push(...granted.changes);
+      results.push({ awardTid: Number(chosen.tid), itemTid: Number(chosen.award), count: Number(chosen.award_n), groupId, guaranteed });
+    }
+
+    const recruitInfo = upsertDrawRecord(model, {
+      lib,
+      drawCount: nonNegativeInteger(existing?.draw_count) + count,
+      guaranteedCount: guaranteeCount,
+      dailyDrawCount: (sameDay ? nonNegativeInteger(existing?.daily_draw_count) : 0) + count,
+      dailyCanDrawNum: maxCount,
+      freeCount: availableFree - usedFree,
+      dailyFlushTime: sameDay ? prevFlush : currentDayStart
+    });
+
+    const pushes = [];
+    if (db) {
+      db.exec(DRAW_ACTIVITY_STATE_DDL);
+      const roleId = Number(model.state.roleId ?? 1);
+      const nowIso = new Date(seconds * 1000).toISOString();
+      const row = db.prepare('SELECT counters_json, claims_json, selections_json, created_at FROM draw_activity_state WHERE role_id=? AND module=? AND version=?')
+        .get(roleId, 'raffle_ticket', 1);
+      const counters = row ? JSON.parse(row.counters_json || '{}') : {};
+      const claims = row ? JSON.parse(row.claims_json || '{}') : {};
+      const selections = row ? JSON.parse(row.selections_json || '{}') : {};
+      counters.draw_num = nonNegativeInteger(counters.draw_num) + count;
+      db.prepare(`INSERT INTO draw_activity_state
+        (role_id,module,version,counters_json,claims_json,selections_json,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(role_id,module,version) DO UPDATE SET
+        counters_json=excluded.counters_json, updated_at=excluded.updated_at`).run(
+        roleId, 'raffle_ticket', 1, JSON.stringify(counters), JSON.stringify(claims),
+        JSON.stringify(selections), row?.created_at ?? nowIso, nowIso
+      );
+      let awardState = Buffer.alloc(0);
+      const claimedTids = (Array.isArray(claims.achievements) ? claims.achievements : [])
+        .map(Number)
+        .filter(v => Number.isSafeInteger(v) && v > 0);
+      for (const claimedTid of claimedTids) {
+        awardState = setBit(awardState, claimedTid - 1);
+      }
+      const rafflePayload = {
+        award_state: awardState,
+        choose_tid: Number(selections.choose_tid ?? 0),
+        draw_num: String(counters.draw_num),
+        award_phase_num: String(claimedTids.length ? Math.max(...claimedTids) : 0),
+        data_version: 1
+      };
+      pushes.push({ type: RAFFLE_TICKET_PUSH_TYPE, data: codec.pack('pb_raffle_ticket', rafflePayload) });
+    }
+
+    return {
+      schema: 'hero_draw_back',
+      value: {
+        res: { changes: mergeResourceChanges(changes, model, codec) },
+        recruit_info: recruitInfo,
+        decompose_args: [],
+        pre_args: []
+      },
+      pushes,
+      valueForLog: {
+        lib,
+        count,
+        usedFree,
+        paidCount,
+        raffleTicket: true,
+        seconds,
+        results
+      }
+    };
+  }
+
+  function draw(model, db, request, seconds) {
     const lib = integer(n(request.draw_lib), 1, 1000000, 'Invalid draw library');
     if (leaderDraws.has(lib)) return drawLeaderEquip(model, request, seconds, lib, leaderDraws.get(lib));
+    if (raffleDraw && lib === raffleDraw.lib) return drawRaffleTicket(model, db, request, seconds);
     if (!supportedLibs.has(lib)) fail(5, 'Draw library is not available on the local server');
     const config = heroTables.Draw.get(lib);
     if (!config) fail(5, 'Draw library configuration is missing');
@@ -1029,11 +1224,11 @@ export function createRecruitService({
       if (type === 77901) {
         return { schema: 'etf-fallback', value: null, data: store.transaction(model => customStatisticsResponse(model)) };
       }
-      return store.transaction(model => {
+      return store.transaction((model, db) => {
         const seconds = now();
         let response;
         if (type === 599 || type === 600) response = purchase(model, type, input, seconds);
-        else if (type === 601) response = draw(model, input ?? {}, seconds);
+        else if (type === 601) response = draw(model, db, input ?? {}, seconds);
         else if (type === 87617) response = chooseDemigodWish(model, input ?? {}, seconds);
         else if (type === 87618) response = buyDemigodDraw(model, input, seconds);
         else if (type === 662) response = claimAchievementAward(model, input);

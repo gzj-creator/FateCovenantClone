@@ -10,7 +10,6 @@ import { createGameFixture } from './helpers/game-fixture.mjs';
 const codec = createGameCodec(), tables = { ...readGameTables(), Hero: readHeroTables().Hero };
 const I32_MAX = 2147483647, U32_MAX = 4294967295, I64_MAX = '9223372036854775807';
 const families = [
-  { label: 'artifact', id: 200110, module: 50, slot: 0, schema: 'pb_artifact_info', list: 'artifact_list', row: { tid: '200110' }, field: 'num', max: I32_MAX },
   { label: 'skin', id: 100212, module: 65, slot: 0, schema: 'pb_skin_info', list: 'skin_list', row: { id: '100212' }, field: 'num', max: I32_MAX },
   { label: 'fantasy raw equipment', id: 1100119, module: 518, slot: 0, schema: 'pb_fantasy_equip_res', list: 'raw_equips', row: { tid: 1100119 }, field: 'num', max: I32_MAX },
   { label: 'treasure chips', id: 130117, module: 534, slot: 0, schema: 'pb_treasure_data', list: 'treasure_list', row: { tid: '130117' }, field: 'chip_num', max: U32_MAX },
@@ -40,6 +39,15 @@ for (const family of families) test(`${family.label} respects its actual protobu
   assert.throws(() => store.transaction(model => grantResources(model, [[family.id, 1]], tables, { codec })),
     error => error.code === 1 && /limit/i.test(error.message));
   assert.deepEqual(store.state(), before);
+});
+
+test('artifact keeps num at 1 and converts duplicate copies into chips with overflow protection', t => {
+  const { store } = createGameFixture(t, codec);
+  const artifactFamily = { module: 50, slot: 0, schema: 'pb_artifact_info', list: 'artifact_list' };
+  store.transaction(model => grantResources(model, [[300310, 2]], tables, { codec }));
+  const row = readModule(store, artifactFamily).artifact_list.find(entry => Number(entry.tid) === 300310);
+  assert.equal(Number(row.num), 1);
+  assert.equal(String(store.read().resources.get('428002')?.num), '60');
 });
 
 test('hero count cannot wrap the signed int32 count in the saved hero protocol', t => {

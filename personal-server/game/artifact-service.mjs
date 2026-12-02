@@ -1,5 +1,5 @@
 import { GameError } from './hero-progression.mjs';
-import { consumeResources } from './resources.mjs';
+import { consumeResources, grantResources } from './resources.mjs';
 import { readArtifactTables, UR_STAR_STONE_TID } from '../config/artifact-tables.mjs';
 import { serializedBinary } from '../protocol/game-codec.mjs';
 import {
@@ -68,7 +68,7 @@ function emptyInfo() {
   };
 }
 
-export function createArtifactService({ store, codec, tables = readArtifactTables(), logger = () => {} }) {
+export function createArtifactService({ store, codec, tables = readArtifactTables(), gameTables = null, logger = () => {} }) {
   if (!store?.transaction || !store?.inspect) throw new Error('Artifact store is unavailable');
   const log = event => { try { logger(event); } catch {} };
 
@@ -299,13 +299,27 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
     return store.transaction(model => {
       const { modules, info } = readInfo(model);
       let changed = false;
+      const chipCompensation = [];
       for (const row of info.artifact_list ?? []) {
         const tid = Number(row.tid);
         if (!Number.isSafeInteger(tid) || !tables.artifact(tid)) continue;
+        const previousNum = Number(row.num ?? 0);
         const result = ownedRow(info, tid);
+        if (previousNum > 1) {
+          row.num = 1;
+          changed = true;
+          const chipTid = Number(result.config?.chip ?? 0);
+          const chipNeedNum = Number(gameTables?.Chip?.get?.(chipTid)?.need_num ?? 0);
+          if (chipTid > 0 && chipNeedNum > 0) {
+            chipCompensation.push([chipTid, (previousNum - 1) * chipNeedNum]);
+          }
+        }
         changed = changed || result.changed;
       }
       if (changed) writeInfo(model, modules, info);
+      if (chipCompensation.length && gameTables) {
+        grantResources(model, chipCompensation, gameTables, { codec });
+      }
       return { artifacts: (info.artifact_list ?? []).length, changed };
     });
   }

@@ -236,36 +236,6 @@
       }
     },
     {
-      "type": 1308,
-      "name": "req_refresh_figure_red",
-      "module": "RoleCmd",
-      "requires": [
-        1051
-      ],
-      "evidence": {
-        "scope": "same_file_unique",
-        "funOpenConstants": [
-          "TID_ROLE_FIGURE_RANK"
-        ],
-        "namespaceAffinity": [
-          "FIGURE"
-        ],
-        "candidates": [
-          {
-            "file": "17674965087217110000-RoleFigureMgr.lua.bin",
-            "module": "RoleCmd",
-            "prototype": 22,
-            "tgetsPc": 29,
-            "callPc": 32,
-            "directIds": [],
-            "fileIds": [
-              1051
-            ]
-          }
-        ]
-      }
-    },
-    {
       "type": 1309,
       "name": "req_set_figure_sex",
       "module": "RoleCmd",

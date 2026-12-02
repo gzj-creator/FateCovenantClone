@@ -409,7 +409,7 @@ export function createWalletService({
   const supported = (row, availability = liveAvailability) => {
     if (!row) return false;
     if (diamondFunds.supports(row)) return true;
-    if (permanentCards.supports(row)) return true;
+    if (permanentCards.supports(row)) return permanentCards.isCashProduct(row);
     if (Number(row.type) === 130) return permits.supports(row);
     // Only cash monthly cards are advertised to the SDK/native 16004 payment
     // list. Free and resource-priced cards still use the shared 16005 path.
@@ -804,7 +804,12 @@ export function createWalletService({
       if (Number(product.pay_type) === 0) recordRecharge(login, product_id, product.price, purchasedAt);
       const giftRecord = product.can_buy_times > 0 ? codec.pack('pb_buy_gift_record', { recharge_tid: product_id, buy_time: purchasedAt }) : null;
       if (giftRecord) addBuyGiftRecord(login, product_id, purchasedAt);
-      const extraRetList = [...(diamondFundPurchase?.extraRetList ?? []), ...(monthlyCardPurchase?.extraRetList ?? []), ...(permit?.extraRetList ?? [])];
+      const extraRetList = [
+        ...(diamondFundPurchase?.extraRetList ?? []),
+        ...(monthlyCardPurchase?.extraRetList ?? []),
+        ...(permanentCardPurchase?.extraRetList ?? []),
+        ...(permit?.extraRetList ?? [])
+      ];
       if (giftRecord) extraRetList.push({ flag: GIFT_BUY_RECORD_HANDLE, data: giftRecord });
       const dailyDiscount = dailyPlan ? setDailyDiscountInfo(modules, dailyPlan.info) : null;
       if (dailyDiscount) extraRetList.push({ flag: DAILY_DISCOUNT_HANDLE, data: dailyDiscount });
@@ -1020,19 +1025,22 @@ export function createWalletService({
         extra_ret_list: recharge.extra_ret_list ?? []
       };
     }
+    const permanentCardActivationCost = permanentCard ? permanentCards.activationCost(product) : [];
     if (!heroGift && !petGift && !premiumGift && !groupBuyGift) {
       if (Number(product.sync_handle ?? 0) !== 0) {
         throw new GameError(5, 'This gift needs an additional gameplay handler');
       }
-      if (!rewardsAreHandled(product) && !hasCompleteRewards(product)) {
+      if (!permanentCard && !rewardsAreHandled(product) && !hasCompleteRewards(product)) {
         throw new GameError(5, 'Gift has no configured rewards');
       }
-      if (!rewardsAreHandled(product)) throw new GameError(5, 'Gift reward needs an explicit gameplay handler');
+      if (!permanentCard && !rewardsAreHandled(product)) throw new GameError(5, 'Gift reward needs an explicit gameplay handler');
     } else if (!hasCompleteRewards(product)) {
       throw new GameError(5, 'Gift has no configured rewards');
     }
     if (free) {
       if (Number(product.price) !== 0) throw new GameError(5, 'Free gift has an invalid price');
+    } else if (permanentCard && Number(product.pay_type) === 2) {
+      if (!permanentCardActivationCost.length) throw new GameError(5, 'Permanent card activation item is invalid');
     } else if (Number(product.pay_type) === 1) {
       if (!Number.isSafeInteger(itemPrice) || itemPrice <= 0
         || !Number.isSafeInteger(Number(product.cost_item)) || Number(product.cost_item) <= 0) {
@@ -1123,13 +1131,17 @@ export function createWalletService({
       const changes = [];
       if (Number(product.pay_type) === 1) {
         changes.push(...consumeResources(model, [[Number(product.cost_item), itemPrice]]).changes);
+      } else if (permanentCardActivationCost.length) {
+        changes.push(...consumeResources(model, permanentCardActivationCost.map(([tid, count]) => [tid, count * buy_num])).changes);
       }
-      changes.push(...grantPurchaseRewards(
-        model,
-        db,
-        product.reward_tid.map((tid, i) => [tid, Number(product.reward_count[i]) * buy_num]),
-        purchasedAt
-      ).changes);
+      if (Array.isArray(product.reward_tid) && product.reward_tid.length) {
+        changes.push(...grantPurchaseRewards(
+          model,
+          db,
+          product.reward_tid.map((tid, i) => [tid, Number(product.reward_count[i]) * buy_num]),
+          purchasedAt
+        ).changes);
+      }
       const monthlyCardPurchase = monthlyCard
         ? monthlyCards.purchase({ model, product, at: purchasedAt })
         : null;
@@ -1163,6 +1175,7 @@ export function createWalletService({
       const extraRetList = [
         ...(diamondFundPurchase?.extraRetList ?? []),
         ...(monthlyCardPurchase?.extraRetList ?? []),
+        ...(permanentCardPurchase?.extraRetList ?? []),
         ...(permit?.extraRetList ?? [])
       ];
       if (!petGift && !premiumGift && !groupBuyGift) {

@@ -222,5 +222,14 @@ export function createActivitySettlementService({
     return true;
   }
 
-  return { settle, onStageChanged };
+  function assertCanSettle(change) {
+    const srv = serverId(change);
+    const actId = integer(change?.actId, 'actId');
+    const periodNo = integer(change?.periodNo, 'periodNo');
+    const instance = activityStore.instance(srv, actId, periodNo);
+    if (!instance) throw new GameError(5, 'Activity settlement instance does not exist');
+    return handlerFor(instance, change);
+  }
+
+  return { assertCanSettle, settle, onStageChanged };
 }

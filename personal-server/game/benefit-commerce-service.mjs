@@ -153,14 +153,27 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
       const card = readPermanentCard(modules);
       if (!card.element_list.length) throw new GameError(5, 'Permanent card is not active');
       const awards = [];
+      const claimedCards = [];
       for (const element of card.element_list) {
         const config = tables.PermanentCard?.get(Number(element.tid));
         if (!config) throw new GameError(5, 'Permanent card configuration is unavailable');
-        if (Number(element.last_reward_day) === today) throw new GameError(310, 'Permanent card reward already claimed');
-        awards.push(...(Array.isArray(config.reward) ? config.reward : []));
+        if (Number(element.last_reward_day) === today) continue;
+        const extDateByItem = new Map(
+          (Array.isArray(config.ext_award_date) ? config.ext_award_date : [])
+            .filter(entry => Array.isArray(entry) && entry.length >= 2)
+            .map(([itemTid, unlockAt]) => [Number(itemTid), Number(unlockAt)])
+        );
+        for (const reward of Array.isArray(config.reward) ? config.reward : []) {
+          const itemTid = Number(reward?.[0]);
+          const unlockAt = extDateByItem.get(itemTid);
+          if (unlockAt !== undefined && at < unlockAt) continue;
+          awards.push(reward);
+        }
         element.last_reward_day = today;
         element.data_version = Number(element.data_version ?? 0) + 1;
+        claimedCards.push(Number(element.tid));
       }
+      if (!claimedCards.length) throw new GameError(310, 'Permanent card reward already claimed');
       const res = grantResources(model, awards, tables, { codec });
       modules.set(PERMANENT_CARD_MODULE_ID, serializedBinary(codec.pack('pb_permanent_card', card)));
       model.state.modules.value = [...modules];

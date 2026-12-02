@@ -3,10 +3,12 @@ import { GameError } from './hero-progression.mjs';
 
 const PERMANENT_CARD_MODULE = 62;
 const PERMANENT_CARD_RECHARGE = 29;
+export const PERMANENT_CARD_HANDLE_FLAG = 22;
 
-// PermanentCardNode activates the row locally after a successful recharge, but
-// login module 62 is the durable state. Keep that module in the purchase
-// transaction so relogin/restart does not make a bought card appear buyable.
+// RechargeTable.Handle[22] binds recharge_type 29 (permanent cards) to the
+// client's recharge sync pipeline. Persist login module 62 and return flag 22
+// in extraRetList so both the live session and subsequent relogins show the
+// card as active immediately.
 export function createPermanentCardService({ codec, tables }) {
   const unpack = moduleValue => codec.unpack('pb_permanent_card', rawBinary(moduleValue));
   const cardByRecharge = new Map();
@@ -16,7 +18,10 @@ export function createPermanentCardService({ codec, tables }) {
     for (const rechargeTid of [Number(card.recharge), Number(card.discount_recharge)]) {
       if (!Number.isSafeInteger(rechargeTid) || rechargeTid <= 0) continue;
       const product = tables.Recharge.get(rechargeTid);
-      if (!product || Number(product.type) !== PERMANENT_CARD_RECHARGE || Number(product.pay_type) !== 0) continue;
+      if (!product || Number(product.type) !== PERMANENT_CARD_RECHARGE) continue;
+      const payType = Number(product.pay_type);
+      const itemActivation = payType === 2 && Number(card.active_item) > 0 && Number(card.active_num) > 0;
+      if (payType !== 0 && !itemActivation) continue;
       if (!cardByRecharge.has(rechargeTid)) cardByRecharge.set(rechargeTid, { ...card, tid: cardTid });
     }
   }
@@ -24,6 +29,18 @@ export function createPermanentCardService({ codec, tables }) {
   function supports(product) {
     return Number(product?.type) === PERMANENT_CARD_RECHARGE
       && cardByRecharge.has(Number(product?.tid));
+  }
+
+  function isCashProduct(product) {
+    return supports(product) && Number(product?.pay_type) === 0;
+  }
+
+  function activationCost(product) {
+    if (!supports(product) || Number(product?.pay_type) !== 2) return [];
+    const card = cardByRecharge.get(Number(product.tid));
+    return Number(card?.active_item) > 0 && Number(card?.active_num) > 0
+      ? [[Number(card.active_item), Number(card.active_num)]]
+      : [];
   }
 
   function readInfo(modules) {
@@ -55,7 +72,11 @@ export function createPermanentCardService({ codec, tables }) {
     const data = codec.pack('pb_permanent_card', info);
     modules.set(PERMANENT_CARD_MODULE, serializedBinary(data));
     model.state.modules.value = [...modules];
-    return { cardId: Number(card.tid), info };
+    return {
+      cardId: Number(card.tid),
+      info,
+      extraRetList: [{ flag: PERMANENT_CARD_HANDLE_FLAG, data }]
+    };
   }
 
   function restoreFromOrders({ modules, rows }) {
@@ -80,5 +101,8 @@ export function createPermanentCardService({ codec, tables }) {
     return true;
   }
 
-  return { supports, assertPurchaseAvailable, purchase, restoreFromOrders, readInfo, cardByRecharge };
+  return {
+    supports, isCashProduct, activationCost, assertPurchaseAvailable, purchase, restoreFromOrders, readInfo, cardByRecharge,
+    handleFlag: PERMANENT_CARD_HANDLE_FLAG
+  };
 }

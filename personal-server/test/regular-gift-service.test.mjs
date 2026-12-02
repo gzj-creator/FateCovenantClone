@@ -96,8 +96,8 @@ test('all configured mall gift SKUs are mapped and every limited SKU reaches sol
   const weekly = rowFor(info, 2).buy_limit_info;
   assert.ok(Number(daily.refresh_time) > FIXED_NOW);
   assert.ok(Number(weekly.refresh_time) > FIXED_NOW);
-  assert.equal(Number(rowFor(info, 22).buy_limit_info.refresh_time), 0);
-  assert.equal(Number(rowFor(info, 25).buy_limit_info.refresh_time), 0);
+  assert.ok(Number(rowFor(info, 22).buy_limit_info.refresh_time) > FIXED_NOW);
+  assert.ok(Number(rowFor(info, 25).buy_limit_info.refresh_time) > FIXED_NOW);
 });
 test('daily and weekly mall purchase counters roll over while lifetime counters remain', () => {
   const service = createRegularGiftService({ codec, tables });

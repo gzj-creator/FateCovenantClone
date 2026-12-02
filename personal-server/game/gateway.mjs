@@ -759,7 +759,7 @@ export function createLocalGame({
     createDevelopExtraService({ store, codec, now: clock })
   ];
   // ArtifactCmd 37060-37075 also normalizes historical module 50 grant rows.
-  const artifact = createArtifactService({ store, codec, logger });
+  const artifact = createArtifactService({ store, codec, gameTables: tables, logger });
   const relic = createRelicService({ store, codec, tables: readRelicTables(), resourceTables: tables, random, now });
   const cabin = createCabinService({ store, codec, heroTables });
   const houseAssistant = createHouseAssistantService({
@@ -872,6 +872,7 @@ export function createLocalGame({
   const activityRuntime = createActivityRuntime({
     store, calendar, tables, activityStore, featureService: features, now: clock, logger,
     onSettle: change => {
+      activitySettlement.assertCanSettle(change);
       const file = backupSqlite(store, {
         directory: path.join(dataDirectory, 'backups'),
         prefix: `activity-${change.actId}-${change.periodNo}`,
@@ -1669,6 +1670,7 @@ export function createLocalGame({
   const storyMissionArgument = data => singleIdArgument(data, 'Invalid story mission payload');
   const sockets = new Set();
   const socketRoles = new Map();
+  let closing = false;
   const isRoleOnline = id => [...socketRoles].some(([socket, roleId]) => roleId === id && !socket.destroyed);
   const mailOperations = mail.operations(serverId, activityStore.audit, () => subscribers.keys());
   const playerOperations = createPlayerOperations({
@@ -1757,7 +1759,7 @@ export function createLocalGame({
     socket.on('close', () => {
       unsubscribe(); sockets.delete(socket);
       socketRoles.delete(socket);
-      if (onlineGiftSessionAttempted) {
+      if (!closing && onlineGiftSessionAttempted) {
         try {
           const closeSession = () => onlineGift.endSession();
           if (connectionRoleId == null) closeSession();
@@ -4126,6 +4128,17 @@ export function createLocalGame({
       if (typeof host !== 'string' || host.length === 0) return Promise.reject(new TypeError('Invalid host'));
       return new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, () => resolve(server.address())); });
     },
-    close() { scheduler.stop(); for (const socket of sockets) socket.destroy(); return new Promise(resolve => server.close(() => { store.close(); resolve(); })); }
+    close() {
+      closing = true;
+      scheduler.stop();
+      const closedRoles = new Set();
+      for (const roleId of socketRoles.values()) {
+        if (roleId == null || closedRoles.has(roleId)) continue;
+        closedRoles.add(roleId);
+        try { store.runWithRole(roleId, () => onlineGift.endSession()); } catch {}
+      }
+      for (const socket of sockets) socket.destroy();
+      return new Promise(resolve => server.close(() => { store.close(); resolve(); }));
+    }
   };
 }

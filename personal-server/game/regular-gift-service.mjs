@@ -10,6 +10,7 @@ const REFRESH_DAILY = 1;
 const REFRESH_WEEKLY = 2;
 const REFRESH_PERIOD = 4;
 const REFRESH_LIFETIME = 6;
+const LIFETIME_REFRESH_HORIZON_SECONDS = 10 * 365 * DAY_SECONDS;
 
 function parsePayload(json) {
   try { return JSON.parse(json ?? '{}'); } catch { return {}; }
@@ -27,10 +28,12 @@ function nextWeeklyRefresh(at) {
 function refreshTimeFor(refreshType, at) {
   if (Number(refreshType) === REFRESH_DAILY) return nextDailyRefresh(at);
   if (Number(refreshType) === REFRESH_WEEKLY) return nextWeeklyRefresh(at);
-  // These mall rows are lifetime/no-reset or activity-period products. The
-  // currently shipped activity-period type has no groups and therefore no
-  // purchase counter that can expire in the client.
-  if ([0, REFRESH_PERIOD, REFRESH_LIFETIME].includes(Number(refreshType))) return 0;
+  // Lifetime/no-reset mall rows (such as Welcome Gift type 25 and type 22)
+  // must advertise a future refresh_time; sending 0 causes RegularGiftMgr to
+  // treat buy_num as expired and leave sold-out offers buyable.
+  if ([0, REFRESH_PERIOD, REFRESH_LIFETIME].includes(Number(refreshType))) {
+    return nextDailyRefresh(at) + LIFETIME_REFRESH_HORIZON_SECONDS;
+  }
   throw new Error('Unsupported RegularGift refresh type ' + refreshType);
 }
 

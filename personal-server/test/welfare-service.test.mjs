@@ -200,7 +200,7 @@ test('16005 passes fund, permanent card and both permit purchases through their 
   e.wallet.credit({ account_id: 'local-1', amount_cents: 100000, request_id: 'payment-classes-16005' });
   const products = [
     [155001, 76],
-    [490002, 73],
+    [490002, 22],
     [2000001, 9],
     [1300071, 116]
   ];

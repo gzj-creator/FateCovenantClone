@@ -27,6 +27,7 @@ export function createActivityRuntime({
   const clock = () => Math.floor(Number(now()) / 1000);
   const log = event => { try { logger(event); } catch {} };
   let lastTick = 0;
+  const reportedSettleFailures = new Map();
   const configFor = actId => tables?.ActFrameAct?.get(Number(actId)) ?? tables?.Activity?.get(Number(actId)) ?? null;
   const serverId = () => {
     if (Number.isSafeInteger(store.serverId) && store.serverId > 0) return store.serverId;
@@ -224,12 +225,19 @@ export function createActivityRuntime({
       };
       if (!managed && previous === 'running' && nextStage !== 'running'
         && !activityStore.settlementDone(srv, row.act_id, row.period_no, 0, 'lifecycle')) {
+        const failureKey = `${srv}:${change.actId}:${change.periodNo}`;
         try { onSettle?.({ ...change, row: result }); } catch (error) {
           // Keep the instance in running so the next scheduler tick retries. A
           // failed backup or settlement must never advance the visible stage.
-          log({ event: 'activity_settle_failed', actId: change.actId, periodNo: change.periodNo, message: error.message });
+          // Deduplicate repeated identical failure messages so an unproven
+          // family does not flood events.jsonl on every scheduler tick.
+          if (reportedSettleFailures.get(failureKey) !== error.message) {
+            reportedSettleFailures.set(failureKey, error.message);
+            log({ event: 'activity_settle_failed', actId: change.actId, periodNo: change.periodNo, message: error.message });
+          }
           continue;
         }
+        reportedSettleFailures.delete(failureKey);
         activityStore.markSettlement(srv, row.act_id, row.period_no, 0, 'lifecycle');
       }
       function recordTransition(db) {

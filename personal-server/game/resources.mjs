@@ -316,18 +316,45 @@ function grantFigure(model, id, amount, handler) {
   return String(amount);
 }
 
-function grantArtifact(modules, id, amount, codec) {
+function grantArtifact(model, modules, id, amount, gameTables, codec) {
   const data = readSerialized(modules, 50, 0, 'pb_artifact_info', { artifact_list: [], skill_list: [] }, codec);
   data.artifact_list ??= [];
   let row = data.artifact_list.find(entry => Number(entry.tid) === id);
+  const alreadyOwned = Boolean(row) && Number(row.num ?? 0) > 0;
   if (!row) { row = { tid: String(id), num: 0 }; data.artifact_list.push(row); }
   const tables = readArtifactTables();
   const config = tables.artifact(id);
   const updated = artifactResourceRow(row, config, tables.qualityOf(id));
-  updated.num = Number(checkedQuantity(updated.num, amount, INT32_MAX));
+  updated.num = 1;
   Object.assign(row, updated);
   writeSerialized(modules, 50, 0, 'pb_artifact_info', data, codec);
-  return { newNum: String(row.num), newBin: codec.pack('pb_artifact', row) };
+
+  const extraCopies = alreadyOwned ? Number(amount) : Math.max(0, Number(amount) - 1);
+  const extraChanges = [];
+  if (extraCopies > 0 && Number(config?.chip) > 0) {
+    const chipTid = Number(config.chip);
+    const chipNeedNum = Number(gameTables?.Chip?.get?.(chipTid)?.need_num ?? 0);
+    if (chipNeedNum > 0) {
+      const chipHandler = rewardHandlerFor(chipTid, gameTables);
+      if (chipHandler?.kind === 'item') {
+        const chipDelta = extraCopies * chipNeedNum;
+        const chipNewNum = grantItem(model, modules, chipTid, chipDelta, chipHandler);
+        extraChanges.push({
+          tid: String(chipTid),
+          new_num: String(chipNewNum),
+          diff_num: String(chipDelta),
+          new_bin: codec.pack('pb_res_obj', { tid: String(chipTid), num: String(chipNewNum) })
+        });
+      }
+    }
+  }
+  return {
+    alreadyOwned,
+    newNum: String(row.num),
+    diffNum: alreadyOwned ? '0' : '1',
+    newBin: codec.pack('pb_artifact', row),
+    extraChanges
+  };
 }
 
 function grantSkin(modules, id, amount, codec) {
@@ -469,10 +496,17 @@ export function grantResources(model, awards, tables, options = {}) {
       case 'figure': newNum = grantFigure(model, id, amount, handler); break;
       case 'relic': newNum = grantRelic(modules, id, amount, codec); break;
       case 'artifact': {
-        const result = grantArtifact(modules, id, amount, codec);
-        newNum = result.newNum;
-        changeExtra = { new_bin: result.newBin };
-        break;
+        const result = grantArtifact(model, modules, id, amount, tables, codec);
+        if (!result.alreadyOwned || !result.extraChanges.length) {
+          changes.push({
+            tid: String(id),
+            new_num: String(result.newNum),
+            diff_num: String(result.diffNum),
+            new_bin: result.newBin
+          });
+        }
+        for (const extraChange of result.extraChanges) changes.push(extraChange);
+        continue;
       }
       case 'skin': newNum = grantSkin(modules, id, amount, codec); break;
       case 'pet':

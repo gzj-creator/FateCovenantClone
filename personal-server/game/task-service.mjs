@@ -12,6 +12,8 @@ const DESTINY_MODULE = 107;
 const ELITE_MISSION_MODULE = 140;
 const ROLE_STATISTICS_TYPE = 0;
 const MAIN_LINEAR_TASK_PROGRESS = 1201;
+const ROLE_LEVEL_PROGRESS = 1;
+const ROLE_RANK_PROGRESS = 154;
 const DESTINY_REAL_STAGE_PROGRESS = 155;
 const HERO_MAX_STAR_PROGRESS = 66;
 const HERO_MAX_MASTERY_BREAK_PROGRESS = 81;
@@ -103,6 +105,12 @@ export function currentTaskProgress(model, config, codec, tables) {
   }
   const typeConfig = tables.TaskType.get(taskType);
   if (typeConfig?.progress_type === 2) return totalStatisticProgress(model, config, codec, tables);
+  if (typeConfig?.progress_type === 1 && Number(typeConfig.progress_fun) === ROLE_LEVEL_PROGRESS) {
+    return Number(model.role?.level ?? 0);
+  }
+  if (typeConfig?.progress_type === 1 && Number(typeConfig.progress_fun) === ROLE_RANK_PROGRESS) {
+    return Number(model.role?.rank ?? 0);
+  }
   if (typeConfig?.progress_type === 1 && Number(typeConfig.progress_fun) === DESTINY_REAL_STAGE_PROGRESS) {
     return destinyStageProgress(model, codec);
   }

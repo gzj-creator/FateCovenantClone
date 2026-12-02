@@ -246,7 +246,12 @@ test('permanent card purchase persists module 62, dispatches a recharge event an
 
   env.wallet.buy({ product_id: 490002, request_id: 'permanent-card-first' });
   const purchase = latestPurchase(env);
-  assert.deepEqual(flags(purchase), [73]);
+  assert.deepEqual(flags(purchase), [22, 73]);
+  const syncData = purchase.extra_ret_list.find(entry => Number(entry.flag) === 22).data;
+  assert.deepEqual(
+    codec.unpack('pb_permanent_card', Buffer.isBuffer(syncData) ? syncData : Buffer.from(syncData, 'base64')).element_list.map(row => Number(row.tid)),
+    [2]
+  );
   assert.deepEqual(permanentCardInfo(env.store).element_list.map(row => Number(row.tid)), [2]);
   assert.throws(
     () => env.wallet.buy({ product_id: 490003, request_id: 'permanent-card-discount-repeat' }),
