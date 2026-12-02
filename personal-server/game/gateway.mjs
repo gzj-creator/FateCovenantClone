@@ -289,6 +289,7 @@ export function createLocalGame({
   tournamentRoster = null,
   seedInitialGuild = false,
   guideAwards = readGuideAwards(),
+  veteranAccountIds = [],
   maxConnections = DEFAULT_MAX_CONNECTIONS,
   now = Date.now,
   random = Math.random,
@@ -1074,7 +1075,7 @@ export function createLocalGame({
     const gmEnabled = () => process.env.FC_ALLOW_GM_COMMANDS === '1' || store.read().state.gmEnabled === true;
     const roleService = createRoleService({
       store, codec, tables, heroTables, attributeTables, now: clock, logger, gmEnabled,
-      heroNumberVersion: () => combatSnapshot().version
+      heroNumberVersion: () => combatSnapshot().version, veteranAccountIds
     });
     const storyService = createStoryService({ store, codec, now: clock, logger });
     const cdkeyService = createCdkeyService({ store, codec, tables, now: clock, logger });

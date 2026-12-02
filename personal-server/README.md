@@ -109,6 +109,10 @@ node --test .\personal-server\test\server-list.test.mjs
 
 静态契约和证据见 `analysis/reports/private-client-16448/android-login/README.md`、`sdk-login-contract.json` 与 `sdk-login-evidence.json`。
 
+## 新手引导的节奏选择
+
+新号第一次进入主线可用客户端原弹窗选择从头开始或直入主题。要为人工核实的回归玩家提供「跳过前四章」，在启动服务前设置 `FC_TUTORIAL_VETERAN_ACCOUNTS` 为以逗号分隔的服务端 SDK 账号 ID（不是角色 ID、昵称或客户端自报值）。首次查询会固定该角色的选项；已经通关过主线的角色不受影响。两档规则与未恢复的资源包明细见 [R15](../agent/workflow/fixes/tutorial-skip-popup-20261202.md#r15-自选跳过引导)。
+
 ## 运行测试
 
 在项目根目录执行：

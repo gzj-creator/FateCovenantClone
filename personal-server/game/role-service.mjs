@@ -2,6 +2,7 @@ import { GameError } from './hero-progression.mjs';
 import { grantResources, consumeResources } from './resources.mjs';
 import { buildLineupAttrInfo } from './attribute-service.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
+import { createTutorialSkipService } from './tutorial-skip-service.mjs';
 import { E, binary, encodeEtf, rawBinary } from '../protocol/game-codec.mjs';
 
 // Block J role authority. RoleCmd stores everything that the client reads back
@@ -170,13 +171,14 @@ export function createRoleService(options) {
     store, codec, tables, heroTables, attributeTables,
     now = Date.now, logger = () => {}, gmEnabled = () => false,
     heroNumberVersion = () => 0,
-    veteranConfig = { min_level: 10, min_days: 7, skip_awards: [] }
+    veteranAccountIds = []
   } = options;
   const log = event => { try { logger(event); } catch {} };
   const stamp = () => new Date(now()).toISOString();
   const currentSeconds = () => Math.floor(now() / 1000);
   const maxRoleLevel = () => Number(tables?.RoleLevelSetting?.get?.(1)?.max_level ?? 300);
   const changeNameConfig = () => tables?.ChangeName?.get?.(1) ?? { res: 101500, res_count: 200, min_length: 1, max_length: 6 };
+  const tutorialSkip = createTutorialSkipService({ store, codec, tables, now, veteranAccountIds });
 
   function audit(db, roleId, command, detail) {
     db.prepare('INSERT INTO gm_audit_entries (role_id,command,detail_json,created_at) VALUES (?,?,?,?)')
@@ -201,12 +203,11 @@ export function createRoleService(options) {
     const next = {
       sundry_json: patch.sundry !== undefined ? JSON.stringify(patch.sundry) : row.sundry_json,
       recommend_lv: patch.recommend_lv !== undefined ? patch.recommend_lv : row.recommend_lv,
-      veteran_json: patch.veteran !== undefined ? JSON.stringify(patch.veteran) : row.veteran_json,
       pass_all_mission_at: patch.pass_all_mission_at !== undefined ? patch.pass_all_mission_at : row.pass_all_mission_at,
       watch_video_day: patch.watch_video_day !== undefined ? patch.watch_video_day : row.watch_video_day
     };
-    db.prepare('UPDATE role_profile_extra SET sundry_json=?,recommend_lv=?,veteran_json=?,pass_all_mission_at=?,watch_video_day=?,updated_at=? WHERE role_id=?')
-      .run(next.sundry_json, next.recommend_lv, next.veteran_json, next.pass_all_mission_at, next.watch_video_day, stamp(), roleId);
+    db.prepare('UPDATE role_profile_extra SET sundry_json=?,recommend_lv=?,pass_all_mission_at=?,watch_video_day=?,updated_at=? WHERE role_id=?')
+      .run(next.sundry_json, next.recommend_lv, next.pass_all_mission_at, next.watch_video_day, stamp(), roleId);
     return { ...row, ...next };
   }
 
@@ -362,39 +363,6 @@ export function createRoleService(options) {
     return store.transaction((model, db) => {
       writeExtra(db, model.state.roleId, { recommend_lv: level });
       return { value: { recommendLv: level }, data: null };
-    });
-  }
-
-  function checkVeteran() {
-    return store.transaction((model, db) => {
-      const created = Number(model.role.create_time ?? 0);
-      const days = created > 0 ? Math.floor((currentSeconds() - created) / DAY_SECONDS) + 1 : 1;
-      const eligible = Number(model.role.level ?? 1) >= Number(veteranConfig.min_level ?? 10)
-        && days >= Number(veteranConfig.min_days ?? 7);
-      const state = { eligible, level: Number(model.role.level ?? 1), days, checked_at: currentSeconds() };
-      writeExtra(db, model.state.roleId, { veteran: state });
-      // The client sends this as a sequenced request and keeps the hall loading
-      // until that sequence is acknowledged. The request has no recovered
-      // response schema, so reply with the protocol's empty success payload.
-      return { value: state, data: Buffer.alloc(0) };
-    });
-  }
-
-  function veteranSkip() {
-    return store.transaction((model, db) => {
-      const roleId = model.state.roleId;
-      const row = extra(db, roleId);
-      let state = {};
-      try { state = JSON.parse(row.veteran_json ?? '{}'); } catch {}
-      if (!state.eligible) throw new GameError(1, 'Role is not eligible for the veteran skip');
-      if (state.skipped) throw new GameError(310, 'Veteran skip was already used');
-      const awards = Array.isArray(veteranConfig.skip_awards) ? veteranConfig.skip_awards : [];
-      const granted = awards.length ? grantResources(model, awardPairs(awards), tables) : { changes: [] };
-      writeExtra(db, roleId, { veteran: { ...state, skipped: true, skipped_at: currentSeconds() } });
-      return {
-        value: { skipped: true, changes: granted.changes.length },
-        data: codec.pack('pb_res_to_client', { changes: granted.changes, is_overflow: false })
-      };
     });
   }
 
@@ -954,8 +922,8 @@ export function createRoleService(options) {
         // successful application-level acknowledgement for this ETF command.
         return { value: { ok: true }, data: Buffer.alloc(0) };
       case 110: return setRecommendLevel(context.etf);
-      case 111: return checkVeteran();
-      case 112: return veteranSkip();
+      case 111: return tutorialSkip.check();
+      case 112: return tutorialSkip.skip();
       case 161: return playerData(context.request);
       case 1301: return setRoleNameCommand(context.etf);
       case 1302: return randomRoleName();

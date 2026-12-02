@@ -97,6 +97,8 @@
 
 星火激活按 R13 核对的原门槛执行。通关主线 3-4（30204）开放功能 1022，命令 82601 检查该功能位。 [R13 星火激活门槛](../../agent/workflow/fixes/destiny-activation-20261129.md#r13-星火激活门槛)
 
+新号主动跳过新手引导使用 [R15 原弹窗与档位](../../agent/workflow/fixes/tutorial-skip-popup-20261202.md#r15-自选跳过引导)。不把跳过作为修复正常引导的替代，不按当前区服角色年龄、等级或自报认定回归资格。
+
 本次只许可下列既有通道作为兼容R1，指纹见[系统调查源码清单](../../analysis/scratchpad/activity-schedule-20261115/instances/decision-source-manifest.json)，不将数字升级为原版：
 
 | 兼容通道 | R1唯一选择 | 精确边界 |

@@ -272,8 +272,7 @@ test('temporary TCP gateway routes cooperation commands and decodes client respo
 
   const veteran = await request(111, 7, empty);
   assert.equal(veteran.seq, 7);
-  assert.equal(veteran.err, undefined);
-  assert.equal(Buffer.from(veteran.data ?? '', 'base64').length, 0);
+  assert.equal(veteran.err.err, 1);
   const netOk = await request(109, 8, empty);
   assert.equal(netOk.seq, 8);
   assert.equal(netOk.err, undefined);

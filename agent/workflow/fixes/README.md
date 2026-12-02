@@ -118,6 +118,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | M1 | 家园任务已领取仍显示可领，点击无反应 | [only-state-task-state-20261118.md](only-state-task-state-20261118.md) | `TaskType 1803 ONLY_STATE` 误用选人/计数条件；家园、宠物、神器三入口已修，含首次、重复和重开库断言；已部署，任务界面验收待用户重登 |
 | G6 | 引导 205020 完成后不接 364070 | [guide-adventure-node-955-20261118.md](guide-adventure-node-955-20261118.md) | 隔离 APK 已复现；旅途地图未触发 364070，节点 955 由独立冒险笔记页面注册；后续未验收，未改业务 |
 | G7 | 四柱后点击「轻轻触碰」引导停住 | [guide-light-touch-artifact-20261129.md](guide-light-touch-artifact-20261129.md) | 圣器实时回包补齐对象，已领的旧档重登恢复中间检查点；107/107，含临时 TCP 与线上备份副本，未部署、真机待验 |
+| G8 | 新号不弹原版节奏选择，确认跳过不能迁移 | [tutorial-skip-popup-20261202.md](tutorial-skip-popup-20261202.md) | R15 原弹窗接入；组件与临时 TCP 通过，未部署或做 APK 验收 |
 | T1 | 设备网络 `Restore` 在缺失 ADB reverse 时提前中断 | [local-device-restore-20261118.md](local-device-restore-20261118.md) | 反向端口清理改为先删后查的幂等处理；reverse 已清场景 Restore→Setup、五条 NAT、四条 reverse 和客户端启动均通过 |
 | EL1 | 公网空服首个角色连接后立即断线 | [empty-realm-login-mask-20261118.md](empty-realm-login-mask-20261118.md) | `909103` 回包前功能服务接口缺失；空库首登及模块 3 遮罩纳入发布门禁，三服已部署，真机待重登 |
 | LT1 | 主线 3-4 已领，重登仍亮可领红点 | [main-linear-task-relogin-20261118.md](main-linear-task-relogin-20261118.md) | 模块 90 登录首槽下发线性领取状态；重开库 TCP 与 35 项专项通过，重复无奖励；未部署、APK 待验收 |

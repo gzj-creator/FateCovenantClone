@@ -169,9 +169,7 @@ test('role names use ChangeName, reject occupied names, persist, and decode rand
   await assert.rejects(() => role.execute(105, { etf: [1] }), error => error.code === 1);
   await assert.rejects(() => role.execute(105, { etf: { value: [], improper: true } }), error => error.code === 1);
 
-  const veteran = await role.execute(111, {});
-  assert.equal(veteran.value.eligible, false);
-  assert.equal(veteran.data.length, 0);
+  await assert.rejects(() => role.execute(111, {}), error => error.code === 1);
   await assert.rejects(() => role.execute(112, {}), error => error.code === 1);
 
   const level = await role.execute(1303, {});
@@ -191,16 +189,14 @@ test('role names use ChangeName, reject occupied names, persist, and decode rand
   assert.equal(env.store.inspect(db => db.prepare('PRAGMA user_version').get().user_version), 20);
 });
 
-test('veteran commands use an explicit local policy without an undefined configuration crash', async t => {
-  const env = setup(t, { level: 1, createdAt: Math.floor(NOW / 1000) - 8 * 86400 });
-  const role = env.role({ veteranConfig: { min_level: 1, min_days: 7, skip_awards: [[101500, 25]] } });
-  const checked = await role.execute(111, {});
-  assert.equal(checked.value.eligible, true);
-  assert.ok(checked.value.days >= 8);
-  const skipped = await role.execute(112, {});
-  assert.equal(skipped.value.skipped, true);
-  assert.equal(env.store.read().resources.get('101500').num, '25');
-  await assert.rejects(() => role.execute(112, {}), error => error.code === 310);
+test('tutorial checks never erase a legacy skip marker', async t => {
+  const env = setup(t);
+  const marker = JSON.stringify({ eligible: true, skipped: true });
+  env.store.inspect(db => db.prepare('INSERT INTO role_profile_extra (role_id,veteran_json,updated_at) VALUES (?,?,?)')
+    .run(ROLE_ID, marker, new Date(NOW).toISOString()));
+  const role = env.role();
+  for (const command of [111, 112]) await assert.rejects(() => role.execute(command, {}), error => error.code === 310);
+  assert.equal(env.store.inspect(db => db.prepare('SELECT veteran_json FROM role_profile_extra WHERE role_id=?').get(ROLE_ID).veteran_json), marker);
 });
 
 test('support commands commit client diagnostics, cdkeys and audited GM state', async t => {

@@ -176,6 +176,7 @@ const game = createLocalGame({
   localWallet: true,
   emptyRealm: publicDeployment != null,
   missionFightPlayback: true,
+  veteranAccountIds: (process.env.FC_TUTORIAL_VETERAN_ACCOUNTS ?? '').split(',').map(accountId => accountId.trim()).filter(Boolean),
   maxConnections,
   logger
 });
