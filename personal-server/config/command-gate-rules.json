@@ -206,96 +206,6 @@
       }
     },
     {
-      "type": 1304,
-      "name": "req_set_role_figure",
-      "module": "RoleCmd",
-      "requires": [
-        1051
-      ],
-      "evidence": {
-        "scope": "same_file_unique",
-        "funOpenConstants": [
-          "TID_ROLE_FIGURE_RANK"
-        ],
-        "namespaceAffinity": [
-          "FIGURE"
-        ],
-        "candidates": [
-          {
-            "file": "17674965087217110000-RoleFigureMgr.lua.bin",
-            "module": "RoleCmd",
-            "prototype": 16,
-            "tgetsPc": 24,
-            "callPc": 31,
-            "directIds": [],
-            "fileIds": [
-              1051
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "type": 1309,
-      "name": "req_set_figure_sex",
-      "module": "RoleCmd",
-      "requires": [
-        1051
-      ],
-      "evidence": {
-        "scope": "same_file_unique",
-        "funOpenConstants": [
-          "TID_ROLE_FIGURE_RANK"
-        ],
-        "namespaceAffinity": [
-          "FIGURE"
-        ],
-        "candidates": [
-          {
-            "file": "17674965087217110000-RoleFigureMgr.lua.bin",
-            "module": "RoleCmd",
-            "prototype": 24,
-            "tgetsPc": 27,
-            "callPc": 30,
-            "directIds": [],
-            "fileIds": [
-              1051
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "type": 1310,
-      "name": "req_set_figure_style",
-      "module": "RoleCmd",
-      "requires": [
-        1051
-      ],
-      "evidence": {
-        "scope": "same_file_unique",
-        "funOpenConstants": [
-          "TID_ROLE_FIGURE_RANK"
-        ],
-        "namespaceAffinity": [
-          "FIGURE"
-        ],
-        "candidates": [
-          {
-            "file": "17674965087217110000-RoleFigureMgr.lua.bin",
-            "module": "RoleCmd",
-            "prototype": 26,
-            "tgetsPc": 89,
-            "callPc": 92,
-            "directIds": [],
-            "fileIds": [
-              1051
-            ]
-          }
-        ]
-      }
-    },
-    {
       "type": 1312,
       "name": "req_up_rank",
       "module": "RoleCmd",
@@ -347,36 +257,6 @@
             "prototype": 43,
             "tgetsPc": 5,
             "callPc": 8,
-            "directIds": [],
-            "fileIds": [
-              1051
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "type": 1315,
-      "name": "req_role_figure_chat_bubble",
-      "module": "RoleCmd",
-      "requires": [
-        1051
-      ],
-      "evidence": {
-        "scope": "same_file_unique",
-        "funOpenConstants": [
-          "TID_ROLE_FIGURE_RANK"
-        ],
-        "namespaceAffinity": [
-          "FIGURE"
-        ],
-        "candidates": [
-          {
-            "file": "17674965087217110000-RoleFigureMgr.lua.bin",
-            "module": "RoleCmd",
-            "prototype": 41,
-            "tgetsPc": 33,
-            "callPc": 36,
             "directIds": [],
             "fileIds": [
               1051

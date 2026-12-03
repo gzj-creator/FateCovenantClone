@@ -122,7 +122,7 @@ test('preflight rejects unknown rewards and grants every dedicated family throug
   assert.equal(hasBit(Buffer.from(role.figure_have_info.stable_head_info, 'base64'), 1), true);
   assert.equal(hasBit(Buffer.from(role.figure_have_info.stable_frame_info, 'base64'), 5), true);
   assert.equal(hasBit(Buffer.from(role.figure_have_info.stable_title_info, 'base64'), 557), true);
-  assert.equal(hasBit(Buffer.from(role.figure_have_info.stable_bubble_info, 'base64'), 1001), true);
+  assert.equal(hasBit(Buffer.from(role.figure_have_info.stable_bubble_info, 'base64'), 1), true);
   assert.equal(store.read().resources.has('300610'), false);
   assert.equal(store.read().resources.has('3030501'), false);
 });

@@ -43,3 +43,14 @@
 - 唯一圣器发放固定 `pb_artifact.num = 1`，多余拷贝自动按 `Artifact.chip × Chip.need_num` 转碎片；登录归一化自动修复历史 `num > 1` 存档。
 - `RegularGift` 终身/不重置礼包必须下发未来时间戳 `refresh_time > at`，禁止下发 `0`。
 - `onSettle` 必须先通过 `assertCanSettle` 再备份 SQLite；`gateway.close()` 必须先同步结束在线礼包会话再关闭数据库。
+
+## 2026-12-03 下午增补修复（个性化、87301 传参、UR 图鉴提升）
+
+1. **永久卡每日领奖 `87301` 报参数错误**：实机日志 `events.jsonl` 证实客户端发 `87301` 时带 3 字节 ETF 整数参数（如 `2`），原 `assertNoArgument` 误拒。已改为 `optionalSingleId` 同时兼容单个 `cardTid` 和无参。
+2. **个性化头像框/聊天气泡未解锁与穿戴失败**：
+   - `FigureChatBubble` 位图偏移由误写的 `3000` 修正为 `4000`（`resources.mjs` / `role-service.mjs`），`roleService.ensureLoginState()` 自动将存量误写的高位气泡 bit（如 `400108` 的 bit `1001`）迁回 `bit - 1000`（bit `1`），并补齐默认/已穿戴头像与头像框位图；
+   - `new-account-state.mjs` 新号初始化即置位默认头像 `105308` 与默认头像框 `200108`；
+   - `1304` (`setFigure`) 改为按 `tid` 自动识别 `head/frame/title/bubble` 写入对应槽位；
+   - 从 `command-gate-rules.json` 移除 `1304/1309/1310/1315` 上误挂的 Lv31 `funId 1051` 门禁（保留 `1312/1313`）。
+3. **图鉴点亮后点击提升无反应**：`HeroTable.Handbook` 中 UR（60）/SP（70）英雄从 `star = 5` 开始（不存在 `6006000..6006004`）。`hero-handbook-service.mjs` 的 `initialRecord` 改为使用 `target.config.star`，`advanceRecord` 与 `ensureLoginState` 自动将存量低于基础星级的记录（如角色 1 的 `5040201` `star: 2 -> 5`）修复至基础星级，下次 `644` 正常升至 `6`。
+

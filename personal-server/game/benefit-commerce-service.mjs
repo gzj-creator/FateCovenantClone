@@ -132,6 +132,18 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
     throw new GameError(1, label + ' takes no arguments');
   }
 
+  function optionalSingleId(value, label) {
+    if (value === undefined || value === null || value === '') return null;
+    if (Array.isArray(value)) {
+      if (value.length === 0) return null;
+      if (value.length > 1) throw new GameError(1, label + ' accepts at most one id');
+      return optionalSingleId(value[0], label);
+    }
+    const number = Number(value);
+    if (!Number.isSafeInteger(number) || number <= 0) throw new GameError(1, label + ' id is invalid');
+    return number;
+  }
+
   function readPermanentCard(modules) {
     const moduleValue = modules.get(PERMANENT_CARD_MODULE_ID);
     if (!moduleValue) throw new GameError(5, 'Permanent card login data is unavailable');
@@ -142,19 +154,23 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
   }
 
   // 87301 req_permanent_card_award：永久卡行的 reward 是每日领取的固定奖励，
-  // day_limit 是天数上限。登录模块 62 的 element_list.last_reward_day 记录最后
-  // 领取日（04:00 UTC+8 跨日），与 126/134 等日常模块使用同一套日索引。
+  // day_limit 是天数上限。客户端可传单个 cardTid（如 2 表示领航永久卡），也可
+  // 省略参数以领取全部已激活且当日未领的永久卡。
   function permanentCardAward(input) {
-    assertNoArgument(input?.value ?? input, 'Permanent card award');
+    const requestedTid = optionalSingleId(input?.value ?? input, 'Permanent card award');
     const at = Math.floor(Number(now()) / 1000);
     const today = dayIndex(at);
     const result = store.transaction(model => {
       const modules = new Map(model.state.modules.value);
       const card = readPermanentCard(modules);
       if (!card.element_list.length) throw new GameError(5, 'Permanent card is not active');
+      const targets = requestedTid === null
+        ? card.element_list
+        : card.element_list.filter(element => Number(element.tid) === requestedTid);
+      if (!targets.length) throw new GameError(5, 'Permanent card is not active');
       const awards = [];
       const claimedCards = [];
-      for (const element of card.element_list) {
+      for (const element of targets) {
         const config = tables.PermanentCard?.get(Number(element.tid));
         if (!config) throw new GameError(5, 'Permanent card configuration is unavailable');
         if (Number(element.last_reward_day) === today) continue;

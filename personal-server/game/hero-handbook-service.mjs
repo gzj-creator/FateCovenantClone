@@ -109,7 +109,7 @@ function initialRecord(target) {
   return {
     tid: target.tid,
     quality: uint32(target.config.quality ?? 0, 'quality', target.tid),
-    star: 0,
+    star: uint32(target.config.star ?? 0, 'star', target.tid),
     is_mutant: target.isMutant
   };
 }
@@ -122,7 +122,8 @@ function initialRecord(target) {
 function advanceRecord(record, target, availableQualities) {
   const maxStar = target.maxStar;
   const maxQuality = target.maxQuality;
-  const currentStar = record.star;
+  const baseStar = uint32(target.config.star ?? 0, 'star', target.tid);
+  const currentStar = Math.max(record.star, Math.min(maxStar, baseStar));
   const currentQuality = record.quality;
   let star = currentStar;
   let quality = currentQuality;
@@ -202,13 +203,20 @@ export function createHeroHandbookService({ store, codec, heroTables, tables, lo
     log({ event: 'hero_handbook_ensureLoginState_entry' });
     return store.transaction(model => {
       const { modules, module, records, ownRev } = readHandbook(model);
-      const known = new Set(records.map(record => record.tid));
+      const targets = ownedTargets(model.heroInfo, heroTables);
+      const byTid = new Map(records.map(record => [record.tid, record]));
       let added = 0;
-      for (const target of ownedTargets(model.heroInfo, heroTables).values()) {
-        if (known.has(target.tid)) continue;
-        records.push(initialRecord(target));
-        known.add(target.tid);
-        added++;
+      for (const target of targets.values()) {
+        const existing = byTid.get(target.tid);
+        if (!existing) {
+          const created = initialRecord(target);
+          records.push(created);
+          byTid.set(target.tid, created);
+          added++;
+          continue;
+        }
+        const floorStar = Math.min(target.maxStar, uint32(target.config.star ?? 0, 'star', target.tid));
+        if (existing.star < floorStar) existing.star = floorStar;
       }
       writeRecords(model, modules, module, records, ownRev);
       return { recordCount: records.length, added, removed: 0 };

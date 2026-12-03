@@ -1,4 +1,5 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { setBit } from './bit-block.mjs';
 import { gameDayIndex } from './time.mjs';
 
 // The captured login fixture starts at role level 9. A new account must not
@@ -210,17 +211,23 @@ export function createNewAccountModules({ modules, codec, roleName, starter = {}
   role.create_time = nowSeconds;
   role.level_reward_record = 0;
   role.set_name_times = 0;
+  const defaultHeadTid = Number(starter.defaultHead ?? 105308);
+  const defaultFrameTid = Number(starter.defaultFrame ?? 200108);
+  const defaultHeadBit = Math.floor((defaultHeadTid - 8) / 100) - 1000;
+  const defaultFrameBit = Math.floor((defaultFrameTid - 8) / 100) - 2000;
   role.figure_simple_info = {
-    head_info: { tid: String(starter.defaultHead ?? 105308) },
-    frame_info: { tid: String(starter.defaultFrame ?? 200108) },
-    default_head: String(starter.defaultHead ?? 105308),
+    head_info: { tid: String(defaultHeadTid) },
+    frame_info: { tid: String(defaultFrameTid) },
+    default_head: String(defaultHeadTid),
     style_id: '300003',
     rank: 1
   };
   role.figure_have_info = {
     limit_head_list: [], limit_frame_list: [], limit_title_list: [],
     inactive_title_list: [], limit_bubble_list: [],
-    stable_head_info: '', stable_frame_info: '', stable_head_red: '', stable_frame_red: ''
+    stable_head_info: defaultHeadBit >= 0 ? setBit(Buffer.alloc(0), defaultHeadBit).toString('base64') : '',
+    stable_frame_info: defaultFrameBit >= 0 ? setBit(Buffer.alloc(0), defaultFrameBit).toString('base64') : '',
+    stable_head_red: '', stable_frame_red: ''
   };
   role.res = { changes: [] };
   next.set(2, serializedBinary(codec.pack('to_client_role_info', role)));

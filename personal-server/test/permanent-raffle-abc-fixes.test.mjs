@@ -239,3 +239,55 @@ test('Welcome gift 2090008 purchase returns non-zero future refresh_time in flag
   assert.equal(Number(itemRow.buy_num), 1);
   assert.ok(Number(itemRow.refresh_time) > nowSec);
 });
+
+test('Permanent card 87301 accepts a single cardTid argument (e.g. [2]) in addition to empty args', t => {
+  const { store } = setupStore(t);
+  const nowSec = 1796226000;
+  const wallet = createWalletService({ store, codec, tables, now: () => nowSec });
+  const welfare = createWelfareService({ store, codec, tables, wallet, now: () => nowSec * 1000 });
+  const benefit = createBenefitCommerceService({ store, codec, tables, welfare, now: () => nowSec * 1000 });
+
+  wallet.credit({ account_id: 'local-1', amount_cents: 10000, request_id: 'card2-credit' });
+  wallet.buy({ product_id: 490003, request_id: 'card2-buy' });
+
+  const claimed = benefit.execute(87301, { value: [2] });
+  assert.ok(claimed.value.res.changes.some(c => c.tid === '393002' && c.diff_num === '3'));
+  assert.throws(() => benefit.execute(87301, { value: 2 }), error => error.code === 310);
+});
+
+test('UR hero handbook 5040201 starts at base star 5, repairs legacy star 2 on login, and raises 5 -> 6', async t => {
+  const { createHeroHandbookService } = await import('../game/hero-handbook-service.mjs');
+  const { store } = setupStore(t);
+  store.transaction(model => {
+    model.heroInfo.hero_list.push({
+      tid: '5040201', count: 1, uid: '5040201', level: 15, star: 10, star_progress: 0,
+      breakthrough_level: 1, source: 1, quality: 60,
+      relic: [], up_star_high_consume: [], source_point_list: [], pendant_select_list: []
+    });
+  });
+  const handbook = createHeroHandbookService({ store, codec, heroTables, tables });
+  handbook.ensureLoginState();
+  const raised = handbook.raiseOne(5040201);
+  assert.equal(raised.value.records[0].star, 6);
+  assert.equal(raised.value.records[0].quality, 60);
+});
+
+test('Personalization 1304 equips unlocked frame 200508 and ensureLoginState repairs legacy bubble bit 1001 -> 1', async t => {
+  const { createRoleService } = await import('../game/role-service.mjs');
+  const { setBit } = await import('../game/bit-block.mjs');
+  const { store } = setupStore(t);
+  store.transaction(model => {
+    grantResources(model, [[200508, 1]], tables, { codec });
+    model.role.figure_have_info ??= {};
+    model.role.figure_have_info.stable_bubble_info = setBit(Buffer.alloc(0), 1001).toString('base64');
+  });
+  const roleService = createRoleService({ store, codec, tables });
+  roleService.ensureLoginState();
+  const roleAfter = store.read().role;
+  assert.equal(hasBit(Buffer.from(roleAfter.figure_have_info.stable_bubble_info, 'base64'), 1), true);
+  assert.equal(hasBit(Buffer.from(roleAfter.figure_have_info.stable_bubble_info, 'base64'), 1001), false);
+
+  const equipped = await roleService.execute(1304, { etf: [200508] });
+  const simple = codec.unpack('pb_figure_simple_info', equipped.data);
+  assert.equal(String(simple.frame_info.tid), '200508');
+});

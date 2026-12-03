@@ -1180,6 +1180,7 @@ export function createLocalGame({
     });
     const fishingBenefits = activityRead.ensureActiveFishingBenefits();
     handbook.ensureLoginState();
+    roleService.ensureLoginState();
     heroFavor.ensureLoginState();
     heroExtra.ensureLoginState();
     artifact.ensureLoginState();

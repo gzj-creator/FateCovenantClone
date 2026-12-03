@@ -307,7 +307,7 @@ function grantFigure(model, id, amount, handler) {
     stable_head_info: 1000,
     stable_frame_info: 2000,
     stable_title_info: 3000,
-    stable_bubble_info: 3000
+    stable_bubble_info: 4000
   }[handler.field];
   const bit = familyOffset === undefined ? -1 : Math.floor((id - 8) / 100) - familyOffset;
   if (bit < 0) throw new GameError(5, 'Figure reward index is invalid');

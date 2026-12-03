@@ -230,7 +230,7 @@ export function createRoleService(options) {
   }
 
   function stableOffset(kind) {
-    return kind === 'head' ? 1000 : kind === 'frame' ? 2000 : 3000;
+    return kind === 'head' ? 1000 : kind === 'frame' ? 2000 : kind === 'bubble' ? 4000 : 3000;
   }
 
   function stableBit(kind, tid) {
@@ -427,17 +427,31 @@ export function createRoleService(options) {
     });
   }
 
+  function figureKindForTid(tid) {
+    const id = Number(tid);
+    if (figureRow('frame', id)) return 'frame';
+    if (figureRow('title', id)) return 'title';
+    if (figureRow('bubble', id)) return 'bubble';
+    return 'head';
+  }
+
   function setFigure(input) {
     const tid = firstInt(input);
     if (tid === null || tid < 0) throw new GameError(1, 'Invalid figure tid');
     return store.transaction((model, db) => {
       const figure = ensureFigure(model.role);
-      const entry = tid === 0
-        ? { tid: '0', expire_time: '0', is_red: false, level: 0 }
-        : ownedFigure(db, model.state.roleId, model.role, 'head', tid);
+      if (tid === 0) {
+        figure.head_info = { tid: '0', expire_time: '0', is_red: false, level: 0 };
+        return { value: { tid }, data: codec.pack('pb_figure_simple_info', figure) };
+      }
+      const kind = figureKindForTid(tid);
+      const entry = ownedFigure(db, model.state.roleId, model.role, kind, tid);
       if (!entry) throw new GameError(420, 'Figure is not owned');
-      figure.head_info = entry;
-      return { value: { tid }, data: codec.pack('pb_figure_simple_info', figure) };
+      if (kind === 'frame') figure.frame_info = entry;
+      else if (kind === 'title') figure.title_info = entry;
+      else if (kind === 'bubble') figure.chat_bubble = entry;
+      else figure.head_info = entry;
+      return { value: { tid, kind }, data: codec.pack('pb_figure_simple_info', figure) };
     });
   }
 
@@ -948,9 +962,59 @@ export function createRoleService(options) {
     }
   }
 
+  function ensureLoginState() {
+    return store.transaction(model => {
+      model.role.figure_have_info ??= {};
+      const have = model.role.figure_have_info;
+      let changed = false;
+
+      // Repair legacy chat-bubble bits written with offset 3000 instead of 4000
+      // (e.g. bubble 400108 stored at bit 1001 instead of bit 1).
+      const rawBubble = stableBytes(model.role, 'bubble');
+      if (rawBubble.length * 8 > 1000) {
+        let repaired = Buffer.alloc(0);
+        let migrated = false;
+        for (let bit = 0; bit < rawBubble.length * 8; bit++) {
+          if (!hasBit(rawBubble, bit)) continue;
+          if (bit >= 1000 && bit < 2000) {
+            repaired = setBit(repaired, bit - 1000);
+            migrated = true;
+          } else {
+            repaired = setBit(repaired, bit);
+          }
+        }
+        if (migrated) {
+          have.stable_bubble_info = repaired.toString('base64');
+          changed = true;
+        }
+      }
+
+      // Ensure equipped/default head and frame bits are present so Personalization
+      // shows owned starter cosmetics as unlocked.
+      const simple = model.role.figure_simple_info ?? {};
+      for (const [kind, tid] of [
+        ['head', Number(simple.default_head ?? 0)],
+        ['head', Number(simple.head_info?.tid ?? 0)],
+        ['frame', Number(simple.frame_info?.tid ?? 0)]
+      ]) {
+        const bit = stableBit(kind, tid);
+        if (bit < 0) continue;
+        const field = stableField(kind);
+        const current = stableBytes(model.role, kind);
+        if (!hasBit(current, bit)) {
+          have[field] = setBit(current, bit).toString('base64');
+          changed = true;
+        }
+      }
+
+      return { changed };
+    });
+  }
+
   return {
     supports: type => SUPPORTED.has(Number(type)),
     execute,
+    ensureLoginState,
     loginRedDots,
     loginChannelPush,
     recordSundry,
