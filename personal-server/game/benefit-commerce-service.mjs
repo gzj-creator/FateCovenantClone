@@ -2,9 +2,10 @@ import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { gameDayIndex } from './time.mjs';
+import { createDiamondFundService } from './diamond-fund-service.mjs';
 
-// 块 I（PAY-*，#212–#264）的命令入口。87301 永久卡每日奖励与 84602 公主体力
-// 补领在这里真实结算，16006 龙晶充值走既有 16005 链路；其余家族只有在请求、
+// 块 I（PAY-*，#212–#264）的命令入口。87301 永久卡每日奖励、84602 公主体力
+// 补领与 93201/93202 钻石基金领奖在这里真实结算，16006 龙晶充值走既有 16005 链路；其余家族只有在请求、
 // 状态迁移、奖励和持久化均可证明时才可落地。当前 APK 已补齐多张活动表，但表
 // 存在不等于购买、领奖、全服轮次和结算契约完整，因此未证明的命令继续 fail
 // closed，并把具体缺失的状态字段或事务写进拒绝原因。
@@ -12,7 +13,9 @@ export const PERMANENT_CARD_MODULE_ID = 62;
 export const PRINCESS_MODULE_ID = 126;
 export const BENEFIT_COMMANDS = Object.freeze({
   PERMANENT_CARD_AWARD: 87301,
-  PRINCESS_AWARD_SUPPLEMENT: 84602
+  PRINCESS_AWARD_SUPPLEMENT: 84602,
+  STEADY_FUND_AWARD: 93201,
+  FORTUNE_FUND_AWARD: 93202
 });
 
 const dayIndex = seconds => gameDayIndex(Number(seconds));
@@ -95,7 +98,6 @@ const REFUSAL_FAMILIES = [
   { card: 'PAY-ROLESHARE', types: [92501], reason: 'RoleShareTable 未导出：分享奖励配置无证据' },
   { card: 'PAY-CROSS', types: [92601, 92602, 92603], reason: 'CrossTable 未导出：跨服广告与功能奖励配置无证据' },
   { card: 'PAY-REDRAIN', types: [92901, 92902, 92903], reason: 'RedRainTable 未导出：红包雨轮次、权重与保底配置无证据' },
-  { card: 'PAY-DIAMONDFUND', types: [93201, 93202], reason: 'DiamondFundTable 的 Type/SteadyFundAward/FortuneFundAward 已可解码（含充值 tid、15 日奖励和幸运权重），但购买周期、day_award 领取选择、minimum_count 保底及 day_award_history 写回尚未由 Lua 或运行样本闭合' },
   { card: 'PAY-WEEKHUNT', types: [93401, 93402, 93403], reason: 'WeekHuntTable 字节码中的 TaskType/Period/Const/Task/Progress/OldTask 已可解码，Period/Const 也用于购买台账；但 93401/93402 的 task_id 进度来源、common_progress/week_common_task 位图编码与 93403 免费/升级礼包领取迁移仍缺 Lua 或运行样本证据' },
   { card: 'PAY-LINKGIFT', types: [97401], reason: 'LinkGiftTable 与 pb_link_gift_master 已导出，但 custom_list 的 normal_tid/choose_gift 选择约束、版本作用域、写回顺序及非法自选错误仍未由 Lua 与运行样本闭合' },
   { card: 'PAY-VIPLINK', types: [98001], reason: 'VipLinkTable 未导出：VIP 联动展示配置无证据' },
@@ -242,6 +244,26 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
     return { value: result, data: codec.pack('pb_princess_supplement_back', { supplement: result.supplement, res: result.res }) };
   }
 
+  function diamondFundAward(slotKey, input) {
+    const at = Math.floor(Number(now()) / 1000);
+    const diamondFunds = createDiamondFundService({ codec, tables });
+    const dayInput = input?.value ?? input;
+    const result = store.transaction(model => diamondFunds.claim({ model, slotKey, dayInput, at }));
+    log({
+      event: 'diamond_fund_award_claimed',
+      slot: slotKey,
+      days: result.days,
+      changes: result.res_change.changes.length
+    });
+    return {
+      value: result,
+      data: codec.pack('pb_diamond_award_rsp', {
+        diamond_fund: result.diamond_fund,
+        res_change: result.res_change
+      })
+    };
+  }
+
   function requestSchema(type) {
     return BENEFIT_PROTOBUF_REQUESTS[Number(type)] ?? null;
   }
@@ -249,6 +271,8 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
   function execute(type, input, schema = requestSchema(type)) {
     if (Number(type) === BENEFIT_COMMANDS.PERMANENT_CARD_AWARD) return permanentCardAward(input);
     if (Number(type) === BENEFIT_COMMANDS.PRINCESS_AWARD_SUPPLEMENT) return princessAwardSupplement(input);
+    if (Number(type) === BENEFIT_COMMANDS.STEADY_FUND_AWARD) return diamondFundAward('steady', input);
+    if (Number(type) === BENEFIT_COMMANDS.FORTUNE_FUND_AWARD) return diamondFundAward('fortune', input);
     const family = REFUSALS.get(Number(type));
     if (!family) throw new GameError(1, 'Unsupported benefit command');
     log({

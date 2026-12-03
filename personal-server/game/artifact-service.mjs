@@ -203,14 +203,24 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
     const tid = scalarId(input, 'tid');
     return store.transaction(model => {
       const { modules, info } = readInfo(model);
-      ownedRow(info, tid);
       const activated = new Set((info.fetter_list ?? []).map(Number));
       const owned = new Map((info.artifact_list ?? []).map(record => [
         Number(record.tid), { star: artifactStar(record, tables.artifact(record.tid)) }
       ]));
       const newly = [];
-      for (const { id, row } of tables.fettersForArtifact(tid)) {
-        if (!activated.has(id) && artifactFetterMet(row, owned)) newly.push(id);
+      if (tables.fetters.has(tid)) {
+        const row = tables.fetters.get(tid);
+        if (!artifactFetterMet(row, owned)) {
+          fail(UNAVAILABLE, 'Artifact fetter ' + tid + ' requirements are not met');
+        }
+        if (!activated.has(tid)) newly.push(tid);
+      } else if (tables.artifact(tid)) {
+        ownedRow(info, tid);
+        for (const { id, row } of tables.fettersForArtifact(tid)) {
+          if (!activated.has(id) && artifactFetterMet(row, owned)) newly.push(id);
+        }
+      } else {
+        fail(UNAVAILABLE, 'Unknown artifact fetter ' + tid);
       }
       if (newly.length) {
         info.fetter_list = [...new Set([...(info.fetter_list ?? []).map(Number), ...newly])].sort((left, right) => left - right);

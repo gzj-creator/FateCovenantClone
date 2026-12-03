@@ -92,7 +92,6 @@ test('delivered APK activity tables are described by their unresolved state cont
     'PAY-REBATESHOPACT': /got_shop_award/,
     'PAY-LEVELSPRINT': /pb_level_sprint/,
     'PAY-WEEKENDBONUS': /模块 145.*reward_bin/,
-    'PAY-DIAMONDFUND': /SteadyFundAward.*FortuneFundAward.*day_award_history/,
     'PAY-WEEKHUNT': /TaskType.*Progress.*common_progress/,
     'PAY-FLASHSALE': /FlashSaleTaskGroup.*FlashSaleGift.*砍价/,
     'PAY-ACTSHOP': /104801/,

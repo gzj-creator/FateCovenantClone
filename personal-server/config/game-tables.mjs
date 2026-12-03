@@ -38,8 +38,10 @@ export function readGameTables() {
     }),
     MonthlyCard: readGeneratedTables(table('MonthlyCardTable.data.lua.json'), ['MonthlyCard']).MonthlyCard,
     PermanentCard: readGeneratedTables(table('PermanentCardTable.data.lua.json'), ['PermanentCard']).PermanentCard,
-    ...pick(readGeneratedTables(table('DiamondFundTable.data.lua.json'), ['Type']), {
-      Type: 'DiamondFundType'
+    ...pick(readGeneratedTables(table('DiamondFundTable.data.lua.json'), ['Type', 'SteadyFundAward', 'FortuneFundAward']), {
+      Type: 'DiamondFundType',
+      SteadyFundAward: 'DiamondFundSteadyAward',
+      FortuneFundAward: 'DiamondFundFortuneAward'
     }),
     ...readGeneratedTables(table('OpenServerSprintTable.data.lua.json'), ['SprintRankTask', 'SprintType']),
     // Monthly pass products are RechargeTable type=130 rows; the matching Gear row

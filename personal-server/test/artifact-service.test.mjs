@@ -148,6 +148,21 @@ test('37069 activates only satisfied fetters once and persists the list', t => {
   rejected(() => env.service.execute(ARTIFACT_COMMANDS.fetter, 999999), 5);
 });
 
+test('37069 accepts a Fetter tid directly as sent by the client and checks requirements', t => {
+  const env = setup(t);
+  owned(env.store, 200110);
+  // Fetter 1 requires both 200110 and 200210.
+  rejected(() => env.service.execute(ARTIFACT_COMMANDS.fetter, 1), 5);
+  owned(env.store, 200210);
+  const activated = codec.unpack('pb_artifact_fetter', env.service.execute(ARTIFACT_COMMANDS.fetter, 1).data);
+  assert.deepEqual(activated.fetter_list, [1]);
+  assert.deepEqual(readInfo(env.store).fetter_list, [1]);
+  const repeat = codec.unpack('pb_artifact_fetter', env.service.execute(ARTIFACT_COMMANDS.fetter, 1).data);
+  assert.deepEqual(repeat.fetter_list, []);
+  // Fetter 2 requires star 1 on both artifacts.
+  rejected(() => env.service.execute(ARTIFACT_COMMANDS.fetter, 2), 5);
+});
+
 test('37070 levels up through quality*10000+level rows and honours the breakthrough limit', t => {
   const env = setup(t);
   owned(env.store, 200110);

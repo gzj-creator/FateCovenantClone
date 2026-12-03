@@ -197,9 +197,9 @@ test('monthly card purchase writes login module 20, returns flag 5 and rejects a
   assert.deepEqual(monthlyCardInfo(env.store).card_list.map(row => [Number(row.id), Number(row.start_day)]), [[2, expectedDay]]);
 });
 
-test('diamond fund returns flag 76, persists its paid cycle and restores a missing module from the order', t => {
+test('diamond fund returns flag 76, persists its paid cycle and restores a missing module from the order', async t => {
   const env = setup(t);
-  env.wallet.credit({ account_id: 'local-1', amount_cents: 10000, request_id: 'diamond-fund-balance' });
+  env.wallet.credit({ account_id: 'local-1', amount_cents: 20000, request_id: 'diamond-fund-balance' });
   const expectedCycle = FIXED_NOW + 15 * 86400;
 
   env.wallet.buy({ product_id: 155001, request_id: 'diamond-fund-first' });
@@ -208,6 +208,8 @@ test('diamond fund returns flag 76, persists its paid cycle and restores a missi
   assert.ok(fundEvent, 'expected the diamond fund-specific flag 76');
   const pushedInfo = codec.unpack('pb_diamond_fund', Buffer.from(fundEvent.data, 'base64'));
   assert.equal(Number(pushedInfo.steady.cycle_time), expectedCycle);
+  assert.equal(pushedInfo.steady.day_award.length, 1);
+  assert.deepEqual(pushedInfo.steady.day_award[0].award_list.map(row => [Number(row.tid), Number(row.num)]), [[101500, 1200]]);
   assert.deepEqual(pushedInfo.steady.buy_limit_info.buy_num_list.map(row => ({
     recharge_id: Number(row.recharge_id),
     buy_num: Number(row.buy_num),
@@ -220,14 +222,13 @@ test('diamond fund returns flag 76, persists its paid cycle and restores a missi
     error => error.code === 307
   );
 
-  // Reproduce the already-paid order that reached disk with an empty module
-  // before flag-76 support was deployed. The next wallet construction must
-  // reconstruct the same active cycle from created_at.
+  // Reproduce an already-paid fund whose module 532 had an empty day_award[].
+  // Login restoration must repopulate day 1 so the client shows it claimable.
   env.store.transaction(model => {
     const modules = new Map(model.state.modules.value);
     modules.set(532, {
       value: { type: 'Buffer', data: Array.from(codec.pack('pb_diamond_fund', {
-        steady: { day_award: [], day_award_history: [] },
+        steady: { cycle_time: expectedCycle, day_award: [], day_award_history: [], buy_limit_info: pushedInfo.steady.buy_limit_info },
         fortune: { day_award: [], day_award_history: [] }
       })) }
     });
@@ -236,8 +237,38 @@ test('diamond fund returns flag 76, persists its paid cycle and restores a missi
   env.reopen();
   const restored = diamondFundInfo(env.store);
   assert.equal(Number(restored.steady.cycle_time), expectedCycle);
+  assert.equal(restored.steady.day_award.length, 1);
+  assert.deepEqual(restored.steady.day_award[0].award_list.map(row => [Number(row.tid), Number(row.num)]), [[101500, 1200]]);
   assert.equal(Number(restored.steady.buy_limit_info.buy_num_list[0].recharge_id), 155001);
   assert.equal(Number(restored.steady.buy_limit_info.buy_num_list[0].buy_num), 1);
+
+  // Claim Day 1 via 93201 (req_steady_award) and verify diamonds are granted,
+  // day_award[0] is cleared, day_award_history[0] records the grant, and repeat returns 310.
+  const { createBenefitCommerceService } = await import('../game/benefit-commerce-service.mjs');
+  const benefit = createBenefitCommerceService({ store: env.store, codec, tables, now: () => FIXED_NOW * 1000 });
+  const beforeDiamonds = env.store.transaction(model => BigInt(model.resources.get('101500')?.num ?? 0));
+  const claimed = benefit.execute(93201, 1);
+  const claimRsp = codec.unpack('pb_diamond_award_rsp', claimed.data);
+  assert.equal(claimRsp.res_change.changes.length, 1);
+  assert.equal(Number(claimRsp.res_change.changes[0].tid), 101500);
+  assert.equal(Number(claimRsp.res_change.changes[0].diff_num), 1200);
+  assert.equal(claimRsp.diamond_fund.steady.day_award[0].award_list.length, 0);
+  assert.deepEqual(claimRsp.diamond_fund.steady.day_award_history[0].award_list.map(row => [Number(row.tid), Number(row.num)]), [[101500, 1200]]);
+  assert.equal(env.store.transaction(model => BigInt(model.resources.get('101500')?.num ?? 0)), beforeDiamonds + 1200n);
+  assert.throws(() => benefit.execute(93201, 1), error => error.code === 310);
+
+  // Also test Fortune Fund (155002) purchase + 93202 claim.
+  env.wallet.buy({ product_id: 155002, request_id: 'diamond-fund-fortune' });
+  const fortuneAfterBuy = diamondFundInfo(env.store);
+  assert.equal(fortuneAfterBuy.fortune.day_award.length, 1);
+  const fortuneClaimed = benefit.execute(93202, 1);
+  const fortuneRsp = codec.unpack('pb_diamond_award_rsp', fortuneClaimed.data);
+  assert.equal(fortuneRsp.res_change.changes.length, 1);
+  assert.equal(Number(fortuneRsp.res_change.changes[0].tid), 101500);
+  assert.ok(Number(fortuneRsp.res_change.changes[0].diff_num) >= 1000);
+  assert.equal(fortuneRsp.diamond_fund.fortune.day_award[0].award_list.length, 0);
+  assert.equal(fortuneRsp.diamond_fund.fortune.day_award_history[0].award_list.length, 1);
+  assert.throws(() => benefit.execute(93202, 1), error => error.code === 310);
 });
 
 test('permanent card purchase persists module 62, dispatches a recharge event and restores from the order', t => {
