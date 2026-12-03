@@ -111,7 +111,8 @@ export function createFunctionManualService({
     return row;
   }
 
-  // A chapter counts as passed once every node in it sits behind the cursor.
+  // pb_mission.mission_id stores the last cleared section (inclusive), so a
+  // chapter counts as passed once its final section is at or behind the cursor.
   function passedChapterCount(model) {
     const key = journeyKey(missionCursor(model));
     if (key == null) return 0;
@@ -124,7 +125,7 @@ export function createFunctionManualService({
       if (current === undefined || node > current) maxByChapter.set(chapter, node);
     }
     let passed = 0;
-    for (const max of maxByChapter.values()) if (max < key) passed += 1;
+    for (const max of maxByChapter.values()) if (max <= key) passed += 1;
     return passed;
   }
 

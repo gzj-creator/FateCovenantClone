@@ -18,6 +18,83 @@ const FIELDS = ['tid', 'type', 'target_count', 'award', 'award_n', 'effect', 'sh
 
 let cached;
 
+function cloneConstant(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (value.type === 'table') {
+    const table = {};
+    if (Array.isArray(value.array)) {
+      for (let index = 1; index < value.array.length; index++) {
+        if (value.array[index] !== null && value.array[index] !== undefined) {
+          table[index] = cloneConstant(value.array[index]);
+        }
+      }
+    }
+    if (Array.isArray(value.hash)) {
+      for (const [key, entry] of value.hash) table[key] = cloneConstant(entry);
+    }
+    return table;
+  }
+  if (value.type === 'string') return value.value;
+  return value;
+}
+
+function luaListOrNull(value) {
+  if (!value || typeof value !== 'object') return null;
+  const list = [];
+  for (let index = 1; index in value; index++) list.push(value[index]);
+  return list.length ? list : null;
+}
+
+function evaluateCommonTaskTable(prototype) {
+  const registers = [];
+  let result = null;
+  for (const ins of prototype.instructions ?? []) {
+    switch (ins.name) {
+      case 'TNEW':
+        registers[ins.a] = {};
+        break;
+      case 'TDUP':
+        registers[ins.a] = cloneConstant(prototype.constants[ins.d]);
+        break;
+      case 'GGET': {
+        const name = prototype.constants[ins.d]?.value;
+        registers[ins.a] = name === 'setmetatable' ? '__setmetatable__' : {};
+        break;
+      }
+      case 'MOV':
+        registers[ins.a] = registers[ins.d];
+        break;
+      case 'KNUM':
+        registers[ins.a] = prototype.numbers[ins.d];
+        break;
+      case 'TSETB':
+        registers[ins.b][ins.c] = registers[ins.a];
+        break;
+      case 'TGETB':
+        registers[ins.a] = registers[ins.b]?.[ins.c];
+        break;
+      case 'TSETS':
+        registers[ins.b][prototype.constants[ins.c]?.value] = registers[ins.a];
+        break;
+      case 'TSETV':
+        registers[ins.b][registers[ins.c]] = registers[ins.a];
+        break;
+      case 'CALL':
+        if (registers[ins.a] === '__setmetatable__') registers[ins.a] = registers[ins.a + 2];
+        break;
+      case 'RET1':
+        result = registers[ins.a];
+        break;
+      case 'FNEW':
+      case 'UCLO':
+        break;
+      default:
+        throw new Error('Common task configuration has an unsupported opcode ' + ins.name);
+    }
+  }
+  return result;
+}
+
 function readGroupRows(bytes, type) {
   const parsed = parseLuaJit(bytes);
   const prototype = parsed.prototypes[parsed.rootPrototype];
@@ -34,13 +111,17 @@ function readGroupRows(bytes, type) {
     if (FIELDS[index - 1] !== name) throw new Error('Common task configuration ' + type + ' has an unexpected field ' + name);
   }
 
+  const evaluated = evaluateCommonTaskTable(prototype);
+  if (!evaluated || typeof evaluated !== 'object') {
+    throw new Error('Common task configuration ' + type + ' did not return a table');
+  }
+
   const rows = new Map();
-  for (const constant of prototype.constants) {
-    if (constant.type !== 'table' || !Array.isArray(constant.array)) continue;
-    const array = constant.array;
-    if (!Number.isSafeInteger(array[1]) || Number(array[2]) !== type) continue;
+  for (const rawRow of Object.values(evaluated)) {
+    if (!rawRow || typeof rawRow !== 'object') continue;
+    if (!Number.isSafeInteger(rawRow[1]) || Number(rawRow[2]) !== type) continue;
     const row = {};
-    for (const [index, name] of fieldNames) row[name] = array[index] ?? null;
+    for (const [index, name] of fieldNames) row[name] = rawRow[index] ?? null;
     if (!Number.isSafeInteger(Number(row.tid)) || !Number.isSafeInteger(Number(row.target_count))) {
       throw new Error('Common task configuration ' + type + ' has an invalid row');
     }
@@ -49,9 +130,9 @@ function readGroupRows(bytes, type) {
       tid: Number(row.tid),
       type,
       target_count: Number(row.target_count),
-      award: row.award ?? null,
-      award_n: row.award_n ?? null,
-      effect: row.effect ?? null,
+      award: luaListOrNull(row.award),
+      award_n: luaListOrNull(row.award_n),
+      effect: luaListOrNull(row.effect),
       show_award: row.show_award ?? 0,
       show_award_n: row.show_award_n ?? 0
     });

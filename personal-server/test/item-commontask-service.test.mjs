@@ -54,10 +54,14 @@ const bitAt = (list, bit) => (Buffer.from(list ?? '', 'base64')[Math.floor(bit /
 const firstMissionOf = chapter => [...sections.values()]
   .filter(row => Number(row.belong_chapter) === chapter)
   .sort((left, right) => Number(left.tid) - Number(right.tid))[0]?.tid;
+const lastMissionOf = chapter => [...sections.values()]
+  .filter(row => Number(row.belong_chapter) === chapter)
+  .sort((left, right) => Number(left.index) - Number(right.index))
+  .at(-1)?.tid;
 const claimCount = store => store.inspect(db => db.prepare("SELECT COUNT(*) AS n FROM reward_claims WHERE claim_type='common_task'").get().n);
 const missionIdFor = (chapter, index) => [...sections.values()].find(row => Number(row.belong_chapter) === chapter && Number(row.index) === index)?.tid;
 
-test('common task groups expose the shipped rows and login slots', () => {
+test('common task groups expose the shipped rows, rewards and login slots', () => {
   assert.deepEqual([...commonTasks.groups.keys()], [1201, 1202, 1602, 9001]);
   assert.equal(commonTasks.groups.get(1201).size, 565);
   assert.equal(commonTasks.groups.get(1202).size, 179);
@@ -68,6 +72,13 @@ test('common task groups expose the shipped rows and login slots', () => {
   assert.equal(first.target_count, 106);
   assert.equal(first.award, null);
   assert.equal(commonTasks.groups.get(1201).get(12010001).type, 1201);
+  const chapter4 = commonTasks.groups.get(1202).get(12020001);
+  assert.equal(chapter4.target_count, 4);
+  assert.deepEqual(chapter4.award, [2002]);
+  assert.deepEqual(chapter4.award_n, [10]);
+  const eliteChapter2 = commonTasks.groups.get(9001).get(90010001);
+  assert.deepEqual(eliteChapter2.award, [808002]);
+  assert.deepEqual(eliteChapter2.award_n, [5]);
 });
 
 test('claims a passed-section common task and reports the receive bit', t => {
@@ -159,6 +170,59 @@ test('claims an id list in one transaction', t => {
   assert.equal(claimCount(env.store), 2);
   assert.equal(bitAt(slotData(env.store, 0).receive_list, 1), 0x40);
   assert.equal(bitAt(slotData(env.store, 0).receive_list, 2), 0x20);
+});
+
+const resourceNum = (store, tid) => store.transaction(model => BigInt(model.resources.get(String(tid))?.num ?? 0));
+
+test('claims chapter 4 clear reward 12020001 immediately after clearing 40210 and grants 2002x10', t => {
+  const env = setup(t);
+  const lastChapter4 = lastMissionOf(4);
+  assert.equal(lastChapter4, 40210);
+  setMission(env.store, 40209);
+  assert.throws(
+    () => env.service.execute(9005, 12020001),
+    error => error.code === 5 && error.message === 'Common task is not complete'
+  );
+
+  const beforeItem = resourceNum(env.store, 2002);
+  setMission(env.store, lastChapter4);
+  const result = env.service.execute(9005, 12020001);
+  const response = codec.unpack('common_receive_back', result.data);
+  assert.equal(bitAt(response.common_task.receive_list, 1), 0x40);
+  assert.equal(response.res.changes.length, 1);
+  assert.equal(Number(response.res.changes[0].tid), 2002);
+  assert.equal(Number(response.res.changes[0].diff_num), 10);
+  assert.equal(resourceNum(env.store, 2002), beforeItem + 10n);
+  assert.equal(claimCount(env.store), 1);
+
+  env.reopen();
+  assert.equal(resourceNum(env.store, 2002), beforeItem + 10n);
+  assert.equal(bitAt(slotData(env.store, 2).receive_list, 1), 0x40);
+  assert.throws(() => env.service.execute(9005, 12020001), error => error.code === 310);
+});
+
+test('claims passed-section 12010001 on exact cleared section 10206 and elite 90010001 on last stage of chapter 2', t => {
+  const env = setup(t);
+  setMission(env.store, 10205);
+  assert.throws(() => env.service.execute(9005, 12010001), error => error.code === 5);
+  setMission(env.store, 10206);
+  const sectionResult = env.service.execute(9005, 12010001);
+  assert.equal(bitAt(codec.unpack('common_receive_back', sectionResult.data).common_task.receive_list, 1), 0x40);
+
+  const elite = tables.EliteMission;
+  const lastEliteChapter2 = [...elite.values()]
+    .filter(row => Number(row.belong_chapter) === 2)
+    .sort((left, right) => Number(left.index) - Number(right.index))
+    .at(-1);
+  const beforeEliteReward = resourceNum(env.store, 808002);
+  setElite(env.store, lastEliteChapter2.tid);
+  const eliteResult = env.service.execute(9005, 90010001);
+  const eliteResponse = codec.unpack('common_receive_back', eliteResult.data);
+  assert.equal(bitAt(eliteResponse.common_task.receive_list, 1), 0x40);
+  assert.equal(eliteResponse.res.changes.length, 1);
+  assert.equal(Number(eliteResponse.res.changes[0].tid), 808002);
+  assert.equal(Number(eliteResponse.res.changes[0].diff_num), 5);
+  assert.equal(resourceNum(env.store, 808002), beforeEliteReward + 5n);
 });
 
 test('rolls the module write back when SQLite rejects the claim', t => {

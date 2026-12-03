@@ -169,7 +169,9 @@ function eliteMissionCursorRow(model, codec, tables) {
   return row;
 }
 
-// A chapter counts as passed once every node in it sits behind the cursor.
+// pb_mission.mission_id and pb_elite_mission.mission_id store the last cleared
+// section (inclusive), so a chapter counts as passed once its final section is
+// at or behind the cleared cursor.
 export function passedChapterCount(rows, cursorKey) {
   const maxByChapter = new Map();
   for (const row of rows) {
@@ -180,7 +182,7 @@ export function passedChapterCount(rows, cursorKey) {
     if (current === undefined || key > current) maxByChapter.set(chapter, key);
   }
   let passed = 0;
-  for (const max of maxByChapter.values()) if (max < cursorKey) passed += 1;
+  for (const max of maxByChapter.values()) if (max <= cursorKey) passed += 1;
   return passed;
 }
 
@@ -192,8 +194,8 @@ function commonTaskProgress(model, config, codec, tables) {
   if (progressFun === PASSED_SECTION_PROGRESS) {
     const row = missionCursorRow(model, codec);
     const key = journeyKey(row);
-    // The cursor sits on the next node to play, so the last passed node is the one before it.
-    return key == null ? 0 : Math.max(0, key - 1);
+    // pb_mission.mission_id records the last cleared section, so its own key is already passed.
+    return key == null ? 0 : key;
   }
   if (progressFun === PASSED_CHAPTER_PROGRESS) {
     const key = journeyKey(missionCursorRow(model, codec));
@@ -453,7 +455,7 @@ export function createTaskService({ store, codec, tables, commonTasks = readComm
         receiveList = setBit(receiveList, bit);
         db.prepare('INSERT INTO reward_claims VALUES (?,?,?,?)').run(model.state.roleId, 'common_task', String(tid), new Date(now()).toISOString());
         const awards = commonTaskAwards(row);
-        if (awards.length) changes.push(...grantResources(model, awards, tables).changes);
+        if (awards.length) changes.push(...grantResources(model, awards, tables, { codec }).changes);
       }
 
       const modules = new Map(model.state.modules.value);

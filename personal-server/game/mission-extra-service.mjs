@@ -181,9 +181,10 @@ export function createMissionExtraService({
     };
   }
 
-  // Chapter progress derived from the authoritative mission cursor: the cursor
-  // always names the first unpassed chapter section, so a chapter is complete
-  // once every configured section of it sits before the cursor.
+  // Chapter progress derived from the authoritative mission cursor:
+  // pb_mission.mission_id stores the last cleared section (inclusive), so a
+  // chapter is complete once every configured section of it is at or before
+  // the cleared cursor.
   function chapterState(mission, section) {
     const currentChapter = Number(section.belong_chapter), currentIndex = Number(section.index);
     const byChapter = new Map();
@@ -192,7 +193,7 @@ export function createMissionExtraService({
       if (!Number.isSafeInteger(chapter) || !Number.isSafeInteger(index)) continue;
       const entry = byChapter.get(chapter) ?? { chapter, total: 0, passed: 0 };
       entry.total += 1;
-      if (chapter < currentChapter || (chapter === currentChapter && index < currentIndex)) entry.passed += 1;
+      if (chapter < currentChapter || (chapter === currentChapter && index <= currentIndex)) entry.passed += 1;
       byChapter.set(chapter, entry);
     }
     const passedChapters = [...byChapter.values()]

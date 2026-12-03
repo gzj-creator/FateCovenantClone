@@ -200,6 +200,7 @@
 - 首打中断的复现保留未完成的原引导和事发养成。将 `8000` 的实际检查点和设备堆栈对齐，区分节点点击、自动完成、异常跳过和主动退出。4-2 的 `exit=true` 及正常放弃路径纳入验收。[B16 待办](journey-40202-interruption-todo-20261129.md)
 - SDK 辅助地址要核实真实目的地址、HTTP 方法及精确路径（含末尾斜杠），并把网关业务错误与 HTTP 失败分别关联到界面。`/ad/api/ip_address//` 本机 GET 200 不代表客户端实际请求命中；实采出现过 POST，19:04 外部探测 404 未阻断 19:10 进服。[S1](sdk-ip-discovery-404-20261118.md)、[E1](entry-display-config-error-20261111.md)
 - 任务进度先看 `TaskType` 的 `progress_type`/`progress_fun`。`ONLY_STATE + progress_fun=0` 的状态进度为 1，不得附加选英雄、选宠物或战斗计数；修复时必须审计该 Type 的全部调用点，并覆盖首次领取、重复领取和重开库。[M1](only-state-task-state-20261118.md)
+- `pb_mission.mission_id` 与 `pb_elite_mission.mission_id` 均表示“最近已通关关卡（含本关）”，章节通关数与已通关节点判定必须使用 `<=`（含本关），并在“末关前一关拒绝、末关当关通过”的精确边界测试；直接读 LuaJIT `.data.lua.bin` 的加载器须执行 `TSETB` 等直线构建指令还原嵌套奖励数组，不能只读 `TDUP` 常量模板。[CT1](chapter-common-task-claim-20261203.md)
 - 引导 MethodScript 等待 `GuideNodeEnable` 时核对实际打开的表单和目标 step 日志，不能用大厅字幕代替成功证据。`364070` 的节点 `955` 由冒险笔记表单注册，旅途地图不是该表单；非持久化 step `205020` 无 8000 请求属正常，不改库跳过。[G6](guide-adventure-node-955-20261118.md)
 
 ### 13. 请求延迟与热路径
