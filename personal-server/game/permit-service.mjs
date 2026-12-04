@@ -214,6 +214,37 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     throw new GameError(5, 'Permit login row is unavailable');
   }
 
+  // Unopened CalcOpenDay permits (2201 func_open=1375, 7106 relation_act=188056)
+  // inherited from the starter fixture light up a phantom red dot in the Mall
+  // Permit tab when untouched. Prune them when unpaid and unclaimed.
+  const PHANTOM_RED_DOT_PERMIT_IDS = new Set([2201, 7106]);
+
+  function prunePhantomPermits(modules) {
+    const moduleValue = modules.get(PERMIT_MODULE);
+    if (!moduleValue || !Array.isArray(moduleValue.value)) return false;
+    let changed = false;
+    for (let elementIndex = 0; elementIndex < moduleValue.value.length; elementIndex++) {
+      let data;
+      try {
+        data = codec.unpack('pb_permit_data', rawBinary(moduleValue.value[elementIndex]));
+      } catch {
+        continue;
+      }
+      const before = data.permit_list ?? [];
+      const after = before.filter(row => {
+        if (!PHANTOM_RED_DOT_PERMIT_IDS.has(Number(row.id))) return true;
+        return row.is_pay === true || (row.levels?.length ?? 0) > 0;
+      });
+      if (after.length !== before.length) {
+        data.permit_list = after;
+        moduleValue.value[elementIndex] = serializedBinary(codec.pack('pb_permit_data', data));
+        changed = true;
+      }
+    }
+    if (changed) modules.set(PERMIT_MODULE, moduleValue);
+    return changed;
+  }
+
   return {
     supports,
     assertPurchaseAvailable,
@@ -222,6 +253,7 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     claimFree: ({ model, permitId }) => claim({ model, permitId, free: true }),
     claimPaid: ({ model, permitId }) => claim({ model, permitId, paid: true, paidOnly: true }),
     claimAll: ({ model, permitId }) => claim({ model, permitId, free: true, paid: true, oneKey: true }),
+    prunePhantomPermits,
     permitByRecharge
   };
 }

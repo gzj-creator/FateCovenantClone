@@ -302,6 +302,7 @@ export function createWalletService({
     const modules = new Map(model.state.modules.value);
     let changed = false;
     if (diamondFunds.restoreFromOrders({ modules, rows, at: now() })) changed = true;
+    if (permits.prunePhantomPermits?.(modules)) changed = true;
     if (permanentCards.restoreFromOrders({ modules, rows })) changed = true;
     if (regularGifts.restoreFromOrders({ modules, rows, at: now() })) changed = true;
     const loginRaw = modules.get(19);

@@ -269,7 +269,12 @@ export function createHeroHandbookService({ store, codec, heroTables, tables, lo
           records.push(initialRecord(target));
           index = records.length - 1;
         }
-        const record = advanceRecord(records[index], target, availableQualities);
+        let record = records[index];
+        for (let guard = 0; guard < 32; guard++) {
+          const next = advanceRecord(record, target, availableQualities);
+          if (next.star === record.star && next.quality === record.quality && next.is_mutant === record.is_mutant) break;
+          record = next;
+        }
         records[index] = record;
         changed.push(cloneRecord(record));
       }

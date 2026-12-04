@@ -111,12 +111,12 @@ function previousReceiveAward(previous, typeId, cycleId) {
   return Buffer.alloc(AWARD_BLOCK_BYTES).fill(bytes.subarray(0, AWARD_BLOCK_BYTES));
 }
 
-function receiveAward(previous, cycle, claims) {
-  let bits = previousReceiveAward(previous, cycle.type, cycle.cycleId);
-  // Early versions stored claim keys with the strategy-team TID. Keep reading
-  // those rows so already-granted rewards immediately render as claimed after
-  // the client-shape fix, without granting them again.
-  for (const awardId of claimedAwardIds(claims, cycle)) bits = setBit(bits, awardId);
+function receiveAward(_previous, cycle, claims) {
+  let bits = Buffer.alloc(AWARD_BLOCK_BYTES);
+  // Client BitBlock is 0-based; TeamGenreAward.tid (1..6) maps to bit (awardId - 1).
+  for (const awardId of claimedAwardIds(claims, cycle)) {
+    if (awardId > 0) bits = setBit(bits, awardId - 1);
+  }
   return bits;
 }
 

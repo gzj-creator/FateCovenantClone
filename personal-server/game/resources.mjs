@@ -90,6 +90,7 @@ function handlerFor(itemId, tables) {
 
   if (resType === 140000 && objClass === 'ItemBase') return { key: `${pair}:role-exp`, kind: 'roleExp' };
   if (resType === 1500) return { key: `${pair}:currency`, kind: 'currency' };
+  if (resType === 1600 && objClass === 'ItemBase') return { key: `${pair}:currency`, kind: 'currency' };
   if (resType === 1800 && objClass === 'ItemBase') return { key: `${pair}:artifact-currency`, kind: 'artifactCurrency' };
   if (resType === 4600 && objClass === 'MatchHero') return { key: pair, kind: 'matchHero', group: 0 };
 

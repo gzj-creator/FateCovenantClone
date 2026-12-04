@@ -2,16 +2,21 @@ import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { gameDayIndex } from './time.mjs';
+import { setBit } from './bit-block.mjs';
 import { createDiamondFundService } from './diamond-fund-service.mjs';
 
 // 块 I（PAY-*，#212–#264）的命令入口。87301 永久卡每日奖励、84602 公主体力
-// 补领与 93201/93202 钻石基金领奖在这里真实结算，16006 龙晶充值走既有 16005 链路；其余家族只有在请求、
+// 补领、82602/82603/82604 团长装扮与 93201/93202 钻石基金领奖在这里真实结算，16006 龙晶充值走既有 16005 链路；其余家族只有在请求、
 // 状态迁移、奖励和持久化均可证明时才可落地。当前 APK 已补齐多张活动表，但表
 // 存在不等于购买、领奖、全服轮次和结算契约完整，因此未证明的命令继续 fail
 // closed，并把具体缺失的状态字段或事务写进拒绝原因。
 export const PERMANENT_CARD_MODULE_ID = 62;
+export const FASHION_MODULE_ID = 110;
 export const PRINCESS_MODULE_ID = 126;
 export const BENEFIT_COMMANDS = Object.freeze({
+  FASHION_ACTIVATE: 82602,
+  FASHION_WEAR: 82603,
+  FASHION_LEVEL_UP: 82604,
   PERMANENT_CARD_AWARD: 87301,
   PRINCESS_AWARD_SUPPLEMENT: 84602,
   STEADY_FUND_AWARD: 93201,
@@ -85,7 +90,6 @@ const REFUSAL_FAMILIES = [
   { card: 'PAY-NOTIFYGIFT', types: [76201], reason: '平台推送礼包数据由 GMC 下发，本服没有对应配置与推送通道' },
   { card: 'PAY-REDENVELOPE', types: [77001, 77002, 77003], reason: 'RedEnvelopeTable 未导出：red_envelope.db/net protobuf 已导出 pb_red_envelope 与复数响应，但红包池、掉落奖励、发送者维度和权威领取位仍无证据' },
   { card: 'PAY-VIPGIFT', types: [77101], reason: '公主赠送礼包由平台推送，配置表未导出', },
-  { card: 'PAY-FASHION', types: [82602, 82603, 82604], reason: 'FashionTable、pb_fashion_data/pb_fashion_lv_back 与模块 110 已导出；缺 FashionCmd/Mgr/Data 的 Lua prototype 和运行样本，82602/82603/82604 的激活、穿戴、升级参数与原子写回仍未闭合' },
   { card: 'PAY-VIPCITY', types: [82701], reason: 'VipCityTable 未导出：VIP 城市建筑与重建消耗配置无证据' },
   { card: 'PAY-RECOVERY', types: [87401], reason: 'RecoveryTable 未导出：追回资源清单与免费额度配置无证据' },
   { card: 'PAY-PRINCESS', types: [84603], reason: '跨期刷新补领的能量来源与刷新周期未取得证据；84601/84602 已真实结算' },
@@ -244,6 +248,85 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
     return { value: result, data: codec.pack('pb_princess_supplement_back', { supplement: result.supplement, res: result.res }) };
   }
 
+  function fashionIdOf(input, allowZero = false) {
+    const raw = input?.value ?? input;
+    const candidate = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
+    const id = Number(candidate);
+    if (!Number.isSafeInteger(id) || id < (allowZero ? 0 : 1) || id > 0x7fffffff) {
+      throw new GameError(1, 'Invalid fashion id');
+    }
+    return id;
+  }
+
+  function readFashionModule(model) {
+    const modules = new Map(model.state.modules.value);
+    const entry = modules.get(FASHION_MODULE_ID);
+    const slot = Array.isArray(entry?.value) ? entry.value[0] : entry;
+    const bytes = slot ? rawBinary(slot) : Buffer.alloc(0);
+    const data = bytes.length ? codec.unpack('pb_fashion_data', bytes) : { cur_id: 0, state: '', info_list: [] };
+    data.info_list ??= [];
+    return { modules, entry, data };
+  }
+
+  function writeFashionModule(model, modules, entry, data) {
+    const packed = serializedBinary(codec.pack('pb_fashion_data', data));
+    if (Array.isArray(entry?.value)) {
+      const next = [...entry.value];
+      next[0] = packed;
+      modules.set(FASHION_MODULE_ID, { ...entry, value: next });
+    } else {
+      modules.set(FASHION_MODULE_ID, packed);
+    }
+    model.state.modules.value = [...modules];
+  }
+
+  function fashionActivate(input) {
+    const fashionId = fashionIdOf(input, false);
+    const result = store.transaction(model => {
+      const { modules, entry, data } = readFashionModule(model);
+      let info = data.info_list.find(row => Number(row.id) === fashionId);
+      if (info) throw new GameError(310, 'Fashion is already activated');
+      info = { id: fashionId, lv: 1 };
+      data.info_list.push(info);
+      const stateBuf = data.state ? Buffer.from(data.state, typeof data.state === 'string' ? 'base64' : undefined) : Buffer.alloc(0);
+      data.state = setBit(stateBuf, fashionId).toString('base64');
+      if (!Number(data.cur_id)) data.cur_id = fashionId;
+      writeFashionModule(model, modules, entry, data);
+      return { fashionId, info, res: { changes: [], is_overflow: false } };
+    });
+    log({ event: 'fashion_activated', fashionId });
+    return { value: result, data: codec.pack('pb_res_to_client', result.res) };
+  }
+
+  function fashionWear(input) {
+    const fashionId = fashionIdOf(input, true);
+    const result = store.transaction(model => {
+      const { modules, entry, data } = readFashionModule(model);
+      if (fashionId > 0 && !data.info_list.some(row => Number(row.id) === fashionId)) {
+        throw new GameError(5, 'Fashion is not activated');
+      }
+      data.cur_id = fashionId;
+      writeFashionModule(model, modules, entry, data);
+      return { cur_id: fashionId };
+    });
+    log({ event: 'fashion_worn', fashionId });
+    return { value: result, data: Buffer.alloc(0) };
+  }
+
+  function fashionLevelUp(input) {
+    const fashionId = fashionIdOf(input, false);
+    const result = store.transaction(model => {
+      const { modules, entry, data } = readFashionModule(model);
+      const info = data.info_list.find(row => Number(row.id) === fashionId);
+      if (!info) throw new GameError(5, 'Fashion is not activated');
+      info.lv = Number(info.lv ?? 1) + 1;
+      writeFashionModule(model, modules, entry, data);
+      return { fashion_info: { id: Number(info.id), lv: Number(info.lv) }, res: { changes: [], is_overflow: false } };
+    });
+    log({ event: 'fashion_leveled_up', fashionId, lv: result.fashion_info.lv });
+    return { value: result, data: codec.pack('pb_fashion_lv_back', result) };
+  }
+
   function diamondFundAward(slotKey, input) {
     const at = Math.floor(Number(now()) / 1000);
     const diamondFunds = createDiamondFundService({ codec, tables });
@@ -269,6 +352,9 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
   }
 
   function execute(type, input, schema = requestSchema(type)) {
+    if (Number(type) === BENEFIT_COMMANDS.FASHION_ACTIVATE) return fashionActivate(input);
+    if (Number(type) === BENEFIT_COMMANDS.FASHION_WEAR) return fashionWear(input);
+    if (Number(type) === BENEFIT_COMMANDS.FASHION_LEVEL_UP) return fashionLevelUp(input);
     if (Number(type) === BENEFIT_COMMANDS.PERMANENT_CARD_AWARD) return permanentCardAward(input);
     if (Number(type) === BENEFIT_COMMANDS.PRINCESS_AWARD_SUPPLEMENT) return princessAwardSupplement(input);
     if (Number(type) === BENEFIT_COMMANDS.STEADY_FUND_AWARD) return diamondFundAward('steady', input);

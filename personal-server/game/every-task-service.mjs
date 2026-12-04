@@ -282,7 +282,13 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
         if (scope === 'daily') vitality += Math.max(0, Number(task.vitality) || 0);
       }
 
-      const reward = grantResources(model, awards, tables, { codec });
+      // Daily task vitality also feeds the task-permit experience item 401600
+      // (PermitBase 1101 / 2501); keep normal_res_list limited to task.award.
+      const grantList = scope === 'daily' && vitality > 0 && tables.Item?.has?.(401600)
+        ? [...awards, [401600, vitality]]
+        : awards;
+
+      const reward = grantResources(model, grantList, tables, { codec });
       const state = rebuildLoginState(model, db, milliseconds);
       const recorded = vitality > 0 ? addActivityVitality({
         model, codec, gameTables: tables, statistic: activityVitality, amount: vitality, seconds: Math.floor(milliseconds / 1000)

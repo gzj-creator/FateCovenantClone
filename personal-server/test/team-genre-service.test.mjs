@@ -105,7 +105,7 @@ test('login shape uses genre type IDs and reads legacy team-TID claims', t => {
   const role = roleFromState(env.store.state());
   const current = role.genre_list.find(row => row.team_id === CURRENT_TYPE);
   assert.equal(current.cycle_id, CURRENT_TEAM);
-  assert.equal(hasBit(Buffer.from(current.receive_award, 'base64'), 1), true);
+  assert.equal(hasBit(Buffer.from(current.receive_award, 'base64'), 0), true);
   assert.equal(role.genre_list.some(row => row.team_id === CURRENT_TEAM), false);
 });
 
@@ -121,17 +121,17 @@ test('quick claim grants every reached tier once and persists its bitmap', t => 
   assert.equal(BigInt(env.store.read().resources.get('101500').num), before + 60n);
   let role = roleFromState(env.store.state());
   let bits = Buffer.from(role.genre_list.find(row => row.team_id === CURRENT_TYPE).receive_award, 'base64');
+  assert.equal(hasBit(bits, 0), true);
   assert.equal(hasBit(bits, 1), true);
   assert.equal(hasBit(bits, 2), true);
-  assert.equal(hasBit(bits, 3), true);
-  assert.equal(hasBit(bits, 4), false);
+  assert.equal(hasBit(bits, 3), false);
   assert.throws(() => env.make().quickClaim(CURRENT_TYPE), /already claimed/);
 
   env.reopen();
   env.make().ensureLoginState();
   role = roleFromState(env.store.state());
   bits = Buffer.from(role.genre_list.find(row => row.team_id === CURRENT_TYPE).receive_award, 'base64');
-  assert.equal(hasBit(bits, 3), true);
+  assert.equal(hasBit(bits, 2), true);
   env.store.inspect(db => assert.equal(
     db.prepare('SELECT count(*) n FROM reward_claims WHERE claim_type=?').get('team_genre').n, 3
   ));
@@ -213,5 +213,5 @@ test('the real gateway accepts 91402 and returns pb_team_genre_award_rsp', async
   const infoRole = codec.unpack('pb_team_genre_role', Buffer.from(info.data, 'base64'));
   const team = infoRole.genre_list.find(row => row.team_id === CURRENT_TYPE);
   const bits = Buffer.from(team.receive_award, 'base64');
-  for (const bit of [1, 2, 3, 6]) assert.equal(hasBit(bits, bit), true);
+  for (const bit of [0, 1, 2, 5]) assert.equal(hasBit(bits, bit), true);
 });

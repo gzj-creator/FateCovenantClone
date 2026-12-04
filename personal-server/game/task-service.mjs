@@ -17,6 +17,12 @@ const ROLE_RANK_PROGRESS = 154;
 const DESTINY_REAL_STAGE_PROGRESS = 155;
 const HERO_MAX_STAR_PROGRESS = 66;
 const HERO_MAX_MASTERY_BREAK_PROGRESS = 81;
+const HERO_STAR_COUNT_BY_TYPE_PARAM = 82;
+const HERO_LEVEL_COUNT_PROGRESS = 149;
+const HERO_BREAKTHROUGH_COUNT_PROGRESS = 150;
+const HERO_QUALITY_COUNT_PROGRESS = 152;
+const HERO_STAR_COUNT_PROGRESS = 153;
+const HERO_QUALITY_COUNT_BY_TYPE_PARAM = 203;
 const PASSED_SECTION_PROGRESS = 2;
 const PASSED_CHAPTER_PROGRESS = 10;
 const ELITE_CHAPTER_PROGRESS = 247;
@@ -95,6 +101,16 @@ function heroMaxProgress(model, config, field) {
   return Math.max(0, ...heroes.map(hero => Number(hero[field] ?? 0)));
 }
 
+function ownedHeroCount(model, tables, predicate) {
+  let count = 0;
+  for (const hero of model.heroInfo?.hero_list ?? []) {
+    if (Number(hero?.count ?? 1) <= 0) continue;
+    const heroConfig = tables?.Hero?.get?.(Number(hero.tid));
+    if (predicate(hero, heroConfig)) count += 1;
+  }
+  return count;
+}
+
 export function currentTaskProgress(model, config, codec, tables) {
   const taskType = Number(config.task_type);
   if (taskType === MAIN_LINEAR_TASK_PROGRESS) {
@@ -105,20 +121,46 @@ export function currentTaskProgress(model, config, codec, tables) {
   }
   const typeConfig = tables.TaskType.get(taskType);
   if (typeConfig?.progress_type === 2) return totalStatisticProgress(model, config, codec, tables);
-  if (typeConfig?.progress_type === 1 && Number(typeConfig.progress_fun) === ROLE_LEVEL_PROGRESS) {
-    return Number(model.role?.level ?? 0);
-  }
-  if (typeConfig?.progress_type === 1 && Number(typeConfig.progress_fun) === ROLE_RANK_PROGRESS) {
-    return Number(model.role?.rank ?? 0);
-  }
-  if (typeConfig?.progress_type === 1 && Number(typeConfig.progress_fun) === DESTINY_REAL_STAGE_PROGRESS) {
-    return destinyStageProgress(model, codec);
-  }
-  if (typeConfig?.progress_type === 1 && Number(typeConfig.progress_fun) === HERO_MAX_STAR_PROGRESS) {
-    return heroMaxProgress(model, config, 'star');
-  }
-  if (typeConfig?.progress_type === 1 && Number(typeConfig.progress_fun) === HERO_MAX_MASTERY_BREAK_PROGRESS) {
-    return heroMaxProgress(model, config, 'mastery_break');
+  if (typeConfig?.progress_type === 1) {
+    const progressFun = Number(typeConfig.progress_fun);
+    if (progressFun === ROLE_LEVEL_PROGRESS) return Number(model.role?.level ?? 0);
+    if (progressFun === ROLE_RANK_PROGRESS) return Number(model.role?.rank ?? 0);
+    if (progressFun === DESTINY_REAL_STAGE_PROGRESS) return destinyStageProgress(model, codec);
+    if (progressFun === HERO_MAX_STAR_PROGRESS) return heroMaxProgress(model, config, 'star');
+    if (progressFun === HERO_MAX_MASTERY_BREAK_PROGRESS) return heroMaxProgress(model, config, 'mastery_break');
+    if (progressFun === PASSED_CHAPTER_PROGRESS) {
+      const key = journeyKey(missionCursorRow(model, codec));
+      return key == null ? 0 : passedChapterCount(readMissionTables().sections.values(), key);
+    }
+    if (progressFun === ELITE_CHAPTER_PROGRESS) {
+      if (!(tables.EliteMission instanceof Map)) throw new GameError(5, 'Elite mission configuration is unavailable');
+      const key = journeyKey(eliteMissionCursorRow(model, codec, tables));
+      return key == null ? 0 : passedChapterCount(tables.EliteMission.values(), key);
+    }
+    if (progressFun === HERO_QUALITY_COUNT_PROGRESS) {
+      const minQuality = Number(config.task_param ?? 0);
+      return ownedHeroCount(model, tables, (hero, cfg) => Number(hero.quality ?? cfg?.quality ?? 0) >= minQuality);
+    }
+    if (progressFun === HERO_QUALITY_COUNT_BY_TYPE_PARAM) {
+      const minQuality = Number(typeConfig.progress_param || config.task_param || 0);
+      return ownedHeroCount(model, tables, (hero, cfg) => Number(hero.quality ?? cfg?.quality ?? 0) >= minQuality);
+    }
+    if (progressFun === HERO_STAR_COUNT_PROGRESS) {
+      const minStar = Number(config.task_param ?? 0);
+      return ownedHeroCount(model, tables, (hero, cfg) => Math.max(Number(hero.star ?? 0), Number(cfg?.star ?? 0)) >= minStar);
+    }
+    if (progressFun === HERO_STAR_COUNT_BY_TYPE_PARAM) {
+      const minStar = Number(typeConfig.progress_param || config.task_param || 0);
+      return ownedHeroCount(model, tables, (hero, cfg) => Math.max(Number(hero.star ?? 0), Number(cfg?.star ?? 0)) >= minStar);
+    }
+    if (progressFun === HERO_LEVEL_COUNT_PROGRESS) {
+      const minLevel = Number(config.task_param ?? 0);
+      return ownedHeroCount(model, tables, hero => Number(hero.level ?? 0) >= minLevel);
+    }
+    if (progressFun === HERO_BREAKTHROUGH_COUNT_PROGRESS) {
+      const minBreak = Number(config.task_param ?? 0);
+      return ownedHeroCount(model, tables, hero => Number(hero.breakthrough_level ?? 0) >= minBreak);
+    }
   }
   throw new GameError(5, 'Linear task progress is not implemented');
 }

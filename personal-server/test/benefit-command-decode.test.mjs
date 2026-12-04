@@ -95,8 +95,7 @@ test('delivered APK activity tables are described by their unresolved state cont
     'PAY-WEEKHUNT': /TaskType.*Progress.*common_progress/,
     'PAY-FLASHSALE': /FlashSaleTaskGroup.*FlashSaleGift.*砍价/,
     'PAY-ACTSHOP': /104801/,
-    'PAY-PREMIUMACT': /asserts/,
-    'PAY-FASHION': /FashionTable.*模块 110/
+    'PAY-PREMIUMACT': /asserts/
   };
   for (const [card, contract] of Object.entries(delivered)) {
     const family = [...new Set(service.refusals.values())].find(item => item.card === card);
