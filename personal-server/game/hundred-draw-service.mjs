@@ -5,6 +5,7 @@ import { readRelicTables } from '../config/relic-tables.mjs';
 import { activityWindow } from './activity-calendar.mjs';
 import { readModuleData } from './develop-support.mjs';
 import { encodeModuleLoginBlock } from './relic-divine-login.mjs';
+import { rechargeHandleForType } from './recharge-rules.mjs';
 
 // HundredDrawActCmd (117001-117005). The table dump was recovered from
 // HundredDrawActTable.data.lua (LuaJIT bytecode) and keeps the client's
@@ -123,6 +124,12 @@ export function createHundredDrawService({
   const log = event => { try { logger(event); } catch {} };
   let loginWindows = new Map();
   let relicTableCache = relicTables;
+  const rechargeHandle = rechargeHandleForType(tables, 141) ?? 135;
+  const starGiftsByProductId = new Map();
+  for (const row of hundredTables.StarTask?.values() ?? []) {
+    const giftId = Number(row?.gift ?? 0);
+    if (giftId > 0) starGiftsByProductId.set(giftId, row);
+  }
   store.inspect(db => db.exec(SCHEMA));
 
   function seconds() {
@@ -219,14 +226,43 @@ export function createHundredDrawService({
     return targets[0] ?? 0;
   }
 
-  function actData(state, config = null) {
+  function giftBuyCounts(activityId, db = null) {
+    const read = database => {
+      const roleId = store.currentRoleId?.() ?? store.read().state.roleId;
+      const rows = database.prepare(`SELECT product_id, COALESCE(SUM(buy_num), 0) AS total
+        FROM activity_purchases WHERE role_id=? AND activity_id=? AND kind='gift'
+        GROUP BY product_id`).all(roleId, Number(activityId));
+      return new Map(rows.map(row => [Number(row.product_id), Number(row.total)]));
+    };
+    return db ? read(db) : store.inspect(read);
+  }
+
+  function rechargeInfo(activityId, db = null) {
+    const counts = giftBuyCounts(activityId, db);
+    const window = loginWindows.get(Number(activityId));
+    const refreshTime = Number(window?.end ?? 0);
+    const buyNumList = [...counts.entries()]
+      .filter(([, count]) => count > 0)
+      .sort((left, right) => left[0] - right[0])
+      .map(([rechargeId, buyNum]) => ({
+        recharge_id: rechargeId,
+        buy_num: buyNum,
+        refresh_time: refreshTime,
+        used_extra_times: 0
+      }));
+    return { refresh_time: refreshTime, buy_num_list: buyNumList };
+  }
+
+  function actData(state, config = null, db = null) {
     const selectTarget = config ? normalizeTarget(config, state) : Number(state.select_target_tid ?? 0);
+    const buyLimit = rechargeInfo(state.act_id, db);
     return {
       act_id: String(state.act_id),
       received_process_tid_list: jsonList(state.received_process_tid_list_json).map(String),
       cumulative_draw_times: String(state.cumulative_draw_times),
       select_target_tid: String(selectTarget),
       guarantee_times: String(state.guarantee_times ?? 0),
+      ...(buyLimit.buy_num_list.length ? { buy_limit_info: buyLimit } : {}),
       received_star_tid_list: jsonList(state.received_star_tid_list_json).map(String),
       draw_target_time: String(state.draw_target_time ?? 0),
       ten_target_times: String(state.ten_target_times ?? 0)
@@ -390,7 +426,7 @@ export function createHundredDrawService({
       const granted = grantResources(model, awards, tables);
       saveState(db, state, at);
       const changes = [...spent.changes, ...granted.changes];
-      const value = { act_data: actData(state, config), res: { changes, is_overflow: false } };
+      const value = { act_data: actData(state, config, db), res: { changes, is_overflow: false } };
       return { value, data: codec.pack('pb_hundred_act_draw_rsp', value), drawn, changes: changes.length };
     });
     result.valueForLog = { actId, times, drawn: result.drawn, changes: result.changes };
@@ -426,7 +462,7 @@ export function createHundredDrawService({
       const granted = grantResources(model, awards, tables);
       state.received_process_tid_list_json = JSON.stringify([...claimed].sort((left, right) => left - right));
       saveState(db, state, at);
-      const value = { act_data: actData(state, config), res: { changes: granted.changes, is_overflow: false } };
+      const value = { act_data: actData(state, config, db), res: { changes: granted.changes, is_overflow: false } };
       return { value, data: codec.pack('pb_hundred_act_receive_process_award_rsp', value), tids, changes: granted.changes.length };
     });
     result.valueForLog = { actId, tids: result.tids, changes: result.changes };
@@ -446,7 +482,7 @@ export function createHundredDrawService({
       const state = stateRow(db, model.state.roleId, actId, at);
       state.select_target_tid = target;
       saveState(db, state, at);
-      const value = { act_data: actData(state, config) };
+      const value = { act_data: actData(state, config, db) };
       return { value, data: codec.pack('pb_hundred_draw_act_select_award_rsp', value), target };
     });
     result.valueForLog = { actId, target: result.target };
@@ -503,7 +539,7 @@ export function createHundredDrawService({
       const granted = grantResources(model, awards, tables);
       state.received_star_tid_list_json = JSON.stringify([...claimed].sort((left, right) => left - right));
       saveState(db, state, at);
-      const value = { act_data: actData(state, config), res: { changes: granted.changes, is_overflow: false } };
+      const value = { act_data: actData(state, config, db), res: { changes: granted.changes, is_overflow: false } };
       return { value, data: codec.pack('pb_hundred_draw_act_rec_star_award_rsp', value), tids, changes: granted.changes.length };
     });
     result.valueForLog = { actId, tids: result.tids, changes: result.changes };
@@ -632,6 +668,92 @@ export function createHundredDrawService({
     return { actIds: synced, loginActivities };
   }
 
+  function payAwardParts(row) {
+    const result = [];
+    if (Number(row.pay_award_type1 ?? 0) > 0) {
+      result.push({ type: row.pay_award_type1, item: row.pay_award_item1, num: row.pay_award_num1 });
+    }
+    if (Number(row.pay_award_type2 ?? 0) > 0) {
+      result.push({ type: row.pay_award_type2, item: row.pay_award_item2, num: row.pay_award_num2 });
+    }
+    if (Number(row.pay_award_type3 ?? 0) > 0) {
+      result.push({ type: row.pay_award_type3, item: row.pay_award_item3, num: row.pay_award_num3 });
+    }
+    return result;
+  }
+
+  function isConfiguredGift(productId) {
+    return starGiftsByProductId.has(Number(productId));
+  }
+
+  function starGiftConfig(productId, requestedActivityId = null) {
+    const giftId = Number(productId);
+    const row = starGiftsByProductId.get(giftId);
+    if (!row) return null;
+    const at = seconds();
+    const candidates = runningConfigs(null, at);
+    if (Number.isSafeInteger(Number(requestedActivityId)) && Number(requestedActivityId) > 0) {
+      const reqId = Number(requestedActivityId);
+      try {
+        const config = configuration(reqId);
+        if (Number(config.pool.star_task_lib) === Number(row.belong_version)) {
+          assertRunning(reqId);
+          return { activityId: reqId, config, row, productId: giftId };
+        }
+      } catch {}
+    }
+    for (const candidate of candidates) {
+      const config = configuration(candidate.actId);
+      if (Number(config.pool.star_task_lib) === Number(row.belong_version)) {
+        return { activityId: candidate.actId, config, row, productId: giftId };
+      }
+    }
+    return null;
+  }
+
+  function isGiftRunning(productId) {
+    return Boolean(starGiftConfig(productId));
+  }
+
+  function assertGiftAvailable(productId, requestedActivityId = null, model = null, db = null) {
+    const gift = starGiftConfig(productId, requestedActivityId);
+    if (!gift) fail(309, 'Hundred-draw star gift is not running');
+    const at = seconds();
+    const resolvedModel = model ?? store.read();
+    const readState = database => stateRow(database, resolvedModel.state.roleId, gift.activityId, at);
+    const state = db ? readState(db) : store.inspect(readState);
+    const target = targetTid(gift.config.version, state);
+    const star = starOfTarget(resolvedModel, gift.config, target);
+    if (star < Number(gift.row.target)) fail(311, 'Hundred-draw star requirement is not reached');
+    const parts = payAwardParts(gift.row);
+    if (!parts.length) fail(5, 'Hundred-draw star gift has no configured rewards');
+    const awards = awardsForParts(parts, gift.config, target);
+    return { ...gift, target, awards };
+  }
+
+  function giftPurchaseCount(productId, db = null, activityId = null) {
+    const gift = starGiftConfig(productId, activityId);
+    if (!gift) return 0;
+    return giftBuyCounts(gift.activityId, db).get(Number(productId)) ?? 0;
+  }
+
+  function recordGiftPurchase({ model, db, activityId, productId, buyNum, priceItemTid, priceAmount, requestId, payload }) {
+    db.prepare(`INSERT INTO activity_purchases
+      (role_id,activity_id,kind,product_id,buy_num,price_item_tid,price_amount,request_id,payload_json,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
+      model.state.roleId, Number(activityId), 'gift', Number(productId), Number(buyNum),
+      Number(priceItemTid ?? 0), Number(priceAmount ?? 0), String(requestId), JSON.stringify(payload ?? {}),
+      iso(seconds())
+    );
+  }
+
+  function rechargeExtra(activityId, db = null) {
+    return {
+      flag: rechargeHandle,
+      data: codec.pack('pb_recharge_limit_info', rechargeInfo(activityId, db))
+    };
+  }
+
   function decode(type, bytes) {
     const schema = ({ 117001: 'pb_hundred_act_draw_req', 117002: 'pb_hundred_act_receive_process_award_req',
       117003: 'pb_hundred_draw_act_select_award_req', 117004: 'pb_hundred_draw_act_rec_star_award_req',
@@ -657,6 +779,12 @@ export function createHundredDrawService({
     loginPayload,
     synchronizeLogin,
     loginActFrameGroups,
+    isConfiguredGift,
+    isGiftRunning,
+    assertGiftAvailable,
+    giftPurchaseCount,
+    recordGiftPurchase,
+    rechargeExtra,
     commands: HUNDRED_DRAW_COMMANDS
   };
 }

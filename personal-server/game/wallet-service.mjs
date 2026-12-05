@@ -58,7 +58,7 @@ function reviveJsonBuffers(value) {
 const parseStoredPayload = json => reviveJsonBuffers(JSON.parse(json ?? '{}'));
 export function createWalletService({
   store, codec, tables, voucher, monthPermit, permitService, monthlyCard, diamondFund, permanentCard, petActivity, premiumActivity, heroDrawActivity,
-  groupBuyActivity, buySkinActivity, wishTreasure, wishTree, weekHunt, rechargeBonus, lineFirstRecharge, rechargeExtraAward, minigameActivity,
+  groupBuyActivity, buySkinActivity, hundredDrawActivity, upStarGift, wishTreasure, wishTree, weekHunt, rechargeBonus, lineFirstRecharge, rechargeExtraAward, minigameActivity,
   regularGift, firstWeekGoal,
   serverOpenedAt = store.serverOpenedAt, accountId = 'local-1', phone = '19900000000', publish = () => {}, logger = () => {}, now = () => Math.floor(Date.now() / 1000)
 }) {
@@ -423,6 +423,13 @@ export function createWalletService({
     if (Number(row.type) === 107 && groupBuyActivity) {
       return Boolean(availability.groupBuy(row.tid)) && ordinaryCashProduct(row);
     }
+    if (hundredDrawActivity?.isConfiguredGift?.(row.tid)) {
+      return Boolean(availability.hundredDraw(row.tid))
+        && row.pay_type === 0
+        && Number.isSafeInteger(Number(row.price))
+        && Number(row.price) > 0
+        && Number(row.sync_handle ?? 0) === 0;
+    }
     if (Number(row.type) === 113) return Boolean(lineFirstRecharge?.supportsProduct(row)) && ordinaryCashProduct(row);
     return standardPermits.supports(row) || ordinaryCashProduct(row);
   };
@@ -430,7 +437,8 @@ export function createWalletService({
     pet: id => petActivity?.isGiftRunning?.(id),
     premium: id => premiumActivity?.isGiftRunning?.(id),
     skin: () => buySkinActivity?.isRunning(),
-    groupBuy: id => groupBuyActivity?.isGiftRunning?.(id)
+    groupBuy: id => groupBuyActivity?.isGiftRunning?.(id),
+    hundredDraw: id => hundredDrawActivity?.isGiftRunning?.(id)
   };
   function snapshotGiftCheck(activity, liveCheck) {
     let check;
@@ -444,7 +452,8 @@ export function createWalletService({
       pet: snapshotGiftCheck(petActivity, liveAvailability.pet),
       premium: snapshotGiftCheck(premiumActivity, liveAvailability.premium),
       skin: () => (skinRunning ??= liveAvailability.skin()),
-      groupBuy: snapshotGiftCheck(groupBuyActivity, liveAvailability.groupBuy)
+      groupBuy: snapshotGiftCheck(groupBuyActivity, liveAvailability.groupBuy),
+      hundredDraw: snapshotGiftCheck(hundredDrawActivity, liveAvailability.hundredDraw)
     };
     return [...tables.Recharge.values()].filter(product => supported(product, availability));
   }
@@ -583,6 +592,14 @@ export function createWalletService({
       }
       return;
     }
+    if (hundredDrawActivity?.isConfiguredGift?.(product_id)) {
+      const hundredDrawGift = hundredDrawActivity.assertGiftAvailable(product_id, activity_id);
+      const purchaseCount = hundredDrawActivity.giftPurchaseCount(product_id, null, hundredDrawGift.activityId);
+      if (product.can_buy_times > 0 && purchaseCount >= product.can_buy_times) {
+        throw new GameError(307, 'Product purchase limit reached');
+      }
+      return;
+    }
     if (lineFirstRecharge?.supportsProduct(product)) {
       const state = store.state();
       store.inspect(db => lineFirstRecharge.assertPurchaseAvailable({
@@ -714,6 +731,9 @@ export function createWalletService({
           at: purchasedAt, model, db
         })
         : null;
+      const hundredDrawGift = !heroGift && !petGift && !premiumGift && !groupBuyGift && !buySkinProduct && hundredDrawActivity?.isConfiguredGift?.(product_id)
+        ? hundredDrawActivity.assertGiftAvailable(product_id, activity_id, model, db)
+        : null;
       const diamondFundPurchase = diamondFunds.supports(product)
         ? diamondFunds.purchase({ model, product, at: purchasedAt })
         : null;
@@ -742,6 +762,9 @@ export function createWalletService({
           if (purchaseCount >= product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
         } else if (groupBuyGift) {
           const purchaseCount = groupBuyActivity.giftPurchaseCount(product_id, db, groupBuyGift.activityId);
+          if (purchaseCount >= product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
+        } else if (hundredDrawGift) {
+          const purchaseCount = hundredDrawActivity.giftPurchaseCount(product_id, db, hundredDrawGift.activityId);
           if (purchaseCount >= product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
         } else if (product.type === DAILY_DISCOUNT_RECHARGE) {
           weekPurchase = resolveWeekHuntPurchase(
@@ -782,6 +805,7 @@ export function createWalletService({
         : [];
       changes.push(...grantPurchaseRewards(model, db, [
         ...product.reward_tid.map((tid,i) => [tid, product.reward_count[i]]),
+        ...(hundredDrawGift?.awards ?? []),
         ...dailyAwards
       ], purchasedAt).changes);
       const buySkinPurchaseRecord = buySkinPurchase
@@ -846,6 +870,21 @@ export function createWalletService({
         extraRetList.push(buySkinActivity.purchaseExtra(product_id, db, activity_id, purchasedAt));
       }
       if (groupBuyGift) extraRetList.push(groupBuyActivity.purchaseExtra(product_id));
+      if (hundredDrawGift) {
+        hundredDrawActivity.recordGiftPurchase({
+          model, db, activityId: hundredDrawGift.activityId, productId: product_id, buyNum: 1,
+          priceItemTid: 0, priceAmount: product.price, requestId: request_id,
+          payload: { product_id, activity_id: hundredDrawGift.activityId, wallet_purchase: true }
+        });
+        extraRetList.push(hundredDrawActivity.rechargeExtra(hundredDrawGift.activityId, db));
+      }
+      const upStarGiftRecord = upStarGift?.isConfiguredGift?.(product_id)
+        ? upStarGift.recordGiftPurchase({ model, productId: product_id, buyNum: 1, at: purchasedAt })
+        : null;
+      if (upStarGiftRecord) {
+        modules = new Map(model.state.modules.value);
+        extraRetList.push(upStarGiftRecord.extra);
+      }
       let heroShadowRecorded = false;
       if (heroShadowGift && dailyPlan && heroDrawActivity.giftPurchaseAllowed(product_id, 1, db, purchasedAt)) {
         heroDrawActivity.recordGiftPurchase({
@@ -907,6 +946,8 @@ export function createWalletService({
         ?? premiumGift?.activityId
         ?? buySkinPurchaseRecord?.activityId
         ?? groupBuyGift?.activityId
+        ?? hundredDrawGift?.activityId
+        ?? upStarGiftRecord?.activityId
         ?? (product.type !== DAILY_DISCOUNT_RECHARGE ? requestedActivityId : 0);
       // RegularGiftMgr reads the purchased group ID from extra_params[1]. The
       // client derives the mall tab from floor(groupId / 1000000), then emits
@@ -987,11 +1028,13 @@ export function createWalletService({
     const groupBuyGift = !heroGift && !petGift && !premiumGift && Number(product.type) === 107 && groupBuyActivity
       ? groupBuyActivity.assertGiftAvailable(product_id, activity_id)
       : null;
-    const monthlyCard = !heroGift && !petGift && !premiumGift && !groupBuyGift && monthlyCards.supports(product);
-    const permanentCard = !heroGift && !petGift && !premiumGift && !groupBuyGift && permanentCards.supports(product);
-    const diamondFund = !heroGift && !petGift && !premiumGift && !groupBuyGift && diamondFunds.supports(product);
-    const activityPermit = !heroGift && !petGift && !premiumGift && !groupBuyGift && Number(product.type) === 130;
-    const standardPermit = !heroGift && !petGift && !premiumGift && !groupBuyGift && standardPermits.supports(product);
+    const isHundredDrawGift = !heroGift && !petGift && !premiumGift && !groupBuyGift
+      && Boolean(hundredDrawActivity?.isConfiguredGift?.(product_id));
+    const monthlyCard = !heroGift && !petGift && !premiumGift && !groupBuyGift && !isHundredDrawGift && monthlyCards.supports(product);
+    const permanentCard = !heroGift && !petGift && !premiumGift && !groupBuyGift && !isHundredDrawGift && permanentCards.supports(product);
+    const diamondFund = !heroGift && !petGift && !premiumGift && !groupBuyGift && !isHundredDrawGift && diamondFunds.supports(product);
+    const activityPermit = !heroGift && !petGift && !premiumGift && !groupBuyGift && !isHundredDrawGift && Number(product.type) === 130;
+    const standardPermit = !heroGift && !petGift && !premiumGift && !groupBuyGift && !isHundredDrawGift && standardPermits.supports(product);
     const free = Number(product.pay_type) === 2;
     const balancePrice = Number(product.price) * buy_num;
     const itemPrice = Number(product.price) * buy_num;
@@ -1027,7 +1070,7 @@ export function createWalletService({
       };
     }
     const permanentCardActivationCost = permanentCard ? permanentCards.activationCost(product) : [];
-    if (!heroGift && !petGift && !premiumGift && !groupBuyGift) {
+    if (!heroGift && !petGift && !premiumGift && !groupBuyGift && !isHundredDrawGift) {
       if (Number(product.sync_handle ?? 0) !== 0) {
         throw new GameError(5, 'This gift needs an additional gameplay handler');
       }
@@ -1035,7 +1078,7 @@ export function createWalletService({
         throw new GameError(5, 'Gift has no configured rewards');
       }
       if (!permanentCard && !rewardsAreHandled(product)) throw new GameError(5, 'Gift reward needs an explicit gameplay handler');
-    } else if (!hasCompleteRewards(product)) {
+    } else if (!isHundredDrawGift && !hasCompleteRewards(product)) {
       throw new GameError(5, 'Gift has no configured rewards');
     }
     if (free) {
@@ -1071,6 +1114,9 @@ export function createWalletService({
 
       const firstWeekGift = firstWeekGoal?.isGift(product_id)
         ? firstWeekGoal.validateGiftPurchase({ db, model, product, buyNum: buy_num, at: purchasedAt }) : null;
+      const hundredDrawGift = isHundredDrawGift
+        ? hundredDrawActivity.assertGiftAvailable(product_id, activity_id, model, db)
+        : null;
       let dailyPlan = null;
       if (monthlyCard) {
         monthlyCards.assertPurchaseAvailable({
@@ -1109,6 +1155,9 @@ export function createWalletService({
         } else if (groupBuyGift) {
           const purchaseCount = groupBuyActivity.giftPurchaseCount(product_id, db, groupBuyGift.activityId);
           if (purchaseCount + buy_num > product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
+        } else if (hundredDrawGift) {
+          const purchaseCount = hundredDrawActivity.giftPurchaseCount(product_id, db, hundredDrawGift.activityId);
+          if (purchaseCount + buy_num > product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
         } else if (product.type === DAILY_DISCOUNT_RECHARGE && dailyRechargeRowByProductId.has(product_id)) {
           if (buy_num !== 1) throw new GameError(307, 'Product purchase limit reached');
           dailyPlan = planDailyDiscountPurchase(new Map(model.state.modules.value), product, purchasedAt, {
@@ -1135,13 +1184,14 @@ export function createWalletService({
       } else if (permanentCardActivationCost.length) {
         changes.push(...consumeResources(model, permanentCardActivationCost.map(([tid, count]) => [tid, count * buy_num])).changes);
       }
-      if (Array.isArray(product.reward_tid) && product.reward_tid.length) {
-        changes.push(...grantPurchaseRewards(
-          model,
-          db,
-          product.reward_tid.map((tid, i) => [tid, Number(product.reward_count[i]) * buy_num]),
-          purchasedAt
-        ).changes);
+      const giftAwards = [
+        ...(Array.isArray(product.reward_tid) && product.reward_tid.length
+          ? product.reward_tid.map((tid, i) => [tid, Number(product.reward_count[i]) * buy_num])
+          : []),
+        ...(hundredDrawGift?.awards?.map(([tid, count]) => [tid, Number(count) * buy_num]) ?? [])
+      ];
+      if (giftAwards.length) {
+        changes.push(...grantPurchaseRewards(model, db, giftAwards, purchasedAt).changes);
       }
       const monthlyCardPurchase = monthlyCard
         ? monthlyCards.purchase({ model, product, at: purchasedAt })
@@ -1207,6 +1257,25 @@ export function createWalletService({
         extraRetList.push(premiumActivity.rechargeExtra(premiumGift.activityId, db));
       }
       if (groupBuyGift) extraRetList.push(groupBuyActivity.purchaseExtra(product_id));
+      if (hundredDrawGift) {
+        hundredDrawActivity.recordGiftPurchase({
+          model, db, activityId: hundredDrawGift.activityId, productId: product_id, buyNum: buy_num,
+          priceItemTid: product.pay_type === 1 ? Number(product.cost_item) : 0,
+          priceAmount: product.pay_type === 1 ? itemPrice : 0,
+          requestId: request_id,
+          payload: {
+            product_id, activity_id: hundredDrawGift.activityId, buy_num,
+            extra_buy: extra_buy === true, period: normalizedPeriod, day_index: normalizedDay
+          }
+        });
+        extraRetList.push(hundredDrawActivity.rechargeExtra(hundredDrawGift.activityId, db));
+      }
+      const upStarGiftRecord = upStarGift?.isConfiguredGift?.(product_id)
+        ? upStarGift.recordGiftPurchase({ model, productId: product_id, buyNum: buy_num, at: purchasedAt })
+        : null;
+      if (upStarGiftRecord) {
+        extraRetList.push(upStarGiftRecord.extra);
+      }
       if (heroGift) {
         heroDrawActivity.recordGiftPurchase({
           model, db, activityId: heroGift.activityId, productId: product_id, buyNum: buy_num,
@@ -1288,6 +1357,8 @@ export function createWalletService({
     get accountId() { return accountIdFor(); },
     isPetGift: productId => Boolean(petActivity?.isConfiguredGift?.(productId)),
     isPremiumGift: productId => Boolean(premiumActivity?.isConfiguredGift(productId)),
+    isHundredDrawGift: productId => Boolean(hundredDrawActivity?.isConfiguredGift?.(productId)),
+    isUpStarGift: productId => Boolean(upStarGift?.isConfiguredGift?.(productId)),
     isBuySkinProduct: productId => Boolean(buySkinActivity?.isConfiguredProduct?.(tables.Recharge.get(productId)))
   };
 }

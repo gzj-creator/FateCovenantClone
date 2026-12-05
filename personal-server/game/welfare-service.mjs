@@ -158,15 +158,25 @@ export function createWelfareService({ store, codec, tables, wallet, calendar, n
     const isHundredSchoolsFreeGift = productId === 880101 && String(request.extra_param ?? '').trim() === '[]';
     const isPetGift = Boolean(wallet.isPetGift?.(productId));
     const isPremiumGift = Boolean(wallet.isPremiumGift?.(productId));
+    const isHundredDrawGift = Boolean(wallet.isHundredDrawGift?.(productId));
+    const isUpStarGift = Boolean(wallet.isUpStarGift?.(productId));
     const requestedText = String(request.extra_param ?? '').trim();
-    const numericActivityId = /^\d+$/.test(requestedText) ? Number(requestedText) : 0;
+    let numericActivityId = /^\d+$/.test(requestedText) ? Number(requestedText) : 0;
+    if (!numericActivityId && requestedText.startsWith('[') && requestedText.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(requestedText);
+        if (Array.isArray(parsed) && parsed.length === 1 && Number.isSafeInteger(Number(parsed[0])) && Number(parsed[0]) > 0) {
+          numericActivityId = Number(parsed[0]);
+        }
+      } catch {}
+    }
     const requestedActivityId = Number.isSafeInteger(numericActivityId) && numericActivityId > 0 ? numericActivityId : 0;
-    // Activity gift forms call RechargeOrBuyGift with the act id as the second
-    // argument. Receiving a bare integer therefore means the product has no
-    // [is_extra_buy, period, day] context, even when its buy_cycle_limit is 5.
-    // Group-buy gifts are one such implemented path; PremiumAct and PetAct are
-    // the same shape. Keep type 46 on the tuple parser for DailyDiscount.
-    const activityGift = isPetGift || isPremiumGift
+    // Activity gift forms call RechargeOrBuyGift with the act id as either a
+    // bare integer or a single-element JSON array ("[1102002]"). Receiving that
+    // id therefore means the product has no [is_extra_buy, period, day] context,
+    // even when its buy_cycle_limit is 5. Keep type 46 on the tuple parser for
+    // DailyDiscount.
+    const activityGift = isPetGift || isPremiumGift || isHundredDrawGift || isUpStarGift
       || (requestedActivityId > 0 && Number(product.type) !== 46);
     if (isHundredSchoolsFreeGift || activityGift) {
       // HeroDrawActGiftForm buys 880101 through the shared 16005 command and

@@ -1021,7 +1021,7 @@ export function createRecruitService({
     return {
       schema: 'hero_draw_back',
       value: {
-        res: { changes: mergeResourceChanges(changes, model, codec) },
+        res: { changes, is_overflow: false },
         recruit_info: recruitInfo,
         decompose_args: [],
         pre_args: []

@@ -1057,15 +1057,16 @@ export function createLocalGame({
     : { changed: false, repaired: [] };
   if(monthlyCardRepair.changed) logger({event:'monthly_card_claim_bits_repaired',cards:monthlyCardRepair.repaired});
   const minigameAct=createMinigameActService({store,codec,tables,minigameTables:readMinigameActTables(),calendar,now:clock,random,logger});
+  const upStarGift=createUpStarGiftService({store,codec,tables,upStarTables:readUpStarGiftTables(),calendar,now:clock,logger});
+  const hundredDraw=createHundredDrawService({store,codec,tables,calendar,now:clock,random,logger});
   const wallet=localWallet?createWalletService({
-    store,codec,tables,voucher,monthPermit,monthlyCard,permitService:standardPermit,publish,logger,petActivity,premiumActivity:premiumAct,heroDrawActivity,groupBuyActivity:groupBuyAct,buySkinActivity:buySkinAct,wishTreasure,wishTree,weekHunt,
+    store,codec,tables,voucher,monthPermit,monthlyCard,permitService:standardPermit,publish,logger,petActivity,premiumActivity:premiumAct,heroDrawActivity,groupBuyActivity:groupBuyAct,buySkinActivity:buySkinAct,hundredDrawActivity:hundredDraw,upStarGift,wishTreasure,wishTree,weekHunt,
     serverOpenedAt: calendar.serverOpenedAt,
     rechargeBonus,lineFirstRecharge,rechargeExtraAward,firstWeekGoal,minigameActivity:minigameAct,now:() => Math.floor(clock() / 1000)
   }):undefined;
   const welfare=createWelfareService({store,codec,tables,wallet,calendar,now:clock,logger});
   const benefitCommerce=createBenefitCommerceService({store,codec,tables,now:clock,logger});
   const actShop=createActShopService({store,codec,tables,actShopTables:readActShopTables(),calendar,now:clock,logger});
-  const upStarGift=createUpStarGiftService({store,codec,tables,upStarTables:readUpStarGiftTables(),calendar,now:clock,logger});
   const tasks=createTaskService({store,codec,tables,logger});
   const everyTasks=createEveryTaskService({store,codec,tables,now:clock,logger});
   const sprint=createSprintService({store,codec,tables,calendar,now:clock});
@@ -1090,7 +1091,6 @@ export function createLocalGame({
     });
     const skinService = createSkinService({ store, codec, tables, now: clock, logger });
   const activityRead=createActivityReadService({codec,store,tables,calendar,logger,now:clock,random});
-  const hundredDraw=createHundredDrawService({store,codec,tables,calendar,now:clock,random,logger});
   // BonusDrawCmd 101901/101902/101904. The reward pools come from the shipped
   // BonusDrawTable; the draw command mirrors the client's pool bookkeeping.
   // Module 546 projects the same SQLite state used by the draw commands.
@@ -1563,6 +1563,9 @@ export function createLocalGame({
   function rechargeOptions(value) {
     if (Number.isSafeInteger(value) && value > 0) return { activity_id: value, activity_version: value };
     const direct = value?.value ?? value;
+    if (Array.isArray(direct) && direct.length === 1 && Number.isSafeInteger(Number(direct[0])) && Number(direct[0]) > 0) {
+      return { activity_id: Number(direct[0]), activity_version: Number(direct[0]) };
+    }
     if (Array.isArray(direct) && direct.length >= 2
       && Number.isSafeInteger(Number(direct[0])) && Number.isSafeInteger(Number(direct[1]))) {
       return { activity_id: Number(direct[0]), buy_skin_tid: Number(direct[1]) };
@@ -1577,6 +1580,9 @@ export function createLocalGame({
     if (!bytes?.length) return {};
     try {
       const parsed = JSON.parse(bytes.toString('utf8'));
+      if (Array.isArray(parsed) && parsed.length === 1 && Number.isSafeInteger(Number(parsed[0])) && Number(parsed[0]) > 0) {
+        return { activity_id: Number(parsed[0]), activity_version: Number(parsed[0]) };
+      }
       if (Array.isArray(parsed) && parsed.length >= 2
         && Number.isSafeInteger(Number(parsed[0])) && Number.isSafeInteger(Number(parsed[1]))) {
         return { activity_id: Number(parsed[0]), buy_skin_tid: Number(parsed[1]) };

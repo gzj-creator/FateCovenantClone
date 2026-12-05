@@ -4,6 +4,7 @@ import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { grantResources } from './resources.mjs';
 import { readModuleData } from './develop-support.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
+import { rechargeHandleForType } from './recharge-rules.mjs';
 
 // 独立“限时升星 / 升星礼包”家族（模块 92037，ActivityTable func 25）。
 //
@@ -102,6 +103,11 @@ function mergeBuyLimitInfo(left, right) {
 export function createUpStarGiftService({ store, codec, tables, upStarTables, calendar, now = Date.now, logger = () => {} }) {
   const log = event => { try { logger(event); } catch {} };
   const currentSeconds = () => Math.floor(Number(now()) / 1000);
+  const rechargeHandle = rechargeHandleForType(tables, 54) ?? 54;
+  const giftRowsByProductId = new Map();
+  for (const row of upStarTables?.giftsById?.values() ?? []) {
+    if (Number(row?.gift ?? 0) > 0) giftRowsByProductId.set(Number(row.gift), row);
+  }
 
   // ActivityTable func 25 is the registry: tid is the activity id and version
   // is the client-side version number used by Show/UpStarGift rows.
@@ -598,10 +604,43 @@ export function createUpStarGiftService({ store, codec, tables, upStarTables, ca
     return { value: { info: result.info, res: result.res }, data: result.data };
   }
 
+  function isConfiguredGift(productId) {
+    return giftRowsByProductId.has(Number(productId));
+  }
+
+  function recordGiftPurchase({ model, productId, buyNum = 1, at = currentSeconds() }) {
+    const giftRow = giftRowsByProductId.get(Number(productId));
+    if (!giftRow) return null;
+    const modules = new Map(model.state.modules.value);
+    const raw = modules.get(UP_STAR_GIFT_MODULE_ID) ? rawBinary(modules.get(UP_STAR_GIFT_MODULE_ID)) : Buffer.alloc(0);
+    if (!raw.length) return null;
+    const activity = codec.unpack('pb_act_login', raw);
+    const state = reconcile(activity, at);
+    if (!state.master) return null;
+    const entry = (state.master.info_list ?? []).find(candidate => Number(candidate.version) === Number(giftRow.version));
+    if (!entry) return null;
+    const limit = entry.buy_limit_info && typeof entry.buy_limit_info === 'object'
+      ? { refresh_time: Number(entry.buy_limit_info.refresh_time ?? 0), buy_num_list: [...(entry.buy_limit_info.buy_num_list ?? [])] }
+      : { refresh_time: 0, buy_num_list: [] };
+    const existing = limit.buy_num_list.find(item => Number(item.recharge_id) === Number(productId));
+    if (existing) existing.buy_num = Number(existing.buy_num ?? 0) + Number(buyNum);
+    else limit.buy_num_list.push({ recharge_id: Number(productId), buy_num: Number(buyNum), refresh_time: limit.refresh_time, used_extra_times: 0 });
+    entry.buy_limit_info = limit;
+    state.group.module_login_data = encodeMaster(state.master);
+    modules.set(UP_STAR_GIFT_MODULE_ID, serializedBinary(codec.pack('pb_act_login', activity)));
+    model.state.modules.value = [...modules];
+    return {
+      activityId: Number(entry.act_id) || 0,
+      extra: { flag: rechargeHandle, data: codec.pack('pb_recharge_limit_info', limit) }
+    };
+  }
+
   return {
     supports: type => Object.values(UP_STAR_GIFT_COMMANDS).includes(Number(type)),
     commands: UP_STAR_GIFT_COMMANDS,
     synchronizeLogin,
+    isConfiguredGift,
+    recordGiftPurchase,
     execute(type, input) {
       if (Number(type) === UP_STAR_GIFT_COMMANDS.CHOOSE_VERSION) return chooseVersion(input);
       if (Number(type) === UP_STAR_GIFT_COMMANDS.AWARD) return award(input);
