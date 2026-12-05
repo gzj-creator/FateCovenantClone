@@ -1002,18 +1002,35 @@ test('homeland login modules 560/561/89 and homeland hook 78202/78201 preview, g
   const preview = codec.unpack('pb_hook_preview_rsp', previewRes.data);
   assert.equal(Number(preview.award.find(a => a.tid === '833502').num), 4);
   assert.equal(Number(preview.hook[0].last_gather_time), 1796485700, 'preview must not advance last_gather_time');
+  assert.equal(Number(preview.hook[0].last_reap_time), clock, 'preview must advance last_reap_time so HomelandHookPreviewForm stops polling');
+  const previewCache = preview.hook[0].cache_list.find(c => c.tid === '833502');
+  assert.ok(previewCache && Math.abs(Number(previewCache.num) - 4.5) < 0.01, 'preview must populate hook[0].cache_list for HookBaseData:GetCacheAward()');
+
+  // Repeating preview at the same timestamp must be idempotent (no double-counting)
+  const previewAgain = codec.unpack('pb_hook_preview_rsp', world.service.tryExecuteHomelandHook(78202, previewReq).data);
+  const previewAgainCache = previewAgain.hook[0].cache_list.find(c => c.tid === '833502');
+  assert.ok(previewAgainCache && Math.abs(Number(previewAgainCache.num) - 4.5) < 0.01, 'repeated preview must not double-count');
 
   // Gather grants whole 4 of 833502 and preserves 0.5 remainder in cache_list
   const gatherRes = world.service.tryExecuteHomelandHook(78201, previewReq);
   const gathered = codec.unpack('pb_hook_gather_rsp', gatherRes.data);
   assert.equal(resource(world.store, 833502), 4n);
   assert.equal(Number(gathered.hooks[0].last_gather_time), clock);
+  assert.equal(Number(gathered.hooks[0].last_reap_time), clock);
   const cachedRem = gathered.hooks[0].cache_list.find(c => c.tid === '833502');
   assert.ok(cachedRem && Math.abs(Number(cachedRem.num) - 0.5) < 0.01, 'fractional remainder must be preserved');
 
+  // Login module 89 after 2h offline also settles cache_list immediately
+  clock += 7200; // +2h at lv1 (+2 -> total 2.5 cached)
+  world.setTime(clock);
+  const reloginMod89 = codec.unpack('pb_hook_info', world.service.homelandHookLoginPayload(roleId));
+  const reloginHook27 = reloginMod89.hooks.find(h => Number(h.type) === 27);
+  const reloginCache = reloginHook27.cache_list.find(c => c.tid === '833502');
+  assert.ok(reloginCache && Math.abs(Number(reloginCache.num) - 2.5) < 0.01, 'module 89 login must settle offline accrual into cache_list');
+
   // Level up 1 -> 2 -> 3 -> 4 grants Level(4).award (833502 x300, 101500 x100, 830602 x2) and settles accrued hook
   seed(world.store, [[41002, 20]]);
-  clock += 3600; // +1h at lv1 (+1 -> total 1.5 cached)
+  clock += 3600; // +1h at lv1 (+1 -> total 3.5 cached)
   world.setTime(clock);
   world.service.execute(110911, {}); // lv 2 (cost 2)
   world.service.execute(110911, {}); // lv 3 (cost 3)

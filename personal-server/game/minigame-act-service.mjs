@@ -2463,15 +2463,26 @@ export function createMinigameActService({
     saveState(db, roleId, HOMELAND_HOOK_KEY, clean, at);
   }
 
+  function reapHomelandHook(hookState, homelandLevel, at) {
+    const { totals, stageTid, cappedEnd, elapsed } = computeHomelandHookAccrual(hookState, homelandLevel, at);
+    const prevReap = Number(hookState.last_reap_time ?? 0);
+    const nextReap = Math.max(prevReap, cappedEnd);
+    const changed = Boolean(hookState._dirty) || elapsed > 0 || nextReap !== prevReap;
+    if (elapsed > 0) {
+      const nextCache = {};
+      for (const [tid, num] of totals.entries()) {
+        if (num > 1e-6) nextCache[String(tid)] = num;
+      }
+      hookState.cache = nextCache;
+    }
+    hookState.last_reap_time = nextReap;
+    hookState.old_stage = [stageTid];
+    return { totals, stageTid, cappedEnd, elapsed, changed };
+  }
+
   function settleHomelandHookOnLevelChange(ctx, oldLevel, newLevel) {
     const hookState = homelandHookState(ctx, oldLevel);
-    const { totals, cappedEnd } = computeHomelandHookAccrual(hookState, oldLevel, ctx.at);
-    const nextCache = {};
-    for (const [tid, num] of totals.entries()) {
-      if (num > 0) nextCache[String(tid)] = num;
-    }
-    hookState.cache = nextCache;
-    hookState.last_reap_time = Math.max(Number(hookState.last_reap_time ?? 0), cappedEnd);
+    reapHomelandHook(hookState, oldLevel, ctx.at);
     hookState.old_stage = [homelandHookStageForLevel(newLevel).stageTid];
     saveHomelandHookState(ctx.db, ctx.roleId, hookState, ctx.at);
   }
@@ -2613,7 +2624,8 @@ export function createMinigameActService({
       const home = homelandState({ db, roleId, at, day: dayIndex(at) });
       if (home._dirty) saveHomelandState(db, roleId, home, at);
       const hook = homelandHookState({ db, roleId, at }, home.level);
-      if (hook._dirty) saveHomelandHookState(db, roleId, hook, at);
+      const { changed } = reapHomelandHook(hook, home.level, at);
+      if (changed) saveHomelandHookState(db, roleId, hook, at);
       let existingHooks = [];
       let existingFast = [];
       if (existingBytes && existingBytes.length) {
@@ -2645,8 +2657,8 @@ export function createMinigameActService({
       return run('homeland_hook', ctx => {
         const home = homelandState(ctx);
         const hook = homelandHookState(ctx, home.level);
-        if (hook._dirty) saveHomelandHookState(ctx.db, ctx.roleId, hook, ctx.at);
-        const { totals } = computeHomelandHookAccrual(hook, home.level, ctx.at);
+        const { totals, changed } = reapHomelandHook(hook, home.level, ctx.at);
+        if (changed) saveHomelandHookState(ctx.db, ctx.roleId, hook, ctx.at);
         const award = [];
         for (const [tid, total] of totals.entries()) {
           const whole = Math.floor(total);
