@@ -40,8 +40,6 @@ export const BENEFIT_PROTOBUF_REQUESTS = Object.freeze({
   107301: 'pb_subscription_act_subscribe_req',
   107302: 'pb_subscription_act_subscribe_req',
   107401: 'pb_new_permit_award_req',
-  88901: 'pb_assistant_setting_req',
-  88902: 'pb_assistant_execute_req',
   92902: 'pb_red_rain_rev_award_req',
   93401: 'pb_week_common_task_req',
   93402: 'pb_week_common_progress_req',
@@ -90,7 +88,7 @@ const REFUSAL_FAMILIES = [
   { card: 'PAY-LEVELSPRINT', types: [88101], reason: 'LevelSprintTable 与 pb_level_sprint 已导出，但 88101 的升级来源、免费档领取编码及重复领取错误尚无运行样本；实现前不能只凭档位表发奖' },
   { card: 'PAY-HEATGIFT', types: [88601, 88602], reason: 'HeatGiftTable 未导出：全服应援值与全服礼包限购配置无证据' },
   { card: 'PAY-FLASHSALE', types: [88701, 88702], reason: 'FlashSaleTaskGroup/FlashSaleTask/FlashSaleVersion/FlashSaleConst/FlashSaleGift 已包含在 ActivityTable 中，但任务版本选择、2301/1201/1115 进度的权威来源、砍价价格/暴击算法、gift_hero 选取和玩家领取位均未由 Lua 与样本闭合' },
-  { card: 'PAY-ASSISTANT', types: [88901, 88902, 88903], reason: 'AssistantTable 未导出：玩法助手功能项与执行命令配置无证据' },
+  // 88901-88903 由 assistant-service.mjs 接管（AssistantTable 已导出）。
   { card: 'PAY-PREBOOK', types: [92401, 92402], reason: 'PrebookTable 未导出：预约任务档位与分享奖励配置无证据' },
   { card: 'PAY-ROLESHARE', types: [92501], reason: 'RoleShareTable 未导出：分享奖励配置无证据' },
   { card: 'PAY-CROSS', types: [92601, 92602, 92603], reason: 'CrossTable 未导出：跨服广告与功能奖励配置无证据' },
