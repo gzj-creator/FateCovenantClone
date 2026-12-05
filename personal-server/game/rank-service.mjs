@@ -1,6 +1,7 @@
 import { GameError } from './hero-progression.mjs';
 import { rawBinary } from '../protocol/game-codec.mjs';
 import { readRankTables, RANK_IDS } from '../config/rank-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { assembleLineup } from './attribute-service.mjs';
@@ -125,14 +126,17 @@ function ensureTables(db) {
 function configFor(tables, rankId) {
   const config = tables?.configs?.get?.(rankId);
   if (!config) invalid('Ranking is not configured');
-  const type = tables?.typeConfigs?.get?.(rankId);
+  const typeId = Number(config.type ?? rankId);
+  const type = tables?.typeConfigs?.get?.(typeId);
+  const showCount = Math.max(1, Math.min(1000, Number(type?.show_rank_num || 100)));
+  const rawMaxRank = Number(type?.max_rank ?? 0);
   return {
     config,
     type,
     reverse: Boolean(type?.is_reverse_rank),
     minValue: BigInt(Math.max(0, Number(type?.min_rank_value ?? 0))),
-    showCount: Math.max(1, Math.min(1000, Number(type?.show_rank_num ?? 100))),
-    maxRank: Math.max(1, Math.min(1000000, Number(type?.max_rank ?? 5000)))
+    showCount,
+    maxRank: rawMaxRank > 0 ? Math.min(1000000, rawMaxRank) : Math.max(showCount, 5000)
   };
 }
 
@@ -157,6 +161,83 @@ function peakTowerMaxLayer(db, roleId) {
   } catch {
     return 0;
   }
+}
+
+function eliteMissionId(model, codec) {
+  const module = new Map(model.state.modules.value).get(140);
+  if (!module) return 0;
+  try {
+    const bytes = Array.isArray(module.value) && module.value.length
+      ? rawBinary(module.value[0])
+      : rawBinary(module);
+    if (!bytes.length) return 0;
+    return Number(codec.unpack('pb_elite_mission', bytes).mission_id ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+function artifactStarCount(model, codec) {
+  const module = new Map(model.state.modules.value).get(50);
+  if (!module) return 0;
+  try {
+    const bytes = Array.isArray(module.value) && module.value.length
+      ? rawBinary(module.value[0])
+      : rawBinary(module);
+    if (!bytes.length) return 0;
+    const info = codec.unpack('pb_artifact_info', bytes);
+    return (info.artifact_list ?? []).reduce((sum, item) => sum + Math.max(0, Number(item?.star ?? 0)), 0);
+  } catch {
+    return 0;
+  }
+}
+
+function swapArenaRank(db, roleId) {
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='swap_arena_state'").get()) return 0;
+    return Number(db.prepare('SELECT rank FROM swap_arena_state WHERE role_id=?').get(roleId)?.rank ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+function primaryLineupHeroLevelSum(model) {
+  const lineup = primaryLineup(model);
+  if (!lineup) return 0;
+  const fighters = lineup.lineup?.team_list?.[0]?.fighter_list
+    ?? lineup.lineup?.fighter_list
+    ?? lineup.team_list?.[0]?.fighter_list
+    ?? lineup.fighter_list
+    ?? [];
+  if (!fighters.length) return 0;
+  const heroByUid = new Map((model.heroInfo?.hero_list ?? []).map(hero => [String(hero.uid ?? hero.tid), hero]));
+  let total = 0;
+  for (const fighter of fighters) {
+    const hero = heroByUid.get(String(fighter?.hero_id ?? ''));
+    if (hero) total += Math.max(0, Number(hero.level ?? 0));
+  }
+  return total;
+}
+
+function buildSprintRankItems(gameTables) {
+  const byRank = new Map();
+  if (!gameTables?.SprintType || !gameTables?.SprintRankTask) return byRank;
+  const itemsBySprintType = new Map();
+  for (const task of gameTables.SprintRankTask.values()) {
+    const itemId = Number(task?.rank_score_item ?? 0);
+    if (!Number.isSafeInteger(itemId) || itemId <= 0) continue;
+    const sprintType = Number(task.type);
+    if (!itemsBySprintType.has(sprintType)) itemsBySprintType.set(sprintType, new Set());
+    itemsBySprintType.get(sprintType).add(itemId);
+  }
+  for (const [tid, sprint] of gameTables.SprintType.entries()) {
+    const rankId = Number(sprint?.rank_type ?? 0);
+    const items = itemsBySprintType.get(Number(tid));
+    if (!Number.isSafeInteger(rankId) || rankId <= 0 || !items?.size) continue;
+    if (!byRank.has(rankId)) byRank.set(rankId, new Set());
+    for (const itemId of items) byRank.get(rankId).add(itemId);
+  }
+  return byRank;
 }
 
 function heroStarCount(model) {
@@ -187,6 +268,7 @@ export function createRankService({
   codec,
   store,
   tables = readRankTables(),
+  gameTables = readGameTables(),
   heroTables = readHeroTables(),
   attributeTables = readAttributeTables(),
   globalAttrsForModel = () => ({}),
@@ -194,6 +276,7 @@ export function createRankService({
   logger = () => {}
 }) {
   const log = event => { try { logger(event); } catch {} };
+  const sprintRankItems = buildSprintRankItems(gameTables);
   const initializeTables = (db, migrationTimestamp = eventMilliseconds(now())) => {
     ensureTables(db);
     backfillScoreReached(db, migrationTimestamp);
@@ -226,12 +309,41 @@ export function createRankService({
     if (Number.isSafeInteger(level) && level > 0) scores.set(RANK_IDS.ROLE_LEVEL, BigInt(level));
     const cleared = missionId(model, codec);
     if (Number.isSafeInteger(cleared) && cleared > 0) scores.set(RANK_IDS.MISSION, BigInt(cleared));
+    const eliteCleared = eliteMissionId(model, codec);
+    if (Number.isSafeInteger(eliteCleared) && eliteCleared > 0) scores.set(RANK_IDS.ELITE_MISSION, BigInt(eliteCleared));
     const stars = heroStarCount(model);
     if (Number.isSafeInteger(stars) && stars > 0) scores.set(RANK_IDS.HERO_STAR_COUNT, BigInt(stars));
+    const artifactStars = artifactStarCount(model, codec);
+    if (Number.isSafeInteger(artifactStars) && artifactStars > 0) scores.set(RANK_IDS.ARTIFACT_STAR, BigInt(artifactStars));
     const power = localCombatPower(model, heroTables, attributeTables, globalAttrsForModel);
-    if (Number.isSafeInteger(power) && power > 0) scores.set(RANK_IDS.POWER, BigInt(power));
+    if (Number.isSafeInteger(power) && power > 0) {
+      scores.set(RANK_IDS.POWER, BigInt(power));
+      if (tables?.configs?.has?.(29)) scores.set(29, BigInt(power));
+    }
+    const lineupLv = primaryLineupHeroLevelSum(model);
+    if (Number.isSafeInteger(lineupLv) && lineupLv > 0 && tables?.configs?.has?.(28)) {
+      scores.set(28, BigInt(lineupLv));
+    }
     const tower = peakTowerMaxLayer(db, model.state.roleId);
-    if (Number.isSafeInteger(tower) && tower > 0) scores.set(RANK_IDS.PEAK_TOWER, BigInt(tower));
+    if (Number.isSafeInteger(tower) && tower > 0) {
+      scores.set(RANK_IDS.PEAK_TOWER, BigInt(tower));
+      if (tables?.configs?.has?.(RANK_IDS.CROSS_PEAK_TOWER)) scores.set(RANK_IDS.CROSS_PEAK_TOWER, BigInt(tower));
+    }
+    const swapRank = swapArenaRank(db, model.state.roleId);
+    if (Number.isSafeInteger(swapRank) && swapRank > 0) {
+      scores.set(RANK_IDS.SWAP_ARENA, BigInt(swapRank));
+    }
+    if (model.resources instanceof Map) {
+      for (const [rankId, itemIds] of sprintRankItems.entries()) {
+        if (!tables?.configs?.has?.(rankId)) continue;
+        let total = 0n;
+        for (const itemId of itemIds) {
+          const amount = BigInt(model.resources.get(String(itemId))?.num ?? 0);
+          if (amount > 0n) total += amount;
+        }
+        if (total > 0n) scores.set(rankId, total);
+      }
+    }
     return scores;
   }
 

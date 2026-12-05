@@ -3,6 +3,8 @@ import test from 'node:test';
 import { createGameCodec } from '../protocol/game-codec.mjs';
 import { createRankService } from '../game/rank-service.mjs';
 import { readRankTables, RANK_IDS } from '../config/rank-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { grantResources } from '../game/resources.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 
 const codec = createGameCodec(), tables = readRankTables();
@@ -38,21 +40,23 @@ test('authoritative mission state produces a persistent real rank and survives r
   assert.deepEqual(objs(unpack(reopened, 2000, [RANK_IDS.MISSION], 'rank_to_client')), objs(board));
 });
 
-test('score ordering uses value, configured direction, minimum value and numeric tie breaker', t => {
+test('score ordering uses value, configured direction via Config.type, minimum value and numeric tie breaker', t => {
   const { service } = setup(t);
   for (const [participantId, value] of [[100003, 50], [100002, 50], [100004, 100], [100005, -1]]) {
     if (value < 0) continue;
-    service.recordScore({ rankId: RANK_IDS.SWAP_ARENA, participantId, value, serverId: 1 });
+    service.recordScore({ rankId: RANK_IDS.ARENA, participantId, value, serverId: 1 });
   }
-  const board = unpack(service, 2002, [RANK_IDS.SWAP_ARENA, 2], 'rank_to_client');
+  const board = unpack(service, 2002, [RANK_IDS.ARENA, 2], 'rank_to_client');
   assert.deepEqual(objs(board).map(item => item.id), ['100004', '100002']);
   assert.equal(board.total, '3');
 
-  service.recordScore({ rankId: 62, participantId: 100002, value: 2 });
-  service.recordScore({ rankId: 62, participantId: 100003, value: 1 });
-  const reverse = unpack(service, 2002, [62, 10], 'rank_to_client');
+  // SWAP_ARENA (rankId=53) has Config.type=36 -> TypeConfig[36].is_reverse_rank=true
+  // (smaller rank number beats larger rank number).
+  service.recordScore({ rankId: RANK_IDS.SWAP_ARENA, participantId: 100002, value: 2 });
+  service.recordScore({ rankId: RANK_IDS.SWAP_ARENA, participantId: 100003, value: 1 });
+  const reverse = unpack(service, 2002, [RANK_IDS.SWAP_ARENA, 10], 'rank_to_client');
   assert.deepEqual(objs(reverse).map(item => item.value), ['1', '2']);
-  assert.throws(() => service.recordScore({ rankId: RANK_IDS.SWAP_ARENA, participantId: 100002, value: -1 }), error => error.code === 1);
+  assert.throws(() => service.recordScore({ rankId: RANK_IDS.ARENA, participantId: 100002, value: -1 }), error => error.code === 1);
   assert.throws(() => service.execute(2000, [999999]), error => error.code === 1);
 });
 
@@ -60,7 +64,7 @@ test('R1 tie-break uses the first submitted time at the same score and keeps it 
   let clock = 1_800_000_000_000;
   const fixture = createGameFixture(t, codec, { prefix: 'fc-rank-tie-' });
   const service = createRankService({ codec, store: fixture.store, tables, now: () => clock });
-  const rankId = RANK_IDS.SWAP_ARENA;
+  const rankId = RANK_IDS.ARENA;
 
   for (const participantId of [100003, 100002, 100001]) {
     clock += 1_000;
@@ -205,4 +209,29 @@ test('malformed rank requests are rejected without client supplied state', t => 
   for (const [type, input] of [[2000, []], [2000, [0]], [2002, [RANK_IDS.POWER]], [2002, [RANK_IDS.POWER, 0]], [2005, [RANK_IDS.PET_SCORE]], [2006, []], [2007, [RANK_IDS.POWER]], [2008, [RANK_IDS.POWER]], [2010, [100001, []]], [2011, [0]]]) {
     assert.throws(() => service.execute(type, input), error => error.code === 1);
   }
+});
+
+test('sprint score items and extended progression ranks sync authoritatively for sole player', t => {
+  const { fixture, service } = setup(t);
+  const gameTables = readGameTables();
+  fixture.store.transaction(model => {
+    grantResources(model, [[1581000, 120], [1601000, 60]], gameTables);
+  });
+
+  const sprint265 = unpack(service, 2000, [265], 'rank_to_client');
+  assert.equal(sprint265.self_rank, 1);
+  assert.equal(sprint265.self_value, '120');
+  assert.deepEqual(objs(sprint265).map(item => [item.id, item.value]), [['100001', '120']]);
+
+  const sprint268 = unpack(service, 2000, [268], 'rank_to_client');
+  assert.equal(sprint268.self_rank, 1);
+  assert.equal(sprint268.self_value, '60');
+
+  const lineupPower = unpack(service, 2000, [29], 'rank_to_client');
+  assert.equal(lineupPower.self_rank, 1);
+  assert.ok(BigInt(lineupPower.self_value) > 0n);
+
+  const lineupLv = unpack(service, 2000, [28], 'rank_to_client');
+  assert.equal(lineupLv.self_rank, 1);
+  assert.ok(BigInt(lineupLv.self_value) > 0n);
 });
