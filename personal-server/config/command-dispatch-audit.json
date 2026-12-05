@@ -3,15 +3,15 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "DD6230663543CBB79806AE2F70CF0BBADEA7E43B7515FB8E956ECE361CC0F67B"
+      "sha256": "889695057FA4E3A89C72A3916D843C989371C1D1855775A40CE407CBCA85B832"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",
-      "sha256": "005C7527E2EC55AD061A3ADD178EFE30E34ABEE2E5D029DC4F23A7DF20F6DAB9"
+      "sha256": "38FE0BD8D080010A315B4C6CBA25B9C3859F017B90702785ACCBAF875E004F80"
     },
     "staticInterfaces": {
       "path": "agent/workflow/interface-catalog/static-interfaces.json",
-      "sha256": "F7F44ACFA103B30658AF95B7FE7BEC133126C95D2E7AEBBDB9265F86206F7E55"
+      "sha256": "B36BD2A0E6DB5A8C725FD242E3F1FFD3E13585CA5F78C7197C00E9001A53822F"
     }
   },
   "method": "runtime supports() snapshot + ordered top-level gateway type conditions + static C2S metadata",
@@ -22,7 +22,7 @@
     "multiOwner": 6,
     "unrouted": 0,
     "requestEncodingMismatch": 186,
-    "requestEncodingUnverified": 933,
+    "requestEncodingUnverified": 932,
     "responseRuntimeUnverified": 1407,
     "responseSchemaMissing": 223
   },
@@ -14016,9 +14016,9 @@
       "task": "PAY-ASSISTANT",
       "access": "write",
       "status": "service_route",
-      "reachableOwner": "benefitCommerce",
+      "reachableOwner": "assistant",
       "owners": [
-        "benefitCommerce"
+        "assistant"
       ],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
@@ -14038,9 +14038,9 @@
       "task": "PAY-ASSISTANT",
       "access": "write",
       "status": "service_route",
-      "reachableOwner": "benefitCommerce",
+      "reachableOwner": "assistant",
       "owners": [
-        "benefitCommerce"
+        "assistant"
       ],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
@@ -14060,22 +14060,21 @@
       "task": "PAY-ASSISTANT",
       "access": "write",
       "status": "service_route",
-      "reachableOwner": "benefitCommerce",
+      "reachableOwner": "assistant",
       "owners": [
-        "benefitCommerce"
+        "assistant"
       ],
       "shadowedOwners": [],
       "requestEncoding": "etf",
       "requestSchema": null,
-      "runtimeRequestEncoding": "conditional",
+      "runtimeRequestEncoding": "etf",
       "requestEncodingDifference": false,
       "responseEncoding": "etf",
       "responseSchema": null,
       "responseDefinitionPresent": null,
       "responseRuntimeVerification": "unverified",
       "evidenceGaps": [
-        "response_schema_missing",
-        "request_encoding_unverified"
+        "response_schema_missing"
       ]
     },
     {

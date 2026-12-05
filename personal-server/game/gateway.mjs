@@ -34,6 +34,8 @@ import { readRelicTables } from '../config/relic-tables.mjs';
 import { createCabinService, CAMPSITE_MODULE_ID } from './cabin-service.mjs';
 import { createHouseAssistantService, HOUSE_ASSISTANT_MODULE_ID } from './house-assistant-service.mjs';
 import { readHouseAssistantTables } from '../config/house-assistant-tables.mjs';
+import { createAssistantService, ASSISTANT_COMMANDS } from './assistant-service.mjs';
+import { readAssistantTables } from '../config/assistant-tables.mjs';
 import { createRankService } from './rank-service.mjs';
 import { createRankAchieveService } from './rank-achieve-service.mjs';
 import { createFirstWeekGoalService, FIRST_WEEK_GOAL_FEATURE_ID } from './first-week-goal-service.mjs';
@@ -768,6 +770,13 @@ export function createLocalGame({
     gameTables: tables,
     tables: readHouseAssistantTables(),
     now: clock
+  });
+  const assistant = createAssistantService({
+    store,
+    codec,
+    tables: readAssistantTables(),
+    now: clock,
+    logger
   });
   const ranks = createRankService({ codec, store, heroTables, attributeTables, globalAttrsForModel: tacticsGlobalAttrs, now: clock, logger });
   const rankAchieve = createRankAchieveService({
@@ -3589,6 +3598,33 @@ export function createLocalGame({
         }
         return;
       }
+      if (assistant.supports(type)) {
+        try {
+          if (type === ASSISTANT_COMMANDS.SET_FUNC) {
+            const result = assistant.setFunc(request.data);
+            send(seq, result.data);
+            log({ event: 'assistant_committed', type, seq, updatedTids: result.updatedTids });
+          } else if (type === ASSISTANT_COMMANDS.DO_COMMAND) {
+            const result = assistant.doCommand(request.data);
+            send(seq, result.data);
+            log({ event: 'assistant_committed', type, seq, tid: result.tid, count: result.count });
+          } else {
+            let arg;
+            if (request.data?.length) {
+              const decoded = await decodeEtf(request.data);
+              arg = decoded?.value ?? decoded;
+            }
+            const result = assistant.startTry(arg);
+            send(seq, await encodeEtf(result.value));
+            log({ event: 'assistant_committed', type, seq, openTime: result.openTime });
+          }
+        } catch (error) {
+          const code = error instanceof GameError ? error.code : 2;
+          send(seq, Buffer.alloc(0), { err: code });
+          log({ event: 'assistant_rejected', type, seq, code, message: error.message });
+        }
+        return;
+      }
       if (recruit.supports(type)) {
         try {
           let input;
@@ -4014,6 +4050,7 @@ export function createLocalGame({
       arenaContest,
       artifact,
       artifactDrawAct,
+      assistant,
       battleRecords,
       benefitCommerce,
       buySkinAct,

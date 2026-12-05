@@ -133,6 +133,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | A5 | 旧账号登录携带采集账号的委托、首领和活动数据 | [login-template-residue-20261130.md](login-template-residue-20261130.md) | 命运一服已处理六个模块（含首充），真实账本逐行一致，定向 80/80，APK 待验。 |
 | GM1 | GM 页面空库读取、排期功能门槛、玩家查询和投递一致性 | [gm-operations-state-20261129.md](gm-operations-state-20261129.md) | 独立 HTTP/TCP 和 Chromium 通过，正式一服已部署，APK 待验收 |
 | GM2 | 英雄数值发布时的属性缓存和同号技能效果 | [hero-number-publish-20261129.md](hero-number-publish-20261129.md) | 同连接属性与战报、持久化和回滚通过，正式一服已部署，APK 待验收 |
+| RA1 | 兔兔助手高级版点击“开始处理”显示配置出错 | [rabbit-assistant-config-error-20261206.md](rabbit-assistant-config-error-20261206.md) | 导出 `AssistantTable`，新增模块 `151` 与 `88901/88902/88903` 服务；7/7 临时 TCP 及 `check:command-dispatch` 通过，未部署、APK 待验收 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 
