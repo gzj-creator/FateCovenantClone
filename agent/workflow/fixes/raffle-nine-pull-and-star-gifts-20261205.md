@@ -54,3 +54,25 @@
 
 - `HundredDrawActTable.StarTask` 中魔灵/精灵主题的 `pay_award_type = 104`（专属道具）仍与免费领奖一致按缺表明确拒绝（`code: 5`），不猜奖励；英雄主题（夜璃 `10101–10104`）四档均已完整闭合。
 - 真机 UI 弹窗表现待用户实机确认。
+
+---
+
+## 8. 2026-12-05 22:05 复发复盘与追修（HD2：夜璃非凡二星 `544702` 代金券购买提示“已过期”）
+
+- **现象与触发**：
+  - 线上日志 `/data/game/realms/1/data/events.jsonl`：
+    - `2026-12-05T13:49:15.880Z`：`type: 117004, seq: 37` 领取 `1102002` 的 `10102`（夜璃非凡二星免费奖）成功。
+    - `2026-12-05T13:49:17.866Z`（`seq: 39`）与 `13:49:19.665Z`（`seq: 40`）：`type: 16004` 使用代金券 `701500` 购买 `544702`，返回 `errCode: 311`（`Hundred-draw star requirement is not reached`），客户端将该错误码展示为“已过期”。
+- **上一轮测试为何未拦住**：
+  - 上一轮 `HD1` 仅覆盖了 `16005` 的 `"[1102002]"` 与 `wallet.buy({ activity_id: 1102002 })`，未覆盖原生 `16004` 在线实际发送的双元元数据包裹 `[{"ipv4":...,"channel_id":"160092",...}, 1102002]`，且测试环境只开了单个百抽活动 `1102002`，未模拟线上同时开放老百抽 `20001` 与新百抽 `1102002`（同享 `star_task_lib = 101`）。
+- **根因**：
+  1. `gateway.mjs` 的 `rechargeOptions()` 仅识别 `[actId]` 或 `[actId, skinTid]`，未解包客户端 `16004` 发送的 `[{deviceMeta}, 1102002]`，导致 `activity_id` 丢失为 `undefined`（`welfare-service.mjs` `16005` 亦未兼容该形态）。
+  2. `hundred-draw-service.mjs` 的 `starGiftConfig(544702, null)` 按 `actId` 升序遍历候选活动，先命中了老活动 `20001`（非夜璃目标，星级不足 6★）直接报 `311`，从未检查同库新活动 `1102002`。
+- **修复范围**：
+  - `personal-server/game/gateway.mjs`（`rechargeOptions`）与 `personal-server/game/welfare-service.mjs`（`purchaseGift`）：解包 `[{meta}, actId]`、`[{meta}, [actId]]` 与 `[{meta}, [actId, skinTid]]`。
+  - `personal-server/game/hundred-draw-service.mjs`：`matchingStarGiftConfigs` 在未传 `activity_id` 时按 `actId` 降序优先新代际，且 `assertGiftAvailable` 遍历所有共享 `star_task_lib` 的在运活动挑选满足星级门槛的场次。
+  - `personal-server/test/raffle-nine-pull-and-star-gifts.test.mjs`：新增 `HD2` 回归，使用线上抓到的精确 `16004` base64 报文在 `20001` 与 `1102002` 并行开启下实测真实 TCP 购买 `544702` 成功、发放 `6031200×1 + 830702×3` 并同步 `1102002` 的 `flag: 135`。
+- **验证等级**：
+  - 本地 & 远端 Linux 回归：83/83 通过，`audit:command-dispatch` / `check:command-dispatch` 通过（`unrouted: 0`）。
+  - 命运一服部署：一致备份 `/data/game/backups/hd2-star-gift-20261205-221244`，`fate-covenant-realm-1@data-game.service` `active`，PID `1222083`，五端口正常监听，`PRAGMA quick_check = ok`。
+  - APK 真机：待用户复测购买夜璃非凡二星礼包 `544702`。

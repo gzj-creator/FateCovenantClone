@@ -688,10 +688,10 @@ export function createHundredDrawService({
     return starGiftsByProductId.has(Number(productId));
   }
 
-  function starGiftConfig(productId, requestedActivityId = null) {
+  function matchingStarGiftConfigs(productId, requestedActivityId = null) {
     const giftId = Number(productId);
     const row = starGiftsByProductId.get(giftId);
-    if (!row) return null;
+    if (!row) return [];
     const at = seconds();
     const candidates = runningConfigs(null, at);
     if (Number.isSafeInteger(Number(requestedActivityId)) && Number(requestedActivityId) > 0) {
@@ -700,17 +700,24 @@ export function createHundredDrawService({
         const config = configuration(reqId);
         if (Number(config.pool.star_task_lib) === Number(row.belong_version)) {
           assertRunning(reqId);
-          return { activityId: reqId, config, row, productId: giftId };
+          return [{ activityId: reqId, config, row, productId: giftId }];
         }
       } catch {}
     }
+    const matches = [];
     for (const candidate of candidates) {
       const config = configuration(candidate.actId);
       if (Number(config.pool.star_task_lib) === Number(row.belong_version)) {
-        return { activityId: candidate.actId, config, row, productId: giftId };
+        matches.push({ activityId: candidate.actId, config, row, productId: giftId });
       }
     }
-    return null;
+    // Prefer newer generation activity IDs (e.g. 1102002 over legacy 20001) when
+    // callers do not specify an activity ID explicitly.
+    return matches.sort((left, right) => right.activityId - left.activityId);
+  }
+
+  function starGiftConfig(productId, requestedActivityId = null) {
+    return matchingStarGiftConfigs(productId, requestedActivityId)[0] ?? null;
   }
 
   function isGiftRunning(productId) {
@@ -718,19 +725,26 @@ export function createHundredDrawService({
   }
 
   function assertGiftAvailable(productId, requestedActivityId = null, model = null, db = null) {
-    const gift = starGiftConfig(productId, requestedActivityId);
-    if (!gift) fail(309, 'Hundred-draw star gift is not running');
+    const candidates = matchingStarGiftConfigs(productId, requestedActivityId);
+    if (!candidates.length) fail(309, 'Hundred-draw star gift is not running');
     const at = seconds();
     const resolvedModel = model ?? store.read();
-    const readState = database => stateRow(database, resolvedModel.state.roleId, gift.activityId, at);
-    const state = db ? readState(db) : store.inspect(readState);
-    const target = targetTid(gift.config.version, state);
-    const star = starOfTarget(resolvedModel, gift.config, target);
-    if (star < Number(gift.row.target)) fail(311, 'Hundred-draw star requirement is not reached');
-    const parts = payAwardParts(gift.row);
+    let selected = null;
+    for (const gift of candidates) {
+      const readState = database => stateRow(database, resolvedModel.state.roleId, gift.activityId, at);
+      const state = db ? readState(db) : store.inspect(readState);
+      const target = targetTid(gift.config.version, state);
+      const star = starOfTarget(resolvedModel, gift.config, target);
+      if (star >= Number(gift.row.target)) {
+        selected = { ...gift, target };
+        break;
+      }
+    }
+    if (!selected) fail(311, 'Hundred-draw star requirement is not reached');
+    const parts = payAwardParts(selected.row);
     if (!parts.length) fail(5, 'Hundred-draw star gift has no configured rewards');
-    const awards = awardsForParts(parts, gift.config, target);
-    return { ...gift, target, awards };
+    const awards = awardsForParts(parts, selected.config, selected.target);
+    return { ...selected, awards };
   }
 
   function giftPurchaseCount(productId, db = null, activityId = null) {

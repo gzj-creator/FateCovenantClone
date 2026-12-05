@@ -167,6 +167,16 @@ export function createWelfareService({ store, codec, tables, wallet, calendar, n
         const parsed = JSON.parse(requestedText);
         if (Array.isArray(parsed) && parsed.length === 1 && Number.isSafeInteger(Number(parsed[0])) && Number(parsed[0]) > 0) {
           numericActivityId = Number(parsed[0]);
+        } else if (Array.isArray(parsed) && parsed.length >= 2
+          && parsed[0] && typeof parsed[0] === 'object' && !Array.isArray(parsed[0])) {
+          const param = parsed[1];
+          if (typeof param === 'number' && Number.isSafeInteger(param) && param > 0) {
+            numericActivityId = param;
+          } else if (typeof param === 'string' && /^\d+$/.test(param.trim()) && Number(param.trim()) > 0) {
+            numericActivityId = Number(param.trim());
+          } else if (Array.isArray(param) && param.length === 1 && Number.isSafeInteger(Number(param[0])) && Number(param[0]) > 0) {
+            numericActivityId = Number(param[0]);
+          }
         }
       } catch {}
     }

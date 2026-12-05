@@ -1615,6 +1615,28 @@ export function createLocalGame({
         && Number.isSafeInteger(Number(parsed[0])) && Number.isSafeInteger(Number(parsed[1]))) {
         return { activity_id: Number(parsed[0]), buy_skin_tid: Number(parsed[1]) };
       }
+      // Native 16004 wraps client device metadata at index 0 and the activity
+      // parameter at index 1, e.g. [{"ipv4":...}, 1102002] or [{"ipv4":...}, [1102002]].
+      if (Array.isArray(parsed) && parsed.length >= 2
+        && parsed[0] && typeof parsed[0] === 'object' && !Array.isArray(parsed[0])) {
+        const param = parsed[1];
+        if (typeof param === 'number' && Number.isSafeInteger(param) && param > 0) {
+          return { activity_id: param, activity_version: param };
+        }
+        if (typeof param === 'string' && /^\d+$/.test(param.trim()) && Number(param.trim()) > 0) {
+          const id = Number(param.trim());
+          return { activity_id: id, activity_version: id };
+        }
+        if (Array.isArray(param) && param.length === 1 && Number.isSafeInteger(Number(param[0])) && Number(param[0]) > 0) {
+          return { activity_id: Number(param[0]), activity_version: Number(param[0]) };
+        }
+        if (Array.isArray(param) && param.length >= 2
+          && typeof param[0] !== 'boolean'
+          && Number.isSafeInteger(Number(param[0])) && Number(param[0]) > 0
+          && Number.isSafeInteger(Number(param[1])) && Number(param[1]) > 0) {
+          return { activity_id: Number(param[0]), buy_skin_tid: Number(param[1]) };
+        }
+      }
       const tuple = Array.isArray(parsed) && Array.isArray(parsed[1]) ? parsed[1] : [];
       return {
         is_extra_buy: tuple[0] === true,
