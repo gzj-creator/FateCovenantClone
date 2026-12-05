@@ -113,12 +113,46 @@ function previousReceiveAward(previous, typeId, cycleId) {
 
 function receiveAward(_previous, cycle, claims) {
   let bits = Buffer.alloc(AWARD_BLOCK_BYTES);
-  // Client BitBlock is 0-based; TeamGenreAward.tid (1..6) maps to bit (awardId - 1).
+  // TeamGenreMgr.GetProgressAwardCfgByType checks bitBlock:Get(award.tid) and
+  // ReqGetAward sets bitBlock:Set(awardId, true) directly with 1..6 (no -1 shift).
   for (const awardId of claimedAwardIds(claims, cycle)) {
-    if (awardId > 0) bits = setBit(bits, awardId - 1);
+    if (awardId > 0) bits = setBit(bits, awardId);
   }
   return bits;
 }
+
+// Verified from MethodScript.data.lua.bin (TeamGenreMgr.CheckSeverTimeLimit /
+// GetCycleTid / CheckGenreTypeIsLock): each TeamGenreCycle asserts / new_asserts
+// script gates on server open day, ServerInfo.OpenTime, TimeKit.NowSec, or
+// CheckGenreTypeIsLock(60).
+const CYCLE_ASSERT_RULES = new Map([
+  [151200005101, ({ day, openedAt }) => day >= 1 && openedAt <= 1759870799],
+  [151200005102, ({ day, openedAt }) => day >= 12 && openedAt <= 1759870799],
+  [41612268002, ({ day }) => day >= 47],
+  [151200005104, ({ day, openedAt }) => day >= 1 && openedAt >= 1759870800],
+  [151200005202, ({ day, openedAt }) => day >= 40 && openedAt <= 1759870799],
+  [638469030517, ({ day }) => day >= 54],
+  [151200005302, ({ day, openedAt }) => day >= 33 && openedAt <= 1759870799],
+  [151200005402, ({ day, openedAt }) => day >= 2 && openedAt <= 1759870799],
+  [151200005501, ({ day, openedAt }) => day >= 1 && openedAt <= 1774817999],
+  [941349100005, ({ day }) => day >= 8],
+  [983580210701, ({ day }) => day >= 12],
+  [230114840301, ({ day }) => day >= 15],
+  [908613500002, ({ day }) => day >= 22],
+  [8850230601, ({ day }) => day >= 29],
+  [151200005606, ({ day, openedAt }) => day >= 1 && openedAt >= 1763326800],
+  [151200005607, ({ day, openedAt }) => day >= 1 && openedAt >= 1774818000],
+  [151200005608, ({ day, openedAt }) => day >= 1 && openedAt >= 1789074000],
+  [151200006001, ({ day, nowSec }) => day >= 29 && nowSec >= 1756674000],
+  [955132601452, ({ day, nowSec }) => day >= 29 && nowSec >= 1757538000],
+  [151200006003, ({ day, nowSec }) => day >= 29 && nowSec >= 1758402000],
+  [151200006101, ({ day, nowSec }) => day >= 29 && nowSec >= 1767042000],
+  [955132601463, ({ day, nowSec }) => day >= 29 && nowSec >= 1770930000],
+  [151200006103, ({ day, nowSec }) => day >= 29 && nowSec >= 1774818000],
+  [767223424308, ({ day, nowSec }) => day >= 29 && nowSec >= 1778706000],
+  [151200006105, ({ day, nowSec }) => day >= 29 && nowSec >= 1782594000],
+  [478536205601, ({ isTypeLocked }) => isTypeLocked(60)]
+]);
 
 function binaryBytes(value) {
   if (Buffer.isBuffer(value)) return value;
@@ -152,16 +186,43 @@ export function createTeamGenreService({ store, codec, tables, heroTables, calen
     return heroTables.StrategyTeamGenre?.get(teamId) ?? heroTables.TeamGenre?.get(teamId) ?? null;
   }
 
+  function evalCycleAssert(scriptId, ctx, fallbackDay) {
+    const id = Number(scriptId ?? 0);
+    if (!id) return true;
+    const rule = CYCLE_ASSERT_RULES.get(id);
+    if (rule) return Boolean(rule(ctx));
+    return ctx.day >= fallbackDay;
+  }
+
+  function checkCycleTimeLimit(row, active, context, visiting = new Set()) {
+    const isTypeLocked = targetType => {
+      if (visiting.has(targetType)) return true;
+      visiting.add(targetType);
+      const rows = [...(active.cycles?.values() ?? [])].filter(candidate => Number(candidate.type) === targetType);
+      const unlocked = rows.some(candidate => checkCycleTimeLimit(candidate, active, context, visiting));
+      visiting.delete(targetType);
+      return !unlocked;
+    };
+    const ctx = { ...context, isTypeLocked };
+    const fallbackDay = Number(row.unlock_open_day ?? 1);
+    if (!evalCycleAssert(row.asserts, ctx, fallbackDay)) return false;
+    if (!evalCycleAssert(row.new_asserts, ctx, fallbackDay)) return false;
+    return true;
+  }
+
   function selectCurrentCycle(typeValue) {
     const type = integer(typeValue, 'type');
     const active = rules();
     if (!active.cycles) throw new GameError(5, `Missing ${active.cycleName}`);
-    const openedAt = Number(calendar?.serverOpenedAt ?? store.serverOpenedAt);
-    const day = Math.max(1, serverDayNumber(openedAt, atSeconds()));
+    const openedAt = seconds(calendar?.serverOpenedAt ?? store.serverOpenedAt);
+    const nowSec = atSeconds();
+    const day = Math.max(1, serverDayNumber(openedAt, nowSec));
+    const context = { day, openedAt, nowSec };
+    // TeamGenreMgr.GetCycleTid evaluates CheckSeverTimeLimit for every cycle of
+    // this type and picks the highest passing tid.
     const candidates = [...active.cycles.values()]
-      .filter(row => Number(row.type) === type && Number(row.unlock_open_day) <= day)
-      .filter(row => teamRowFor(row))
-      .sort((left, right) => Number(left.unlock_open_day) - Number(right.unlock_open_day) || Number(left.tid) - Number(right.tid));
+      .filter(row => Number(row.type) === type && teamRowFor(row) && checkCycleTimeLimit(row, active, context))
+      .sort((left, right) => Number(left.tid) - Number(right.tid));
     const selected = candidates.at(-1);
     if (!selected) throw new GameError(5, 'Team genre cycle is not open');
     return {

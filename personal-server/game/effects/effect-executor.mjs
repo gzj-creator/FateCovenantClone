@@ -25,6 +25,7 @@ const BUFF_STAT_TYPES = new Set([
   STAT_TYPES.CRIT_RATE,
   STAT_TYPES.CRIT_DAMAGE,
   STAT_TYPES.IGNORE_DEFENSE,
+  STAT_TYPES.IGNORE_DEFENSE_RESIST,
   STAT_TYPES.DAMAGE_BONUS,
   STAT_TYPES.DAMAGE_REDUCTION,
   STAT_TYPES.CRIT_DAMAGE_REDUCTION,
@@ -38,8 +39,10 @@ const BUFF_STAT_TYPES = new Set([
   STAT_TYPES.REBOUND_RATE,
   STAT_TYPES.MAX_HP_PERCENT,
   STAT_TYPES.HEAL_BONUS,
+  STAT_TYPES.HEAL_RECEIVED,
   STAT_TYPES.SHIELD_BONUS,
   STAT_TYPES.ENERGY_BONUS,
+  STAT_TYPES.ENERGY_LOSS_RESIST,
 ]);
 
 const MIN_EFFECT_BONUS = -0.9;
@@ -146,7 +149,9 @@ export function statTotal(source, statType, actionType = null, target = null, al
       const value = modifier?.statType === statType ? modifier.magnitude : modifier?.statModifiers?.[statType];
       if (value === undefined) continue;
       if (modifier.actionType && modifier.actionType !== actionType) continue;
-      const factor = modifier.statScope ? statScopeFactor(modifier.statScope, source, target, allUnits) : 1;
+      const factor = typeof modifier.statCondition === 'function'
+        ? finiteNumber(modifier.statCondition(source, target, allUnits, actionType), 0)
+        : (modifier.statScope ? statScopeFactor(modifier.statScope, source, target, allUnits) : 1);
       const magnitude = finiteNumber(value) * factor;
       const stacks = modifierStacks(modifier);
       total += modifier.stacksAdditive === false
@@ -183,9 +188,9 @@ export function effectiveMaxHp(unit) {
 
 export function effectiveCritChance(attacker, defender = null, actionType = null, hitBonus = 0) {
   const resistance = defender
-    ? statTotal(defender, STAT_TYPES.ANTI_CRIT)
-      + statTotal(defender, STAT_TYPES.CRIT_RESIST)
-      + statTotal(defender, STAT_TYPES.CRIT_RESISTANCE)
+    ? statTotal(defender, STAT_TYPES.ANTI_CRIT, actionType, attacker)
+      + statTotal(defender, STAT_TYPES.CRIT_RESIST, actionType, attacker)
+      + statTotal(defender, STAT_TYPES.CRIT_RESISTANCE, actionType, attacker)
     : 0;
   const chance = finiteNumber(attacker?.critChance) + statTotal(attacker, STAT_TYPES.CRIT_RATE, actionType, defender)
     + finiteNumber(hitBonus) - resistance;
@@ -193,18 +198,19 @@ export function effectiveCritChance(attacker, defender = null, actionType = null
 }
 
 export function effectiveCritMultiplier(attacker, defender = null, actionType = null) {
-  const reduction = defender ? statTotal(defender, STAT_TYPES.CRIT_DAMAGE_REDUCTION) : 0;
+  const reduction = defender ? statTotal(defender, STAT_TYPES.CRIT_DAMAGE_REDUCTION, actionType, attacker) : 0;
   return Math.max(1, finiteNumber(attacker?.critMultiplier, 1.5)
-    + statTotal(attacker, STAT_TYPES.CRIT_DAMAGE, actionType) - reduction);
+    + statTotal(attacker, STAT_TYPES.CRIT_DAMAGE, actionType, defender) - reduction);
 }
 
 export function effectiveDamageBonus(unit, actionType = null, target = null, allUnits = null) {
   return Math.max(MIN_EFFECT_BONUS, statTotal(unit, STAT_TYPES.DAMAGE_BONUS, actionType, target, allUnits));
 }
 
-export function effectiveDamageReduction(unit, actionType = null) {
-  const reduction = statTotal(unit, STAT_TYPES.DAMAGE_REDUCTION, actionType);
-  const artifactReduction = actionType === 'artifact' ? statTotal(unit, STAT_TYPES.ARTIFACT_DAMAGE_REDUCTION, actionType) : 0;
+export function effectiveDamageReduction(unit, actionType = null, attacker = null, allUnits = null) {
+  const reduction = statTotal(unit, STAT_TYPES.DAMAGE_REDUCTION, actionType, attacker, allUnits);
+  const artifactReduction = actionType === 'artifact'
+    ? statTotal(unit, STAT_TYPES.ARTIFACT_DAMAGE_REDUCTION, actionType, attacker, allUnits) : 0;
   return Math.max(-0.9, Math.min(0.9, reduction + artifactReduction));
 }
 
@@ -212,8 +218,21 @@ export function canGainEnergy(unit) {
   return !unit?.debuffs?.some(status => status.type === STATUS_TYPES.ATONEMENT_COFFIN);
 }
 
-export function effectiveIgnoreDefense(unit) {
-  return Math.max(0, Math.min(1, statTotal(unit, STAT_TYPES.IGNORE_DEFENSE)));
+export function effectiveIgnoreDefense(unit, defender = null, actionType = null, allUnits = null) {
+  const resist = defender ? statTotal(defender, STAT_TYPES.IGNORE_DEFENSE_RESIST, actionType, unit, allUnits) : 0;
+  return Math.max(0, Math.min(1, statTotal(unit, STAT_TYPES.IGNORE_DEFENSE, actionType, defender, allUnits) - resist));
+}
+
+export function effectiveDodgeChance(attacker, defender, actionType = null, allUnits = null) {
+  if (!defender) return 0;
+  const evasion = statTotal(defender, STAT_TYPES.EVASION, actionType, attacker, allUnits);
+  if (!(evasion > 0)) return 0;
+  const hitRate = attacker ? statTotal(attacker, STAT_TYPES.HIT_RATE, actionType, defender, allUnits) : 0;
+  return Math.max(0, Math.min(1, evasion - hitRate));
+}
+
+export function effectiveEnergyLossResist(unit) {
+  return Math.max(0, Math.min(1, statTotal(unit, STAT_TYPES.ENERGY_LOSS_RESIST)));
 }
 
 // Compatibility mitigation shared by fallback attacks and catalog effects.
@@ -393,8 +412,20 @@ export class EffectExecutor {
 
     const isTrueDamage = effect.damageType === DAMAGE_TYPES.TRUE;
     const isPercentHp = effect.damageType === 'percent-max-hp' || effect.damageType === 'percent-current-hp';
+    const actionType = actionScopedType(this.state);
+    if (!isTrueDamage && !isPercentHp && effect.canDodge !== false && actor.team !== target.team) {
+      const guaranteed = Number(target?.proprietary?.guaranteedDodge ?? 0);
+      if (guaranteed > 0) {
+        target.proprietary.guaranteedDodge = guaranteed - 1;
+        return { type: 'dodge', actor: actor.id, target: target.id, dodged: true, guaranteed: true };
+      }
+      const dodgeChance = effectiveDodgeChance(actor, target, actionType, this.state?.allUnits);
+      if (dodgeChance > 0 && this.random() < dodgeChance) {
+        return { type: 'dodge', actor: actor.id, target: target.id, dodged: true };
+      }
+    }
     const ignoreDefense = Math.max(0, Math.min(1,
-      finiteNumber(effect.ignoreDefense) + effectiveIgnoreDefense(actor)
+      finiteNumber(effect.ignoreDefense) + effectiveIgnoreDefense(actor, target, actionType, this.state?.allUnits)
     ));
     baseDamage = mitigateDamageByDefense(baseDamage, actor, target, {
       ignoreDefense,
@@ -407,7 +438,6 @@ export class EffectExecutor {
 
     // Check crit
     const canCrit = effect.canCrit !== false && !isTrueDamage;
-    const actionType = actionScopedType(this.state);
     const critChance = effectiveCritChance(actor, target, actionType, effect.critRateBonus);
     const isCrit = canCrit && this.random() < critChance;
     const critMultiplier = isCrit
@@ -419,7 +449,7 @@ export class EffectExecutor {
       * (1 + effectiveDamageBonus(actor, actionType, target, this.state.allUnits) + finiteNumber(effect.finalDamageBonus))
       * critMultiplier
     ));
-    const damageReduction = effectiveDamageReduction(target, actionType);
+    const damageReduction = effectiveDamageReduction(target, actionType, actor, this.state.allUnits);
     finalDamage = Math.max(1, Math.floor(finalDamage * (1 - damageReduction)));
     // "单个目标的伤害不超过…" clauses are per-effect ceilings, not a global cap.
     if (effect.damageCap) {
@@ -729,15 +759,21 @@ export class EffectExecutor {
           oldEnergy + Math.max(0, finiteNumber(effect.magnitude)) * campMultiplier
             * (1 + effectiveEnergyBonus(target)));
         break;
-      case ENERGY_TYPES.LOSS:
-        newEnergy = Math.max(0, oldEnergy - effect.magnitude);
+      case ENERGY_TYPES.LOSS: {
+        const resist = actor && actor.team !== target.team ? effectiveEnergyLossResist(target) : 0;
+        const loss = Math.max(0, Math.floor(finiteNumber(effect.magnitude) * (1 - resist)));
+        newEnergy = Math.max(0, oldEnergy - loss);
         break;
-      case ENERGY_TYPES.STEAL:
+      }
+      case ENERGY_TYPES.STEAL: {
         // Take from target and give to actor
-        const stolen = Math.min(oldEnergy, effect.magnitude);
+        const resist = actor && actor.team !== target.team ? effectiveEnergyLossResist(target) : 0;
+        const amount = Math.max(0, Math.floor(finiteNumber(effect.magnitude) * (1 - resist)));
+        const stolen = Math.min(oldEnergy, amount);
         newEnergy = oldEnergy - stolen;
         if (canGainEnergy(actor)) actor.energy = Math.min(1000, (actor.energy || 0) + stolen);
         break;
+      }
       case ENERGY_TYPES.SET:
         newEnergy = effect.magnitude;
         break;

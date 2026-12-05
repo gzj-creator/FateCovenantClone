@@ -7,6 +7,7 @@ import { hasBit, setBit } from './bit-block.mjs';
 
 const TASK_MODULE = 90;
 const MISSION_MODULE = 8;
+const PEAK_TOWER_MODULE = 13;
 const STATISTICS_MODULE = 21;
 const DESTINY_MODULE = 107;
 const ELITE_MISSION_MODULE = 140;
@@ -25,6 +26,7 @@ const HERO_STAR_COUNT_PROGRESS = 153;
 const HERO_QUALITY_COUNT_BY_TYPE_PARAM = 203;
 const PASSED_SECTION_PROGRESS = 2;
 const PASSED_CHAPTER_PROGRESS = 10;
+const PEAK_TOWER_LAYER_PROGRESS = 12;
 const ELITE_CHAPTER_PROGRESS = 247;
 const COMMON_TASK_BASE_NUMBER = 10000;
 const LINEAR_TASK_CLAIM = 'linear_task';
@@ -111,7 +113,7 @@ function ownedHeroCount(model, tables, predicate) {
   return count;
 }
 
-export function currentTaskProgress(model, config, codec, tables) {
+export function currentTaskProgress(model, config, codec, tables, db = null) {
   const taskType = Number(config.task_type);
   if (taskType === MAIN_LINEAR_TASK_PROGRESS) {
     const module = new Map(model.state.modules.value).get(MISSION_MODULE);
@@ -131,6 +133,9 @@ export function currentTaskProgress(model, config, codec, tables) {
     if (progressFun === PASSED_CHAPTER_PROGRESS) {
       const key = journeyKey(missionCursorRow(model, codec));
       return key == null ? 0 : passedChapterCount(readMissionTables().sections.values(), key);
+    }
+    if (progressFun === PEAK_TOWER_LAYER_PROGRESS) {
+      return peakTowerLayerProgress(model, codec, db);
     }
     if (progressFun === ELITE_CHAPTER_PROGRESS) {
       if (!(tables.EliteMission instanceof Map)) throw new GameError(5, 'Elite mission configuration is unavailable');
@@ -228,7 +233,38 @@ export function passedChapterCount(rows, cursorKey) {
   return passed;
 }
 
-function commonTaskProgress(model, config, codec, tables) {
+function peakTowerLayerProgress(model, codec, db = null) {
+  let layer = 0;
+  const module = new Map(model.state.modules.value).get(PEAK_TOWER_MODULE);
+  if (module) {
+    const bytes = rawBinary(module.value?.[0] ?? module);
+    if (bytes.length) {
+      let data;
+      try {
+        data = codec.unpack('pb_peak_tower_data', bytes);
+      } catch {
+        throw new GameError(5, 'Peak tower login module is invalid');
+      }
+      const modLayer = Number(data.layer ?? 0);
+      if (!Number.isSafeInteger(modLayer) || modLayer < 0) {
+        throw new GameError(5, 'Peak tower login module is invalid');
+      }
+      layer = Math.max(layer, modLayer);
+    }
+  }
+  if (db) {
+    try {
+      const row = db.prepare('SELECT layer FROM peak_tower_state WHERE role_id = ?').get(model.state.roleId);
+      if (row) {
+        const dbLayer = Number(row.layer ?? 0);
+        if (Number.isSafeInteger(dbLayer) && dbLayer > layer) layer = dbLayer;
+      }
+    } catch {}
+  }
+  return layer;
+}
+
+function commonTaskProgress(model, config, codec, tables, db = null) {
   const typeConfig = tables.TaskType.get(Number(config.type));
   if (!typeConfig) throw new GameError(5, 'Common task progress is not configured');
   if (Number(typeConfig.progress_type) !== 1) throw new GameError(5, 'Common task progress is not implemented');
@@ -243,6 +279,9 @@ function commonTaskProgress(model, config, codec, tables) {
     const key = journeyKey(missionCursorRow(model, codec));
     if (key == null) return 0;
     return passedChapterCount(readMissionTables().sections.values(), key);
+  }
+  if (progressFun === PEAK_TOWER_LAYER_PROGRESS) {
+    return peakTowerLayerProgress(model, codec, db);
   }
   if (progressFun === ELITE_CHAPTER_PROGRESS) {
     if (!(tables.EliteMission instanceof Map)) throw new GameError(5, 'Elite mission configuration is unavailable');
@@ -492,7 +531,7 @@ export function createTaskService({ store, codec, tables, commonTasks = readComm
         if (db.prepare('SELECT 1 FROM reward_claims WHERE role_id=? AND claim_type=? AND claim_key=?').get(model.state.roleId, 'common_task', String(tid))) {
           throw new GameError(310, 'Common task reward already claimed');
         }
-        const progress = commonTaskProgress(model, row, codec, tables);
+        const progress = commonTaskProgress(model, row, codec, tables, db);
         if (progress < row.target_count) throw new GameError(5, 'Common task is not complete');
         receiveList = setBit(receiveList, bit);
         db.prepare('INSERT INTO reward_claims VALUES (?,?,?,?)').run(model.state.roleId, 'common_task', String(tid), new Date(now()).toISOString());
@@ -556,7 +595,7 @@ export function createTaskService({ store, codec, tables, commonTasks = readComm
         return linearClaimResult(canonical, task, [], true);
       }
 
-      const progress = currentTaskProgress(model, config, codec, tables);
+      const progress = currentTaskProgress(model, config, codec, tables, db);
       if (progress < Number(config.target_count)) throw new GameError(5, 'Linear task is not complete');
 
       // snapshot_val belongs to the task that is currently active and needs

@@ -16,8 +16,11 @@
 import {
   PROPRIETARY_EVENT_KINDS,
   PROPRIETARY_HOOKS,
-  addLayer,
+  absorbDamage,
   activeDomains,
+  activeSummon,
+  addLayer,
+  addShield,
   addSuperHp,
   clearShield,
   consumeLayers,
@@ -26,13 +29,15 @@ import {
   gainTianji,
   layerValue,
   openDomain,
+  proprietaryOf,
   registerHook,
   runHooks,
   setLayer,
   summonGuard,
 } from './proprietary-state.mjs';
-import { canGainEnergy, EffectExecutor } from './effect-executor.mjs';
-import { BUFF_CHANGE_REASON, BUFF_SIGN, provenBuffTid } from './report-codes.mjs';
+import { canGainEnergy, effectiveAttack, effectiveDefense, effectiveMaxHp, EffectExecutor } from './effect-executor.mjs';
+import { STAT_TYPES, STATUS_TYPES } from './effect-types.mjs';
+import { BUFF_CHANGE_REASON, BUFF_SIGN, PROMPT, provenBuffTid } from './report-codes.mjs';
 import { isTianjiAbility } from '../../config/fight-ability-types.mjs';
 
 const ENEMY_TARGET = { targetType: 'all-enemies' };
@@ -396,7 +401,142 @@ export let PROPRIETARY_SKILL_RULES = [
     requires: ['若造成击杀则对下一目标再次释放终结技', '造成150%的物理伤害', '最多连续释放2次'],
     evidence: '若造成击杀则对下一目标再次释放终结技，造成150%的物理伤害（最多连续释放2次）',
     config: { multiplier: 1.5, limit: 2 }
-  }))
+  })),
+
+  // 影之菖蒲 无限瞬杀: explicit rule backing the unlimited follow-up unlock read by kill-follow-up.
+  {
+    skillId: '6202060112', kind: 'kill-follow-up-unlimited',
+    requires: ['终结技追击次数从2次调整为无限'],
+    evidence: '终结技追击次数从2次调整为无限',
+    reportedEffectTypes: ['damage'],
+    config: { unlimited: true }
+  },
+
+  // 汐夜 溟渊重生: 20/40/60 月光层数阈值加成 (80层回能与清层由 layer-threshold-energy 处理).
+  {
+    skillId: '2404030123', kind: 'moonlight-cast-bonuses',
+    requires: ['20层：最终暴击率提升20%', '40层：且最终增伤提升20%', '60层：且暴击伤害提升20%'],
+    evidence: '20层：最终暴击率提升20%；40层：且最终增伤提升20%；60层：且暴击伤害提升20%',
+    reportedEffectTypes: ['stat-modifier'],
+    config: { layer: '月光', critThreshold: 20, dmgThreshold: 40, critDmgThreshold: 60, bonus: 0.20 }
+  },
+
+  // 夜璃 噬世之宴: 【虚像蛇影】全队闪避光环 + 2连命中后必闪 + 闪避回血转盾 + 夜璃回能/无视防御 + 首放天极技暴击/减能/全队下次终结技无视防御.
+  {
+    skillId: '2504010123', kind: 'yeli-snake-aura',
+    requires: [
+      '激活【虚像蛇影】光环',
+      '我方全体提升35%最终闪避率',
+      '自身连续2次被冒险者攻击命中且未触发闪避时，下次将触发必定闪避',
+      '我方触发闪避后将回复自身最大生命值15%的生命，溢出的治疗转化为护盾',
+      '己方每次闪避后，夜璃固定回复250点能量值',
+      '每回合自身首次释放天极技时，额外附带50%最终暴击率',
+    ],
+    evidence: '消耗3点天极值，对敌方全体造成130%攻击力的法术伤害，若触发暴击，则额外降低目标10%的能量恢复率（最高可叠加至50%，持续2回合），并使我方全体角色下次终结技伤害无视35%防御；每回合自身首次释放天极技时，额外附带50%最终暴击率；激活【虚像蛇影】光环：我方全体提升35%最终闪避率，连续2次受击未闪避后下次必闪，闪避回复15%最大生命值溢出转盾，夜璃回250能量(上限2500)并+10%无视防御(上限100%)',
+    reportedEffectTypes: ['heal', 'energy', 'shield', 'stat-modifier'],
+    config: {
+      evasion: 0.35, healRatio: 0.15, energy: 250, energyCap: 2500,
+      ignoreDefPerDodge: 0.10, ignoreDefCap: 1.0, maxPerRound: 5,
+      firstCastCrit: 0.50, energyDebuffPerCrit: -0.10, energyDebuffMaxStacks: 5,
+      nextUltIgnoreDef: 0.35,
+    }
+  },
+
+  // 爱蜜莉 迷情掌控: 【花欲盛放】与【红·余香】受击降增减伤及回能.
+  {
+    skillId: '2104020123', kind: 'emily-rose-bloom',
+    requires: [
+      '进入【花欲盛放】状态，持续1回合',
+      '爱蜜莉每次受到终结技/天极技伤害时，攻击来源每拥有1种【玫瑰】效果，恢复50点能量',
+      '【红·余香】每次受到普攻/绝招/终结技/天极技伤害后，降低5%最终伤害加成和5%最终伤害减免，最多降低25%，持续2回合',
+    ],
+    evidence: '释放天极技后进入【花欲盛放】持续1回合：受终结技/天极技伤害降低20%，抗暴与暴伤减免+20%，受击按攻击来源玫瑰种类每类回50能量；【红·余香】每次受击降5%最终增减伤至多25%',
+    reportedEffectTypes: ['energy', 'heal', 'stat-modifier'],
+    config: { energy: 50, drRatio: 0.20, critResist: 0.20, critDmgRed: 0.20, redStep: 0.05, redMaxStacks: 5, redRounds: 2 }
+  },
+
+  // 爱蜜莉 迷情: 终结技/天极技对持有已跟踪玫瑰种类的目标附加 80%防御*玫瑰种类数 真伤（0种玫瑰时不产生伪伤害，遵守 S12j）.
+  {
+    skillId: '314020175', kind: 'emily-rose-def-true-damage',
+    requires: [
+      '爱蜜莉的终结技/天极技对敌方全体附加爱蜜莉80%防御力*敌方拥有玫瑰种类数的真实伤害',
+      '【红·余香】',
+    ],
+    evidence: '爱蜜莉的终结技/天极技对敌方全体附加爱蜜莉80%防御力*敌方拥有玫瑰种类数的真实伤害',
+    reportedEffectTypes: ['damage'],
+    config: { defRatio: 0.80, redStep: 0.05, redMaxStacks: 5, redRounds: 2 }
+  },
+
+  // 伊丽丝 魂归彼岸: 【彼岸花】同步获取敌方20%能量/治疗（非递归，上限2000能量/100%最大生命）+【魂殇】1-5层.
+  {
+    skillId: '2104030123', kind: 'iris-spider-lily',
+    requires: [
+      '战斗开始时，立即为敌方添加【彼岸花】',
+      '每次获得能量、治疗时，自身将同步获得20%的能量、血量',
+      '每回合最高累计获得2000点能量和100%最大生命值的血量',
+      '并添加1-5层【魂殇】',
+    ],
+    evidence: '战斗开始为敌方添加【彼岸花】同步获得20%能量与治疗(每回合上限2000能量与100%最大生命，非递归)；天极技按敌方血量百分比添加1-5层【魂殇】(每层-2%攻防，上限10层，持续2回合)',
+    reportedEffectTypes: ['energy', 'heal', 'stat-modifier'],
+    config: { ratio: 0.20, energy: 2000, energyCap: 2000, healCapRatio: 1.0, hunshangPerLayer: 0.02, hunshangCap: 10, hunshangRounds: 2 }
+  },
+
+  // 莉莉丝 稀有技能: 敌方每移除1层【燃烧】叠加1层余烬，我方攻击时每层回复1%最大生命（常规3次/元素6次）.
+  {
+    skillId: '6303060111', kind: 'lilith-burn-removal-heal',
+    requires: [
+      '敌方冒险者每移除1层【燃烧】状态',
+      '恢复自身1%最大生命值，每人每回合最多触发3次，元素阵营冒险者最多触发6次',
+    ],
+    evidence: '敌方冒险者每移除1层【燃烧】状态叠加1层标记；我方攻击拥有该标记目标时每层恢复自身1%最大生命值（每人每回合最多3次，元素阵营最多6次）',
+    reportedEffectTypes: ['heal'],
+    config: { healRatioPerLayer: 0.01, maxPerRound: 3, elementMaxPerRound: 6 }
+  },
+
+  // 圣棺裁决 稀有技能: 首次血量<50%立即终结技 + 终结技降敌暴击/增赎罪之棺受暴 + 队友攻打赎罪之棺回血回能.
+  {
+    skillId: '6403040106', kind: 'coffin-rare-sanction',
+    requires: [
+      '自身生命值首次降至50%以下时，立即释放一次终结技',
+      '使敌方全体的暴击率和暴击伤害降低20%',
+      '为该队友和圣棺裁决恢复5%最大生命值和50点能量',
+    ],
+    evidence: '自身生命值首次降至50%以下时立即释放一次终结技；释放终结技后敌方全体暴击/暴伤降低20%，【赎罪之棺】目标受暴击/暴伤提升20%持续1回合；队友攻击【赎罪之棺】目标时双方各回复5%最大生命与50能量(每人每回合最多3次)',
+    reportedEffectTypes: ['heal', 'energy', 'stat-modifier'],
+    config: { hpThreshold: 0.50, critDebuff: 0.20, healRatio: 0.05, energy: 50, maxPerRound: 3 }
+  },
+
+  // 命运三姝 命运无章 + 三人成虎: 真实命运层数 + 终结技附加2%*层数最大生命真伤(上限20%) + 敌方阵亡追击无消耗终结技.
+  {
+    skillId: '2404020123', kind: 'fate-sisters-layer',
+    requires: ['真实命运'],
+    evidence: '命运三姝释放天极技获得【真实命运】层数',
+    reportedEffectTypes: ['stat-modifier'],
+    config: { layer: '真实命运', gain: 1, cap: 10 }
+  },
+  {
+    skillId: '344020173', kind: 'fate-sisters-mastery',
+    requires: [
+      '终结技额外附加2%自身生命上限',
+      '最多20%',
+      '敌方冒险者死亡时，命运三姝将立即释放一次无消耗的终结技，每回合最多触发1次',
+    ],
+    evidence: '终结技额外附加2%自身生命上限*真实命运层数的真实伤害(最多20%)；敌方冒险者死亡时立即释放一次无消耗终结技(每回合最多1次)',
+    reportedEffectTypes: ['damage', 'stat-modifier'],
+    config: { layer: '真实命运', perLayerHpRatio: 0.02, maxHpRatio: 0.20, maxPerRound: 1 }
+  },
+
+  // 奈奈子 本源感知: 【迪迪】在场时每5次【绯梦惊雷】触发【流星火雨】1500%攻击无视护盾均摊生命流失.
+  {
+    skillId: '354060171', kind: 'nanako-meteor-rain',
+    requires: [
+      '迪迪在场时，每5次【绯梦惊雷】触发1次【流星火雨】',
+      '对敌方造成攻击1500%无视护盾的生命流失，由敌方群体共同承担',
+    ],
+    evidence: '迪迪在场时，每5次【绯梦惊雷】触发1次【流星火雨】：对敌方造成攻击1500%无视护盾的生命流失，由敌方群体共同承担，每回合限制触发5次',
+    reportedEffectTypes: ['damage'],
+    config: { triggerEvery: 5, attackRatio: 15, maxPerRound: 5 }
+  },
 ];
 
 export function setProprietarySkillRules(rules) {
@@ -1189,6 +1329,519 @@ const HANDLERS = Object.freeze({
       }, { maxPerRound: config.maxPerRound ?? 1 });
     }
     return { trigger: config.trigger, action: config.action ?? null };
+  },
+
+  'kill-follow-up-unlimited': () => ({ unlimited: true }),
+
+  'moonlight-cast-bonuses': ({ unit, skill, rule }) => {
+    const { layer, critThreshold, dmgThreshold, critDmgThreshold, bonus } = rule.config;
+    const sourceSkill = String(skill.id);
+    const passive = unit.passiveModifiers ?? (unit.passiveModifiers = []);
+    passive.push(
+      { statType: STAT_TYPES.CRIT_RATE, actionType: 'tianji', magnitude: bonus, source: unit.id, sourceSkill, statCondition: () => (layerValue(unit, layer) >= critThreshold ? 1 : 0) },
+      { statType: STAT_TYPES.DAMAGE_BONUS, actionType: 'tianji', magnitude: bonus, source: unit.id, sourceSkill, statCondition: () => (layerValue(unit, layer) >= dmgThreshold ? 1 : 0) },
+      { statType: STAT_TYPES.CRIT_DAMAGE, actionType: 'tianji', magnitude: bonus, source: unit.id, sourceSkill, statCondition: () => (layerValue(unit, layer) >= critDmgThreshold ? 1 : 0) },
+    );
+    return { layer, critThreshold, dmgThreshold, critDmgThreshold, bonus };
+  },
+
+  'yeli-snake-aura': ({ unit, skill, rule, state }) => {
+    const cfg = rule.config;
+    const sourceSkill = String(skill.id);
+    let firstTianjiRound = 0;
+    let roundEnergyGained = 0;
+    let dodgeIgnoreStacks = 0;
+    const consecutiveHits = new Map();
+    const guaranteedGrantsThisRound = new Map();
+    const dodgeHealsThisRound = new Map();
+
+    // First Tianji each round +50% crit rate; round dodge ignore-defense stacks up to 100%.
+    (unit.passiveModifiers ??= []).push(
+      {
+        statType: STAT_TYPES.CRIT_RATE, actionType: 'tianji', magnitude: cfg.firstCastCrit,
+        source: unit.id, sourceSkill: `${sourceSkill}:first-crit`,
+        statCondition: () => (Number(state.round) !== firstTianjiRound ? 1 : 0),
+      },
+      {
+        statType: STAT_TYPES.IGNORE_DEFENSE, magnitude: cfg.ignoreDefPerDodge,
+        source: unit.id, sourceSkill: `${sourceSkill}:dodge-ignore`,
+        statCondition: () => (unit.alive ? dodgeIgnoreStacks : 0),
+      }
+    );
+
+    // 【虚像蛇影】 aura: +35% evasion for all allies while 夜璃 is alive.
+    for (const ally of (state?.allUnits ?? []).filter(u => u.team === unit.team)) {
+      (ally.passiveModifiers ??= []).push({
+        statType: STAT_TYPES.EVASION, magnitude: cfg.evasion,
+        source: unit.id, sourceSkill: `${sourceSkill}:snake-aura`,
+        statCondition: () => (unit.alive ? 1 : 0),
+      });
+    }
+
+    registerHook(unit, PROPRIETARY_HOOKS.ROUND_START, () => {
+      roundEnergyGained = 0;
+      dodgeIgnoreStacks = 0;
+      guaranteedGrantsThisRound.clear();
+      dodgeHealsThisRound.clear();
+      return false;
+    }, {});
+
+    registerHook(unit, PROPRIETARY_HOOKS.ROUND_END, () => {
+      dodgeIgnoreStacks = 0;
+      return false;
+    }, {});
+
+    // Track 2 consecutive non-dodged hits per ally => next hit guaranteed dodge (max 5/round).
+    registerHook(unit, PROPRIETARY_HOOKS.DAMAGE_TAKEN, (owner, payload) => {
+      if (!owner.alive) return false;
+      const target = payload?.target;
+      if (!target?.alive || target.team !== owner.team) return false;
+      const count = (consecutiveHits.get(target.id) || 0) + 1;
+      if (count >= 2) {
+        consecutiveHits.set(target.id, 0);
+        const granted = guaranteedGrantsThisRound.get(target.id) || 0;
+        if (granted < cfg.maxPerRound) {
+          guaranteedGrantsThisRound.set(target.id, granted + 1);
+          const prop = proprietaryOf(target);
+          prop.guaranteedDodge = (Number(prop.guaranteedDodge) || 0) + 1;
+        }
+      } else {
+        consecutiveHits.set(target.id, count);
+      }
+      return null;
+    }, {});
+
+    // On ally dodge: heal 15% maxHp (overflow -> shield, max 5/round); 夜璃 +250 energy (cap 2500/round) & +10% ignore-def (cap 100%).
+    registerHook(unit, PROPRIETARY_HOOKS.DODGE, (owner, payload, hookState) => {
+      if (!owner.alive) return false;
+      const target = payload?.target;
+      if (!target?.alive || target.team !== owner.team) return false;
+      consecutiveHits.set(target.id, 0);
+      const actionId = payload.actionId ?? hookState?.currentActionId ?? 0;
+      const healsUsed = dodgeHealsThisRound.get(target.id) || 0;
+      if (healsUsed < cfg.maxPerRound) {
+        dodgeHealsThisRound.set(target.id, healsUsed + 1);
+        const rawHeal = Math.floor(effectiveMaxHp(target) * cfg.healRatio);
+        const actual = healNamedUnit(hookState?.events, target, rawHeal, owner.id, actionId);
+        const overflow = Math.max(0, rawHeal - actual);
+        if (overflow > 0) {
+          addShield(target, overflow);
+          emitProprietary(hookState?.events, {
+            kind: 'shield', id: actionId, aimId: target.id, shield: target.shield, reason: 'yeli-dodge-overflow-shield',
+          });
+        }
+      }
+      if (roundEnergyGained < cfg.energyCap) {
+        const gain = Math.min(cfg.energy, cfg.energyCap - roundEnergyGained);
+        roundEnergyGained += gain;
+        adjustEnergyNamed(hookState?.events, owner, {
+          energyType: 'gain', magnitude: gain, sourceId: owner.id, actionId, reason: 'yeli-dodge-energy',
+        });
+      }
+      if (dodgeIgnoreStacks < 10) dodgeIgnoreStacks += 1;
+      return null;
+    }, {});
+
+    // Active Tianji crit: target -10% energy recovery (max 5 stacks, 2 rounds) & all allies next ultimate +35% ignore defense.
+    let critAppliedAction = -1;
+    registerHook(unit, PROPRIETARY_HOOKS.DAMAGE_DEALT, (owner, payload, hookState) => {
+      if (payload?.actor?.id !== owner.id || payload?.actionType !== 'tianji') return false;
+      if (!payload?.harm?.critical) return false;
+      const target = payload?.target;
+      if (target?.alive) {
+        const debuffs = target.debuffs ?? (target.debuffs = []);
+        const existing = debuffs.find(d => d.statType === STAT_TYPES.ENERGY_BONUS && d.sourceSkill === `${sourceSkill}:crit-debuff`);
+        if (existing) {
+          existing.stacks = Math.min(cfg.energyDebuffMaxStacks, (Number(existing.stacks) || 1) + 1);
+          existing.remainingRounds = 2;
+        } else {
+          debuffs.push({
+            statType: STAT_TYPES.ENERGY_BONUS, magnitude: cfg.energyDebuffPerCrit, stacks: 1, maxStacks: cfg.energyDebuffMaxStacks,
+            stacksAdditive: true, source: owner.id, sourceSkill: `${sourceSkill}:crit-debuff`,
+            durationType: 'timed', duration: 2, remainingRounds: 2, appliedRound: Number(hookState.round) || null,
+          });
+        }
+      }
+      const actionId = Number(payload.actionId ?? -1);
+      if (actionId !== critAppliedAction) {
+        critAppliedAction = actionId;
+        for (const ally of livingAlliesOf(owner, hookState)) {
+          (ally.buffs ??= []).push({
+            statType: STAT_TYPES.IGNORE_DEFENSE, actionType: 'ultimate', magnitude: cfg.nextUltIgnoreDef,
+            stacks: 1, stacksAdditive: true, source: owner.id, sourceSkill: `${sourceSkill}:crit-ally-ignore`,
+            durationType: 'trigger-count', trigger: 'ultimate', remainingTriggers: 1,
+            appliedRound: Number(hookState.round) || null,
+          });
+        }
+      }
+      return null;
+    }, {});
+
+    registerHook(unit, PROPRIETARY_HOOKS.ACTION_END, (owner, payload, hookState) => {
+      if (payload?.actor?.id === owner.id && payload?.actionType === 'tianji') {
+        firstTianjiRound = Number(hookState.round) || 1;
+        return null;
+      }
+      return false;
+    }, {});
+
+    return { evasion: cfg.evasion, energy: cfg.energy, healRatio: cfg.healRatio };
+  },
+
+  'emily-rose-bloom': ({ unit, skill, rule, state }) => {
+    const cfg = rule.config;
+    const sourceSkill = String(skill.id);
+    let bloomThroughRound = 0;
+    const active = () => Number(state.round) > 0 && Number(state.round) <= bloomThroughRound;
+    (unit.passiveModifiers ??= []).push(
+      { statType: STAT_TYPES.DAMAGE_REDUCTION, actionType: 'ultimate', magnitude: cfg.drRatio, source: unit.id, sourceSkill, statCondition: () => (active() ? 1 : 0) },
+      { statType: STAT_TYPES.DAMAGE_REDUCTION, actionType: 'tianji', magnitude: cfg.drRatio, source: unit.id, sourceSkill, statCondition: () => (active() ? 1 : 0) },
+      { statType: STAT_TYPES.CRIT_RESIST, magnitude: cfg.critResist, source: unit.id, sourceSkill, statCondition: () => (active() ? 1 : 0) },
+      { statType: STAT_TYPES.CRIT_DAMAGE_REDUCTION, magnitude: cfg.critDmgRed, source: unit.id, sourceSkill, statCondition: () => (active() ? 1 : 0) },
+    );
+    registerHook(unit, PROPRIETARY_HOOKS.ACTION_END, (owner, payload, hookState) => {
+      if (!owner.alive || payload?.actor?.id !== owner.id || String(payload?.skill?.id ?? '') !== sourceSkill) return false;
+      bloomThroughRound = (Number(hookState.round) || 1) + 1;
+      for (const enemy of livingEnemiesOf(owner, hookState)) {
+        proprietaryOf(enemy).redFragranceThroughRound = (Number(hookState.round) || 1) + cfg.redRounds;
+      }
+      return null;
+    }, {});
+    registerHook(unit, PROPRIETARY_HOOKS.DAMAGE_TAKEN, (owner, payload, hookState) => {
+      const target = payload?.target;
+      const attacker = payload?.actor;
+      if (target?.id === owner.id && active() && ['ultimate', 'tianji'].includes(payload?.actionType)) {
+        const roseTypes = attacker?.proprietary?.roseTypes?.size ?? Math.min(3, layerValue(attacker, '玫瑰'));
+        if (roseTypes > 0) {
+          adjustEnergyNamed(hookState?.events, owner, {
+            energyType: 'gain', magnitude: cfg.energy * roseTypes, sourceId: owner.id,
+            actionId: payload.actionId ?? 0, reason: 'emily-bloom-energy',
+          });
+        }
+      }
+      if (target?.alive && target.team !== owner.team && Number(target.proprietary?.redFragranceThroughRound ?? 0) >= Number(hookState.round ?? 1)
+        && ['attack', 'ultimate', 'tianji'].includes(payload?.actionType)) {
+        for (const statType of [STAT_TYPES.DAMAGE_BONUS, STAT_TYPES.DAMAGE_REDUCTION]) {
+          const debuffs = target.debuffs ?? (target.debuffs = []);
+          const existing = debuffs.find(d => d.statType === statType && d.sourceSkill === `${sourceSkill}:red-fragrance`);
+          if (existing) {
+            existing.stacks = Math.min(cfg.redMaxStacks, (Number(existing.stacks) || 1) + 1);
+            existing.remainingRounds = cfg.redRounds;
+          } else {
+            debuffs.push({
+              statType, magnitude: -cfg.redStep, stacks: 1, maxStacks: cfg.redMaxStacks, stacksAdditive: true,
+              source: owner.id, sourceSkill: `${sourceSkill}:red-fragrance`,
+              durationType: 'timed', duration: cfg.redRounds, remainingRounds: cfg.redRounds,
+              appliedRound: Number(hookState.round) || null,
+            });
+          }
+        }
+      }
+      return null;
+    }, {});
+    return { energy: cfg.energy, drRatio: cfg.drRatio };
+  },
+
+  'emily-rose-def-true-damage': ({ unit, skill, rule, state }) => {
+    const cfg = rule.config;
+    const sourceSkill = String(skill.id);
+    for (const enemy of livingEnemiesOf(unit, state)) {
+      proprietaryOf(enemy).redFragranceThroughRound = (Number(state.round) || 1) + cfg.redRounds;
+    }
+    registerHook(unit, PROPRIETARY_HOOKS.ACTION_END, (owner, payload, hookState) => {
+      if (!owner.alive || payload?.actor?.id !== owner.id) return false;
+      for (const enemy of livingEnemiesOf(owner, hookState)) {
+        proprietaryOf(enemy).redFragranceThroughRound = (Number(hookState.round) || 1) + cfg.redRounds;
+      }
+      if (payload?.actionType !== 'ultimate' && payload?.actionType !== 'tianji') return false;
+      const def = effectiveDefense(owner);
+      if (!(def > 0)) return false;
+      const actionId = payload.actionId ?? hookState.currentActionId ?? 0;
+      for (const enemy of livingEnemiesOf(owner, hookState)) {
+        const roseTypes = enemy.proprietary?.roseTypes?.size ?? 0;
+        if (!(roseTypes > 0)) continue;
+        const dmg = Math.max(1, Math.floor(def * cfg.defRatio * roseTypes));
+        const oldShield = Math.max(0, Number(enemy.shield) || 0);
+        const applied = absorbDamage(enemy, dmg, { sourceId: owner.id, events: hookState.events });
+        emitProprietary(hookState.events, {
+          kind: 'damage', id: actionId, reason: 'emily-rose-def-true-damage',
+          harms: [{
+            aimId: enemy.id, srcId: owner.id, value: dmg, critical: false,
+            oldHp: applied.oldHp, hp: enemy.hp, oldShield, shield: enemy.shield,
+            prompt: PROMPT.HARM_REAL, isStatusTick: true,
+          }],
+        });
+      }
+      return null;
+    }, {});
+    return { defRatio: cfg.defRatio, sourceSkill };
+  },
+
+  'iris-spider-lily': ({ unit, skill, rule, state }) => {
+    const cfg = rule.config;
+    const sourceSkill = String(skill.id);
+    let roundMirroredEnergy = 0;
+    let roundMirroredHeal = 0;
+    let scannedIndex = 0;
+    for (const enemy of livingEnemiesOf(unit, state)) {
+      proprietaryOf(enemy).spiderLilyOwnerId = unit.id;
+    }
+    const scanEvents = (owner, hookState, actionId = 0) => {
+      if (!owner.alive) return;
+      const list = hookState?.events ?? [];
+      const healCap = Math.floor(effectiveMaxHp(owner) * cfg.healCapRatio);
+      for (let i = scannedIndex; i < list.length; i++) {
+        const ev = list[i];
+        if (!ev || ev.reason === 'iris-spider-lily-mirror') continue;
+        if (ev.kind === 'effect' && ev.type === 'energy' && ev.energyType === 'gain') {
+          const target = hookState.allUnits.find(u => u.id === ev.target);
+          if (target && target.team !== owner.team && target.proprietary?.spiderLilyOwnerId === owner.id) {
+            const gained = Math.max(0, Number(ev.newEnergy) - Number(ev.oldEnergy));
+            const share = Math.min(Math.floor(gained * cfg.ratio), Math.max(0, cfg.energyCap - roundMirroredEnergy));
+            if (share > 0) {
+              roundMirroredEnergy += share;
+              adjustEnergyNamed(hookState.events, owner, {
+                energyType: 'gain', magnitude: share, sourceId: owner.id, actionId, reason: 'iris-spider-lily-mirror',
+              });
+            }
+          }
+        } else if (ev.kind === 'heal' || (ev.kind === 'effect' && ev.type === 'heal')) {
+          const targetId = ev.aimId ?? ev.target;
+          const target = hookState.allUnits.find(u => u.id === targetId);
+          if (target && target.team !== owner.team && target.proprietary?.spiderLilyOwnerId === owner.id) {
+            const healed = Math.max(0, Number(ev.actualHeal ?? ev.value) || 0);
+            const share = Math.min(Math.floor(healed * cfg.ratio), Math.max(0, healCap - roundMirroredHeal));
+            if (share > 0) {
+              roundMirroredHeal += share;
+              healNamedUnit(hookState.events, owner, share, owner.id, actionId);
+            }
+          }
+        }
+      }
+      scannedIndex = list.length;
+    };
+    registerHook(unit, PROPRIETARY_HOOKS.ROUND_START, () => {
+      roundMirroredEnergy = 0;
+      roundMirroredHeal = 0;
+      return false;
+    }, {});
+    registerHook(unit, PROPRIETARY_HOOKS.ACTION_END, (owner, payload, hookState) => {
+      scanEvents(owner, hookState, payload?.actionId ?? 0);
+      if (owner.alive && payload?.actor?.id === owner.id && String(payload?.skill?.id ?? '') === sourceSkill) {
+        for (const enemy of livingEnemiesOf(owner, hookState)) {
+          const ratio = enemy.maxHp > 0 ? enemy.hp / enemy.maxHp : 0;
+          const stacks = Math.max(1, Math.min(5, Math.ceil(ratio * 5)));
+          for (const statType of [STAT_TYPES.ATTACK_PERCENT, STAT_TYPES.DEFENSE_PERCENT]) {
+            const debuffs = enemy.debuffs ?? (enemy.debuffs = []);
+            const existing = debuffs.find(d => d.statType === statType && d.sourceSkill === `${sourceSkill}:hunshang`);
+            if (existing) {
+              existing.stacks = Math.min(cfg.hunshangCap, (Number(existing.stacks) || 1) + stacks);
+              existing.remainingRounds = cfg.hunshangRounds;
+            } else {
+              debuffs.push({
+                statType, magnitude: -cfg.hunshangPerLayer, stacks, maxStacks: cfg.hunshangCap, stacksAdditive: true,
+                source: owner.id, sourceSkill: `${sourceSkill}:hunshang`,
+                durationType: 'timed', duration: cfg.hunshangRounds, remainingRounds: cfg.hunshangRounds,
+                appliedRound: Number(hookState.round) || null,
+              });
+            }
+          }
+        }
+      }
+      return null;
+    }, {});
+    registerHook(unit, PROPRIETARY_HOOKS.ROUND_END, (owner, payload, hookState) => {
+      scanEvents(owner, hookState, 0);
+      return false;
+    }, {});
+    return { ratio: cfg.ratio, energyCap: cfg.energyCap };
+  },
+
+  'lilith-burn-removal-heal': ({ unit, rule, state }) => {
+    const cfg = rule.config;
+    const burnCounts = new Map();
+    const healsThisRound = new Map();
+    const currentBurns = target => (target?.debuffs ?? [])
+      .filter(d => d.type === STATUS_TYPES.BURN)
+      .reduce((sum, d) => sum + Math.max(1, Number(d.stacks) || 1), 0);
+    const syncBurns = (owner, hookState) => {
+      for (const enemy of (hookState?.allUnits ?? []).filter(u => u.team !== owner.team)) {
+        const prev = burnCounts.get(enemy.id) ?? 0;
+        const now = enemy.alive ? currentBurns(enemy) : 0;
+        if (now < prev && enemy.alive) {
+          addLayer(enemy, '莉莉丝:余烬', prev - now);
+        }
+        burnCounts.set(enemy.id, now);
+      }
+    };
+    syncBurns(unit, state);
+    registerHook(unit, PROPRIETARY_HOOKS.ROUND_START, (owner, payload, hookState) => {
+      healsThisRound.clear();
+      syncBurns(owner, hookState);
+      return false;
+    }, {});
+    registerHook(unit, PROPRIETARY_HOOKS.STATUS_APPLIED, (owner, payload, hookState) => {
+      syncBurns(owner, hookState);
+      return false;
+    }, {});
+    registerHook(unit, PROPRIETARY_HOOKS.ACTION_END, (owner, payload, hookState) => {
+      syncBurns(owner, hookState);
+      return false;
+    }, {});
+    registerHook(unit, PROPRIETARY_HOOKS.ROUND_END, (owner, payload, hookState) => {
+      syncBurns(owner, hookState);
+      return false;
+    }, {});
+    registerHook(unit, PROPRIETARY_HOOKS.DAMAGE_DEALT, (owner, payload, hookState) => {
+      if (!owner.alive) return false;
+      const actor = payload?.actor;
+      const target = payload?.target;
+      if (!actor?.alive || actor.team !== owner.team || !target || target.team === owner.team) return false;
+      syncBurns(owner, hookState);
+      const stacks = layerValue(target, '莉莉丝:余烬');
+      if (!(stacks > 0)) return false;
+      const cap = Number(actor.camp) === 3 ? cfg.elementMaxPerRound : cfg.maxPerRound;
+      const used = healsThisRound.get(actor.id) || 0;
+      if (used >= cap) return false;
+      healsThisRound.set(actor.id, used + 1);
+      healNamedUnit(hookState?.events, actor, effectiveMaxHp(actor) * cfg.healRatioPerLayer * stacks, owner.id, payload.actionId ?? 0);
+      return null;
+    }, {});
+    return { healRatioPerLayer: cfg.healRatioPerLayer, maxPerRound: cfg.maxPerRound, elementMaxPerRound: cfg.elementMaxPerRound };
+  },
+
+  'coffin-rare-sanction': ({ unit, skill, rule }) => {
+    const cfg = rule.config;
+    const sourceSkill = String(skill.id);
+    const teammateHits = new Map();
+    registerHook(unit, PROPRIETARY_HOOKS.ROUND_START, () => {
+      teammateHits.clear();
+      return false;
+    }, {});
+    registerHook(unit, PROPRIETARY_HOOKS.DAMAGE_TAKEN, (owner, payload) => {
+      if (!owner.alive || payload?.target?.id !== owner.id) return false;
+      if (owner.hp >= owner.maxHp * cfg.hpThreshold) return false;
+      return { kind: 'extra-action', actorId: owner.id, action: 'ultimate', reason: 'coffin-low-hp-ult' };
+    }, { oncePerBattle: true });
+    registerHook(unit, PROPRIETARY_HOOKS.ACTION_END, (owner, payload, hookState) => {
+      if (!owner.alive || payload?.actor?.id !== owner.id || payload?.actionType !== 'ultimate') return false;
+      for (const enemy of livingEnemiesOf(owner, hookState)) {
+        const debuffs = enemy.debuffs ?? (enemy.debuffs = []);
+        debuffs.push(
+          { statType: STAT_TYPES.CRIT_RATE, magnitude: -cfg.critDebuff, stacks: 1, stacksAdditive: true, source: owner.id, sourceSkill, durationType: 'timed', duration: 1, remainingRounds: 1, appliedRound: Number(hookState.round) || null },
+          { statType: STAT_TYPES.CRIT_DAMAGE, magnitude: -cfg.critDebuff, stacks: 1, stacksAdditive: true, source: owner.id, sourceSkill, durationType: 'timed', duration: 1, remainingRounds: 1, appliedRound: Number(hookState.round) || null },
+        );
+        const inCoffin = (enemy.debuffs ?? []).some(d => d.type === STATUS_TYPES.ATONEMENT_COFFIN);
+        if (inCoffin) {
+          debuffs.push(
+            { statType: STAT_TYPES.CRIT_RESIST, magnitude: -cfg.critDebuff, stacks: 1, stacksAdditive: true, source: owner.id, sourceSkill: `${sourceSkill}:coffin`, durationType: 'timed', duration: 1, remainingRounds: 1, appliedRound: Number(hookState.round) || null },
+            { statType: STAT_TYPES.CRIT_DAMAGE_REDUCTION, magnitude: -cfg.critDebuff, stacks: 1, stacksAdditive: true, source: owner.id, sourceSkill: `${sourceSkill}:coffin`, durationType: 'timed', duration: 1, remainingRounds: 1, appliedRound: Number(hookState.round) || null },
+          );
+        }
+      }
+      return null;
+    }, {});
+    registerHook(unit, PROPRIETARY_HOOKS.DAMAGE_DEALT, (owner, payload, hookState) => {
+      if (!owner.alive) return false;
+      const actor = payload?.actor;
+      const target = payload?.target;
+      if (!actor?.alive || actor.team !== owner.team || actor.id === owner.id) return false;
+      if (!target || target.team === owner.team) return false;
+      if (!(target.debuffs ?? []).some(d => d.type === STATUS_TYPES.ATONEMENT_COFFIN)) return false;
+      const used = teammateHits.get(actor.id) || 0;
+      if (used >= cfg.maxPerRound) return false;
+      teammateHits.set(actor.id, used + 1);
+      const actionId = payload.actionId ?? 0;
+      for (const recipient of [actor, owner]) {
+        healNamedUnit(hookState?.events, recipient, effectiveMaxHp(recipient) * cfg.healRatio, owner.id, actionId);
+        adjustEnergyNamed(hookState?.events, recipient, {
+          energyType: 'gain', magnitude: cfg.energy, sourceId: owner.id, actionId, reason: 'coffin-sanction-energy',
+        });
+      }
+      return null;
+    }, {});
+    return { hpThreshold: cfg.hpThreshold, healRatio: cfg.healRatio, energy: cfg.energy };
+  },
+
+  'fate-sisters-layer': ({ unit, skill, rule }) => {
+    const cfg = rule.config;
+    const sourceSkill = String(skill.id);
+    registerHook(unit, PROPRIETARY_HOOKS.ACTION_END, (owner, payload, hookState) => {
+      if (!owner.alive || payload?.actor?.id !== owner.id || String(payload?.skill?.id ?? '') !== sourceSkill) return false;
+      const after = addLayer(owner, cfg.layer, cfg.gain, { max: cfg.cap });
+      emitProprietary(hookState?.events, {
+        kind: PROPRIETARY_EVENT_KINDS.LAYER, aimId: owner.id, name: cfg.layer, value: after, delta: cfg.gain, reason: 'fate-sisters-tianji',
+      });
+      return null;
+    }, {});
+    return { layer: cfg.layer, gain: cfg.gain, cap: cfg.cap };
+  },
+
+  'fate-sisters-mastery': ({ unit, skill, rule }) => {
+    const cfg = rule.config;
+    registerHook(unit, PROPRIETARY_HOOKS.UNIT_DEATH, (owner, payload) => {
+      const dead = payload?.unit;
+      if (!owner.alive || !dead || dead.team === owner.team) return false;
+      return { kind: 'extra-action', actorId: owner.id, action: 'ultimate', reason: String(skill.id) };
+    }, { maxPerRound: cfg.maxPerRound });
+    registerHook(unit, PROPRIETARY_HOOKS.DAMAGE_DEALT, (owner, payload, hookState) => {
+      if (!owner.alive || payload?.actor?.id !== owner.id || payload?.actionType !== 'ultimate') return false;
+      const target = payload?.target;
+      if (!target?.alive) return false;
+      const stacks = layerValue(owner, cfg.layer);
+      if (!(stacks > 0)) return false;
+      const ratio = Math.min(cfg.maxHpRatio, cfg.perLayerHpRatio * stacks);
+      const dmg = Math.max(1, Math.floor(effectiveMaxHp(owner) * ratio));
+      const oldShield = Math.max(0, Number(target.shield) || 0);
+      const applied = absorbDamage(target, dmg, { sourceId: owner.id, events: hookState.events });
+      emitProprietary(hookState.events, {
+        kind: 'damage', id: payload.actionId ?? 0, reason: 'fate-sisters-true-damage',
+        harms: [{
+          aimId: target.id, srcId: owner.id, value: dmg, critical: false,
+          oldHp: applied.oldHp, hp: target.hp, oldShield, shield: target.shield,
+          prompt: PROMPT.HARM_REAL, isStatusTick: true,
+        }],
+      });
+      return null;
+    }, {});
+    return { layer: cfg.layer, perLayerHpRatio: cfg.perLayerHpRatio, maxHpRatio: cfg.maxHpRatio };
+  },
+
+  'nanako-meteor-rain': ({ unit, rule }) => {
+    const cfg = rule.config;
+    let thunderCount = 0;
+    const triggerMeteor = (owner, hookState, actionId) => {
+      const enemies = livingEnemiesOf(owner, hookState);
+      if (!enemies.length) return false;
+      const totalLoss = Math.floor(effectiveAttack(owner) * cfg.attackRatio);
+      const share = Math.max(1, Math.floor(totalLoss / enemies.length));
+      const harms = [];
+      for (const enemy of enemies) {
+        const oldHp = Math.max(0, Number(enemy.hp) || 0);
+        const newHp = Math.max(0, oldHp - share);
+        enemy.hp = newHp;
+        if (newHp === 0) enemy.alive = false;
+        harms.push({
+          aimId: enemy.id, srcId: owner.id, value: share, critical: false,
+          oldHp, hp: newHp, oldShield: enemy.shield ?? 0, shield: enemy.shield ?? 0,
+          prompt: PROMPT.HARM_REAL, isStatusTick: true,
+        });
+      }
+      emitProprietary(hookState.events, {
+        kind: 'damage', id: actionId, harms, reason: 'nanako-meteor-rain',
+      });
+      return null;
+    };
+    registerHook(unit, PROPRIETARY_HOOKS.DAMAGE_DEALT, (owner, payload, hookState) => {
+      if (!owner.alive || payload?.actor?.id !== owner.id) return false;
+      if (payload?.actionType !== 'ultimate' && payload?.actionType !== 'tianji') return false;
+      if (!activeSummon(owner)) return false;
+      thunderCount += 1;
+      if (thunderCount < cfg.triggerEvery) return false;
+      thunderCount -= cfg.triggerEvery;
+      return triggerMeteor(owner, hookState, payload.actionId ?? hookState.currentActionId ?? 0);
+    }, { maxPerRound: cfg.maxPerRound });
+    return { triggerEvery: cfg.triggerEvery, attackRatio: cfg.attackRatio, maxPerRound: cfg.maxPerRound };
   },
 });
 

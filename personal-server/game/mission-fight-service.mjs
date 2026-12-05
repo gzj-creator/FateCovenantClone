@@ -228,26 +228,46 @@ function battleSeed(missionId, fightTid, roleId) {
   return seed || 1;
 }
 
-function requestedMembers(model, request) {
+function requestedMembers(model, request, lineupType = 1) {
   const wireTeam = (request.loc ?? []).find(team => (team.loc ?? []).length > 0);
-  const savedTeams = model.playLineups.find(value => Number(value.type) === 1)?.team_list ?? [];
+  const preferred = Number.isSafeInteger(Number(lineupType)) && Number(lineupType) > 0 ? Number(lineupType) : 1;
+  const mainTeams = model.playLineups.find(value => Number(value.type) === 1)?.team_list ?? [];
+  const preferredTeams = preferred === 1
+    ? mainTeams
+    : (model.playLineups.find(value => Number(value.type) === preferred)?.team_list ?? []);
+  const savedTeams = preferredTeams.length ? preferredTeams : mainTeams;
   if (wireTeam) {
     const requestedIndex = Number(wireTeam.team_id ?? 1);
     const teamIndex = Number.isSafeInteger(requestedIndex) && requestedIndex > 0 ? requestedIndex : 1;
-    const saved = savedTeams.find(team => Number(team.team_id ?? 1) === teamIndex);
-    const fetters = new Map((saved?.fighter_list ?? []).map(entry => [String(entry.hero_id), Number(entry.fetter_tid ?? 0)]));
+    const mainSaved = mainTeams.find(team => Number(team.team_id ?? 1) === teamIndex);
+    const saved = savedTeams.find(team => Number(team.team_id ?? 1) === teamIndex) ?? mainSaved;
+    const fetters = new Map();
+    for (const entry of mainSaved?.fighter_list ?? []) {
+      const tid = Number(entry.fetter_tid ?? 0);
+      if (tid > 0) fetters.set(String(entry.hero_id), tid);
+    }
+    for (const entry of saved?.fighter_list ?? []) {
+      const tid = Number(entry.fetter_tid ?? 0);
+      if (tid > 0) fetters.set(String(entry.hero_id), tid);
+    }
     return {
       teamIndex,
       team: saved,
-      members: wireTeam.loc.map(entry => ({ heroId: String(entry.hero_id), loc: Number(entry.loc), fetterTid: fetters.get(String(entry.hero_id)) }))
+      members: wireTeam.loc.map(entry => ({ heroId: String(entry.hero_id), loc: Number(entry.loc), fetterTid: fetters.get(String(entry.hero_id)) ?? 0 }))
     };
   }
   const lineup = savedTeams[0];
   if (!lineup) throw new GameError(5, 'Journey lineup is missing');
+  const mainLineup = mainTeams[0];
+  const mainFetters = new Map((mainLineup?.fighter_list ?? []).map(entry => [String(entry.hero_id), Number(entry.fetter_tid ?? 0)]));
   return {
     teamIndex: 1,
     team: lineup,
-    members: (lineup.fighter_list ?? []).map(entry => ({ heroId: String(entry.hero_id), loc: Number(entry.loc), fetterTid: Number(entry.fetter_tid ?? 0) }))
+    members: (lineup.fighter_list ?? []).map(entry => ({
+      heroId: String(entry.hero_id),
+      loc: Number(entry.loc),
+      fetterTid: Number(entry.fetter_tid ?? 0) || mainFetters.get(String(entry.hero_id)) || 0
+    }))
   };
 }
 
@@ -394,7 +414,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   // preview even references a missing Fighter row (9110202). Keep the actual
   // requested/persisted heroes until a captured tutorial report proves the
   // fixed-ally contract; do not invent an NPC attack team from preview data.
-  const selected = requestedMembers(model, request);
+  const selected = requestedMembers(model, request, encounter ? (config.fight?.lineup ?? 1) : 1);
   if (!selected.members.length || selected.members.length > 6) throw new GameError(5, 'Journey lineup size is invalid');
   if (selected.members.some(entry => !Number.isSafeInteger(entry.loc) || entry.loc < 1 || entry.loc > 7)) {
     throw new GameError(5, 'Journey lineup location is invalid');
@@ -428,7 +448,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     return {
       id: 101 + index, tid: role, role_type: FIGHTER_ROLE_HERO, uid: String(hero.uid), role,
       team: 1, team_index: selected.teamIndex, camp: assembled.camp, loc: entry.loc,
-      star: assembled.star, level, quality, hp: maxHp, max_hp: maxHp,
+      star: assembled.star, level, quality, baseQuality: Number(cfg.hero.quality ?? quality), hp: maxHp, max_hp: maxHp,
       is_mutant: skillLoadout.isMutant,
       hero_diff: String(hero.diff ?? 0),
       enable: true, final_hp: maxHp, style: Number(cfg.hero.style ?? role),
@@ -504,6 +524,9 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     role: unit.role,
     profession: unit.profession,
     camp: unit.camp,
+    baseQuality: Number(unit.baseQuality ?? unit.quality ?? 0),
+    lineupFetterActive: unit.lineupFetterActive,
+    assistFetter: unit.assistFetter,
     loc: unit.loc,
     abilityId: unit.abilityId,
     activeAbilityId: unit.activeAbilityId,
@@ -819,11 +842,14 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     const combat = combatSnapshot?.();
     if (peakTowerBattle && peakTowerBattle.matches(request)) {
       if (eliteBattle) eliteBattle.exit();
+      const applyTower = tower => {
+        pending = null;
+        lastSettlement = null;
+        lastReport = tower.report ?? null;
+        return { value: tower.value, data: tower.data };
+      };
       const tower = peakTowerBattle.start(request, combat);
-      pending = null;
-      lastSettlement = null;
-      lastReport = tower.report ?? null;
-      return { value: tower.value, data: tower.data };
+      return tower && typeof tower.then === 'function' ? tower.then(applyTower) : applyTower(tower);
     }
     // Elite stages and elite bosses share the 201/207 fight entry point. Their
     // own module owns progress, stamina and rewards, so hand the request over

@@ -61,18 +61,28 @@ export function assistFetterBase(rule, partnerTid) {
   return Array.isArray(rule?.dragon) ? rule.dragon.find(([tid]) => Number(tid) === partnerTid)?.[1] : undefined;
 }
 
-function assistAttributes(rule, fighter, team, tables) {
+function assistFetterResolution(rule, fighter, team, tables) {
   const assist = fighter.assistHero;
   const tid = Number(assist?.tid);
-  if (!(tid > 0) || team.heroes.has(tid)) return [];
+  if (!(tid > 0) || team.heroes.has(tid)) return null;
   const baseId = assistFetterBase(rule, tid);
-  if (!baseId) return [];
+  if (!baseId) return null;
   const star = Number(assist.star ?? 0);
   const tier = star >= 10 ? 10 : star >= 5 ? 5 : 0;
-  return tables.FetterEffectDragon.get(baseId + tier)?.attr ?? [];
+  const row = tables.FetterEffectDragon.get(baseId + tier);
+  if (!row) return null;
+  return {
+    heroTid: fighterTid(fighter),
+    partnerTid: tid,
+    baseId,
+    tier,
+    star,
+    abilityId: Number(row.ability?.[0] ?? 0) || 0,
+    attr: row.attr ?? []
+  };
 }
 
-export function teamFetterAttributes(fighters, tables = readHeroBondTables()) {
+export function resolveTeamFetterState(fighters, tables = readHeroBondTables()) {
   const team = {
     heroes: new Set(fighters.map(fighterTid)),
     professions: countBy(fighters, 'profession'),
@@ -81,11 +91,28 @@ export function teamFetterAttributes(fighters, tables = readHeroBondTables()) {
   return fighters.map(fighter => {
     const tid = fighterTid(fighter);
     const rule = tables.Fetter.get(tid);
-    if (!rule) return [];
+    if (!rule) return { lineupActive: false, assist: null, attrs: [] };
     const alternate = rule.fantasy_lineup_condition > 0 && wearsExclusiveFantasy(fighter.hero);
     const condition = alternate ? rule.fantasy_lineup_condition : rule.lineup_condition;
     const args = alternate ? rule.fantasy_lineup_args : rule.lineup_args;
-    const effect = matchesLineup(condition, args, team) ? tables.FetterEffectLineup.get(tid) : null;
-    return [...(effect?.attr ?? []), ...assistAttributes(rule, fighter, team, tables)];
+    const lineupActive = matchesLineup(condition, args, team);
+    const effect = lineupActive ? tables.FetterEffectLineup.get(tid) : null;
+    const assist = assistFetterResolution(rule, fighter, team, tables);
+    return {
+      lineupActive,
+      assist: assist ? {
+        heroTid: assist.heroTid,
+        partnerTid: assist.partnerTid,
+        baseId: assist.baseId,
+        tier: assist.tier,
+        star: assist.star,
+        abilityId: assist.abilityId
+      } : null,
+      attrs: [...(effect?.attr ?? []), ...(assist?.attr ?? [])]
+    };
   });
+}
+
+export function teamFetterAttributes(fighters, tables = readHeroBondTables()) {
+  return resolveTeamFetterState(fighters, tables).map(entry => entry.attrs);
 }

@@ -179,7 +179,10 @@ async function openGateway(databasePath, directory) {
   ]));
   const request = async (type, seq, data) => {
     send(codec.pack('pb_c2s', { type, seq, data }));
-    return codec.unpack('pb_s2c', await next());
+    while (true) {
+      const msg = codec.unpack('pb_s2c', await next());
+      if (Number(msg.seq) === seq) return msg;
+    }
   };
   const login = await request(909103, 1, codec.pack('login', {
     server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''

@@ -21,7 +21,7 @@ const capturePath = new URL('../fixtures/login-modules.seed.json', import.meta.u
 const capture = JSON.parse(fs.readFileSync(capturePath));
 const SERVER_OPENED_AT = Date.parse('2026-10-24T05:00:00Z') / 1000;
 const NOW = Date.parse('2026-11-01T12:00:00Z');
-const CURRENT_TEAM = 5402;
+const CURRENT_TEAM = 5403;
 const CURRENT_TYPE = 54;
 const TEAM_HEROES = heroTables.TeamGenre.get(CURRENT_TEAM).suggest_hero.map(Number);
 
@@ -77,12 +77,22 @@ function roleFromState(state) {
 test('login initializes all open main genres and selects the newest unlocked cycle', t => {
   const env = setup(t);
   setTeamHeroes(env, 3);
-  assert.deepEqual(env.make().ensureLoginState(), { genreCount: 9, claimedCount: 0 });
+  assert.deepEqual(env.make().ensureLoginState(), { genreCount: 8, claimedCount: 0 });
   const role = roleFromState(env.store.state());
+  const byType = new Map(role.genre_list.map(row => [Number(row.team_id), Number(row.cycle_id)]));
+  assert.deepEqual([...byType.entries()], [
+    [51, 5104],
+    [52, 5204],
+    [53, 5303],
+    [54, 5403],
+    [56, 5608],
+    [57, 5707],
+    [58, 5807],
+    [59, 5907]
+  ]);
   const current = role.genre_list.find(row => row.team_id === CURRENT_TYPE);
   assert.equal(current.cycle_id, CURRENT_TEAM);
   assert.ok(Buffer.from(current.receive_award, 'base64').every(value => value === 0));
-  assert.equal(role.genre_list.length, 9);
   assert.ok(role.genre_list.every(row => heroTables.TeamGenreType.has(row.team_id)));
 });
 
@@ -105,7 +115,8 @@ test('login shape uses genre type IDs and reads legacy team-TID claims', t => {
   const role = roleFromState(env.store.state());
   const current = role.genre_list.find(row => row.team_id === CURRENT_TYPE);
   assert.equal(current.cycle_id, CURRENT_TEAM);
-  assert.equal(hasBit(Buffer.from(current.receive_award, 'base64'), 0), true);
+  assert.equal(hasBit(Buffer.from(current.receive_award, 'base64'), 1), true);
+  assert.equal(hasBit(Buffer.from(current.receive_award, 'base64'), 0), false);
   assert.equal(role.genre_list.some(row => row.team_id === CURRENT_TEAM), false);
 });
 
@@ -121,17 +132,18 @@ test('quick claim grants every reached tier once and persists its bitmap', t => 
   assert.equal(BigInt(env.store.read().resources.get('101500').num), before + 60n);
   let role = roleFromState(env.store.state());
   let bits = Buffer.from(role.genre_list.find(row => row.team_id === CURRENT_TYPE).receive_award, 'base64');
-  assert.equal(hasBit(bits, 0), true);
+  assert.equal(hasBit(bits, 0), false);
   assert.equal(hasBit(bits, 1), true);
   assert.equal(hasBit(bits, 2), true);
-  assert.equal(hasBit(bits, 3), false);
+  assert.equal(hasBit(bits, 3), true);
+  assert.equal(hasBit(bits, 4), false);
   assert.throws(() => env.make().quickClaim(CURRENT_TYPE), /already claimed/);
 
   env.reopen();
   env.make().ensureLoginState();
   role = roleFromState(env.store.state());
   bits = Buffer.from(role.genre_list.find(row => row.team_id === CURRENT_TYPE).receive_award, 'base64');
-  assert.equal(hasBit(bits, 2), true);
+  assert.equal(hasBit(bits, 3), true);
   env.store.inspect(db => assert.equal(
     db.prepare('SELECT count(*) n FROM reward_claims WHERE claim_type=?').get('team_genre').n, 3
   ));
@@ -212,6 +224,41 @@ test('the real gateway accepts 91402 and returns pb_team_genre_award_rsp', async
   assert.equal(info.err, undefined);
   const infoRole = codec.unpack('pb_team_genre_role', Buffer.from(info.data, 'base64'));
   const team = infoRole.genre_list.find(row => row.team_id === CURRENT_TYPE);
+  assert.equal(team.cycle_id, CURRENT_TEAM);
   const bits = Buffer.from(team.receive_award, 'base64');
-  for (const bit of [0, 1, 2, 5]) assert.equal(hasBit(bits, bit), true);
+  assert.equal(hasBit(bits, 0), false);
+  for (const bit of [1, 2, 3, 6]) assert.equal(hasBit(bits, bit), true);
+  assert.equal(hasBit(bits, 4), false);
+});
+
+test('cycle selection honors MethodScript OpenTime windows and CheckGenreTypeIsLock(60) transition on day 29', t => {
+  const env = setup(t);
+
+  // Pre-2025-10-07 open time (after rule_time_split 2025-09-07): 5101..5402, 5501, 5601..5901.
+  const earlyOpen = Date.parse('2025-09-20T05:00:00Z') / 1000;
+  const earlyNow = Date.parse('2025-09-27T12:00:00Z');
+  const earlySvc = createTeamGenreService({
+    store: env.store, codec, tables, heroTables,
+    calendar: { serverOpenedAt: earlyOpen }, now: () => earlyNow
+  });
+  earlySvc.ensureLoginState();
+  const earlyMap = new Map(roleFromState(env.store.state()).genre_list.map(r => [Number(r.team_id), Number(r.cycle_id)]));
+  assert.deepEqual([...earlyMap.entries()], [
+    [51, 5101], [52, 5201], [53, 5301], [54, 5402], [55, 5501],
+    [56, 5601], [57, 5701], [58, 5801], [59, 5901]
+  ]);
+
+  // Day 29+ on 2026 server: 60..65 unlock and hide 56..59 via CheckGenreTypeIsLock(60).
+  const day29Now = (SERVER_OPENED_AT + 29 * 86400) * 1000;
+  const day29Svc = createTeamGenreService({
+    store: env.store, codec, tables, heroTables,
+    calendar: { serverOpenedAt: SERVER_OPENED_AT }, now: () => day29Now
+  });
+  day29Svc.ensureLoginState();
+  const day29Map = new Map(roleFromState(env.store.state()).genre_list.map(r => [Number(r.team_id), Number(r.cycle_id)]));
+  assert.equal(day29Map.has(56), false);
+  assert.equal(day29Map.has(59), false);
+  assert.equal(day29Map.get(60), 6004);
+  assert.equal(day29Map.get(61), 6105);
+  assert.equal(day29Map.get(65), 6505);
 });

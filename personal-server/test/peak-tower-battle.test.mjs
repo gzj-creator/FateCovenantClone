@@ -16,7 +16,6 @@ const capture = JSON.parse(fs.readFileSync(new URL('../fixtures/login-modules.se
 
 function setupStore(t, { heroLevel = 60 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-pt-battle-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const seed = () => ({
     version: 1, roleId: 100001, serverId: 1, createdAt: 1700000000,
     modules: structuredClone(capture.privateFlows.find(x => x.messageId === 'game:tcp-69:s2c:103').decoded[2]),
@@ -24,7 +23,10 @@ function setupStore(t, { heroLevel = 60 } = {}) {
     guides: {}, lineups: null
   });
   const store = createGameStore({ databasePath: path.join(dir, 'game.sqlite'), seed, codec });
-  t.after(() => store.close());
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   store.transaction(model => {
     for (const hero of model.heroInfo.hero_list ?? []) {
       hero.level = heroLevel;
@@ -58,7 +60,9 @@ test('PT1: 1112 returns single ETF integer and 201/207 runs PeakTower layer 1 wi
   assert.equal(String(fightResp.report.tid), '1010001');
   assert.equal(Boolean(fightResp.report.finish), false);
   assert.equal(fightResp.report.battle_list.length, 1);
-  assert.equal(fightResp.report.battle_list[0].def_brief_lineup.team_list[0].fighter_list.length, 6);
+  const defenders = fightResp.report.battle_list[0].fighter_list.filter(fighter => fighter.team === 2);
+  assert.deepEqual(defenders.map(fighter => String(fighter.role)), ['3030200', '3030400', '3020400', '2030500', '3030300', '3010200']);
+  assert.deepEqual(defenders.map(fighter => fighter.loc), [1, 2, 3, 4, 5, 6]);
   // Layer must NOT advance before 207 settlement
   assert.equal(peakTower.state(100001).layer, 0);
 

@@ -29,6 +29,7 @@ export function readFightShard(parsed) {
         break;
       case 'MOV': registers[a] = registers[d]; break;
       case 'TGETB': registers[a] = registers[b].get(c); break;
+      case 'TGETV': registers[a] = registers[b].get(registers[c]); break;
       case 'TSETB': registers[b].set(c, registers[a]); break;
       case 'TSETV': registers[b].set(registers[c], registers[a]); break;
       case 'KSHORT': registers[a] = (d << 16) >> 16; break;

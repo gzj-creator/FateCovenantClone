@@ -41,6 +41,7 @@ export const PROPRIETARY_HOOKS = Object.freeze({
   ULTIMATE_USE: 'ultimate-use',
   DAMAGE_DEALT: 'damage-dealt',
   DAMAGE_TAKEN: 'damage-taken',
+  DODGE: 'dodge',
   UNIT_DEATH: 'unit-death',
   ACTION_END: 'action-end',
   ROUND_END: 'round-end',

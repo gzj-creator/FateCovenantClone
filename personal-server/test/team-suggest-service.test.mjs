@@ -76,12 +76,12 @@ function setTeamStars(env, star) {
   });
 }
 
-test('login fills all twelve team suggestions and preserves selection and stages', t => {
+test('login fills all twelve team suggestions and preserves valid selection and stages', t => {
   const env = setup(t);
   env.store.transaction(model => {
     const modules = new Map(model.state.modules.value), module = modules.get(10);
     module.value[7] = serializedBinary(codec.pack('pb_hero_team_suggest', {
-      select: 2,
+      select: 200,
       stages: [{ camp: 1, stage: 3 }]
     }));
     model.state.modules.value = [...modules];
@@ -89,7 +89,7 @@ test('login fills all twelve team suggestions and preserves selection and stages
 
   assert.deepEqual(env.make().ensureLoginState(), { collectCount: 12, claimedCount: 0, awardBlocks: 3 });
   const value = teamSuggestFromState(env.store.state());
-  assert.equal(value.select, 2);
+  assert.equal(value.select, 200);
   assert.deepEqual(value.stages, [{ camp: 1, stage: 3 }]);
   assert.equal(value.collects.length, 12);
   assert.deepEqual(value.collects.map(row => row.type), [...heroTables.TeamSuggest.keys()].sort((a, b) => a - b));
@@ -99,6 +99,17 @@ test('login fills all twelve team suggestions and preserves selection and stages
   const row = value.collects.find(entry => entry.type === TEAM_TID);
   const stars = new Map(env.store.read().heroInfo.hero_list.map(hero => [Number(hero.tid), Number(hero.star ?? 0)]));
   assert.deepEqual(row.progress, TEAM_HEROES.map(tid => Math.min(stars.get(tid) ?? 0, 3) + 1));
+});
+
+test('login repairs missing or invalid select=0 to configured default 100 so SoulHeroLineupFetterForm does not crash', t => {
+  const env = setup(t);
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value), module = modules.get(10);
+    module.value[7] = serializedBinary(codec.pack('pb_hero_team_suggest', { select: 0 }));
+    model.state.modules.value = [...modules];
+  });
+  env.make().ensureLoginState();
+  assert.equal(teamSuggestFromState(env.store.state()).select, 100);
 });
 
 test('collection progress follows the client formula and caps each hero at its target star', () => {

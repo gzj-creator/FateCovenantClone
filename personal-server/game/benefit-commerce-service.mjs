@@ -4,6 +4,7 @@ import { grantResources } from './resources.mjs';
 import { gameDayIndex } from './time.mjs';
 import { setBit } from './bit-block.mjs';
 import { createDiamondFundService } from './diamond-fund-service.mjs';
+import { fashionMaxLevel, hasFashionLevelConfig } from './fashion-login.mjs';
 
 // 块 I（PAY-*，#212–#264）的命令入口。87301 永久卡每日奖励、84602 公主体力
 // 补领、82602/82603/82604 团长装扮与 93201/93202 钻石基金领奖在这里真实结算，16006 龙晶充值走既有 16005 链路；其余家族只有在请求、
@@ -286,7 +287,9 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
       const { modules, entry, data } = readFashionModule(model);
       let info = data.info_list.find(row => Number(row.id) === fashionId);
       if (info) throw new GameError(310, 'Fashion is already activated');
-      info = { id: fashionId, lv: 1 };
+      // Only fashions with FashionTable.Lv rows may carry a positive level; base styles must stay at lv=0
+      // or the client throws ipairs(nil) in FashionUtil.GetLvTidByLv when loading the captain model.
+      info = { id: fashionId, lv: hasFashionLevelConfig(fashionId) ? 1 : 0 };
       data.info_list.push(info);
       const stateBuf = data.state ? Buffer.from(data.state, typeof data.state === 'string' ? 'base64' : undefined) : Buffer.alloc(0);
       data.state = setBit(stateBuf, fashionId).toString('base64');
@@ -319,7 +322,11 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
       const { modules, entry, data } = readFashionModule(model);
       const info = data.info_list.find(row => Number(row.id) === fashionId);
       if (!info) throw new GameError(5, 'Fashion is not activated');
-      info.lv = Number(info.lv ?? 1) + 1;
+      const maxLv = fashionMaxLevel(fashionId);
+      if (maxLv <= 0) throw new GameError(5, 'Fashion does not support level up');
+      const nextLv = Number(info.lv ?? 0) + 1;
+      if (nextLv > maxLv) throw new GameError(3, 'Fashion is already at max level');
+      info.lv = nextLv;
       writeFashionModule(model, modules, entry, data);
       return { fashion_info: { id: Number(info.id), lv: Number(info.lv) }, res: { changes: [], is_overflow: false } };
     });

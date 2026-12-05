@@ -42,6 +42,7 @@ export const STAT_TYPES = Object.freeze({
   CRIT_RATE: 'crit-rate',          // Percentage (0-1)
   CRIT_DAMAGE: 'crit-damage',     // Percentage multiplier (1.0 = no bonus)
   IGNORE_DEFENSE: 'ignore-defense', // Percentage (0-1)
+  IGNORE_DEFENSE_RESIST: 'ignore-defense-resist', // Percentage (0-1)
   DAMAGE_BONUS: 'damage-bonus',   // Percentage (0-1)
   DAMAGE_REDUCTION: 'damage-reduction', // Percentage (0-1)
   ARTIFACT_DAMAGE_REDUCTION: 'artifact-damage-reduction',
@@ -59,6 +60,7 @@ export const STAT_TYPES = Object.freeze({
   HEAL_RECEIVED: 'heal-received', // Percentage (0-1)
   SHIELD_BONUS: 'shield-bonus',   // Percentage (0-1)
   ENERGY_BONUS: 'energy-bonus',   // Percentage (0-1)
+  ENERGY_LOSS_RESIST: 'energy-loss-resist', // Percentage (0-1)
 });
 
 // Energy types

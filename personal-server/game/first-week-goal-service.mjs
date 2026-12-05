@@ -12,6 +12,7 @@ import { readMissionTables } from '../config/mission-tables.mjs';
 import { readFirstWeekGoalTables } from '../config/first-week-goal-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readEquipTables } from '../config/equip-tables.mjs';
+import { readRoleEquipList } from './equip-service.mjs';
 import { rechargeHandleForType } from './recharge-rules.mjs';
 
 export const FIRST_WEEK_GOAL_MODULE_ID = 92027;
@@ -164,8 +165,7 @@ function configuredProgress(model, task, codec, tables, peakTowerLayer) {
       case 149:
       case 150: {
         const field = type.progress_fun === 148 ? 'refine' : 'level';
-        const equipment = [16, 26].flatMap(id =>
-          codec.unpack('pb_role_equip', rawBinary(modules.get(id) ?? Buffer.alloc(0))).equips);
+        const equipment = readRoleEquipList(modules, codec).filter(equip => Number(equip.tid) > 0);
         return equipment.filter(equip => (type.progress_fun === 150
           ? Number(readEquipTables().Equip.get(Number(equip.tid))?.quality ?? 0)
           : Number(equip[field] ?? 0)) >= task.task_param).length;

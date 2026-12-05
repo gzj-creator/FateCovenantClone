@@ -4,15 +4,37 @@ import { readEquipTables } from '../config/equip-tables.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 
-const ROLE_EQUIP_MODULE = 26;
-const BAG_EQUIP_MODULE = 16;
+const EQUIP_MODULE = 12;
 const fail = (code, message) => { throw new GameError(code, message); };
 
-function readModuleEquips(modules, moduleId, codec) {
-  const module = modules.get(moduleId);
+function emptyEquipSlot(id) {
+  return {
+    id,
+    tid: 0,
+    level: 0,
+    level_exp: 0,
+    inscription: 0,
+    refine: 0,
+    refine_exp: 0,
+    random_develop_cost: []
+  };
+}
+
+function equipModuleEntries(module) {
+  if (!module) return null;
+  if (Array.isArray(module)) return module;
+  if (Array.isArray(module.value)) return module.value;
+  return null;
+}
+
+export function readRoleEquipList(modules, codec) {
+  const module = modules.get(EQUIP_MODULE);
   if (!module) return [];
   try {
-    const bytes = rawBinary(module);
+    const entries = equipModuleEntries(module);
+    const slot0 = entries ? entries[0] : module;
+    if (!slot0) return [];
+    const bytes = rawBinary(slot0);
     if (!bytes?.length) return [];
     const data = codec.unpack('pb_role_equip', bytes);
     return Array.isArray(data?.equips) ? data.equips : [];
@@ -21,14 +43,103 @@ function readModuleEquips(modules, moduleId, codec) {
   }
 }
 
-function writeModuleEquips(modules, moduleId, codec, equips) {
-  modules.set(moduleId, serializedBinary(codec.pack('pb_role_equip', { equips })));
+function writeRoleEquipList(modules, codec, equips) {
+  const existing = modules.get(EQUIP_MODULE);
+  const existingEntries = equipModuleEntries(existing);
+  const slot0 = serializedBinary(codec.pack('pb_role_equip', { equips }));
+  const slot1 = existingEntries?.[1] ?? serializedBinary(codec.pack('pb_role_equip_res', { equips: [] }));
+  const nextEntries = existingEntries ? [...existingEntries] : [slot0, slot1];
+  nextEntries[0] = slot0;
+  if (nextEntries.length < 2) nextEntries[1] = slot1;
+  modules.set(EQUIP_MODULE, {
+    value: nextEntries,
+    improper: Boolean(existing && !Array.isArray(existing) ? existing.improper : false)
+  });
 }
 
-function currentPreLineup(model) {
+function equipSlotCounts(tables) {
+  const cellCount = Number(tables.Const?.get(1)?.cell_count ?? 6);
+  const typeCount = Number(tables.Type?.size ?? 4);
+  return { cellCount, typeCount, totalSlots: cellCount * typeCount };
+}
+
+function equipTypeById(equipId, typeCount) {
+  return ((Number(equipId) - 1) % typeCount) + 1;
+}
+
+function buildQualityChains(tables) {
+  const chains = new Map();
+  for (const row of tables.Equip?.values() ?? []) {
+    const type = Number(row.type);
+    if (!chains.has(type)) chains.set(type, []);
+    chains.get(type).push(row);
+  }
+  for (const list of chains.values()) {
+    list.sort((left, right) => Number(left.quality) - Number(right.quality));
+  }
+  return chains;
+}
+
+// EquipDataMgr.InitEquipInfo only creates default 1..24 slots when pb_role_equip.equips
+// is empty. Once any slot is persisted, all 1..24 slots must be present in module 12.
+function ensureAllEquipSlots(equips, totalSlots) {
+  const byId = new Map();
+  for (const equip of equips) {
+    const id = Number(equip?.id ?? 0);
+    if (id >= 1) byId.set(id, cloneEquip(equip));
+  }
+  const result = [];
+  for (let id = 1; id <= totalSlots; id++) {
+    result.push(byId.get(id) ?? emptyEquipSlot(id));
+    byId.delete(id);
+  }
+  for (const extra of byId.values()) result.push(extra);
+  return result;
+}
+
+function applyEquipBindingsToFighters(fighterList, bindings, typeCount) {
+  if (!Array.isArray(fighterList) || !fighterList.length || !bindings.length) return false;
+  let changed = false;
+  for (const { cellIdx, equipId } of bindings) {
+    const target = fighterList.find(fighter => Number(fighter.index) === cellIdx);
+    if (!target) continue;
+    const equipType = equipTypeById(equipId, typeCount);
+    for (const fighter of fighterList) {
+      if (fighter === target || !Array.isArray(fighter.equip_ids)) continue;
+      const filtered = fighter.equip_ids.filter(id => Number(id) !== equipId);
+      if (filtered.length !== fighter.equip_ids.length) {
+        fighter.equip_ids = filtered;
+        changed = true;
+      }
+    }
+    const existing = Array.isArray(target.equip_ids) ? target.equip_ids.map(Number).filter(id => id >= 1) : [];
+    const next = existing.filter(id => id !== equipId && equipTypeById(id, typeCount) !== equipType);
+    next.push(equipId);
+    next.sort((left, right) => equipTypeById(left, typeCount) - equipTypeById(right, typeCount) || left - right);
+    if (existing.length !== next.length || existing.some((id, idx) => id !== next[idx])) {
+      target.equip_ids = next;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function syncLineupEquipBindings(model, bindings, typeCount) {
   const current = (model.lineups?.pre_lineups ?? []).find(pre => pre.index === (model.lineups?.cur_pre_index || 1));
-  if (!current) return undefined;
-  return { index: current.index, lineup: current.lineup, select_camp: 0 };
+  if (current?.lineup?.fighter_list) {
+    applyEquipBindingsToFighters(current.lineup.fighter_list, bindings, typeCount);
+  }
+  const changeLineups = [];
+  for (const playLineup of model.playLineups ?? []) {
+    if (!Array.isArray(playLineup?.team_list) || playLineup.team_list.length !== 1) continue;
+    const team = playLineup.team_list[0];
+    if (!Array.isArray(team?.fighter_list)) continue;
+    if (applyEquipBindingsToFighters(team.fighter_list, bindings, typeCount)) {
+      changeLineups.push(structuredClone(playLineup));
+    }
+  }
+  const curPre = current ? { index: current.index, lineup: current.lineup, select_camp: current.select_camp ?? 0 } : undefined;
+  return { curPre, changeLineups };
 }
 
 function safeNumber(value, field, { min = 0 } = {}) {
@@ -111,6 +222,9 @@ function developmentCostRows(tables, tableName, fromLevel, targetLevel) {
 }
 
 export function createEquipService({ store, codec, tables = readEquipTables() }) {
+  const { cellCount, typeCount, totalSlots } = equipSlotCounts(tables);
+  const qualityChains = buildQualityChains(tables);
+
   return {
     supports: type => type === 1001 || type === 1002 || type === 1003 || type === 1004 || type === 1005 || type === 1006
       || type === 1007 || type === 1008 || type === 1009,
@@ -120,10 +234,9 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
         if (!Array.isArray(requests) || requests.length === 0) fail(1, 'Equip level-up list is empty');
         return store.transaction(model => {
           const modules = new Map(model.state.modules.value);
-          const roleEquips = readModuleEquips(modules, ROLE_EQUIP_MODULE, codec);
-          const bagEquips = readModuleEquips(modules, BAG_EQUIP_MODULE, codec);
+          const equips = ensureAllEquipSlots(readRoleEquipList(modules, codec), totalSlots);
           const byId = new Map();
-          for (const equip of [...roleEquips, ...bagEquips]) byId.set(String(equip.id), equip);
+          for (const equip of equips) byId.set(String(equip.id), equip);
 
           const updated = [];
           const costs = new Map();
@@ -131,21 +244,20 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
             const id = safeNumber(request?.id, 'equip id', { min: 1 });
             const addLevel = safeNumber(request?.add_level, 'add level', { min: 1 });
             const equip = byId.get(String(id));
-            if (!equip) fail(5, 'Equip does not exist');
+            if (!equip || Number(equip.tid ?? 0) <= 0) fail(5, 'Equip does not exist');
             const template = configuredEquip(tables, equip.tid);
-            const currentLevel = Number(equip.level ?? 1);
+            const currentLevel = Math.max(1, Number(equip.level ?? 1));
             const nextLevel = currentLevel + addLevel;
             if (!Number.isSafeInteger(nextLevel) || nextLevel > Number(template.lv_max)) fail(305, 'Equip level limit reached');
             for (const row of levelCostRows(tables, template, currentLevel, addLevel)) addCosts(costs, row.cost);
             equip.level = nextLevel;
             equip.level_exp = Number(equip.level_exp ?? 0);
-            updated.push(structuredClone(equip));
+            updated.push(cloneEquip(equip));
           }
 
           const consumed = consumeConfiguredCosts(model, costs);
 
-          writeModuleEquips(modules, ROLE_EQUIP_MODULE, codec, roleEquips);
-          writeModuleEquips(modules, BAG_EQUIP_MODULE, codec, bagEquips);
+          writeRoleEquipList(modules, codec, equips);
           model.state.modules.value = [...modules];
 
           const value = {
@@ -163,57 +275,74 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
       if (type === 1002) {
         const requests = input?.equips;
         if (!Array.isArray(requests) || requests.length === 0) fail(1, 'Equip forge list is empty');
+        if (!(cellCount > 0) || !(typeCount > 0)) fail(5, 'Equip slot configuration is missing');
         return store.transaction(model => {
           const modules = new Map(model.state.modules.value);
-          const bagEquips = readModuleEquips(modules, BAG_EQUIP_MODULE, codec);
-          const created = [];
-          const normalized = [];
+          const equips = ensureAllEquipSlots(readRoleEquipList(modules, codec), totalSlots);
+          const byId = new Map(equips.map(equip => [Number(equip.id), equip]));
+          const updatedById = new Map();
+          const bindings = [];
           const costs = new Map();
-          const cellCount = Number(tables.Const?.get(1)?.cell_count ?? 0);
+          const roleLevel = Number(model.role?.level ?? 0);
+
           for (const request of requests) {
-            const index = safeNumber(request?.index, 'forge index', { min: 0 });
+            const index = safeNumber(request?.index, 'forge index', { min: 1 });
             const equipId = safeNumber(request?.equip_id, 'equip id', { min: 1 });
             const times = safeNumber(request?.times ?? 1, 'forge times', { min: 1 });
-            if (times > 1000) fail(1, 'Equip forge count is too large');
-            if (!(cellCount > 0) || index >= cellCount) fail(1, 'Invalid forge index');
-            const template = configuredEquip(tables, equipId);
-            addCosts(costs, template.cost, times);
-            normalized.push({ equipId, times });
+            if (times > 100) fail(1, 'Equip forge count is too large');
+            if (index > cellCount) fail(1, 'Invalid forge index');
+            if (equipId > totalSlots) fail(1, 'Invalid equip id');
+
+            const equip = byId.get(equipId);
+            if (!equip) fail(5, 'Equip does not exist');
+            const equipType = equipTypeById(equipId, typeCount);
+            const chain = qualityChains.get(equipType);
+            if (!chain?.length) fail(5, 'Equip configuration is missing');
+
+            for (let step = 0; step < times; step++) {
+              const currentTid = Number(equip.tid ?? 0);
+              let currentCfg = null;
+              let nextCfg = null;
+              if (currentTid <= 0) {
+                nextCfg = chain[0];
+              } else {
+                const currentIdx = chain.findIndex(row => Number(row.tid) === currentTid);
+                if (currentIdx < 0) fail(5, 'Equip configuration is missing');
+                if (currentIdx + 1 >= chain.length) fail(305, 'Equip quality limit reached');
+                currentCfg = chain[currentIdx];
+                nextCfg = chain[currentIdx + 1];
+              }
+              if (currentCfg && Number(equip.level ?? 0) < Number(currentCfg.lv_max ?? 0)) {
+                fail(305, 'Equip strength level is not maxed');
+              }
+              const unlockRoleLv = Number(nextCfg.unlock_args?.[0] ?? 0);
+              if (unlockRoleLv > 0 && roleLevel < unlockRoleLv) {
+                fail(305, 'Equip forge role level is not met');
+              }
+              addCosts(costs, nextCfg.cost, 1);
+              equip.tid = Number(nextCfg.tid);
+              if (Number(equip.level ?? 0) < 1) equip.level = 1;
+            }
+            updatedById.set(equipId, cloneEquip(equip));
+            bindings.push({ cellIdx: index, equipId });
           }
 
           const consumed = consumeConfiguredCosts(model, costs);
-          let nextId = bagEquips.reduce((max, equip) => Math.max(max, Number(equip.id ?? 0)), 0) + 1;
-          for (const { equipId, times } of normalized) {
-            for (let count = 0; count < times; count++) {
-              const equip = {
-                id: nextId++,
-                tid: equipId,
-                level: 1,
-                level_exp: 0,
-                inscription: 0,
-                refine: 0,
-                refine_exp: 0,
-                random_develop_cost: []
-              };
-              bagEquips.push(equip);
-              created.push(structuredClone(equip));
-            }
-          }
-
-          writeModuleEquips(modules, BAG_EQUIP_MODULE, codec, bagEquips);
+          writeRoleEquipList(modules, codec, equips);
           model.state.modules.value = [...modules];
+          const { curPre, changeLineups } = syncLineupEquipBindings(model, bindings, typeCount);
 
-          const curPre = currentPreLineup(model);
           const value = {
             res_change: { changes: consumed, is_overflow: false },
-            equip: created,
-            change_lineup: [],
+            equip: [...updatedById.values()],
+            change_lineup: changeLineups,
             ...(curPre ? { cur_pre_lineup: curPre } : {})
           };
           return {
             schema: 'pb_equip_forge_rsp',
             value,
-            data: codec.pack('pb_equip_forge_rsp', value)
+            data: codec.pack('pb_equip_forge_rsp', value),
+            valueForLog: { forged: updatedById.size, isOneKey: Boolean(input?.is_one_key) }
           };
         });
       }
@@ -222,11 +351,9 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
         const id = normalizeId(input);
         return store.transaction(model => {
           const modules = new Map(model.state.modules.value);
-          const roleEquips = readModuleEquips(modules, ROLE_EQUIP_MODULE, codec);
-          const bagEquips = readModuleEquips(modules, BAG_EQUIP_MODULE, codec);
-          const all = [...roleEquips, ...bagEquips];
-          const equip = all.find(item => Number(item.id) === id);
-          if (!equip) fail(5, 'Equip does not exist');
+          const equips = ensureAllEquipSlots(readRoleEquipList(modules, codec), totalSlots);
+          const equip = equips.find(item => Number(item.id) === id);
+          if (!equip || Number(equip.tid ?? 0) <= 0) fail(5, 'Equip does not exist');
 
           const template = configuredEquip(tables, equip.tid);
           const limit = Number(template?.refine_limit_lv ?? 0);
@@ -238,8 +365,7 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
           equip.refine = current + 1;
           equip.refine_exp = 0;
 
-          writeModuleEquips(modules, ROLE_EQUIP_MODULE, codec, roleEquips);
-          writeModuleEquips(modules, BAG_EQUIP_MODULE, codec, bagEquips);
+          writeRoleEquipList(modules, codec, equips);
           model.state.modules.value = [...modules];
 
           const value = {
@@ -259,11 +385,9 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
         const request = normalizeRefineRequest(input);
         return store.transaction(model => {
           const modules = new Map(model.state.modules.value);
-          const roleEquips = readModuleEquips(modules, ROLE_EQUIP_MODULE, codec);
-          const bagEquips = readModuleEquips(modules, BAG_EQUIP_MODULE, codec);
-          const all = [...roleEquips, ...bagEquips];
-          const equip = all.find(item => Number(item.id) === request.equip_id);
-          if (!equip) fail(5, 'Equip does not exist');
+          const equips = ensureAllEquipSlots(readRoleEquipList(modules, codec), totalSlots);
+          const equip = equips.find(item => Number(item.id) === request.equip_id);
+          if (!equip || Number(equip.tid ?? 0) <= 0) fail(5, 'Equip does not exist');
 
           const template = configuredEquip(tables, equip.tid);
           const limit = Number(template?.refine_limit_lv ?? 0);
@@ -278,8 +402,7 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
           equip.refine = target;
           equip.refine_exp = 0;
 
-          writeModuleEquips(modules, ROLE_EQUIP_MODULE, codec, roleEquips);
-          writeModuleEquips(modules, BAG_EQUIP_MODULE, codec, bagEquips);
+          writeRoleEquipList(modules, codec, equips);
           model.state.modules.value = [...modules];
 
           const value = {
@@ -300,11 +423,9 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
         const request = normalizeRefineRequest(input);
         return store.transaction(model => {
           const modules = new Map(model.state.modules.value);
-          const roleEquips = readModuleEquips(modules, ROLE_EQUIP_MODULE, codec);
-          const bagEquips = readModuleEquips(modules, BAG_EQUIP_MODULE, codec);
-          const all = [...roleEquips, ...bagEquips];
-          const equip = all.find(item => Number(item.id) === request.equip_id);
-          if (!equip) fail(5, 'Equip does not exist');
+          const equips = ensureAllEquipSlots(readRoleEquipList(modules, codec), totalSlots);
+          const equip = equips.find(item => Number(item.id) === request.equip_id);
+          if (!equip || Number(equip.tid ?? 0) <= 0) fail(5, 'Equip does not exist');
 
           const template = configuredEquip(tables, equip.tid);
           const limit = Number(template?.inscription_limit_lv ?? 0);
@@ -316,8 +437,7 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
           const consumed = consumeConfiguredCosts(model, costs);
           equip.inscription = target;
 
-          writeModuleEquips(modules, ROLE_EQUIP_MODULE, codec, roleEquips);
-          writeModuleEquips(modules, BAG_EQUIP_MODULE, codec, bagEquips);
+          writeRoleEquipList(modules, codec, equips);
           model.state.modules.value = [...modules];
 
           const value = {
@@ -337,42 +457,35 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
         if (!Array.isArray(requests) || requests.length === 0) fail(1, 'Equip wear list is empty');
         return store.transaction(model => {
           const modules = new Map(model.state.modules.value);
-          const roleEquips = readModuleEquips(modules, ROLE_EQUIP_MODULE, codec);
-          const bagEquips = readModuleEquips(modules, BAG_EQUIP_MODULE, codec);
+          const equips = ensureAllEquipSlots(readRoleEquipList(modules, codec), totalSlots);
           const updated = [];
-          const seenIndexes = new Set();
+          const bindings = [];
+          const seenSlots = new Set();
           for (const request of requests) {
-            const index = safeNumber(request?.index, 'wear index', { min: 0 });
+            const index = safeNumber(request?.index, 'wear index', { min: 1 });
             const id = safeNumber(request?.id, 'equip id', { min: 1 });
             const tid = safeNumber(request?.tid, 'equip tid', { min: 0 });
-            if (index >= roleEquips.length) fail(1, 'Invalid wear index');
-            if (seenIndexes.has(index)) fail(1, 'Wear index is duplicated');
-            seenIndexes.add(index);
-            const bagIndex = bagEquips.findIndex(equip => Number(equip.id) === id);
-            if (bagIndex < 0) fail(5, 'Equip is not in the bag');
-            const equip = bagEquips[bagIndex];
+            if (index > cellCount) fail(1, 'Invalid wear index');
+            const equip = equips.find(item => Number(item.id) === id);
+            if (!equip || Number(equip.tid ?? 0) <= 0) fail(5, 'Equip does not exist');
             const template = configuredEquip(tables, equip.tid);
             if (tid && tid !== Number(equip.tid)) fail(5, 'Equip id and template do not match');
             if (!tables.Type?.has(Number(template.type))) fail(5, 'Equip type configuration is missing');
-            bagEquips.splice(bagIndex, 1);
-            const replaced = roleEquips[index];
-            if (replaced && Number(replaced.id) > 0 && tables.Equip?.has(Number(replaced.tid))) {
-              bagEquips.push(replaced);
-              updated.push(structuredClone(replaced));
-            }
-            roleEquips[index] = equip;
-            updated.push(structuredClone(equip));
+            const slotKey = `${index}:${template.type}`;
+            if (seenSlots.has(slotKey)) fail(1, 'Wear slot is duplicated');
+            seenSlots.add(slotKey);
+            bindings.push({ cellIdx: index, equipId: id });
+            updated.push(cloneEquip(equip));
           }
 
-          writeModuleEquips(modules, ROLE_EQUIP_MODULE, codec, roleEquips);
-          writeModuleEquips(modules, BAG_EQUIP_MODULE, codec, bagEquips);
+          writeRoleEquipList(modules, codec, equips);
           model.state.modules.value = [...modules];
+          const { curPre, changeLineups } = syncLineupEquipBindings(model, bindings, typeCount);
 
-          const curPre = currentPreLineup(model);
           const value = {
             res_change: { changes: [], is_overflow: false },
             equips: updated,
-            change_lineup: [],
+            change_lineup: changeLineups,
             ...(curPre ? { cur_pre_lineup: curPre } : {})
           };
           return {
@@ -390,10 +503,9 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
         const id = normalizeId(input);
         return store.transaction(model => {
           const modules = new Map(model.state.modules.value);
-          const roleEquips = readModuleEquips(modules, ROLE_EQUIP_MODULE, codec);
-          const bagEquips = readModuleEquips(modules, BAG_EQUIP_MODULE, codec);
-          const equip = [...roleEquips, ...bagEquips].find(item => Number(item.id) === id);
-          if (!equip) fail(5, 'Equip does not exist');
+          const equips = ensureAllEquipSlots(readRoleEquipList(modules, codec), totalSlots);
+          const equip = equips.find(item => Number(item.id) === id);
+          if (!equip || Number(equip.tid ?? 0) <= 0) fail(5, 'Equip does not exist');
           const template = configuredEquip(tables, equip.tid);
           const openLevel = Number(tables.Const?.get(1)?.awaken_open ?? 0);
           if (openLevel > 0 && Number(model.role.level ?? 0) < openLevel) fail(305, 'Equip awake is not unlocked');
@@ -405,8 +517,7 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
           const consumed = consumeConfiguredCosts(model, costs);
           equip.refine = current + 1;
           equip.refine_exp = 0;
-          writeModuleEquips(modules, ROLE_EQUIP_MODULE, codec, roleEquips);
-          writeModuleEquips(modules, BAG_EQUIP_MODULE, codec, bagEquips);
+          writeRoleEquipList(modules, codec, equips);
           model.state.modules.value = [...modules];
           const value = { equip: cloneEquip(equip), res_change: { changes: consumed, is_overflow: false } };
           return {
@@ -453,30 +564,51 @@ export function createEquipService({ store, codec, tables = readEquipTables() })
       }
 
       if (type === 1009) {
-        // One-key batch refine advances every bag equip with spare refine room by
-        // one level and reports the multiplicities the client prints.
+        // One-key batch refine advances requested equips (or all forged equips
+        // when omitted) up to target_level / +1 level within refine_limit_lv.
         return store.transaction(model => {
           const modules = new Map(model.state.modules.value);
-          const roleEquips = readModuleEquips(modules, ROLE_EQUIP_MODULE, codec);
-          const bagEquips = readModuleEquips(modules, BAG_EQUIP_MODULE, codec);
+          const equips = ensureAllEquipSlots(readRoleEquipList(modules, codec), totalSlots);
           const updated = [];
           const costs = new Map();
-          for (const equip of bagEquips) {
-            const template = configuredEquip(tables, equip.tid);
-            const limit = Number(template?.refine_limit_lv ?? 0);
-            const current = Number(equip.refine ?? 0);
-            if (limit > 0 && current >= limit) continue;
-            for (const row of developmentCostRows(tables, 'Refine', current, current + 1)) addCosts(costs, row.cost);
-            equip.refine = current + 1;
-            equip.refine_exp = 0;
-            updated.push(cloneEquip(equip));
+          const multi = [];
+          const requests = Array.isArray(input?.equips) && input.equips.length > 0 ? input.equips : null;
+          if (requests) {
+            for (const req of requests) {
+              const normalized = normalizeRefineRequest(req);
+              const equip = equips.find(item => Number(item.id) === normalized.equip_id);
+              if (!equip || Number(equip.tid ?? 0) <= 0) fail(5, 'Equip does not exist');
+              const template = configuredEquip(tables, equip.tid);
+              const limit = Number(template?.refine_limit_lv ?? 0);
+              const current = Number(equip.refine ?? 0);
+              let target = normalized.target_level > 0 ? normalized.target_level : current + 1;
+              if (limit > 0 && target > limit) target = limit;
+              if (target <= current) continue;
+              for (const row of developmentCostRows(tables, 'Refine', current, target)) addCosts(costs, row.cost);
+              equip.refine = target;
+              equip.refine_exp = 0;
+              for (let i = 0; i < target - current; i++) multi.push(1);
+              updated.push(cloneEquip(equip));
+            }
+          } else {
+            for (const equip of equips) {
+              if (Number(equip.tid ?? 0) <= 0) continue;
+              const template = configuredEquip(tables, equip.tid);
+              const limit = Number(template?.refine_limit_lv ?? 0);
+              const current = Number(equip.refine ?? 0);
+              if (limit > 0 && current >= limit) continue;
+              for (const row of developmentCostRows(tables, 'Refine', current, current + 1)) addCosts(costs, row.cost);
+              equip.refine = current + 1;
+              equip.refine_exp = 0;
+              multi.push(1);
+              updated.push(cloneEquip(equip));
+            }
           }
-          if (!updated.length) fail(305, 'No bag equips can be refined');
+          if (!updated.length) fail(305, 'No equips can be refined');
           const consumed = consumeConfiguredCosts(model, costs);
-          writeModuleEquips(modules, ROLE_EQUIP_MODULE, codec, roleEquips);
-          writeModuleEquips(modules, BAG_EQUIP_MODULE, codec, bagEquips);
+          writeRoleEquipList(modules, codec, equips);
           model.state.modules.value = [...modules];
-          const value = { equips: updated, res_change: { changes: consumed, is_overflow: false }, multi: updated.map(() => 1), times: updated.length };
+          const value = { equips: updated, res_change: { changes: consumed, is_overflow: false }, multi, times: multi.length };
           return {
             schema: 'pb_equip_refine_one_key_batch_rsp',
             value,

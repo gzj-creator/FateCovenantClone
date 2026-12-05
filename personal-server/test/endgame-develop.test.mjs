@@ -271,13 +271,22 @@ test('pet core allocation refuses int64 overflow and rolls the whole command bac
   assert.deepEqual(moduleData(env.store, 158, 'pb_pet_develop_data'), moduleBefore);
 });
 
-test('equip 1008 converts exchange rows and 1009 batch-refines the bag', t => {
+test('equip 1008 converts exchange rows and 1009 batch-refines module 12 equips', t => {
   const env = setup(t, 'fc-equip-ext-');
   const tables = readEquipTables();
   addResource(env.store, 155002, 100);
   addResource(env.store, 17002, 10000);
-  editModule(env.store, 16, 'pb_role_equip', data => {
-    data.equips = [{ id: 1, tid: 10103, level: 1, level_exp: 0, inscription: 0, refine: 0, refine_exp: 0, random_develop_cost: [] }];
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const existing = modules.get(12);
+    const slot1 = existing?.value?.[1] ?? serializedBinary(codec.pack('pb_role_equip_res', { equips: [] }));
+    modules.set(12, {
+      value: [serializedBinary(codec.pack('pb_role_equip', {
+        equips: [{ id: 1, tid: 10103, level: 1, level_exp: 0, inscription: 0, refine: 0, refine_exp: 0, random_develop_cost: [] }]
+      })), slot1],
+      improper: Boolean(existing?.improper ?? false)
+    });
+    model.state.modules.value = [...modules];
   });
   const service = createEquipService({ store: env.store, codec, tables });
   const exchanged = codec.unpack('pb_res_to_client', service.execute(1008, { exchanges: [{ src: 155002, num: 10, dst: 156002 }] }).data);

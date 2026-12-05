@@ -108,13 +108,17 @@ export function parseTeamSuggestActivePayload(payload, heroTables) {
   return { type: teamTid, heroes };
 }
 
-function readTeamSuggest(model, codec) {
+function defaultTeamSelect(heroTables) {
+  return Number(configuredRows(heroTables)[0]?.tid ?? 100);
+}
+
+function readTeamSuggest(model, codec, heroTables) {
   const module = new Map(model.state.modules.value).get(HERO_MODULE_ID);
   if (!module || !Array.isArray(module.value)) throw new GameError(5, 'Hero login module is missing');
   const bytes = Buffer.from(module.value[TEAM_SUGGEST_SLOT]?.value?.data ?? []);
   return bytes.length
     ? codec.unpack('pb_hero_team_suggest', bytes)
-    : { select: 0, collects: [], collect_award: [], stages: [] };
+    : { select: defaultTeamSelect(heroTables), collects: [], collect_award: [], stages: [] };
 }
 
 function writeTeamSuggest(model, codec, value) {
@@ -214,12 +218,16 @@ export function parseTeamSuggestClaimPayload(payload, heroTables) {
 
 export function createTeamSuggestService({ store, codec, tables, heroTables, now = Date.now }) {
   function buildLoginValue(model, db) {
-    const previous = readTeamSuggest(model, codec);
+    const previous = readTeamSuggest(model, codec, heroTables);
     const stars = heroStars(model);
     const collects = configuredRows(heroTables).map(row => collectTeamSuggest(row, stars));
     const claims = claimedAwards(db, model.state.roleId);
+    const storedSelect = Number(previous.select ?? 0);
+    // Original capture login module 10 slot 7 ships select=100; select=0 crashes
+    // TeamSuggestUtil.GetCurTeamCamp -> HeroTable.TeamSuggest(0) when opening SoulHeroLineupFetterForm.
+    const select = heroTables.TeamSuggest?.has(storedSelect) ? storedSelect : defaultTeamSelect(heroTables);
     return {
-      select: Number(previous.select ?? 0),
+      select,
       collects,
       collect_award: collectAwardBlocks(previous, heroTables, claims),
       stages: previous.stages ?? []
@@ -267,7 +275,7 @@ export function createTeamSuggestService({ store, codec, tables, heroTables, now
         new Date(now()).toISOString()
       );
       const granted = grantResources(model, award.award ?? [], tables, { codec });
-      const previous = readTeamSuggest(model, codec);
+      const previous = readTeamSuggest(model, codec, heroTables);
       const updated = {
         ...previous,
         collect_award: collectAwardBlocks(previous, heroTables, claimedAwards(db, model.state.roleId))

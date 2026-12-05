@@ -16,6 +16,7 @@ import {
   effectiveCritMultiplier,
   effectiveDamageBonus,
   effectiveDamageReduction,
+  effectiveDodgeChance,
   effectiveEnergyBonus,
   effectiveIgnoreDefense,
   effectiveShieldBonus,
@@ -42,6 +43,7 @@ import {
   tianjiValue,
 } from './effects/proprietary-state.mjs';
 import { initProprietaryBattle, tianjiCostFor } from './effects/proprietary-rules.mjs';
+import { initAssistFetterBattle } from './effects/assist-fetter-skills.mjs';
 import { isTianjiAbility } from '../config/fight-ability-types.mjs';
 import { createArtifactCombat, runArtifactActions } from './artifact-battle.mjs';
 import { artifactAims, executeArtifactEffects, processSpearWounds } from './effects/artifact-skills.mjs';
@@ -134,6 +136,9 @@ function normalizeUnit(unit, skillDatabase) {
     role: Number(unit.role ?? 0),
     profession: Number(unit.profession ?? 0),
     camp: Number(unit.camp ?? 0),
+    baseQuality: Number(unit.baseQuality ?? unit.quality ?? 0),
+    lineupFetterActive: unit.lineupFetterActive === undefined ? undefined : Boolean(unit.lineupFetterActive),
+    assistFetter: unit.assistFetter ?? null,
     loc: Number(unit.loc ?? unit.id),
     abilityId: Number(unit.abilityId ?? 0),
     activeAbilityId: legacyTianjiId === null ? activeAbilityId : null,
@@ -222,14 +227,25 @@ function chooseShieldTargets(actor, allUnits, count) {
 function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
   if (!target.alive) return null;
   const behavior = behaviorFor(actor);
-  const variance = 0.92 + nextRandom(state) * 0.16;
   const actionType = actionScopedType(state);
+  if (actor.team !== target.team) {
+    const guaranteed = Number(target?.proprietary?.guaranteedDodge ?? 0);
+    if (guaranteed > 0) {
+      target.proprietary.guaranteedDodge = guaranteed - 1;
+      return { aimId: target.id, srcId: actor.id, dodged: true, guaranteed: true };
+    }
+    const dodgeChance = effectiveDodgeChance(actor, target, actionType, state?.allUnits);
+    if (dodgeChance > 0 && nextRandom(state) < dodgeChance) {
+      return { aimId: target.id, srcId: actor.id, dodged: true };
+    }
+  }
+  const variance = 0.92 + nextRandom(state) * 0.16;
   const critChance = effectiveCritChance({
     ...actor,
     critChance: actor.critChance ?? behavior.critChance,
   }, target, actionType);
   const critical = nextRandom(state) < critChance;
-  const ignoreDefense = effectiveIgnoreDefense(actor);
+  const ignoreDefense = effectiveIgnoreDefense(actor, target, actionType, state?.allUnits);
   const raw = mitigateDamageByDefense(
     effectiveAttack(actor) * multiplier + bonus,
     actor,
@@ -240,7 +256,7 @@ function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
   let damage = Math.max(1, Math.floor(
     raw * variance * (1 + effectiveDamageBonus(actor, actionType, target, state.allUnits)) * critMultiplier
   ));
-  damage = Math.max(1, Math.floor(damage * (1 - effectiveDamageReduction(target, actionType))));
+  damage = Math.max(1, Math.floor(damage * (1 - effectiveDamageReduction(target, actionType, actor, state.allUnits))));
   const oldShield = target.shield;
   // Shield, 超凡生命 and HP are resolved in one shared helper so the effect
   // executor and this fallback path cannot disagree about what a hit does.
@@ -339,7 +355,15 @@ function executeAttack(events, actionId, actor, targets, multiplier, state, bonu
   for (const target of targets) {
     if (!target.alive) continue;
     const harm = emitDamage(actionId, actor, target, multiplier, state, bonusFor(target));
-    if (harm) harmList.push(harm);
+    if (!harm) continue;
+    if (harm.dodged) {
+      events.push({ kind: 'dodge', id: actionId, actor: actor.id, target: target.id, guaranteed: Boolean(harm.guaranteed) });
+      runProprietary(state, PROPRIETARY_HOOKS.DODGE, {
+        actor, target, actionId, actionType: state.actionContext?.actionType ?? null,
+      }, events);
+      continue;
+    }
+    harmList.push(harm);
   }
   if (!harmList.length) return harmList;
   events.push({ kind: 'damage', id: actionId, harms: harmList });
@@ -400,6 +424,17 @@ function appendEffectResults(events, actionId, results, actor, state) {
         }
       }
       damageForTriggers.push(harm);
+    } else if (result.type === 'dodge') {
+      events.push({ ...result, kind: 'dodge', id: actionId });
+      const target = units.get(result.target);
+      if (target) {
+        runProprietary(state, PROPRIETARY_HOOKS.DODGE, {
+          actor: units.get(result.actor) ?? actor,
+          target,
+          actionId,
+          actionType: state.actionContext?.actionType ?? null,
+        }, events);
+      }
     } else if (result.type === 'revive') {
       events.push({ kind: 'revive', id: actionId, aimId: result.target, hp: result.hp });
     } else if (result.type === 'shield') {
@@ -600,10 +635,8 @@ function handleDamageTriggers(events, actionId, actor, harms, state) {
       if (!harm.isStatusTick) {
         processUnitTriggers(events, target, 'on-being-hit', state, actionId);
         const actionType = state.actionContext?.actionType ?? null;
-        runProprietary(state, PROPRIETARY_HOOKS.DAMAGE_TAKEN, { target, actor, actionId, harm, actionType }, events,
-          unit => unit.id === target.id);
-        runProprietary(state, PROPRIETARY_HOOKS.DAMAGE_DEALT, { target, actor, actionId, harm, actionType }, events,
-          unit => unit.id === actor.id);
+        runProprietary(state, PROPRIETARY_HOOKS.DAMAGE_TAKEN, { target, actor, actionId, harm, actionType }, events);
+        runProprietary(state, PROPRIETARY_HOOKS.DAMAGE_DEALT, { target, actor, actionId, harm, actionType }, events);
       }
       if (harm.oldHp > 0 && harm.hp === 0) {
         processUnitTriggers(events, actor, 'on-kill', state, actionId);
@@ -1020,6 +1053,7 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
   // matched against the shipped description stay inactive.
   turnState.proprietaryQueue = [];
   for (const unit of allUnits) initProprietaryBattle(unit, turnState, events);
+  for (const unit of allUnits) initAssistFetterBattle(unit, turnState, events);
   let result = BATTLE_RESULT.DRAW;
   let overRound = 0;
 

@@ -248,6 +248,7 @@ import { createStoryService } from './story-service.mjs';
 import { createCdkeyService } from './cdkey-service.mjs';
 import { createActFrameService } from './act-frame-service.mjs';
 import { createSkinService } from './skin-service.mjs';
+import { FASHION_LOGIN_MODULE_ID, projectFashionLoginModule } from './fashion-login.mjs';
 import { readGuideAwards } from '../config/guide-awards.mjs';
 import { roleLoginDayCount } from './recharge-rules.mjs';
 import { GameFrameDecoder, encodeGameFrame, isInitialVerifyPayload } from '../game-framing.mjs';
@@ -1234,6 +1235,14 @@ export function createLocalGame({
     const storedModules = new Map(state.modules.value);
     features.maskLogin(storedModules);
     const modules = new Map(revive({ ...state.modules, value: [...storedModules] }).value);
+    const fashion = modules.get(FASHION_LOGIN_MODULE_ID);
+    if (fashion instanceof E.OtpErlangBinary) {
+      const data = projectFashionLoginModule(fashion.value, codec);
+      if (data !== fashion.value) {
+        modules.set(FASHION_LOGIN_MODULE_ID, binary(data));
+        logger({ event: 'fashion_login_levels_projected', roleId: state.roleId });
+      }
+    }
     const taskPayloads = tasks.loginPayloads(storedModules.get(tasks.moduleId));
     modules.set(tasks.moduleId, new E.OtpErlangList(taskPayloads.map(binary), false));
     const ptState = peakTower.state(state.roleId);
@@ -3528,12 +3537,14 @@ export function createLocalGame({
           let input = {};
           if (type === 1001) input = unpack('pb_equip_level_up_req', request.data);
           else if (type === 1002) input = unpack('pb_equip_forge_req', request.data);
-          else if (type === 1003) {
+          else if (type === 1003 || type === 1007) {
             const decoded = await decodeEtf(request.data);
             input = decoded?.value ?? decoded;
           } else if (type === 1004) input = unpack('pb_equip_refine_one_key_req', request.data);
           else if (type === 1005) input = unpack('pb_equip_inscription_req', request.data);
           else if (type === 1006) input = unpack('pb_equip_wear_req', request.data);
+          else if (type === 1008) input = unpack('pb_equip_res_exchange_req', request.data);
+          else if (type === 1009) input = unpack('pb_equip_refine_one_key_batch_req', request.data);
           const result = equip.execute(type, input);
           send(seq, result.data);
           log({ event: 'equip_committed', type, seq });
