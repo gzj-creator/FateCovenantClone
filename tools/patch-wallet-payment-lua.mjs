@@ -392,11 +392,43 @@ export function patchCouponRechargeLua(source) {
   return output;
 }
 
+export function patchVoucherPaymentPriority(source) {
+  const digest = sha256(source);
+  if (digest !== 'e62fc2774ec7e9f6155d66024b9e6e1f0ad193f008092d27d3cf61e6fa6f7409'
+    && digest !== '4d0012d385ea894607e1786e475ac31e25d148d892d727c4abbcfd7f5638e120') {
+    throw new Error('Unexpected RechargeMgr identity for voucher priority');
+  }
+  const parsed = parseLuaJit(source), ins = instructionFactory(parsed);
+  const recharge = parsed.prototypes[43];
+  const original = recharge.instructions.map(item => ({ ...item, op: item.raw & 255 }));
+  const chooseVoucher = 100, checkDragon = 90, exit = 160;
+  const jump = (from, to, frame = 15) => ins('JMP', frame, 32768 + to - from - 1);
+  const instructions = [
+    ...original.slice(0, 79),
+    original[81], jump(80, 88),
+    original[79], jump(82, checkDragon),
+    original[83], jump(84, checkDragon),
+    original[85], original[86], jump(87, chooseVoucher),
+    ins('ISF', 0, 2), jump(89, chooseVoucher),
+    ...original.slice(88, 96),
+    ins('IST', 0, 15), jump(99, exit, 16),
+    ...original.slice(99, 161)
+  ];
+  const { output } = patchPrototype(source, recharge, instructions, recharge.constants);
+  parseLuaJit(output);
+  return output;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  if (process.argv[2] === '--daily-discount' || process.argv[2] === '--coupon-recharge') {
+  const modes = new Map([
+    ['--daily-discount', patchDailyDiscountLua],
+    ['--coupon-recharge', patchCouponRechargeLua],
+    ['--voucher-priority', patchVoucherPaymentPriority]
+  ]);
+  if (modes.has(process.argv[2])) {
     const [mode, sourcePath, outputPath] = process.argv.slice(2);
     if (!sourcePath || !outputPath || fs.existsSync(outputPath)) throw new Error('Expected source and a new output path');
-    const output = (mode === '--daily-discount' ? patchDailyDiscountLua : patchCouponRechargeLua)(fs.readFileSync(sourcePath));
+    const output = modes.get(mode)(fs.readFileSync(sourcePath));
     fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
     fs.writeFileSync(outputPath, output);
     console.log(JSON.stringify({ sourcePath, outputPath, bytes: output.length, sha256: sha256(output) }));

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { readTextAssets } from '../../tools/unityfs-read.mjs';
-import { patchDailyDiscountLua, patchCouponRechargeLua } from '../../tools/patch-wallet-payment-lua.mjs';
+import { patchDailyDiscountLua, patchCouponRechargeLua, patchVoucherPaymentPriority } from '../../tools/patch-wallet-payment-lua.mjs';
 import { parseLuaJit } from '../protocol/lua-jit-dump.mjs';
 
 const bundlePath = process.env.FC_RECHARGE_CLIENT_BUNDLE;
@@ -14,7 +15,7 @@ const list = values => Object.fromEntries(values.map((value, index) => [index + 
 
 // Execute the real modified instruction paths with UI/network dependencies
 // stubbed. Unsupported instructions fail so an untested path cannot pass.
-function run(prototype, args, globals, upvalues = []) {
+function run(prototype, args, globals, upvalues = [], argBase = 2) {
   const registers = [...args], constants = prototype.constants;
   let pc = 0, top = registers.length, steps = 0;
   const call = (fn, values) => {
@@ -30,6 +31,7 @@ function run(prototype, args, globals, upvalues = []) {
     switch (name) {
       case 'GGET': registers[a] = globals[constants[d].value]; break;
       case 'UGET': registers[a] = upvalues[d]; break;
+      case 'USETV': upvalues[a] = registers[d]; break;
       case 'MOV': registers[a] = registers[d]; break;
       case 'KSTR': registers[a] = constants[d].value; break;
       case 'KSHORT': registers[a] = d > 32767 ? d - 65536 : d; break;
@@ -45,16 +47,22 @@ function run(prototype, args, globals, upvalues = []) {
       case 'TSETV': registers[b][registers[c]] = registers[a]; break;
       case 'NOT': registers[a] = !truthy(registers[d]); break;
       case 'ADDVV': registers[a] = registers[b] + registers[c]; break;
+      case 'MULVN': registers[a] = registers[b] * prototype.numbers[c]; break;
+      case 'SUBVV': registers[a] = registers[b] - registers[c]; break;
+      case 'DIVVV': registers[a] = registers[b] / registers[c]; break;
+      case 'KNIL': for (let register = a; register <= d; register++) registers[register] = null; break;
       case 'ISF': condition(!truthy(registers[d])); break;
       case 'IST': condition(truthy(registers[d])); break;
       case 'ISEQN': condition(registers[a] === prototype.numbers[d]); break;
+      case 'ISEQV': condition(registers[a] === registers[d]); break;
       case 'ISNEV': condition(registers[a] !== registers[d]); break;
       case 'ISGE': condition(registers[a] >= registers[d]); break;
+      case 'ISGT': condition(registers[a] > registers[d]); break;
       case 'ISLE': condition(registers[a] <= registers[d]); break;
       case 'JMP': case 'UCLO': pc += d - 32768; break;
       case 'FNEW': registers[a] = () => {}; break;
       case 'CALL': case 'CALLM': {
-        const values = call(registers[a], registers.slice(a + 2, name === 'CALLM' ? top : a + c + 1));
+        const values = call(registers[a], registers.slice(a + argBase, name === 'CALLM' ? top : a + argBase + c - 1));
         const count = b === 0 ? values.length : b - 1;
         for (let index = 0; index < count; index++) registers[a + index] = values[index];
         if (b === 0) top = a + count;
@@ -166,3 +174,80 @@ test('v9 voucher success increases shared total, day and max amounts while compe
   assert.equal(compensation.daily.length, 0);
   assert.equal(compensation.events.length, 1);
 });
+
+const priorityDir = process.env.FC_VOUCHER_PROJECT_BUNDLES;
+for (const abi of [32, 64]) {
+  test(`${abi}-bit paid offer prefers sufficient vouchers without changing deliberate alternatives`, {
+    skip: priorityDir ? false : 'Set FC_VOUCHER_PROJECT_BUNDLES to the R2 project bundle directory'
+  }, () => {
+    const bundle = fs.readFileSync(path.join(priorityDir, `${abi}_lua_project.bundle`));
+    const source = readTextAssets(bundle).find(asset => asset.name === 'RechargeMgr.lua').bytes;
+    const original = parseLuaJit(source);
+    const output = patchVoucherPaymentPriority(source);
+    const patched = parseLuaJit(output);
+    const instructions = original.prototypes[43].instructions;
+    const firstEdited = instructions[79].offset, endEdited = instructions.at(-1).offset + 4;
+    assert.equal(output.length, source.length);
+    assert.deepEqual(output.subarray(0, firstEdited), source.subarray(0, firstEdited));
+    assert.deepEqual(output.subarray(endEdited), source.subarray(endEdited));
+    const evaluate = (parsed, { balance = 9, skipVoucher = false, dragon = true, dragonCount = 90, subscribe = false, tokens = 0 } = {}) => {
+      const trace = [], argBase = parsed.flags & 8 ? 2 : 1;
+      const extra = [false, 0, 0];
+      const globals = {
+        RechargeTable: {
+          Recharge: () => ({ type: 46, price: 900, recharge_name: 'one-click' }),
+          LoongPrice: price => price === 900 ? { price: 90 } : undefined,
+          TID_DIAMOND_RECHARGE: 1, TID_DRAGON_CRYSTAL_RECHARGE: 81, TID_COUPON_PAY_RECHARGE: 82,
+          ParamByIndex: () => ({ coupon: 701500, token_item: 601500 })
+        },
+        FunOpenTable: { TID_FUNC_CRYSTAL_DRAGON_RECHARGE: 1262 },
+        FunOpenMgr: { IsOpen: id => id === 1262 && dragon },
+        ItemTable: { TID_DRAGON_CRYSTAL: 401500 },
+        ResMgr: { GetNum: id => id === 401500 ? dragonCount : 0 },
+        RechargeExtraAwardMgr: { GetNeedDragonCrystalCfg: () => ({ price: 900 }) },
+        Core: { SystemUtil: { IPV4: () => null, MacAddress: () => null } },
+        CS: { UniCore: { PlatformHelper: { GetExtraCfg: () => null } } },
+        math: { round: Math.round }, tostring: String, LoginData: { GetChannelId: () => 160092 },
+        RechargeUtil: { GetScoreAmountRate: () => 100, GetScoreTokenRate: () => 100 },
+        ChannelHuaweiMgr: { CurCanPaySubscribe: () => subscribe }, ChannelMgr: { IsInit: () => true },
+        AccountSubscribeTable: { TID_SUBSCRIBE: 'subscribe' },
+        CurrencyMgr: {
+          GetCoupon: () => balance, GetToken: () => tokens, GetCouponItem: () => 701500, GetTokenItem: () => 601500
+        },
+        LocalizeTable: {
+          COUPON_COST_TIPS: 'voucher', TOKEN_COST_TIPS: 'token', OTHER_PAY: 'other',
+          DRAGON_CRESTAL_COST_TIPS: 'dragon', DRAGON_BUY_VIP: 'dragon-title'
+        },
+        Localize: { FormatText: (key, args) => ({ key, args }), Text: key => key },
+        Json: { encode: value => value }, UIKit: { PopConfirmCancelForm: form => trace.push(form.tip) }
+      };
+      const manager = {
+        RechargeByDragonCrystal: (...args) => run(parsed.prototypes[41], args, globals, [manager], argBase)[0],
+        DragonCrystalBuyForm: amount => trace.push({ dragonShortfall: amount }),
+        RechargeByToken: (...args) => run(parsed.prototypes[47], args, globals, [manager], argBase),
+        PopUpSubscribe: product => trace.push({ subscribe: product.recharge_name }),
+        RechargeByChannel: (...args) => trace.push({ channel: args[0], extra: args[2] })
+      };
+      run(parsed.prototypes[43], [46003, extra, skipVoucher], globals, [manager], argBase);
+      return trace;
+    };
+    assert.deepEqual(evaluate(original), [{ key: 'dragon', args: 90 }]);
+    assert.deepEqual(evaluate(original, { dragonCount: 0 }), [{ dragonShortfall: 90 }]);
+    for (const balance of [9, 20]) {
+      for (const subscribe of [false, true]) {
+        const trace = evaluate(patched, { balance, subscribe });
+        assert.equal(trace.length, 1);
+        assert.equal(trace[0].key, 'voucher');
+        assert.equal(trace[0].args[1], balance);
+        assert.equal(trace[0].args[2], 9);
+      }
+    }
+    assert.equal(evaluate(patched, { dragonCount: 0 })[0].key, 'voucher');
+    for (const args of [
+      { balance: 8 }, { skipVoucher: true }, { skipVoucher: true, subscribe: true },
+      { balance: 8, subscribe: true }, { balance: 8, subscribe: true, tokens: 9 },
+      { balance: 8, dragon: false }, { balance: 8, dragon: false, subscribe: true },
+      { skipVoucher: true, dragon: false, tokens: 9 }
+    ]) assert.deepEqual(evaluate(patched, args), evaluate(original, args));
+  });
+}

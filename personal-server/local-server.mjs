@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readAssetBytes, readJsonAsset, defaultDataDirectory, loginSeedPath, serverRootPath,
   protocolAsset, serverListSigningKeyPath, tableAsset } from './assets.mjs';
 import { createSdkService } from './sdk-service.mjs';
+import { loadSdkPasswordLogin } from './sdk-password-login.mjs';
 import { createServerListService } from './server-list.mjs';
 import { createProtobufJsCodec } from './server-list-codec.mjs';
 import { createStartupService } from './startup-service.mjs';
@@ -136,6 +137,8 @@ const sdk = createSdkService({
   platform: { appId: platformFields.app_id, appKey: platformFields.sign_to_platform },
   quickSdk: { productCode: 'fc-local', productKey: 'fclocal1' },
   phoneIdentityResolver: phoneIdentity,
+  passwordLoginResolver: loadSdkPasswordLogin(path.join(directory, 'sdk-password-login.local-only.json'),
+    roleId => game.store.accountForRole(roleId), sdkAccount.nickname),
   quickSdkIdentityResolver: createQuickSdkIdentityResolver({
     primaryAccount: sdkAccount,
     phoneIdentity,

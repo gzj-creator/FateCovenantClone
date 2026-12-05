@@ -96,6 +96,8 @@ export function createSdkService(options = {}) {
   if (quickSdkIdentityResolver && !quickSdk) throw new TypeError('quickSdkIdentityResolver requires quickSdk configuration');
   const phoneIdentityResolver = options.phoneIdentityResolver;
   if (phoneIdentityResolver !== undefined && typeof phoneIdentityResolver !== 'function') throw new TypeError('phoneIdentityResolver must be a function');
+  const passwordLoginResolver = options.passwordLoginResolver;
+  if (passwordLoginResolver !== undefined && typeof passwordLoginResolver !== 'function') throw new TypeError('passwordLoginResolver must be a function');
   const appId = requiredText(options.appId, 'appId');
   const appKey = requiredText(options.appKey, 'appKey');
   const platform = options.platform && Object.freeze({
@@ -261,7 +263,7 @@ export function createSdkService(options = {}) {
     catch (error) { sessions.delete(hash); throw error; }
     return { token, session };
   }
-  function normalizeQuickSdkIdentity(value) {
+  function normalizeSdkIdentity(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     try {
       return Object.freeze({
@@ -273,7 +275,7 @@ export function createSdkService(options = {}) {
   }
   function phoneIdentity(phone) {
     const resolved = phoneIdentityResolver?.(phone);
-    return normalizeQuickSdkIdentity(resolved) ?? {
+    return normalizeSdkIdentity(resolved) ?? {
       userId: 'local-phone-' + phone,
       loginCode: 'phone-' + phone,
       nickname: '命运旅者'
@@ -416,7 +418,7 @@ export function createSdkService(options = {}) {
             log({ event: 'quick_login_rejected', stage: 'identity_resolver', uidLength: login.uid.length, tokenLength: login.token.length });
             throw new RequestError(401, 1003, 'External SDK identity rejected');
           }
-          const identity = normalizeQuickSdkIdentity(resolved);
+          const identity = normalizeSdkIdentity(resolved);
           if (!identity) {
             log({ event: 'quick_login_rejected', stage: 'identity_shape', uidLength: login.uid.length, tokenLength: login.token.length });
             throw new RequestError(401, 1003, 'External SDK identity rejected');
@@ -485,8 +487,26 @@ export function createSdkService(options = {}) {
       if (route === 'login' || route === 'localPhoneLogin' || route === 'localPhoneRegister') {
         // The isolated SDK's registration screen also signs a password field.
         // It signs into the existing test identity without changing its credentials or save.
-        if (route === 'login' && (fields.get('loginCode') !== account.loginCode || !equalMd5Hex(account.passwordMd5, fields.get('password')))) throw new RequestError(401, 1002, 'Invalid credentials');
-        const identity = route === 'login' ? account : phoneIdentity(fields.get('phone'));
+        let identity;
+        if (route === 'login') {
+          const loginCode = fields.get('loginCode');
+          const passwordMd5 = fields.get('password');
+          let rejection = 'login_code_mismatch';
+          if (loginCode === account.loginCode) {
+            identity = equalMd5Hex(account.passwordMd5, passwordMd5) ? account : null;
+            rejection = /^[0-9a-f]{32}$/.test(passwordMd5) ? 'password_mismatch' : 'invalid_password_digest';
+          } else if (passwordLoginResolver) {
+            rejection = 'resolver_rejected';
+            identity = normalizeSdkIdentity(await passwordLoginResolver(loginCode, passwordMd5, reason => { rejection = reason; }));
+          }
+          if (!identity) {
+            log({ event: 'sdk_password_login_rejected', reason: rejection });
+            send(200, { rcode: 1002, rdesc: '账号或密码验证未通过，请重新输入', result: {} });
+            return;
+          }
+        } else {
+          identity = phoneIdentity(fields.get('phone'));
+        }
         const issued = issueSession(identity);
         send(200, { rcode: 0, rdesc: 'ok', result: resultFor(issued.token, issued.session) });
         return;

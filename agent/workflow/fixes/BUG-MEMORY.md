@@ -92,6 +92,8 @@
 - 共享 SDK 会话每次按配置路径检查，覆盖启动时缺失、文件移除和主服重建。跨服账号 ID 用稳定的外部 UID 派生，避免主服重置后其他区服角色被重新绑定。[L2](realm-reset-sdk-sessions-20261128.md)
 
 - 网关源码变动后运行 `npm run check:command-dispatch`。如只有指纹过期，使用仓库生成器刷新，并核对命令所有者和统计结果。 [B17](artifact-active-cast-20261128.md)
+- 给已有角色加账号密码入口，先只读核对实时单元、区服、旧 `account_id` 和角色特征。`accounts.login_code` 不是鉴权；凭据校验后重核角色归属，复用旧 ID 签发会话，不调整 QuickSDK 映射、不创角。`/user/login` 凭据拒绝须按实际 Android SDK 返回 `200/1002`、空结果且不生成会话（非 2xx 会丢正文并报网络错误），错误签名和无效 token 保持 401；私服日志只记固定原因类别，不记录账号/密码/摘要/token。[S4](sdk-existing-role-password-login-20261205.md)
+- 公网/私服 APK 改址按文本、全部 DEX（`getOauth`/`getStatusUrl`）、编译资源、双 ABI Lua 与 `assets/update.txt` 全量 bundle 清单分层复核；支付回归须在龙晶替代支付功能已开时实跑双 ABI 分流，确认足额券优先走代金券并核对订单道具变更与代金券赎回记录。[B18](apk-bundle-manifest-coverage-20261202.md)、[S2](sdk-login-endpoints-20261204.md)、[S3](apk-private-endpoint-coverage-20261205.md)、[W9b](voucher-payment-priority-20261205.md)
 
 ### 7. 验证与发布
 

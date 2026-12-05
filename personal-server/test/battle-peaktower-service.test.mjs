@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { once } from 'node:events';
-import { createGameCodec, decodeEtf } from '../protocol/game-codec.mjs';
+import { createGameCodec, decodeEtf, serializedBinary } from '../protocol/game-codec.mjs';
 import { createPeakTowerService } from '../game/peak-tower-service.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
@@ -184,8 +184,11 @@ test('1109 buys configured goods once, consuming the configured price', async t 
   await assert.rejects(service.buyGoods([2]), /err|301|insufficient|资源/i);
 });
 
-test('1112 reports the aggregated average layer instead of a fixed value', async t => {
+test('1112 returns the aggregated average layer as a scalar ETF integer', async t => {
   const { store, service } = setup(t);
+  const empty = await service.avgLayer();
+  assert.deepEqual(empty.value, { players: 0, average: 0 });
+  assert.equal(await decodeEtf(empty.data), 0);
   await clearLayers(service, 4);
   const single = await service.avgLayer();
   assert.equal(single.value.average, 4);
@@ -247,9 +250,12 @@ test('gateway routes the peak tower commands with real state on a temporary port
   let socket;
   t.after(async () => { socket?.destroy(); await game.close(); fs.rmSync(directory, { recursive: true, force: true }); });
 
+  const legacyFashion = JSON.stringify(serializedBinary(Buffer.from('080b120200101a04080b1001', 'hex')));
   // Prior tower progress is authoritative server state, written directly in this deployment
   // database before the client reconnects.
   game.store.inspect(db => {
+    assert.equal(db.prepare('UPDATE login_modules SET payload_json=? WHERE role_id=100001 AND module_id=110')
+      .run(legacyFashion).changes, 1);
     db.exec(`CREATE TABLE IF NOT EXISTS peak_tower_state (
       role_id INTEGER PRIMARY KEY, layer INTEGER NOT NULL, max_layer INTEGER NOT NULL,
       max_layer_time TEXT NOT NULL, award_time TEXT NOT NULL, buy_goods TEXT NOT NULL,
@@ -272,8 +278,19 @@ test('gateway routes the peak tower commands with real state on a temporary port
   const parsed = parseServerChallenge(await next()), key = 'ClientKey1234567';
   send(Buffer.concat([Buffer.from(key), localAesBeforeFinal(parsed.clientVerify, key, HANDSHAKE_FIXED_IV, { profile: LOCAL_AES_PROFILE }), parsed.rawFlags, Buffer.from('1.55.090365')]));
   const request = async (type, seq, data) => { send(codec.pack('pb_c2s', { type, seq, data })); return codec.unpack('pb_s2c', await next()); };
-  const login = await request(909103, 1, codec.pack('login', { server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: '' }));
-  assert.equal((await decodeEtf(Buffer.from(login.data, 'base64')))[0], 1);
+  const loginRequest = codec.pack('login', { server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: '' });
+  const assertFashionLogin = async seq => {
+    const login = await request(909103, seq, loginRequest);
+    assert.equal(login.err, undefined);
+    const decoded = await decodeEtf(Buffer.from(login.data, 'base64'));
+    assert.equal(decoded[0], 1);
+    const modules = new Map(decoded[2].value);
+    const fashion = codec.unpack('pb_fashion_data', modules.get(110).value);
+    assert.equal(fashion.cur_id, 11);
+    assert.deepEqual(Buffer.from(fashion.state, 'base64'), Buffer.from([0, 16]));
+    assert.deepEqual(fashion.info_list.map(({ id, lv = 0 }) => ({ id, lv })), [{ id: 11, lv: 0 }]);
+  };
+  await assertFashionLogin(1);
 
   const sweepsResponse = await request(1103, 2, codec.pack('peak_tower_sweeps_req', { sweeps_layer: 2 }));
   assert.equal(sweepsResponse.err, undefined);
@@ -290,4 +307,10 @@ test('gateway routes the peak tower commands with real state on a temporary port
 
   const malformed = await request(1103, 5, Buffer.from([0xff, 0xff, 0xff]));
   assert.equal(malformed.err.err, 2);
+
+  await assertFashionLogin(6);
+  const savedFashion = game.store.inspect(db => db.prepare(
+    'SELECT payload_json FROM login_modules WHERE role_id=100001 AND module_id=110'
+  ).get());
+  assert.equal(savedFashion.payload_json, legacyFashion);
 });

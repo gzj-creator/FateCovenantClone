@@ -11,6 +11,8 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | 编号 | 故障 | 本文档 | 本轮结论 |
 |---|---|---|---|
 | W1 | 余额充值联调 | [wallet-balance.md](wallet-balance.md) | 代码无需改动；组件/临时集成已覆盖，缺用户真实购买与视觉确认 |
+| W9b | 代金券付款被龙晶入口抢先 | [voucher-payment-priority-20261205.md](voucher-payment-priority-20261205.md) | 恢复足额券优先；双 ABI、隔离库 `16004`、签名包差异及真机保数据安装通过，确认框待验 |
+| FT1 | 熔岩之塔遮罩卡住、开始挑战无响应 | [peak-tower-fashion-mask-20261205.md](peak-tower-fashion-mask-20261205.md) | 模块 110 时装投影与 `1112` 标量整数已合入主线并上线一服（完整 201/207 与 9005 见 `PT1`） |
 | G1 | 旅途战斗服务器错误 | [mission-fight.md](mission-fight.md) | 开始/退出/结算服务已就绪；APK 实测确认客户端必须播放战报动作流，回放未实现前 201 明确拒绝，未验收 |
 | G2 | 背包宝箱开启报错 | [item-box.md](item-box.md) | 新增配置化随机宝箱开启；选择/付费/重复箱明确拒绝 |
 | G3 | 海岛垂钓活动报错 | [fishing-act.md](fishing-act.md) | 110305 岛屿解锁已实现；垂钓与其余奖励仍明确拒绝 |
@@ -61,6 +63,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | B15 | 主线 4-1（40201）强退后丢失待结算战斗 | [journey-40201-force-exit-20261129.md](journey-40201-force-exit-20261129.md) | 已随 `main@f7e4e46` 部署命运一服。同连接保留原战报并由 `207` 结算，临时 TCP、备份复算和上线检查通过，客户端提前关场待实机定位。 |
 | B16 | 主线 4-2（40202）首打在圣器气势引导后退场 | [待办](journey-40202-interruption-todo-20261129.md) | 引导 218002 已保存，同一连接强退后重打通关。两次战报内容一致，待设备堆栈确认关场入口。 |
 | B17 | 圣器虽已上阵但战斗中没有实际施放 | [artifact-active-cast-20261128.md](artifact-active-cast-20261128.md) | R12 实现八件圣器的主动效果、两组气势、冷却及战报。临时 TCP 覆盖重登后施放、卸下及结算，部署与 APK 待验。 |
+| B18 | 首充入口资源加载失败，其他包内 bundle 未登记 | [apk-bundle-manifest-coverage-20261202.md](apk-bundle-manifest-coverage-20261202.md) | 合包补齐 14 条清单遗漏，9,930 个包内 bundle 全登记，签名和依赖校验通过；真机保数据覆盖安装已验证，待冷缓存全验 |
 | S02 | 按 ID 首位误判主动或被动 | [角色技能纠错清单](hero-skill-corrections-20261119.md#s02-动作类型复盘) | 10,466 行原类型随包；梦魅和引导反例已修，专项 102/102；未部署/未做 APK |
 | S03 | 离线表提取丢失整个技能数组 | [角色技能纠错清单](hero-skill-corrections-20261119.md#s03-原引用丢失复盘) | 77 角色/333 NPC 原数组一致，按成员建引用，验证原分片；未改手工效果、未部署 |
 | S04 | 星档等级只开槽却不换号 | [角色技能纠错清单](hero-skill-corrections-20261119.md#s04-技能档位复盘) | 847 档逐项一致，影之菖蒲三路同号，专项 38/38；未部署/未做 APK |
@@ -124,6 +127,9 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | PT1 | 通行证无经验可领取、领取后红线、新号继承进度 | [permit-day-exp-reddot-20261117.md](permit-day-exp-reddot-20261117.md) | 经验总式、空奖励领取位和新号全字段重置已修；专项 12/12、相关 35/35、fast 534 项 0 失败；已随 `main@20dc167` 部署且健康检查通过，APK 待用户验收 |
 | D1 | 梦中小屋错误开放与每日登录活跃奖励提示已过期 | [dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md) | 新区第 8 天/老服第 29 天门禁、1085 当前代际过滤、ActFrame 50→90 窗口和 TaskType 1803 登录任务已修；合并后专项 72/72、全量 541 项中 539 通过/0 失败/2 跳过；已部署，客户端入口与领奖待用户验收 |
 | S1 | SDK 启动辅助 IP 探测返回 HTTP 404 | [sdk-ip-discovery-404-20261118.md](sdk-ip-discovery-404-20261118.md) | 本机 GET 已返回 200；隔离 APK 请求仍发往外部地址并得 404，本次未阻断进服，不等同 E1 |
+| S2 | 公网 APK 改址遗漏 DEX SDK 根地址 | [sdk-login-endpoints-20261204.md](sdk-login-endpoints-20261204.md) | `patch-sdk-endpoints-dex.mjs` 与 `build-sdk-endpoints-apk.ps1` 已合入主线；DEX `getOauth`/`getStatusUrl` 与签名基线校验补齐 |
+| S3 | 私服 APK 改址未覆盖全量 DEX/资源/双 ABI 路由 | [apk-private-endpoint-coverage-20261205.md](apk-private-endpoint-coverage-20261205.md) | `patch-private-apk-java.mjs` / `stage-private-apk-config.mjs` / `build-private-http-apk.ps1` 与 `unityfs-byte-patch.mjs` `replaceTextAssets` 已合入主线 |
+| S4 | 已有角色缺少账号密码登录入口且错密返回 401 报网络错误 | [sdk-existing-role-password-login-20261205.md](sdk-existing-role-password-login-20261205.md) | 新增 `sdk-password-login.mjs`（scrypt + 角色归属重核），`/user/login` 凭据拒绝改为 `200/1002` 空结果不签发会话；回归通过并上线命运一服 |
 | M1 | 家园任务已领取仍显示可领，点击无反应 | [only-state-task-state-20261118.md](only-state-task-state-20261118.md) | `TaskType 1803 ONLY_STATE` 误用选人/计数条件；家园、宠物、神器三入口已修，含首次、重复和重开库断言；已部署，任务界面验收待用户重登 |
 | G6 | 引导 205020 完成后不接 364070 | [guide-adventure-node-955-20261118.md](guide-adventure-node-955-20261118.md) | 隔离 APK 已复现；旅途地图未触发 364070，节点 955 由独立冒险笔记页面注册；后续未验收，未改业务 |
 | G7 | 四柱后点击「轻轻触碰」引导停住 | [guide-light-touch-artifact-20261129.md](guide-light-touch-artifact-20261129.md) | 圣器实时回包补齐对象，已领的旧档重登恢复中间检查点；107/107，含临时 TCP 与线上备份副本，未部署、真机待验 |

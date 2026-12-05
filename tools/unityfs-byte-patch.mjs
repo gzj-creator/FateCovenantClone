@@ -364,6 +364,40 @@ function replace(bundlePath, outputPath, offsetText, replacementPath) {
   };
 }
 
+export function replaceTextAssets(input, replacements) {
+  const parsed = parseBundle(input);
+  const data = Buffer.from(parsed.data);
+  const pending = new Map(replacements);
+  for (const node of parsed.nodes) {
+    for (const asset of parseSerializedTextAssets(parsed.data.subarray(node.offset, node.offset + node.size))) {
+      if (!replacements.has(asset.name)) continue;
+      if (!pending.has(asset.name)) throw new Error(`Duplicate TextAsset: ${asset.name}`);
+      const replacement = pending.get(asset.name);
+      if (!replacement.length || replacement.length > asset.scriptLength) throw new Error(`Invalid replacement size: ${asset.name}`);
+      const start = node.offset + asset.scriptOffset;
+      replacement.copy(data, start);
+      data.fill(0, start + replacement.length, start + asset.scriptLength);
+      data.writeInt32LE(replacement.length, node.offset + asset.scriptLengthField);
+      pending.delete(asset.name);
+    }
+  }
+  if (pending.size) throw new Error(`Missing TextAssets: ${[...pending.keys()].join(', ')}`);
+  const result = encodeRawBlocks(parsed, data, input.subarray(0, parsed.unityOffset));
+  const verified = parseBundle(result);
+  if (!verified.data.equals(data)) throw new Error('TextAsset bytes differ after bundle rebuild');
+  for (const node of verified.nodes) {
+    for (const asset of parseSerializedTextAssets(verified.data.subarray(node.offset, node.offset + node.size))) {
+      const replacement = replacements.get(asset.name);
+      if (!replacement) continue;
+      const start = node.offset + asset.scriptOffset;
+      if (asset.scriptLength !== replacement.length || !verified.data.subarray(start, start + replacement.length).equals(replacement)) {
+        throw new Error(`TextAsset replacement did not survive bundle rebuild: ${asset.name}`);
+      }
+    }
+  }
+  return result;
+}
+
 export function replaceTextAsset(bundlePath, outputPath, targetName, replacementPath) {
   const input = fs.readFileSync(bundlePath);
   const parsed = parseBundle(input);

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { createCipheriv, createHash } from 'node:crypto';
+import { createCipheriv, createHash, scryptSync } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { equalMd5Hex, md5Hex, signSdkParameters } from '../sdk-signing.mjs';
 import { createSdkService } from '../sdk-service.mjs';
+import { loadSdkPasswordLogin } from '../sdk-password-login.mjs';
 import { signQuickSdk } from '../quick-sdk.mjs';
 
 const digest = text => createHash('md5').update(text, 'utf8').digest('hex');
@@ -127,14 +128,61 @@ test('HTTP login and token verification reject bad signatures and wrong app ID',
   assert.equal(verified.body.rcode, 1001);
 });
 
-test('HTTP login rejects a properly signed wrong password and unknown account', async t => {
+test('HTTP login returns an SDK-readable rejection without leaking the credential failure cause', async t => {
   const f = await fixture(t);
-  for (const fields of [{ password: digest('wrong-password') }, { loginCode: 'unknown-player' }, { password: 'test-only-password' }]) {
+  for (const [fields, reason] of [
+    [{ password: digest('wrong-password') }, 'password_mismatch'],
+    [{ loginCode: 'unknown-player' }, 'login_code_mismatch'],
+    [{ password: 'test-only-password' }, 'invalid_password_digest']
+  ]) {
     const response = await f.login(fields);
-    assert.equal(response.status, 401);
-    assert.equal(response.body.rcode, 1002);
-    assert.deepEqual(response.body.result, {});
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { rcode: 1002, rdesc: '账号或密码验证未通过，请重新输入', result: {} });
+    assert.deepEqual(f.events.at(-2), { event: 'sdk_password_login_rejected', reason });
   }
+});
+
+test('password login issues a session for the existing role, not the test or another account', async context => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-sdk-password-login-'));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'sdk-password-login.local-only.json');
+  assert.equal(loadSdkPasswordLogin(file, () => null, '测试角色'), undefined);
+  const loginCode = 'testAlias123';
+  const passwordMd5 = digest('test-only-alias-password');
+  const salt = Buffer.alloc(16, 42);
+  const record = { version: 1, loginCode, accountId: 'existing-quick-account', roleId: 1, salt: salt.toString('hex'),
+    verifier: scryptSync(Buffer.from(passwordMd5, 'hex'), salt, 32).toString('hex') };
+  fs.writeFileSync(file, JSON.stringify({ ...record, loginCode: 'short' }));
+  assert.throws(() => loadSdkPasswordLogin(file, () => null, '测试角色'), /configuration is invalid/);
+  fs.writeFileSync(file, JSON.stringify(record));
+  let boundAccount = { accountId: record.accountId };
+  const passwordLoginResolver = loadSdkPasswordLogin(file, roleId => {
+    assert.equal(roleId, 1);
+    return boundAccount;
+  }, '测试角色');
+  const sessionPath = path.join(directory, 'sessions.json');
+  const service = await fixture(context, { passwordLoginResolver, sessionPath });
+  async function expectRejected(fields, reason) {
+    const response = await service.login(fields);
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { rcode: 1002, rdesc: '账号或密码验证未通过，请重新输入', result: {} });
+    assert.deepEqual(service.events.at(-2), { event: 'sdk_password_login_rejected', reason });
+  }
+  await expectRejected({ loginCode: 'testAlias124', password: passwordMd5 }, 'login_code_mismatch');
+  await expectRejected({ loginCode, password: 'not-a-digest' }, 'invalid_password_digest');
+  await expectRejected({ loginCode, password: digest('wrong') }, 'password_mismatch');
+  assert.equal(fs.existsSync(sessionPath), false);
+  const aliasLogin = await service.login({ loginCode, password: passwordMd5.toUpperCase() });
+  assert.equal(aliasLogin.status, 200);
+  assert.equal(aliasLogin.body.result.userid, record.accountId);
+  assert.equal(aliasLogin.body.result.login_code, loginCode);
+  assert.equal((await service.verify(aliasLogin.body.result)).status, 200);
+  assert.equal((await service.verify(aliasLogin.body.result, { userid: 'another-account' })).status, 401);
+  assert.equal((await service.login()).body.result.userid, configuration.account.userId);
+  const sessionsBefore = fs.readFileSync(sessionPath, 'utf8');
+  boundAccount = { accountId: 'another-account' };
+  await expectRejected({ loginCode, password: passwordMd5 }, 'role_binding_mismatch');
+  assert.equal(fs.readFileSync(sessionPath, 'utf8'), sessionsBefore);
 });
 
 test('HTTP session expires after its epoch-second boundary, without sleeping', async t => {

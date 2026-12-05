@@ -467,9 +467,14 @@ test('native 16004 monthly-card voucher request returns a decodable flag-5 event
   const notification = frames.find(frame => frame.type === 1900);
   const purchase = codec.unpack('res_recharge_success', Buffer.from(notification.data, 'base64'));
   assert.equal(Number(purchase.recharge_id), 140002);
+  assert.equal(Number(purchase.use_item_tid), 701500);
   assert.deepEqual(flags(purchase), [5]);
   assert.equal(Number(codec.unpack('pb_monthly_card_info', Buffer.from(purchase.extra_ret_list[0].data, 'base64')).card_list[0].id), 2);
   assert.equal(game.wallet.snapshot().orders.length, 1);
+  assert.deepEqual(game.voucher.balance(), { quantity: 0, amount_cents: 0 });
+  const redemption = game.voucher.snapshot().redemptions.find(row => row.order_id === purchase.order.toString());
+  assert.ok(redemption, '16004 committed a matching voucher redemption');
+  assert.deepEqual([redemption.item_tid, redemption.quantity, redemption.amount_cents], [701500, 60, 6000]);
   assert.equal(Number(monthlyCardInfo(game.store).card_list[0].start_day), rechargeDayIndex(Math.floor(Date.now() / 1000)));
 
   const acknowledged = await request(16003, 3, await encodeEtf(binary(purchase.order)));
