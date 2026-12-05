@@ -440,14 +440,22 @@ test('DH2: tournament login sends 0-based stage index (not 100), HomelandAct 108
     const v5Cleared = await service.execute(11505, codec.pack('pb_homeland_act_clear_room_req', { activity_id: 1085005 }));
     assert.equal(Number(codec.unpack('pb_homeland_act_clear_room_rsp', v5Cleared.data).act_info.selected_hero_tid ?? 0), 0);
 
-    // Decorating via 11503 must preserve is_cleaned=true instead of resetting the room to messy
+    // Decorating via 11503 must accept empty slots (furniture_tid=0), suit furniture (e.g. 100014400),
+    // 2nd-floor encoded y (8..15), furniture_type 1..12, and preserve is_cleaned=true
     const decorated = await service.execute(11503, codec.pack('pb_homeland_act_decorate_req', {
       activity_id: 1085008,
-      furniture_list: [{ furniture_tid: 100974400, x: 0, y: 0, furniture_type: 0 }]
+      furniture_list: [
+        { furniture_tid: 100014400, x: 9, y: 8, furniture_type: 1 },
+        { furniture_tid: 0, x: 8, y: 0, furniture_type: 2 },
+        { furniture_tid: 0, x: 0, y: 0, furniture_type: 3 },
+        { furniture_tid: 0, x: 9, y: 14, furniture_type: 7 },
+        { furniture_tid: 100974400, x: 18, y: 9, furniture_type: 8 }
+      ]
     }));
     const decoratedInfo = codec.unpack('pb_homeland_act_decorate_rsp', decorated.data).act_info;
     assert.equal(decoratedInfo.is_cleaned, true);
     assert.equal(Number(decoratedInfo.selected_hero_tid), 5040101);
+    assert.equal(decoratedInfo.decorate_list.length, 5);
 
     // Promote tournament_role to 106 (Legend) -> task 808 now claims successfully
     store.inspect(db => {

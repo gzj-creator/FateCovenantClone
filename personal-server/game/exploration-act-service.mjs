@@ -1,4 +1,5 @@
 import { decodeEtf } from '../protocol/game-codec.mjs';
+import { readMinigameActTables } from '../config/minigame-act-tables.mjs';
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { wrapEtfBinary } from './etf-binary.mjs';
@@ -758,6 +759,11 @@ export function createExplorationActService({
   const homelandTasks = homelandTables.Task ?? new Map();
   const homelandFurniture = homelandTables.Furniture ?? new Map();
   const homelandConst = [...(homelandTables.Const ?? new Map()).values()][0] ?? null;
+  let cachedHomelandCoreTables = null;
+  function homelandCoreTables() {
+    if (!cachedHomelandCoreTables) cachedHomelandCoreTables = readMinigameActTables().homeland;
+    return cachedHomelandCoreTables;
+  }
 
   function homelandVersion(actTid) {
     const row = homelandVersions.get(configKeyOf(actTid));
@@ -926,38 +932,54 @@ export function createExplorationActService({
     const version = homelandVersion(actTid);
     const furnitureRow = homelandFurniture.get(Number(version.tid));
     if (!furnitureRow) throw new GameError(5, 'Homeland furniture is not configured');
+    const core = homelandCoreTables();
+    const suitSet = new Set(listOf(furnitureRow.suit).map(Number));
     const allowed = new Set(listOf(furnitureRow.furniture).map(Number));
+    for (const row of core.Furniture?.rows ?? []) {
+      if (suitSet.has(Number(row.suit))) allowed.add(Number(row.tid));
+    }
+    const validTypes = new Set((core.FurnitureType?.rows ?? []).map(row => Number(row.tid)));
     const cells = listOf(homelandConst?.cell_num).map(Number);
     const width = Number(cells[0] ?? 0), height = Number(cells[1] ?? 0);
-    const layers = Number(homelandConst?.layer_count ?? 0);
+    const layers = Math.max(1, Number(homelandConst?.layer_count ?? 1));
+    const maxY = height > 0 ? height * layers : 0;
     const incoming = listOf(request.furniture_list).map(row => ({
       furniture_tid: Number(plainOf(row?.furniture_tid) ?? 0),
       x: Number(plainOf(row?.x) ?? 0), y: Number(plainOf(row?.y) ?? 0),
       furniture_type: Number(plainOf(row?.furniture_type) ?? 0)
     }));
     if (!incoming.length) throw new GameError(1, 'Homeland decoration list is empty');
-    const positions = new Set();
+    const seenTypes = new Set();
     for (const row of incoming) {
-      if (!allowed.has(row.furniture_tid)) throw new GameError(5, 'Homeland furniture is not available in this version');
+      if (row.furniture_tid !== 0 && !allowed.has(row.furniture_tid)) {
+        throw new GameError(5, 'Homeland furniture is not available in this version');
+      }
       if (!Number.isSafeInteger(row.x) || !Number.isSafeInteger(row.y) || row.x < 0 || row.y < 0
-        || (width > 0 && row.x >= width) || (height > 0 && row.y >= height)) {
+        || (width > 0 && row.x >= width) || (maxY > 0 && row.y >= maxY)) {
         throw new GameError(1, 'Homeland decoration position is out of range');
       }
-      if (Number.isSafeInteger(row.furniture_type) && layers > 0 && (row.furniture_type < 0 || row.furniture_type >= layers)) {
-        throw new GameError(1, 'Homeland decoration layer is out of range');
+      if (!Number.isSafeInteger(row.furniture_type)
+        || (row.furniture_type !== 0 && validTypes.size > 0 && !validTypes.has(row.furniture_type))) {
+        throw new GameError(1, 'Homeland decoration furniture type is out of range');
       }
-      const key = row.x + ',' + row.y + ',' + row.furniture_type;
-      if (positions.has(key)) throw new GameError(1, 'Homeland decoration positions overlap');
-      positions.add(key);
+      if (row.furniture_type > 0) {
+        if (seenTypes.has(row.furniture_type)) throw new GameError(1, 'Homeland decoration furniture type duplicated');
+        seenTypes.add(row.furniture_type);
+      }
     }
     const roleId = store.state().roleId;
     return store.transaction((model, db) => {
       const state = readState(db, roleId, 'homeland_act', actTid, homelandState());
+      const prevEquipped = (state.decorate_list ?? []).filter(row => Number(row.furniture_tid ?? 0) > 0).length;
+      const nextEquipped = incoming.filter(row => row.furniture_tid > 0).length;
       state.decorate_list = incoming;
       state.is_cleaned = Boolean(state.is_cleaned);
-      state.task_score = Number(state.task_score ?? 0) + incoming.length * Number(version.change_happiness ?? 0);
+      const delta = Math.max(0, nextEquipped - prevEquipped);
+      if (delta > 0) {
+        state.task_score = Number(state.task_score ?? 0) + delta * Number(version.change_happiness ?? 0);
+      }
       writeState(db, roleId, 'homeland_act', actTid, state);
-      log({ event: 'homeland_decorate', actTid, count: incoming.length });
+      log({ event: 'homeland_decorate', actTid, count: incoming.length, equipped: nextEquipped });
       return { value: { actTid }, data: codec.pack('pb_homeland_act_decorate_rsp', { act_info: homelandActInfo(state, actTid, { db, roleId }) }) };
     });
   }
