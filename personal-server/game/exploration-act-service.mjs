@@ -804,10 +804,29 @@ export function createExplorationActService({
     ];
   }
 
+  function defaultHomelandHeroTid(actTid) {
+    const row = homelandVersions.get(configKeyOf(actTid));
+    const heroes = listOf(row?.rank_up_hero).map(Number).filter(n => Number.isSafeInteger(n) && n > 0);
+    return heroes.length === 1 ? heroes[0] : 0;
+  }
+
+  function resolvedHomelandHeroTid(state, actTid) {
+    const selected = Number(state?.selected_hero_tid ?? 0);
+    return selected > 0 ? selected : defaultHomelandHeroTid(actTid);
+  }
+
   function homelandActInfo(state, actTid, { db = null, roleId = null } = {}) {
+    const selectedHeroTid = resolvedHomelandHeroTid(state, actTid);
+    const heroRecords = Array.isArray(state.hero_records) && state.hero_records.length
+      ? state.hero_records.map(row => ({
+          hero_tid: Number(row.hero_tid ?? 0),
+          initial_favour: Number(row.initial_favour ?? 0),
+          rune_consume: Number(row.rune_consume ?? 0)
+        }))
+      : (selectedHeroTid > 0 ? [{ hero_tid: selectedHeroTid, initial_favour: 0, rune_consume: 0 }] : []);
     return {
       act_id: actTid,
-      selected_hero_tid: Number(state.selected_hero_tid ?? 0),
+      selected_hero_tid: selectedHeroTid,
       task_score: Number(state.task_score ?? 0),
       finish_tasks: (state.finish_tasks ?? []).map(row => ({
         task_tid: Number(row.task_tid), finish_time: Number(row.finish_time ?? 0)
@@ -819,7 +838,7 @@ export function createExplorationActService({
       })),
       is_cleaned: Boolean(state.is_cleaned),
       favour_intimacy: Number(state.favour_intimacy ?? 0),
-      hero_records: [],
+      hero_records: heroRecords,
       happiness_detail: homelandHappinessDetail(state, actTid, db, roleId)
     };
   }
@@ -912,9 +931,9 @@ export function createExplorationActService({
     const width = Number(cells[0] ?? 0), height = Number(cells[1] ?? 0);
     const layers = Number(homelandConst?.layer_count ?? 0);
     const incoming = listOf(request.furniture_list).map(row => ({
-      furniture_tid: Number(plainOf(row?.furniture_tid)),
-      x: Number(plainOf(row?.x)), y: Number(plainOf(row?.y)),
-      furniture_type: Number(plainOf(row?.furniture_type ?? 0))
+      furniture_tid: Number(plainOf(row?.furniture_tid) ?? 0),
+      x: Number(plainOf(row?.x) ?? 0), y: Number(plainOf(row?.y) ?? 0),
+      furniture_type: Number(plainOf(row?.furniture_type) ?? 0)
     }));
     if (!incoming.length) throw new GameError(1, 'Homeland decoration list is empty');
     const positions = new Set();
@@ -935,7 +954,7 @@ export function createExplorationActService({
     return store.transaction((model, db) => {
       const state = readState(db, roleId, 'homeland_act', actTid, homelandState());
       state.decorate_list = incoming;
-      state.is_cleaned = false;
+      state.is_cleaned = Boolean(state.is_cleaned);
       state.task_score = Number(state.task_score ?? 0) + incoming.length * Number(version.change_happiness ?? 0);
       writeState(db, roleId, 'homeland_act', actTid, state);
       log({ event: 'homeland_decorate', actTid, count: incoming.length });

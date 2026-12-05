@@ -431,8 +431,23 @@ test('DH2: tournament login sends 0-based stage index (not 100), HomelandAct 108
     const cleared = await service.execute(11505, codec.pack('pb_homeland_act_clear_room_req', { activity_id: 1085008 }));
     const clearedInfo = codec.unpack('pb_homeland_act_clear_room_rsp', cleared.data).act_info;
     assert.equal(clearedInfo.is_cleaned, true);
+    assert.equal(Number(clearedInfo.selected_hero_tid), 5040101, 'single-hero version 8 must auto-select Ye Li 5040101');
+    assert.equal(Number(clearedInfo.hero_records?.[0]?.hero_tid), 5040101);
     assert.equal(clearedInfo.happiness_detail.length, 5);
     assert.equal(Number(clearedInfo.happiness_detail.find(d => Number(d.src_type) === 1)?.score), 10);
+
+    // Multi-hero version 5 (5 candidates) stays unselected (0) until explicitly chosen via 11501
+    const v5Cleared = await service.execute(11505, codec.pack('pb_homeland_act_clear_room_req', { activity_id: 1085005 }));
+    assert.equal(Number(codec.unpack('pb_homeland_act_clear_room_rsp', v5Cleared.data).act_info.selected_hero_tid ?? 0), 0);
+
+    // Decorating via 11503 must preserve is_cleaned=true instead of resetting the room to messy
+    const decorated = await service.execute(11503, codec.pack('pb_homeland_act_decorate_req', {
+      activity_id: 1085008,
+      furniture_list: [{ furniture_tid: 100974400, x: 0, y: 0, furniture_type: 0 }]
+    }));
+    const decoratedInfo = codec.unpack('pb_homeland_act_decorate_rsp', decorated.data).act_info;
+    assert.equal(decoratedInfo.is_cleaned, true);
+    assert.equal(Number(decoratedInfo.selected_hero_tid), 5040101);
 
     // Promote tournament_role to 106 (Legend) -> task 808 now claims successfully
     store.inspect(db => {
