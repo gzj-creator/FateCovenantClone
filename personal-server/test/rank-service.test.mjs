@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGameCodec } from '../protocol/game-codec.mjs';
 import { createRankService } from '../game/rank-service.mjs';
+import { createBakingSettlementFamily } from '../game/activity-settlement-families.mjs';
 import { readRankTables, RANK_IDS } from '../config/rank-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { grantResources } from '../game/resources.mjs';
@@ -286,4 +287,80 @@ test('baking house and minigame activity scores sync to rank_entries and reset d
   const nextDaily = unpack(service, 2000, [440], 'rank_to_client');
   assert.equal(Number(nextDaily.self_rank ?? 0), 0);
   assert.equal((nextDaily.rank_list ?? []).length, 0);
+});
+
+test('categories 1-3: PvP, exploration, progression, camp hero power, and homeland 392 sync cleanly', t => {
+  const { fixture, service } = setup(t);
+  fixture.store.inspect(db => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS swap_arena_state (role_id INTEGER PRIMARY KEY, rank INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS hunter_arena_state (role_id INTEGER PRIMARY KEY, score INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS exploration_act_state (
+        role_id INTEGER NOT NULL, module TEXT NOT NULL, act_id INTEGER NOT NULL,
+        payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY(role_id, module, act_id)
+      );
+      CREATE TABLE IF NOT EXISTS relic_depot (role_id INTEGER NOT NULL, uid TEXT NOT NULL, level INTEGER NOT NULL, star INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS minigame_act_state (
+        role_id INTEGER NOT NULL, act_key TEXT NOT NULL, kind TEXT NOT NULL,
+        data TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(role_id, act_key)
+      );
+    `);
+    db.prepare('INSERT OR REPLACE INTO swap_arena_state VALUES (?,?)').run(100001, 1);
+    db.prepare('INSERT OR REPLACE INTO hunter_arena_state VALUES (?,?)').run(100001, 1250);
+    db.prepare('INSERT OR REPLACE INTO exploration_act_state VALUES (?,?,?,?,?,?)').run(
+      100001, 'treasure_hunt', 1, JSON.stringify({ box_award_num: 3, normal_award_num: 12 }), '2026-12-06', '2026-12-06'
+    );
+    db.prepare('INSERT INTO relic_depot VALUES (?,?,?,?)').run(100001, 'r1', 5, 2);
+    db.prepare('INSERT OR REPLACE INTO minigame_act_state VALUES (?,?,?,?,?)').run(
+      100001, 'homeland:1', 'homeland', JSON.stringify({ version: 1, score: 88, lv: 3 }), 1800000000
+    );
+  });
+
+  // Swap arena + cross swap arena (53, 100, 152, 193)
+  for (const id of [53, 100, 152, 193]) {
+    const b = unpack(service, 2000, [id], 'rank_to_client');
+    assert.equal(b.self_rank, 1, `rank ${id} should be #1`);
+    assert.equal(b.self_value, '1');
+  }
+  // Arena + Tournament/Hunter cross sprint (1, 95, 101, 178, 194)
+  for (const id of [1, 95, 101, 178, 194]) {
+    const b = unpack(service, 2000, [id], 'rank_to_client');
+    assert.equal(b.self_rank, 1, `rank ${id} should be #1`);
+    assert.equal(b.self_value, '1250');
+  }
+  // Treasure Hunt (19), Relic (46, 14), Hero Dev (97), Homeland TypeConfig-only (392)
+  assert.equal(unpack(service, 2000, [RANK_IDS.TREASURE_HUNT], 'rank_to_client').self_value, '15');
+  assert.equal(unpack(service, 2000, [RANK_IDS.RELIC], 'rank_to_client').self_value, '1');
+  assert.equal(unpack(service, 2000, [RANK_IDS.RELIC_POWER], 'rank_to_client').self_value, '150');
+  assert.equal(unpack(service, 2000, [RANK_IDS.HERO_DEV], 'rank_to_client').self_rank, 1);
+  assert.equal(unpack(service, 2000, [392], 'rank_to_client').self_value, '88');
+});
+
+test('category 4: baking settlement family snapshots rank_entries and enqueues #1 reward mail', t => {
+  const { fixture, service } = setup(t);
+  service.recordScore({ rankId: 439, participantId: 100001, value: 110, serverId: 1 });
+  const family = createBakingSettlementFamily();
+  assert.equal(family.matches({ family: 'baking' }), true);
+  assert.equal(family.currencyPolicy, 'clear_on_settle');
+
+  const snapshots = [], mails = [];
+  const ctx = {
+    serverId: 1,
+    instance: { family: 'baking', version: 2 },
+    runGlobalStep: (_name, fn) => fixture.store.inspect(db => fn({
+      db,
+      snapshotRanking: (boardKey, rows) => snapshots.push({ boardKey, rows })
+    })),
+    runRoleStep: (roleId, _name, fn) => fn({
+      enqueueMail: msg => mails.push({ roleId, ...msg })
+    })
+  };
+  family.settle(ctx);
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].boardKey, 'baking_score_439');
+  assert.deepEqual(snapshots[0].rows, [{ roleId: 100001, rank: 1, score: '110' }]);
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].roleId, 100001);
+  assert.ok(Array.isArray(mails[0].awards) && mails[0].awards.length > 0);
 });

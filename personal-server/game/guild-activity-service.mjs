@@ -219,8 +219,15 @@ export function createGuildActivityService({
     switch (command) {
       case 83103:
         return { data: pack('pb_guild_red_envelope_get_data_rsp', { inactive_envelope: [], fetched_red_envelopes: [] }), value: { guildId, envelopes: 0 } };
-      case 83107:
-        return { data: pack('pb_guild_red_envelope_rank_list', { rank_list: [] }), value: { guildId, ranks: 0 } };
+      case 83107: {
+        const rows = db.prepare(`SELECT role_id, COUNT(*) AS cnt FROM guild_activity_events
+          WHERE guild_id=? AND scope='red_envelope' GROUP BY role_id ORDER BY cnt DESC, role_id ASC LIMIT 100`).all(guildId);
+        const rankList = rows.map(row => ({
+          role_id: String(row.role_id),
+          value: String(row.cnt)
+        }));
+        return { data: pack('pb_guild_red_envelope_rank_list', { rank_list: rankList }), value: { guildId, ranks: rankList.length } };
+      }
       case 83106: {
         const id = numeric(input?.id ?? (Array.isArray(input) ? input[0] : input), 'red envelope id', { min: 1 });
         recordEvent(db, guildId, actor, 'red_envelope', 'thanks', { id });

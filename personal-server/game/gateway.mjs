@@ -60,6 +60,7 @@ import { createActivityScheduleOperations, OPERATIONS_BASELINE } from './activit
 import { createPlayerOperations } from './player-operations.mjs';
 import { resolveR1ActivityOccurrences } from '../config/activity-explicit-occurrences.mjs';
 import { createActivitySettlementService } from './activity-settlement-service.mjs';
+import { createDefaultSettlementFamilies } from './activity-settlement-families.mjs';
 import { createActivityOnlineSync, removeActivityLoginRows } from './activity-online-sync.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { backupSqlite } from './db-backup.mjs';
@@ -1052,7 +1053,7 @@ export function createLocalGame({
   const timeTemple=createTimeTempleService({store,codec,publish});
   const voucher=localWallet?createVoucherService({store,tables,logger}):undefined;
   const mail=createMailService({store,codec,tables,voucher,publish,now:secondsClock,logger});
-  activitySettlement=createActivitySettlementService({store,activityStore,mail,families:[],now:clock,logger});
+  activitySettlement=createActivitySettlementService({store,activityStore,mail,families:createDefaultSettlementFamilies(),now:clock,logger});
   const standardPermit=createPermitService({codec,tables,now:secondsClock});
   const monthPermit=createMonthPermitService({codec,tables,calendar});
   const monthPermitRepair=store.hasRoles()

@@ -22,8 +22,13 @@
 ## 修复内容与影响范围
 
 - `personal-server/game/rank-service.mjs`：
-  - `configFor()` 改按 `Number(config.type ?? rankId)` 查询 `TypeConfig`（312/312 全命中）；`max_rank === 0` 按无上限处理（`Math.max(showCount, 5000)`）。
-  - `authoritativeScores()` 扩展同步：冲榜积分道具榜（按 `SprintType` + `SprintRankTask` 动态映射 `265/266/267/268`）、开服阵容等级/战力冲榜（`28/29`）、精英主线（`18`）、圣器星级（`47`）、交换竞技场（`53`）、跨服熔岩之塔（`108`），以及 `minigame_act_state` 中的小游戏活动榜（烘焙小屋总榜/日榜 `439/440/441/442`、打地鼠 `233`、三消 `275/276/281/282/423/424`、大富翁 `286/288/307`、梦境试炼 `283/290/293/299`、蘑菇怪 `227`；新号空表安全跳过，日榜跨 05:00 业务日自动清零）。
+  - `configFor()` 改按 `Number(config.type ?? rankId)` 查询 `TypeConfig`（312/312 全命中），并兼容仅存在于 `TypeConfig` 的榜（如家园 `392/402`）；`max_rank === 0` 按无上限处理（`Math.max(showCount, 5000)`）。
+  - `authoritativeScores()` 补齐四类权威榜同步：
+    1. 开服与限时高频榜：招募冲榜（`23`）、冲榜积分道具榜（`265/266/267/268`）、开服阵容等级/战力（`28/29`）、竞技场/冠位/锦标赛与跨服冲榜（`1/53/95/100/101/152/178/193/194`）、寻宝（`19`）。
+    2. 大厅养成常驻榜：精英主线（`18`）、圣器星级（`47`）、跨服熔岩之塔（`108`）、装备（`45`）、圣遗物数量与战力（`46/14`）、魔灵（`115`）、秘宝（`119`）、时光圣殿（`16`）、英雄养成（`97`）及六阵营单英雄战力榜（`4/5/6/7/8/39`）。
+    3. 小游戏与家园活动榜：`minigame_act_state` 中的烘焙小屋总/日榜（`439/440/441/442`）、打地鼠（`233`）、三消总/日榜（`281/282/424`、`275/276/423`）、大富翁（`286/288/307`）、梦境试炼（`283/290/293/299`）、蘑菇怪（`227`）、家园（`392/402`）；新号空表安全跳过，日榜跨 05:00 业务日自动清零。
+- `personal-server/game/guild-activity-service.mjs`：`83107` 公会红包榜改为按 `guild_activity_events` 聚合真实记录。
+- `personal-server/game/activity-settlement-families.mjs` + `gateway.mjs`：新增烘焙小屋排行榜结算家族（`baking`），支持快照 `rank_entries` 并按 `BakingActTable.RankAward` 幂等下发排名奖励邮件。
 - `personal-server/game/world-boss-service.mjs`：
   - `receive()` 按 `world_boss_daily` 累计伤害降序计算真实 1-based `self_rank`。
 - `personal-server/test/rank-service.test.mjs` 与 `personal-server/test/boss-rank-services.test.mjs`：
