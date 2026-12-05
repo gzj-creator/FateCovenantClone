@@ -1,5 +1,5 @@
 import { GameError } from './hero-progression.mjs';
-import { encodeEtfIntegerTuple } from '../protocol/game-codec.mjs';
+import { encodeEtfInteger, serializedBinary } from '../protocol/game-codec.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import {
   peakTowerLayer,
@@ -11,6 +11,8 @@ import {
 import { grantResources, consumeResources } from './resources.mjs';
 import { BATTLE_RESULT } from './battle-engine.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
+
+export const PEAK_TOWER_MODULE = 13;
 
 // PeakTowerCmd: 1103 sweeps, 1104 every_award, 1109 buy_goods,
 // 1110 receive_achievement, 1111 rev_tower_award, 1112 avg_layer.
@@ -183,6 +185,19 @@ export function createPeakTowerService({
     };
   }
 
+  function syncModule13(model, state) {
+    if (!model?.state?.modules?.value) return;
+    const modules = new Map(model.state.modules.value);
+    modules.set(PEAK_TOWER_MODULE, serializedBinary(codec.pack('pb_peak_tower_data', dataOf(state))));
+    model.state.modules.value = [...modules];
+  }
+
+  function loginPayload(roleId) {
+    const current = state(roleId);
+    if (!current.exists) return null;
+    return serializedBinary(codec.pack('pb_peak_tower_data', dataOf(current)));
+  }
+
   function resPacket(changes) {
     return { changes: changes ?? [], is_overflow: false };
   }
@@ -217,6 +232,7 @@ export function createPeakTowerService({
       for (const entry of pending) recordClaim(db, model.state.roleId, CLAIM_LAYER, String(entry.layer), createdAt);
       state.awardTime = isoSeconds(nowMs);
       writeState(db, state, nowMs);
+      syncModule13(model, state);
       log({ event: 'peak_tower_every_award_committed', layers: pending.length, changes: reward.changes.length });
       return {
         value: { layers: pending.map(entry => entry.layer), changes: reward.changes, layer: state.layer },
@@ -249,6 +265,7 @@ export function createPeakTowerService({
       state.sweepDay = today;
       state.sweepUsed += 1;
       writeState(db, state, nowMs);
+      syncModule13(model, state);
       log({ event: 'peak_tower_sweeps_committed', layer: requested, changes: reward.changes.length });
       return {
         value: { sweepsLayer: requested, layers: [requested, requested], changes: reward.changes },
@@ -289,6 +306,7 @@ export function createPeakTowerService({
       recordClaim(db, model.state.roleId, 'peak_tower_goods', String(goodsTid), isoSeconds(nowMs));
       state.buyGoods.push(goodsTid);
       writeState(db, state, nowMs);
+      syncModule13(model, state);
       log({ event: 'peak_tower_buy_goods_committed', goodsTid, currency, price, changes: reward.changes.length });
       return {
         value: { goodsTid, currency, price, changes: reward.changes },
@@ -365,6 +383,7 @@ export function createPeakTowerService({
       for (const candidate of granted) recordClaim(db, model.state.roleId, CLAIM_TOWER, String(candidate.tid), createdAt);
       state.towerAward = nextBits;
       writeState(db, state, nowMs);
+      syncModule13(model, state);
       log({ event: 'peak_tower_tower_award_committed', towers: granted.map(candidate => candidate.tid), changes: reward.changes.length });
       return {
         value: { towers: granted.map(candidate => candidate.tid), changes: reward.changes },
@@ -385,15 +404,13 @@ export function createPeakTowerService({
     log({ event: 'peak_tower_avg_layer_read', players: summary.players, average: summary.average });
     return {
       value: { average: summary.average, players: summary.players },
-      // Response schema for 1112 is not recovered from the client bundle; the local client
-      // decodes this reply with its ETF fallback order. Only the average is returned.
-      data: encodeEtfIntegerTuple([summary.average])
+      data: encodeEtfInteger(summary.average)
     };
   }
 
   // Settlement seam used by the fight pipeline: progress only moves when a real battle
   // engine simulation ends in a win for the requested next layer.
-  async function challenge({ layer, simulation }) {
+  async function challenge({ layer, simulation, grantPassAward = false }) {
     const target = integer(layer, 1, maxConfigLayer, 'Invalid peak tower challenge layer');
     const row = peakTowerLayer(tables, target);
     if (!row) fail(CODE_STATE, 'Peak tower layer configuration is missing');
@@ -412,23 +429,31 @@ export function createPeakTowerService({
       if (!won) {
         log({ event: 'peak_tower_challenge_lost', layer: target, round: simulation.overRound ?? 0 });
         return {
-          value: { layer: target, won: false, overRound: simulation.overRound ?? 0 },
+          value: { layer: target, won: false, overRound: simulation.overRound ?? 0, changes: [] },
           data: codec.pack('peak_tower_back', back(state, []))
         };
       }
       if (target !== state.layer + 1) fail(CODE_STATE, 'Peak tower layer is not the next challenge layer');
       if (claimed(db, model.state.roleId, CLAIM_CHALLENGE, attemptKey)) fail(CODE_LIMIT, 'Peak tower layer was already cleared');
       recordClaim(db, model.state.roleId, CLAIM_CHALLENGE, attemptKey, isoSeconds(nowMs));
+      let changes = [];
+      if (grantPassAward) {
+        const awards = peakTowerLayerAwards(row);
+        if (awards.length) {
+          changes = grantResources(model, awards, resourceTables()).changes;
+        }
+      }
       state.layer = target;
       if (target > state.maxLayer) {
         state.maxLayer = target;
         state.maxLayerTime = isoSeconds(nowMs);
       }
       writeState(db, state, nowMs);
-      log({ event: 'peak_tower_challenge_committed', layer: target, round: simulation.overRound ?? 0 });
+      syncModule13(model, state);
+      log({ event: 'peak_tower_challenge_committed', layer: target, round: simulation.overRound ?? 0, changes: changes.length });
       return {
-        value: { layer: target, won: true, overRound: simulation.overRound ?? 0 },
-        data: codec.pack('peak_tower_back', back(state, []))
+        value: { layer: target, won: true, overRound: simulation.overRound ?? 0, changes },
+        data: codec.pack('peak_tower_back', back(state, changes))
       };
     });
   }
@@ -447,5 +472,19 @@ export function createPeakTowerService({
     return store.inspect(db => { ensureTables(db); return readState(db, roleId, now()); });
   }
 
-  return { supports, execute, sweeps, everyAward, buyGoods, receiveAchievement, revTowerAward, avgLayer, challenge, state };
+  return {
+    supports,
+    execute,
+    sweeps,
+    everyAward,
+    buyGoods,
+    receiveAchievement,
+    revTowerAward,
+    avgLayer,
+    challenge,
+    state,
+    dataOf,
+    back,
+    loginPayload
+  };
 }

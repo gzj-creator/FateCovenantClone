@@ -443,7 +443,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   });
   const attackerLevel = Math.max(...attackers.map(unit => unit.level));
   const reference = config.fight ? null : lineupReferenceStats(attackers);
-  const defenders = config.fight ? configuredNpcTeam(config, 'def', attributeTables) : config.enemies.map((role, index) => {
+  const rawDefenders = config.fight ? configuredNpcTeam(config, 'def', attributeTables) : config.enemies.map((role, index) => {
     const cfg = unitConfig(config.tables, role, 2);
     const level = Math.max(1, attackerLevel), quality = Number(cfg.hero.quality ?? 1);
     const fallback = {
@@ -477,6 +477,24 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       ...(cfg.npc ? buildNpcSkillLoadout(abilities) : { ...selectFightActionIds(abilities), skills: [] })
     };
   });
+  if (!config.fight && Number.isFinite(config.targetPower) && config.targetPower > 0 && rawDefenders.length > 0) {
+    const baseTotalPower = rawDefenders.reduce((sum, unit) => sum + powerFromStats({
+      hp: unit.max_hp,
+      attack: unit.attack,
+      physicalDefense: unit.defense,
+      magicDefense: unit.defense
+    }, attributeTables), 0);
+    if (baseTotalPower > 0) {
+      const ratio = config.targetPower / baseTotalPower;
+      for (const unit of rawDefenders) {
+        unit.max_hp = Math.max(1, Math.round(unit.max_hp * ratio));
+        unit.hp = unit.max_hp;
+        unit.attack = Math.max(1, Math.round(unit.attack * ratio));
+        unit.defense = Math.max(0, Math.round(unit.defense * ratio));
+      }
+    }
+  }
+  const defenders = rawDefenders;
   const fightTid = Number(config.mission.fight ?? 0);
   const seed = battleSeed(mission.missionId, fightTid, model.state.roleId);
   applyLineupFetters(attackers, attributeTables);
@@ -669,7 +687,7 @@ function combinedChanges(...groups) {
 
 export const MISSION_FIGHT_COMMAND_TYPES = Object.freeze([201, 202, 203, 204, 207, 213, 503, 506]);
 
-export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, onSettlementCommitted = null, combatSnapshot }) {
+export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, peakTowerBattle = null, onSettlementCommitted = null, combatSnapshot }) {
   const log = event => { try { logger(event); } catch {} };
   let pending = null, lastReport = null, lastSettlement = null, fightIds = 0;
 
@@ -799,10 +817,19 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     // stream the scene stalls on a nil FightStepScheduler, so refuse until report playback exists.
     if (!playbackEnabled) throw new GameError(5, 'Mission fight playback is not implemented yet');
     const combat = combatSnapshot?.();
+    if (peakTowerBattle && peakTowerBattle.matches(request)) {
+      if (eliteBattle) eliteBattle.exit();
+      const tower = peakTowerBattle.start(request, combat);
+      pending = null;
+      lastSettlement = null;
+      lastReport = tower.report ?? null;
+      return { value: tower.value, data: tower.data };
+    }
     // Elite stages and elite bosses share the 201/207 fight entry point. Their
     // own module owns progress, stamina and rewards, so hand the request over
     // before the journey payload is decoded.
     if (eliteBattle && eliteBattle.matches(request)) {
+      if (peakTowerBattle) peakTowerBattle.exit();
       const elite = eliteBattle.start(request, combat);
       pending = null;
       lastSettlement = null;
@@ -900,6 +927,14 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
   }
 
   function settlement(bytes) {
+    if (peakTowerBattle && peakTowerBattle.hasPending()) return peakTowerBattle.settlement(bytes);
+    if (peakTowerBattle && !pending && !eliteBattle?.hasPending?.() && bytes?.length) {
+      try {
+        if (Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0) === 3 && peakTowerBattle.hasLastSettlement()) {
+          return peakTowerBattle.settlement(bytes);
+        }
+      } catch {}
+    }
     if (eliteBattle && eliteBattle.hasPending()) return eliteBattle.settlement();
     if (!pending && lastSettlement) return lastSettlement;
     if (!pending) throw new GameError(1, 'No pending fight settlement');
@@ -939,6 +974,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     let request;
     try { request = codec.unpack('pb_fight_exit', bytes); } catch {}
     const isForce = Boolean(request?.is_force);
+    if (peakTowerBattle) peakTowerBattle.exit();
     if (eliteBattle) eliteBattle.exit();
     // OnLeave sends a forced exit even when Fight.exit disables the exit
     // button. Acknowledge the scene cleanup and preserve that fight for 207.

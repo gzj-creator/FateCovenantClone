@@ -183,7 +183,16 @@ export function createEliteMissionBattle({
 
   function matches(request) {
     try {
-      return Boolean(request && parseRequest(codec, request));
+      const target = request ? parseRequest(codec, request) : null;
+      if (!target) return false;
+      const outerFightTid = Number(request?.fight_tid ?? 0);
+      if (Number.isSafeInteger(outerFightTid) && outerFightTid > 0) {
+        const expectedFightTid = target.kind === 'boss'
+          ? Number(tables.Boss?.get?.(target.id)?.fight ?? 0)
+          : Number(tables.EliteMission?.get?.(target.id)?.fight ?? 0);
+        if (expectedFightTid <= 0 || expectedFightTid !== outerFightTid) return false;
+      }
+      return true;
     } catch {
       return false;
     }

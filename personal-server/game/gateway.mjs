@@ -164,7 +164,8 @@ import { createTeamGenreService } from './team-genre-service.mjs';
 import { createDestinyService } from './destiny-service.mjs';
 import { createEliteMissionService } from './elite-mission-service.mjs';
 import { createEliteMissionBattle } from './elite-mission-battle.mjs';
-import { createPeakTowerService } from './peak-tower-service.mjs';
+import { createPeakTowerBattle } from './peak-tower-battle.mjs';
+import { createPeakTowerService, PEAK_TOWER_MODULE } from './peak-tower-service.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
 import { createSwapArenaService } from './swap-arena-service.mjs';
 import { createHunterArenaService } from './hunter-arena-service.mjs';
@@ -1235,6 +1236,10 @@ export function createLocalGame({
     const modules = new Map(revive({ ...state.modules, value: [...storedModules] }).value);
     const taskPayloads = tasks.loginPayloads(storedModules.get(tasks.moduleId));
     modules.set(tasks.moduleId, new E.OtpErlangList(taskPayloads.map(binary), false));
+    const ptState = peakTower.state(state.roleId);
+    if (ptState?.exists) {
+      modules.set(PEAK_TOWER_MODULE, binary(codec.pack('pb_peak_tower_data', peakTower.dataOf(ptState))));
+    }
     const guideLogin = projectGuideLoginModule({
       entry: storedModules.get(GUIDE_LOGIN_MODULE_ID),
       guides: state.guides,
@@ -1752,6 +1757,7 @@ export function createLocalGame({
       playbackEnabled: missionFightPlayback,
       combatSnapshot,
       eliteBattle: createEliteMissionBattle({ store, codec, logger: log, now: clock, enemyProvider: eliteEnemies }),
+      peakTowerBattle: createPeakTowerBattle({ store, codec, peakTower, logger: log, now: clock }),
       // BATTLE-REPORT: every committed journey win becomes the pass record that
       // ReportCmd 211 lists. pass_tid is the FightTable row the battle reported
       // (pb_fight_report.tid) and id is the cleared mission id.

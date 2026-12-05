@@ -197,7 +197,7 @@ test('1112 reports the aggregated average layer instead of a fixed value', async
   const shared = await service.avgLayer();
   assert.equal(shared.value.players, 2);
   assert.equal(shared.value.average, 7);
-  assert.deepEqual(await decodeEtf(shared.data), [7]);
+  assert.equal(await decodeEtf(shared.data), 7);
 });
 
 test('a SQLite failure rolls back the whole reward transaction', async t => {
@@ -286,7 +286,7 @@ test('gateway routes the peak tower commands with real state on a temporary port
 
   const average = await request(1112, 4, Buffer.alloc(0));
   assert.equal(average.err, undefined);
-  assert.deepEqual(await decodeEtf(Buffer.from(average.data, 'base64')), [5]);
+  assert.equal(await decodeEtf(Buffer.from(average.data, 'base64')), 5);
 
   const malformed = await request(1103, 5, Buffer.from([0xff, 0xff, 0xff]));
   assert.equal(malformed.err.err, 2);
