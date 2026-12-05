@@ -1325,6 +1325,11 @@ export function createLocalGame({
     modules.set(121, binary(hunterArena.loginPayload()));
     modules.set(546, binary(bonusDraw.loginPayload(loginSeconds)));
     modules.set(553, binary(minigameAct.spiritLoginPayload(state.roleId)));
+    modules.set(560, binary(minigameAct.homelandLoginPayload(state.roleId)));
+    modules.set(561, binary(minigameAct.homelandAlbumLoginPayload(state.roleId)));
+    let existingHookBytes = null;
+    try { existingHookBytes = storedModules.get(89) ? rawBinary(storedModules.get(89)) : null; } catch {}
+    modules.set(89, binary(minigameAct.homelandHookLoginPayload(state.roleId, existingHookBytes)));
     let activity;
     try {
       activity = storedModules.get(92)
@@ -1426,12 +1431,28 @@ export function createLocalGame({
     // rebased windows and state history as snapshot-backed activities.
     calendar.applyLoginSchedule(activity, loginSeconds);
     const managedLogin = new Map();
+    const actFrameModule92Ids = new Set([
+      ...minigameLoginIds,
+      ...(explorationLogin.activityIds ?? []),
+      ...(actShopLogin.activityIds ?? [])
+    ].map(Number));
+    const actFrameSyncedLogin = new Map();
     for (const entry of activity.act_list ?? []) {
       const actId = Number(entry.state_data?.act_id);
       const data = taskActivity.scheduledTaskLogin(actId, loginSeconds) ?? actReward.scheduledHeroSignLogin(actId, loginSeconds);
-      if (!data) continue;
-      entry.module_login_data = data.toString('base64');
-      managedLogin.set(actId, entry.module_login_data);
+      if (data) {
+        entry.module_login_data = data.toString('base64');
+        managedLogin.set(actId, entry.module_login_data);
+        continue;
+      }
+      if (actFrameModule92Ids.has(actId) && entry.module_login_data) {
+        const bytes = Buffer.isBuffer(entry.module_login_data)
+          ? entry.module_login_data
+          : Buffer.from(String(entry.module_login_data), 'base64');
+        if (bytes.length >= 6 && bytes[0] === 0x83 && bytes[1] === 0x6d) {
+          actFrameSyncedLogin.set(actId, bytes);
+        }
+      }
     }
     const runtimeLogin = activityRuntime.synchronizeLogin(activity, loginSeconds);
     const runtimeLoginView = activityRuntime.applyLoginVisibility(activity, runtimeLogin);
@@ -1527,7 +1548,8 @@ export function createLocalGame({
             runtimeStates: runtimeLogin
           });
           for (const row of player.data_list) {
-            const data = managedLogin.get(Number(row.act_stage?.act_id));
+            const actId = Number(row.act_stage?.act_id);
+            const data = managedLogin.get(actId) ?? actFrameSyncedLogin.get(actId);
             if (data) row.module_login_data = data;
           }
           premiumLogin = premiumAct.synchronizeLogin({ player, server }, loginSeconds);
@@ -1886,6 +1908,12 @@ export function createLocalGame({
       // cannot expose a feature; it only prevents a misleading 309 response.
       if (r1FailClosed.supports(type)) {
         try {
+          const homelandHookResult = minigameAct.tryExecuteHomelandHook(type, request.data ?? Buffer.alloc(0));
+          if (homelandHookResult) {
+            send(seq, homelandHookResult.data);
+            log({ event: 'minigame_command_committed', type, seq, card: 'PLAY-HOMELAND-HOOK', actKey: homelandHookResult.actKey });
+            return;
+          }
           r1FailClosed.execute(type, request.data);
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;

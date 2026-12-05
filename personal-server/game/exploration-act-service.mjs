@@ -772,7 +772,39 @@ export function createExplorationActService({
     };
   }
 
-  function homelandActInfo(state, actTid) {
+  function homelandHappinessDetail(state, actTid, db = null, roleId = null) {
+    let albumScore = 0;
+    let prosperityScore = (state.decorate_list ?? []).length * 10;
+    if (db && roleId != null) {
+      try {
+        const hasMini = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='minigame_act_state'").get();
+        if (hasMini) {
+          const albumRow = db.prepare("SELECT data FROM minigame_act_state WHERE role_id=? AND act_key='album:1'").get(roleId);
+          if (albumRow?.data) {
+            const album = JSON.parse(albumRow.data);
+            albumScore = (album.activated?.length ?? 0) * 100;
+          }
+          const homeRow = db.prepare("SELECT data FROM minigame_act_state WHERE role_id=? AND act_key='homeland:1'").get(roleId);
+          if (homeRow?.data) {
+            const home = JSON.parse(homeRow.data);
+            prosperityScore = Math.max(prosperityScore, Number(home.prosperity ?? 0));
+          }
+        }
+      } catch {}
+    }
+    const heroScore = Number(state.task_score ?? 0);
+    const intimacyScore = Number(state.favour_intimacy ?? 0);
+    const runeScore = Number(state.rune_happiness ?? 0);
+    return [
+      { src_type: 1, score: heroScore },
+      { src_type: 2, score: intimacyScore },
+      { src_type: 3, score: albumScore },
+      { src_type: 4, score: prosperityScore },
+      { src_type: 5, score: runeScore }
+    ];
+  }
+
+  function homelandActInfo(state, actTid, { db = null, roleId = null } = {}) {
     return {
       act_id: actTid,
       selected_hero_tid: Number(state.selected_hero_tid ?? 0),
@@ -787,17 +819,37 @@ export function createExplorationActService({
       })),
       is_cleaned: Boolean(state.is_cleaned),
       favour_intimacy: Number(state.favour_intimacy ?? 0),
-      hero_records: [], happiness_detail: []
+      hero_records: [],
+      happiness_detail: homelandHappinessDetail(state, actTid, db, roleId)
     };
   }
 
-  function homelandProgress(state, task) {
+  function homelandProgress(state, task, { db = null, roleId = null } = {}) {
     if (isDailyLoginTask(task)) return 1;
     switch (Number(task.task_type)) {
       case 2407: return Number(state.hero_select_count ?? 0);
       case 1805: return (state.decorate_list ?? []).length;
       case 6901: return Number(state.clear_count ?? 0);
       case 1: return Number(state.task_score ?? 0);
+      case 7001: {
+        if (!db || roleId == null) return 0;
+        try {
+          const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hunter_arena_role'").get();
+          if (!has) return 0;
+          const row = db.prepare('SELECT stage, score FROM hunter_arena_role WHERE role_id=?').get(roleId);
+          return Number(row?.stage ?? 0);
+        } catch { return 0; }
+      }
+      case 12403: {
+        if (!db || roleId == null) return 0;
+        try {
+          const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tournament_role'").get();
+          if (!has) return 0;
+          const row = db.prepare('SELECT stage FROM tournament_role WHERE role_id=?').get(roleId);
+          const stage = Number(row?.stage ?? 0);
+          return stage >= 100 ? stage : (stage > 0 ? 100 + stage : 0);
+        } catch { return 0; }
+      }
       default: return null;
     }
   }
@@ -821,7 +873,7 @@ export function createExplorationActService({
       }
       writeState(db, roleId, 'homeland_act', actTid, state);
       log({ event: 'homeland_select_hero', actTid, heroTid });
-      return { value: { actTid }, data: codec.pack('pb_homeland_act_select_hero_rsp', { act_info: homelandActInfo(state, actTid) }) };
+      return { value: { actTid }, data: codec.pack('pb_homeland_act_select_hero_rsp', { act_info: homelandActInfo(state, actTid, { db, roleId }) }) };
     });
   }
 
@@ -835,7 +887,7 @@ export function createExplorationActService({
     return store.transaction((model, db) => {
       const state = readState(db, roleId, 'homeland_act', actTid, homelandState());
       if (hasClaim(db, roleId, 'homeland_task', actTid + ':' + taskTid)) throw new GameError(310, 'Homeland task already claimed');
-      const progress = homelandProgress(state, task);
+      const progress = homelandProgress(state, task, { db, roleId });
       if (progress == null) throw new GameError(5, 'Homeland task progress rule is not recovered');
       if (progress < Number(task.task_count ?? 0)) throw new GameError(311, 'Homeland task is not finished');
       const granted = grantResources(model, requireAwards(awardsOf(task, 'award'), 'Homeland task award is not configured'),
@@ -845,7 +897,7 @@ export function createExplorationActService({
       writeState(db, roleId, 'homeland_act', actTid, state);
       log({ event: 'homeland_task_award', actTid, taskTid });
       return { value: { actTid }, data: codec.pack('pb_homeland_act_task_award_rsp', {
-        act_info: homelandActInfo(state, actTid), res: resOf(granted)
+        act_info: homelandActInfo(state, actTid, { db, roleId }), res: resOf(granted)
       }) };
     });
   }
@@ -887,7 +939,7 @@ export function createExplorationActService({
       state.task_score = Number(state.task_score ?? 0) + incoming.length * Number(version.change_happiness ?? 0);
       writeState(db, roleId, 'homeland_act', actTid, state);
       log({ event: 'homeland_decorate', actTid, count: incoming.length });
-      return { value: { actTid }, data: codec.pack('pb_homeland_act_decorate_rsp', { act_info: homelandActInfo(state, actTid) }) };
+      return { value: { actTid }, data: codec.pack('pb_homeland_act_decorate_rsp', { act_info: homelandActInfo(state, actTid, { db, roleId }) }) };
     });
   }
 
@@ -904,7 +956,7 @@ export function createExplorationActService({
       state.task_score = Number(state.task_score ?? 0) + Number(version.change_happiness ?? 0);
       writeState(db, roleId, 'homeland_act', actTid, state);
       log({ event: 'homeland_clear_room', actTid });
-      return { value: { actTid }, data: codec.pack('pb_homeland_act_clear_room_rsp', { act_info: homelandActInfo(state, actTid) }) };
+      return { value: { actTid }, data: codec.pack('pb_homeland_act_clear_room_rsp', { act_info: homelandActInfo(state, actTid, { db, roleId }) }) };
     });
   }
 
@@ -2862,7 +2914,7 @@ export function createExplorationActService({
     }
     for (const actId of runningActFrameIds([1085, 1086, 1087], activity, stamp)) {
       syncActivity(actId, 'pb_homeland_act_role_data', db =>
-        homelandActInfo(readState(db, roleId, 'homeland_act', actId, homelandState()), actId));
+        homelandActInfo(readState(db, roleId, 'homeland_act', actId, homelandState()), actId, { db, roleId }));
     }
     for (const actId of runningActivityIds(63, activity, stamp)) {
       syncActivity(actId, 'pb_theme_treasure_hunt_login', db =>

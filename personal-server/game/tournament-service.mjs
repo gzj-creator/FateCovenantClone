@@ -504,6 +504,12 @@ export function createTournamentService({
     };
   }
 
+  function wireStageIndex(stage) {
+    const value = Number(stage ?? 0);
+    if (!Number.isSafeInteger(value) || value <= 0) return 0;
+    return value >= 100 ? value - 100 : value;
+  }
+
   function rolePacket(state) {
     return {
       base: basePacket(state),
@@ -512,7 +518,7 @@ export function createTournamentService({
         state: Number(entry.state),
         score: Number(entry.score)
       })),
-      stage: state.stage,
+      stage: wireStageIndex(state.stage),
       score_cache: state.scoreCache
     };
   }

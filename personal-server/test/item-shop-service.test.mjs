@@ -316,6 +316,15 @@ test('gateway serves shop info and purchases over the real TCP handshake', async
   assert.equal(response.err, undefined, 'planting CropOutput.tid=801 must succeed over TCP');
   const planted = codec.unpack('pb_rsp_spirit_courtyard_tree_plant', Buffer.from(response.data, 'base64'));
   assert.equal(Number(planted.land.find(l => Number(l.id) === 1).crop_tid ?? 0), 801);
+
+  // Verify Homeland Hook 78202 preview works for type 27 over TCP, while type 10 stays fail-closed (err 5)
+  response = await request(78202, 7, codec.pack('pb_hook_gather_or_preview_req', { type_list: ['27'] }));
+  assert.equal(response.err, undefined);
+  const hookPreview = codec.unpack('pb_hook_preview_rsp', Buffer.from(response.data, 'base64'));
+  assert.equal(Number(hookPreview.hook[0].type), 27);
+
+  response = await request(78202, 8, codec.pack('pb_hook_gather_or_preview_req', { type_list: ['10'] }));
+  assert.equal(Number(response.err?.err), 5);
 });
 
 test('spirit courtyard manual refresh shop 301 supports free/paid refresh, shelf cell purchase, and auto-refresh', t => {

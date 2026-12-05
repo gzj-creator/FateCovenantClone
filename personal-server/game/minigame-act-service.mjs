@@ -1,5 +1,6 @@
 import { decodeEtf, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { awardPairs, readMinigameActTables, rowsOfVersion, weightedPick } from '../config/minigame-act-tables.mjs';
+import { readHookTables } from '../config/hook-tables.mjs';
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { currentTaskProgress } from './task-service.mjs';
@@ -2382,14 +2383,109 @@ export function createMinigameActService({
     })
   });
 
-  // ---- PLAY-HOMELAND (110904-110913) -------------------------------------
+  // ---- PLAY-HOMELAND (110904-110913) & HOMELAND HOOK (type 27) ----------
   const HOMELAND_KEY = 'homeland:1';
+  const HOMELAND_HOOK_KEY = 'homeland_hook:27';
+  const HOMELAND_HOOK_TYPE = 27;
+  const hookTables = readHookTables();
+  const homelandHookTypeCfg = hookTables.rows.Type.get(HOMELAND_HOOK_TYPE);
+
+  function homelandHookStageForLevel(level) {
+    const lv = Math.max(1, Number(level ?? 1));
+    const lvRow = t.homeland.Level.rows.find(candidate => Number(candidate.tid) === lv)
+      ?? t.homeland.Level.rows.find(candidate => Number(candidate.level ?? candidate.tid) === lv)
+      ?? t.homeland.Level.rows[0];
+    const stageTid = Number(lvRow?.hook ?? 2700000);
+    const stage = hookTables.rows.Stage.get(stageTid) ?? hookTables.rows.Stage.get(2700000);
+    return { stageTid: Number(stage?.tid ?? 2700000), fixedAward: stage?.fixed_award ?? [[833502, 8]] };
+  }
+
+  function homelandHookState(ctx, homelandLevel) {
+    const at = Number(ctx.at ?? currentSeconds());
+    const state = loadState(ctx.db, ctx.roleId, HOMELAND_HOOK_KEY);
+    let dirty = false;
+    const { stageTid } = homelandHookStageForLevel(homelandLevel);
+    if (!Number.isSafeInteger(Number(state.last_gather_time)) || Number(state.last_gather_time) <= 0) {
+      state.last_gather_time = at;
+      dirty = true;
+    }
+    if (!Number.isSafeInteger(Number(state.last_reap_time)) || Number(state.last_reap_time) <= 0) {
+      state.last_reap_time = Number(state.last_gather_time);
+      dirty = true;
+    }
+    state.cache = state.cache && typeof state.cache === 'object' ? { ...state.cache } : {};
+    state.old_stage = Array.isArray(state.old_stage) && state.old_stage.length ? state.old_stage.map(Number) : [stageTid];
+    state._dirty = dirty;
+    return state;
+  }
+
+  function computeHomelandHookAccrual(hookState, homelandLevel, at) {
+    const maxPeriod = Math.max(1, Number(homelandHookTypeCfg?.max_fixed_period ?? 28800));
+    const { stageTid, fixedAward } = homelandHookStageForLevel(homelandLevel);
+    const lastGather = Number(hookState.last_gather_time ?? at);
+    const lastReap = Number(hookState.last_reap_time ?? lastGather);
+    const cappedEnd = Math.min(at, lastGather + maxPeriod);
+    const elapsed = Math.max(0, cappedEnd - lastReap);
+    const totals = new Map();
+    for (const [tid, val] of Object.entries(hookState.cache ?? {})) {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) totals.set(Number(tid), n);
+    }
+    if (elapsed > 0) {
+      for (const [tid, fullAmount] of fixedAward) {
+        const added = (elapsed * Number(fullAmount)) / maxPeriod;
+        if (added > 0) totals.set(Number(tid), (totals.get(Number(tid)) ?? 0) + added);
+      }
+    }
+    return { totals, stageTid, cappedEnd, elapsed };
+  }
+
+  function homelandHookPb(hookState, homelandLevel) {
+    const { stageTid } = homelandHookStageForLevel(homelandLevel);
+    const cacheList = [];
+    for (const [tid, val] of Object.entries(hookState.cache ?? {})) {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) cacheList.push({ tid: String(tid), num: n });
+    }
+    return {
+      type: HOMELAND_HOOK_TYPE,
+      cache_list: cacheList,
+      last_reap_time: Math.max(0, Math.floor(Number(hookState.last_reap_time ?? 0))),
+      last_gather_time: Math.max(0, Math.floor(Number(hookState.last_gather_time ?? 0))),
+      old_stage: [stageTid],
+      rand_reap_time: Math.max(0, Math.floor(Number(hookState.last_reap_time ?? 0)))
+    };
+  }
+
+  function saveHomelandHookState(db, roleId, hookState, at) {
+    const clean = { ...hookState };
+    delete clean._dirty;
+    saveState(db, roleId, HOMELAND_HOOK_KEY, clean, at);
+  }
+
+  function settleHomelandHookOnLevelChange(ctx, oldLevel, newLevel) {
+    const hookState = homelandHookState(ctx, oldLevel);
+    const { totals, cappedEnd } = computeHomelandHookAccrual(hookState, oldLevel, ctx.at);
+    const nextCache = {};
+    for (const [tid, num] of totals.entries()) {
+      if (num > 0) nextCache[String(tid)] = num;
+    }
+    hookState.cache = nextCache;
+    hookState.last_reap_time = Math.max(Number(hookState.last_reap_time ?? 0), cappedEnd);
+    hookState.old_stage = [homelandHookStageForLevel(newLevel).stageTid];
+    saveHomelandHookState(ctx.db, ctx.roleId, hookState, ctx.at);
+  }
+
   function homelandState(ctx) {
+    const at = Number(ctx.at ?? currentSeconds());
+    const day = Number(ctx.day ?? dayIndex(at));
     const state = loadState(ctx.db, ctx.roleId, HOMELAND_KEY);
-    if (Number(state.day) !== Number(ctx.day)) {
-      state.day = Number(ctx.day);
+    let dirty = Object.keys(state).length === 0;
+    if (Number(state.day) !== day) {
+      state.day = day;
       state.today_likes = [];
       state.today_visits = [];
+      dirty = true;
     }
     state.level = Number(state.level ?? 1);
     state.prosperity = Number(state.prosperity ?? 0);
@@ -2397,6 +2493,7 @@ export function createMinigameActService({
       ? state.today_likes.map(value => int64(value, 'homeland like role id', { min: 1n })) : [];
     state.today_visits = Array.isArray(state.today_visits)
       ? state.today_visits.map(value => int64(value, 'homeland visit role id', { min: 1n })) : [];
+    state.houses = state.houses && typeof state.houses === 'object' ? state.houses : {};
     state.rooms = state.rooms && typeof state.rooms === 'object' ? state.rooms : {};
     const furniture = {};
     let maxUid = BigInt(int64(state.max_uid ?? 0, 'homeland maximum furniture uid'));
@@ -2415,7 +2512,6 @@ export function createMinigameActService({
     state.max_uid = maxUid.toString();
     state.total_like_count = int64(state.total_like_count ?? 0, 'homeland total like count');
     state.finish_tasks = Array.isArray(state.finish_tasks) ? state.finish_tasks.map(Number) : [];
-    const at = Number(ctx.at ?? currentSeconds());
     const today = beijingDay(at);
     const savedDay = Number(state.refresh_day ?? 0);
     if (savedDay > 0 && savedDay < today) {
@@ -2427,11 +2523,19 @@ export function createMinigameActService({
         if (room && typeof room === 'object') room.is_cleaned = false;
       }
       state.refresh_day = today;
+      dirty = true;
     } else if (!savedDay) {
       state.refresh_day = today;
+      dirty = true;
     }
     state.today_clean_count = Number(state.today_clean_count ?? 0);
+    state._dirty = dirty;
     return state;
+  }
+  function saveHomelandState(db, roleId, state, at) {
+    const clean = { ...state };
+    delete clean._dirty;
+    saveState(db, roleId, HOMELAND_KEY, clean, at);
   }
   function homelandHouses(state) {
     const byRoom = new Map();
@@ -2452,20 +2556,21 @@ export function createMinigameActService({
       .filter(house => Number(house.unlock_level ?? 1) <= Number(state.level ?? 1))
       .sort((a, b) => Number(a.tid) - Number(b.tid));
     return unlockedHouses.map((house, hIdx) => {
+      const savedHouse = state.houses?.[String(house.tid)] ?? {};
       const rooms = (t.homeland.Room?.rows ?? [])
         .filter(room => Number(room.house) === Number(house.tid) && Number(room.unlock_level ?? 1) <= Number(state.level ?? 1))
         .sort((a, b) => Number(a.tid) - Number(b.tid));
       return {
         house_tid: Number(house.tid),
-        sort_index: hIdx + 1,
-        house_style_tid: 1,
+        sort_index: Number(savedHouse.sort_index ?? (hIdx + 1)),
+        house_style_tid: Number(savedHouse.house_style_tid ?? 1),
         room_list: rooms.map((room, rIdx) => {
           const saved = state.rooms?.[String(room.tid)] ?? {};
           return {
             room_tid: Number(room.tid),
             is_cleaned: Boolean(saved.is_cleaned),
             hero_tid: Number(saved.hero_tid ?? 0),
-            sort_index: rIdx + 1,
+            sort_index: Number(saved.sort_index ?? (rIdx + 1)),
             furniture_list: byRoom.get(Number(room.tid)) ?? []
           };
         })
@@ -2490,6 +2595,94 @@ export function createMinigameActService({
       total_like_count: state.total_like_count,
       refresh_time: String(beijingDayStart(at))
     };
+  }
+  function homelandLoginPayload(roleId) {
+    return store.inspect(db => {
+      const at = currentSeconds();
+      const state = homelandState({ db, roleId, at, day: dayIndex(at) });
+      if (state._dirty) saveHomelandState(db, roleId, state, at);
+      return codec.pack('pb_homeland_depot', homelandDepot(state, at));
+    });
+  }
+  function homelandAlbumLoginPayload(roleId) {
+    return store.inspect(db => codec.pack('pb_homeland_album_role', albumRole(albumState({ db, roleId }))));
+  }
+  function homelandHookLoginPayload(roleId, existingBytes = null) {
+    return store.inspect(db => {
+      const at = currentSeconds();
+      const home = homelandState({ db, roleId, at, day: dayIndex(at) });
+      if (home._dirty) saveHomelandState(db, roleId, home, at);
+      const hook = homelandHookState({ db, roleId, at }, home.level);
+      if (hook._dirty) saveHomelandHookState(db, roleId, hook, at);
+      let existingHooks = [];
+      let existingFast = [];
+      if (existingBytes && existingBytes.length) {
+        try {
+          const decoded = codec.unpack('pb_hook_info', existingBytes);
+          existingHooks = (decoded.hooks ?? []).filter(entry => Number(entry.type) !== HOMELAND_HOOK_TYPE);
+          existingFast = decoded.fast_hooks ?? [];
+        } catch {}
+      }
+      return codec.pack('pb_hook_info', {
+        hooks: [...existingHooks, homelandHookPb(hook, home.level)],
+        fast_hooks: existingFast
+      });
+    });
+  }
+
+  function tryExecuteHomelandHook(type, rawBytes) {
+    const cmd = Number(type);
+    if (cmd !== 78201 && cmd !== 78202) return null;
+    let req;
+    try {
+      req = codec.unpack('pb_hook_gather_or_preview_req', rawBytes ?? Buffer.alloc(0));
+    } catch {
+      return null;
+    }
+    const typeList = Array.isArray(req?.type_list) ? req.type_list.map(Number) : [];
+    if (!typeList.length || !typeList.every(id => id === HOMELAND_HOOK_TYPE)) return null;
+    if (cmd === 78202) {
+      return run('homeland_hook', ctx => {
+        const home = homelandState(ctx);
+        const hook = homelandHookState(ctx, home.level);
+        if (hook._dirty) saveHomelandHookState(ctx.db, ctx.roleId, hook, ctx.at);
+        const { totals } = computeHomelandHookAccrual(hook, home.level, ctx.at);
+        const award = [];
+        for (const [tid, total] of totals.entries()) {
+          const whole = Math.floor(total);
+          if (whole > 0) award.push({ tid: String(tid), num: String(whole) });
+        }
+        return {
+          schema: 'pb_hook_preview_rsp',
+          actKey: HOMELAND_HOOK_KEY,
+          value: { award, hook: [homelandHookPb(hook, home.level)] }
+        };
+      });
+    }
+    return run('homeland_hook', ctx => {
+      const home = homelandState(ctx);
+      const hook = homelandHookState(ctx, home.level);
+      const { totals, stageTid } = computeHomelandHookAccrual(hook, home.level, ctx.at);
+      const grantPairs = [];
+      const remainderCache = {};
+      for (const [tid, total] of totals.entries()) {
+        const whole = Math.floor(total);
+        const rem = total - whole;
+        if (whole > 0) grantPairs.push([tid, whole]);
+        if (rem > 1e-6) remainderCache[String(tid)] = rem;
+      }
+      const granted = grantPairs.length ? grant(ctx, grantPairs, 'Homeland hook') : { changes: [] };
+      hook.cache = remainderCache;
+      hook.last_reap_time = ctx.at;
+      hook.last_gather_time = ctx.at;
+      hook.old_stage = [stageTid];
+      saveHomelandHookState(ctx.db, ctx.roleId, hook, ctx.at);
+      return {
+        schema: 'pb_hook_gather_rsp',
+        actKey: HOMELAND_HOOK_KEY,
+        value: { res_changes: resOf(granted), hooks: [homelandHookPb(hook, home.level)] }
+      };
+    });
   }
 
   register(110904, {
@@ -2575,17 +2768,24 @@ export function createMinigameActService({
     card: 'PLAY-HOMELAND', encoding: 'etf',
     handler: () => run('homeland', ctx => {
       const state = homelandState(ctx);
-      const nextLevel = state.level + 1;
+      const oldLevel = state.level;
+      const nextLevel = oldLevel + 1;
       const row = t.homeland.Level.rows.find(candidate => Number(candidate.tid) === nextLevel)
         ?? t.homeland.Level.rows.find(candidate => Number(candidate.level ?? candidate.tid) === nextLevel);
       if (!row) throw new GameError(311, 'Homeland level is already at the cap');
       const spent = spend(ctx, awardsOf(row.cost_item, 'Homeland level cost'), 'Homeland');
+      const levelAwards = Array.isArray(row.award) && row.award.length ? awardsOf(row.award, 'Homeland level award') : [];
+      const granted = levelAwards.length ? grant(ctx, levelAwards, 'Homeland level') : { changes: [] };
+      settleHomelandHookOnLevelChange(ctx, oldLevel, nextLevel);
       state.level = nextLevel;
       state.prosperity += Number(row.prosperity_num ?? 0);
-      saveState(ctx.db, ctx.roleId, HOMELAND_KEY, state, ctx.at);
+      saveHomelandState(ctx.db, ctx.roleId, state, ctx.at);
       return {
         schema: 'pb_homeland_level_up_rsp', actKey: HOMELAND_KEY,
-        value: { homeland: homelandDepot(state, ctx.at), res: resOf({ changes: spent.changes ?? [] }) }
+        value: {
+          homeland: homelandDepot(state, ctx.at),
+          res: resOf({ changes: mergeChanges([...(spent.changes ?? []), ...(granted.changes ?? [])]) })
+        }
       };
     })
   });
@@ -2598,7 +2798,7 @@ export function createMinigameActService({
       const existing = state.rooms[String(room)] ?? {};
       if (!existing.is_cleaned) state.today_clean_count = Number(state.today_clean_count ?? 0) + 1;
       state.rooms[String(room)] = { ...existing, cleaned_at: ctx.at, is_cleaned: true };
-      saveState(ctx.db, ctx.roleId, HOMELAND_KEY, state, ctx.at);
+      saveHomelandState(ctx.db, ctx.roleId, state, ctx.at);
       return { schema: '', actKey: HOMELAND_KEY, value: {} };
     })
   });
@@ -2608,13 +2808,22 @@ export function createMinigameActService({
     handler: request => run('homeland', ctx => {
       const state = homelandState(ctx);
       for (const house of request.house_list ?? []) {
+        const houseTid = Number(house.house_tid ?? 0);
+        if (houseTid > 0) {
+          state.houses[String(houseTid)] = {
+            ...(state.houses[String(houseTid)] ?? {}),
+            ...(Number(house.sort_index) > 0 ? { sort_index: Number(house.sort_index) } : {}),
+            ...(Number(house.house_style_tid) > 0 ? { house_style_tid: Number(house.house_style_tid) } : {})
+          };
+        }
         for (const room of house.room_list ?? []) {
           const roomTid = int64(room.room_tid ?? 0, 'homeland furniture room id');
           const roomKey = String(roomTid);
           if (Number(roomTid) > 0) {
             state.rooms[roomKey] = {
               ...(state.rooms[roomKey] ?? {}),
-              hero_tid: Number(room.hero_tid ?? state.rooms[roomKey]?.hero_tid ?? 0)
+              hero_tid: Number(room.hero_tid ?? state.rooms[roomKey]?.hero_tid ?? 0),
+              ...(Number(room.sort_index) > 0 ? { sort_index: Number(room.sort_index) } : {})
             };
           }
           for (const item of room.furniture_list ?? []) {
@@ -2632,7 +2841,7 @@ export function createMinigameActService({
           }
         }
       }
-      saveState(ctx.db, ctx.roleId, HOMELAND_KEY, state, ctx.at);
+      saveHomelandState(ctx.db, ctx.roleId, state, ctx.at);
       return { schema: 'pb_homeland_depot', actKey: HOMELAND_KEY, value: homelandDepot(state, ctx.at) };
     })
   });
@@ -3381,6 +3590,10 @@ export function createMinigameActService({
     execute,
     synchronizeLogin,
     spiritLoginPayload,
+    homelandLoginPayload,
+    homelandAlbumLoginPayload,
+    homelandHookLoginPayload,
+    tryExecuteHomelandHook,
     runningActIds
   };
 }

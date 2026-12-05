@@ -415,3 +415,58 @@ test('G1 commands answer over the temporary gateway handshake', async t => {
   const gap = await client.request(88005, 7, Buffer.alloc(0));
   assert.equal(client.errorCode(gap), 5);
 });
+
+test('DH2: tournament login sends 0-based stage index (not 100), HomelandAct 1085008 syncs module 183 is_cleaned/happiness_detail, and task 808 rejects below stage 106', async t => {
+  const { directory, service, store } = open();
+  try {
+    // 1. HomelandAct 1085008 task 808 (type 12403, Tournament legend 106) rejects with 311 when tournament stage is 100 (initial), succeeds at 106
+    store.inspect(db => {
+      db.exec('CREATE TABLE IF NOT EXISTS tournament_role (role_id INTEGER PRIMARY KEY, stage INTEGER NOT NULL)');
+      db.prepare('INSERT OR REPLACE INTO tournament_role (role_id, stage) VALUES (?, ?)').run(100001, 100);
+    });
+    await assert.rejects(
+      () => service.execute(11502, codec.pack('pb_homeland_act_task_award_req', { activity_id: 1085008, task_tid: 808 })),
+      error => error instanceof GameError && error.code === 311
+    );
+    const cleared = await service.execute(11505, codec.pack('pb_homeland_act_clear_room_req', { activity_id: 1085008 }));
+    const clearedInfo = codec.unpack('pb_homeland_act_clear_room_rsp', cleared.data).act_info;
+    assert.equal(clearedInfo.is_cleaned, true);
+    assert.equal(clearedInfo.happiness_detail.length, 5);
+    assert.equal(Number(clearedInfo.happiness_detail.find(d => Number(d.src_type) === 1)?.score), 10);
+
+    // Promote tournament_role to 106 (Legend) -> task 808 now claims successfully
+    store.inspect(db => {
+      db.prepare('UPDATE tournament_role SET stage=106 WHERE role_id=?').run(100001);
+    });
+    const claimed808 = await service.execute(11502, codec.pack('pb_homeland_act_task_award_req', { activity_id: 1085008, task_tid: 808 }));
+    assert.ok(codec.unpack('pb_homeland_act_task_award_rsp', claimed808.data).act_info.finish_tasks.some(x => Number(x.task_tid) === 808));
+  } finally {
+    store.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+
+  // 2. Full login gateway check: module 150 tournament.stage is 0 (not 100), and module 183 carries 1085008 module_login_data
+  const gwDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-dh2-gw-'));
+  const databasePath = path.join(gwDir, 'game.sqlite');
+  const game = createLocalGame({
+    databasePath,
+    statePath: path.join(gwDir, 'absent.json'),
+    capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
+    verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
+    serverOpenedAt: OPENED_AT,
+    activityMode: 'all-open',
+    now: () => START,
+    random: () => 0
+  });
+  t.after(async () => {
+    await game.close();
+    fs.rmSync(gwDir, { recursive: true, force: true });
+  });
+  const client = await connectClient(t, game);
+  const tLogin = codec.unpack('pb_tournament_login', loginModule(client.loginModules, 150)[0]);
+  assert.equal(Number(tLogin.tournament?.stage ?? 0), 0, 'initial tournament wire stage must be 0 so client GetStageTidByIdx(0) stays at 100 (< 106 Legend)');
+
+  const roleFrame = codec.unpack('pb_act_role_login', loginModule(client.loginModules, 183)[0]);
+  const homeRow = roleFrame.data_list.find(row => Number(row.act_stage?.act_id) === 1085001);
+  assert.ok(homeRow && homeRow.module_login_data && homeRow.module_login_data.length > 0, 'module 183 must carry non-empty HomelandAct module_login_data');
+});

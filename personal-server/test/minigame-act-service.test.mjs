@@ -968,6 +968,66 @@ test('homeland 110912 room clean updates house_list, refresh_time, and completes
   assert.equal(room1.is_cleaned, true);
 });
 
+test('homeland login modules 560/561/89 and homeland hook 78202/78201 preview, gather, preserve remainder, and settle on level up', async t => {
+  let clock = 1796485700;
+  const world = setup(t);
+  world.setTime(clock);
+  const roleId = world.store.read().state.roleId;
+
+  // Module 560 (HomelandMgr) starts at level 1 with unlocked house 1 & room 1
+  const mod560 = codec.unpack('pb_homeland_depot', world.service.homelandLoginPayload(roleId));
+  assert.equal(Number(mod560.level), 1);
+  assert.equal(mod560.house_list.length, 1);
+  assert.equal(Number(mod560.house_list[0].house_tid), 1);
+  assert.equal(mod560.house_list[0].room_list.length, 1);
+  assert.equal(Number(mod560.house_list[0].room_list[0].room_tid), 1);
+
+  // Module 561 (HomelandAlbumMgr) decodes cleanly
+  const mod561 = codec.unpack('pb_homeland_album_role', world.service.homelandAlbumLoginPayload(roleId));
+  assert.deepEqual(mod561.furniture_list, []);
+
+  // Module 89 (HookMgr) initializes type 27 homeland_hook at stage 2700000
+  const mod89 = codec.unpack('pb_hook_info', world.service.homelandHookLoginPayload(roleId));
+  const hook27 = mod89.hooks.find(h => Number(h.type) === 27);
+  assert.ok(hook27, 'module 89 must include homeland_hook type 27');
+  assert.equal(Number(hook27.last_gather_time), clock);
+  assert.deepEqual(hook27.old_stage.map(Number), [2700000]);
+
+  // Advance 4.5 hours (16200s): lv1 rate = 8 / 28800s -> 4.5 of item 833502
+  clock += 16200;
+  world.setTime(clock);
+  const previewReq = codec.pack('pb_hook_gather_or_preview_req', { type_list: ['27'] });
+  const previewRes = world.service.tryExecuteHomelandHook(78202, previewReq);
+  assert.ok(previewRes);
+  const preview = codec.unpack('pb_hook_preview_rsp', previewRes.data);
+  assert.equal(Number(preview.award.find(a => a.tid === '833502').num), 4);
+  assert.equal(Number(preview.hook[0].last_gather_time), 1796485700, 'preview must not advance last_gather_time');
+
+  // Gather grants whole 4 of 833502 and preserves 0.5 remainder in cache_list
+  const gatherRes = world.service.tryExecuteHomelandHook(78201, previewReq);
+  const gathered = codec.unpack('pb_hook_gather_rsp', gatherRes.data);
+  assert.equal(resource(world.store, 833502), 4n);
+  assert.equal(Number(gathered.hooks[0].last_gather_time), clock);
+  const cachedRem = gathered.hooks[0].cache_list.find(c => c.tid === '833502');
+  assert.ok(cachedRem && Math.abs(Number(cachedRem.num) - 0.5) < 0.01, 'fractional remainder must be preserved');
+
+  // Level up 1 -> 2 -> 3 -> 4 grants Level(4).award (833502 x300, 101500 x100, 830602 x2) and settles accrued hook
+  seed(world.store, [[41002, 20]]);
+  clock += 3600; // +1h at lv1 (+1 -> total 1.5 cached)
+  world.setTime(clock);
+  world.service.execute(110911, {}); // lv 2 (cost 2)
+  world.service.execute(110911, {}); // lv 3 (cost 3)
+  const lv4 = codec.unpack('pb_homeland_level_up_rsp', world.service.execute(110911, {}).data); // lv 4 (cost 5, award 833502 x300)
+  assert.equal(Number(lv4.homeland.level), 4);
+  assert.equal(resource(world.store, 833502), 304n);
+  assert.equal(resource(world.store, 830602), 2n);
+
+  // Non-homeland hook type returns null so gateway keeps R1 fail-closed refusal
+  const otherReq = codec.pack('pb_hook_gather_or_preview_req', { type_list: ['10'] });
+  assert.equal(world.service.tryExecuteHomelandHook(78201, otherReq), null);
+  assert.equal(world.service.tryExecuteHomelandHook(78202, otherReq), null);
+});
+
 test('BK1: baking version 2 (1101002) uses area_library=1 for 111005, supports 111007/111008/111009, syncs privilege 1410001 buy_limit_info & +10% score, and keeps 111014 inside open cells', async t => {
   const world = setup(t, {
     extraActs: { 1101002: { type: 1101, version: 2 } }
@@ -1042,6 +1102,20 @@ test('BK1: baking version 2 (1101002) uses area_library=1 for 111005, supports 1
   assert.equal(Number(finishCheatRsp.act_data.lv), 2);
   assert.equal(resource(world.store, 834502), 88n);
   assert.notEqual(Number(finishCheatRsp.act_data.order.cur_order_tid), 10001);
+
+  // 7. 111003 supports diagonal/non-adjacent drag merge and omitted proto3 zero coords
+  setMiniState(world.store, 'baking:1101002', {
+    lv: 2, stamina: 50, stamina_time: NOW, score: 88, daily_score: 88, day: 0,
+    order_tid: 10001, order_time: NOW, order_end: 0, finish_times: 1, continuous: 1, give_up_list: [],
+    grid: [
+      { x: 4, y: 4, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 5, y: 3, type: 1, cake_type: 1, lv: 1, clicks: 0 }
+    ], received_lv: [], batch_model: 0
+  });
+  const diagReq = await world.service.decode(111003, codec.pack('pb_baking_synthesize_req', { act_id: '1101002', x1: 4, y1: 4, x2: 5, y2: 3 }));
+  const diagRsp = codec.unpack('pb_baking_synthesize_rsp', world.service.execute(111003, diagReq).data);
+  assert.equal(diagRsp.act_data.grids.length, 1);
+  assert.equal(Number(diagRsp.act_data.grids[0].cake_lv), 2);
 });
 
 test('BK2: baking 111003/111004 allow non-adjacent merges, yeast wildcard, and proto3 zero coords/model across 111002/111003/111011/111012/111015', async t => {
