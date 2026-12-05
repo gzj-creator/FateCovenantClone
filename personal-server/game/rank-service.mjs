@@ -126,10 +126,11 @@ function ensureTables(db) {
 }
 
 function configFor(tables, rankId) {
-  const config = tables?.configs?.get?.(rankId);
-  if (!config) invalid('Ranking is not configured');
-  const typeId = Number(config.type ?? rankId);
-  const type = tables?.typeConfigs?.get?.(typeId);
+  const config = tables?.configs?.get?.(rankId) ?? null;
+  const type = (config?.type != null ? tables?.typeConfigs?.get?.(Number(config.type)) : null)
+    ?? tables?.typeConfigs?.get?.(rankId)
+    ?? null;
+  if (!config && !type) invalid('Ranking is not configured');
   const showCount = Math.max(1, Math.min(1000, Number(type?.show_rank_num || 100)));
   const rawMaxRank = Number(type?.max_rank ?? 0);
   return {
@@ -244,13 +245,168 @@ function buildSprintRankItems(gameTables) {
 
 function addMinigameScore(scores, rankTables, rankId, rawScore, { allowZero = false } = {}) {
   const id = Number(rankId ?? 0);
-  if (!Number.isSafeInteger(id) || id <= 0 || !rankTables?.configs?.has?.(id)) return;
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+  if (!rankTables?.configs?.has?.(id) && !rankTables?.typeConfigs?.has?.(id)) return;
   const num = Number(rawScore ?? 0);
   if (!Number.isSafeInteger(num) || num < 0) return;
   if (num === 0 && !allowZero) return;
   const value = BigInt(num);
   const prev = scores.get(id);
   if (prev === undefined || value > prev) scores.set(id, value);
+}
+
+function totalRecruitCount(model, codec, gameTables) {
+  try {
+    const roleStats = [...(gameTables?.CountStatistics?.values?.() ?? [])]
+      .filter(row => !row.custom_login && Number(row.type) === 0);
+    const slot = roleStats.findIndex(row => Number(row.tid) === 1) + 1;
+    if (slot <= 0) return 0;
+    const mod = new Map(model.state.modules.value).get(21);
+    const payload = mod?.value?.[slot];
+    if (payload == null) return 0;
+    const data = codec.unpack('pb_count_statics_data', rawBinary(payload));
+    let total = 0;
+    for (const row of data.list ?? []) total += Math.max(0, Number(row?.total ?? 0));
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+function hunterArenaScore(db, roleId) {
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hunter_arena_state'").get()) return 0;
+    return Number(db.prepare('SELECT score FROM hunter_arena_state WHERE role_id=?').get(roleId)?.score ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+function tournamentScore(db, roleId) {
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tournament_role'").get()) return 0;
+    return Number(db.prepare('SELECT score FROM tournament_role WHERE role_id=?').get(roleId)?.score ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+function treasureHuntScore(db, roleId) {
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exploration_act_state'").get()) return 0;
+    const row = db.prepare("SELECT payload FROM exploration_act_state WHERE role_id=? AND module='treasure_hunt' LIMIT 1").get(roleId);
+    if (!row?.payload) return 0;
+    const state = JSON.parse(row.payload);
+    return Math.max(0, Number(state.box_award_num ?? 0) + Number(state.normal_award_num ?? 0));
+  } catch {
+    return 0;
+  }
+}
+
+function equipScore(model, codec) {
+  try {
+    const mod = new Map(model.state.modules.value).get(26);
+    if (!mod) return 0;
+    const bytes = Array.isArray(mod.value) && mod.value.length ? rawBinary(mod.value[0]) : rawBinary(mod);
+    if (!bytes.length) return 0;
+    const data = codec.unpack('pb_role_equip', bytes);
+    let total = 0;
+    for (const eq of data.equips ?? []) {
+      total += Math.max(1, Number(eq.level ?? 1) + Number(eq.star ?? 0) * 10 + Number(eq.refine_lv ?? 0) * 5);
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+function relicScores(db, roleId) {
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relic_depot'").get()) return { count: 0, power: 0 };
+    const rows = db.prepare('SELECT level, star FROM relic_depot WHERE role_id=?').all(roleId);
+    let power = 0;
+    for (const row of rows) power += Math.max(1, Number(row.level ?? 1) * 10 + Number(row.star ?? 0) * 50);
+    return { count: rows.length, power };
+  } catch {
+    return { count: 0, power: 0 };
+  }
+}
+
+function petScore(model, codec) {
+  try {
+    const mod = new Map(model.state.modules.value).get(158);
+    if (!mod) return 0;
+    const bytes = Array.isArray(mod.value) && mod.value.length ? rawBinary(mod.value[0]) : rawBinary(mod);
+    if (!bytes.length) return 0;
+    const data = codec.unpack('pb_pet_develop_data', bytes);
+    let total = 0;
+    for (const pet of data.pets ?? []) {
+      total += Math.max(1, Number(pet.level ?? 1) + Number(pet.star ?? 0) * 10 + Number(pet.book_level ?? 0) * 5);
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+function treasureScore(model, codec) {
+  try {
+    const mod = new Map(model.state.modules.value).get(534);
+    if (!mod) return 0;
+    const bytes = Array.isArray(mod.value) && mod.value.length ? rawBinary(mod.value[0]) : rawBinary(mod);
+    if (!bytes.length) return 0;
+    const data = codec.unpack('pb_treasure_data', bytes);
+    let total = 0;
+    for (const item of data.cards ?? data.treasures ?? []) {
+      total += Math.max(1, Number(item.level ?? 1) + Number(item.star ?? 0) * 10);
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+function timeTempleStars(db, roleId) {
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='time_temple_state'").get()) return 0;
+    const row = db.prepare('SELECT data FROM time_temple_state WHERE role_id=?').get(roleId);
+    if (!row?.data) return 0;
+    const state = JSON.parse(row.data);
+    return Math.max(0, Number(state.total_stars ?? state.stars ?? 0));
+  } catch {
+    return 0;
+  }
+}
+
+function heroDevScore(model) {
+  let total = 0;
+  for (const hero of model.heroInfo?.hero_list ?? []) {
+    total += Math.max(0, Number(hero.level ?? 0) + Number(hero.star ?? 0) * 10 + Number(hero.breakthrough_level ?? 0) * 5);
+  }
+  return total;
+}
+
+const CAMP_HERO_RANK_IDS = Object.freeze({ 1: 4, 2: 5, 3: 6, 4: 7, 5: 8, 6: 39 });
+
+function collectCampHeroPowers(model, heroTables, attributeTables, globalAttrsForModel, rankTables, scores) {
+  const heroes = model.heroInfo?.hero_list ?? [];
+  if (!heroes.length) return;
+  const globalAttrs = typeof globalAttrsForModel === 'function' ? globalAttrsForModel(model) : globalAttrsForModel;
+  const campBest = new Map();
+  for (const hero of heroes) {
+    const cfg = heroTables?.Hero?.get?.(Number(hero.tid));
+    const camp = Number(cfg?.camp ?? 0);
+    const rankId = CAMP_HERO_RANK_IDS[camp];
+    if (!rankId || !rankTables?.configs?.has?.(rankId)) continue;
+    try {
+      const fakeLineup = { type: 1, fighter_list: [{ hero_id: String(hero.uid ?? hero.tid), index: 1 }] };
+      const power = assembleLineup({ model, lineup: fakeLineup, heroTables, attributeTables, globalAttrs }).totalPower;
+      if (Number.isSafeInteger(power) && power > (campBest.get(rankId) ?? 0)) campBest.set(rankId, power);
+    } catch {}
+  }
+  for (const [rankId, power] of campBest.entries()) {
+    if (power > 0) scores.set(rankId, BigInt(power));
+  }
 }
 
 function collectMinigameScores(db, roleId, minigameTables, rankTables, nowMs, scores) {
@@ -291,6 +447,9 @@ function collectMinigameScores(db, roleId, minigameTables, rankTables, nowMs, sc
     } else if (row.kind === 'dream_trial') {
       const cfg = minigameTables.dreamTrial?.Version?.byTid?.get(version) ?? minigameTables.dreamTrial?.Version?.rows?.[0];
       if (cfg) addMinigameScore(scores, rankTables, cfg.player_rank, state.score);
+    } else if (row.kind === 'homeland') {
+      const cfg = minigameTables.homelandAct?.Version?.byTid?.get(version) ?? minigameTables.homelandAct?.Version?.rows?.[0];
+      if (cfg) addMinigameScore(scores, rankTables, cfg.rank_type, state.score ?? state.lv ?? 0);
     }
   }
 }
@@ -387,8 +546,45 @@ export function createRankService({
     }
     const swapRank = swapArenaRank(db, model.state.roleId);
     if (Number.isSafeInteger(swapRank) && swapRank > 0) {
-      scores.set(RANK_IDS.SWAP_ARENA, BigInt(swapRank));
+      for (const id of [RANK_IDS.SWAP_ARENA, 100, 152, 193]) {
+        if (tables?.configs?.has?.(id)) scores.set(id, BigInt(swapRank));
+      }
     }
+    const hunterScore = hunterArenaScore(db, model.state.roleId);
+    const tourScore = tournamentScore(db, model.state.roleId);
+    const pvpScore = Math.max(hunterScore, tourScore);
+    if (Number.isSafeInteger(hunterScore) && hunterScore > 0 && tables?.configs?.has?.(RANK_IDS.ARENA)) {
+      scores.set(RANK_IDS.ARENA, BigInt(hunterScore));
+    }
+    if (Number.isSafeInteger(pvpScore) && pvpScore > 0) {
+      for (const id of [95, 101, 178, 194]) {
+        if (tables?.configs?.has?.(id)) scores.set(id, BigInt(pvpScore));
+      }
+    }
+    const recruitTotal = totalRecruitCount(model, codec, gameTables);
+    if (Number.isSafeInteger(recruitTotal) && recruitTotal > 0 && tables?.configs?.has?.(23)) {
+      scores.set(23, BigInt(recruitTotal));
+    }
+    const huntScore = treasureHuntScore(db, model.state.roleId);
+    if (Number.isSafeInteger(huntScore) && huntScore > 0 && tables?.configs?.has?.(RANK_IDS.TREASURE_HUNT)) {
+      scores.set(RANK_IDS.TREASURE_HUNT, BigInt(huntScore));
+    }
+    const eqScore = equipScore(model, codec);
+    if (Number.isSafeInteger(eqScore) && eqScore > 0 && tables?.configs?.has?.(RANK_IDS.EQUIP)) {
+      scores.set(RANK_IDS.EQUIP, BigInt(eqScore));
+    }
+    const relic = relicScores(db, model.state.roleId);
+    if (relic.count > 0 && tables?.configs?.has?.(RANK_IDS.RELIC)) scores.set(RANK_IDS.RELIC, BigInt(relic.count));
+    if (relic.power > 0 && tables?.configs?.has?.(RANK_IDS.RELIC_POWER)) scores.set(RANK_IDS.RELIC_POWER, BigInt(relic.power));
+    const pet = petScore(model, codec);
+    if (pet > 0 && tables?.configs?.has?.(RANK_IDS.PET_SCORE)) scores.set(RANK_IDS.PET_SCORE, BigInt(pet));
+    const treasure = treasureScore(model, codec);
+    if (treasure > 0 && tables?.configs?.has?.(RANK_IDS.TREASURE_SCORE)) scores.set(RANK_IDS.TREASURE_SCORE, BigInt(treasure));
+    const temple = timeTempleStars(db, model.state.roleId);
+    if (temple > 0 && tables?.configs?.has?.(RANK_IDS.TIME_TEMPLE_STAR)) scores.set(RANK_IDS.TIME_TEMPLE_STAR, BigInt(temple));
+    const heroDev = heroDevScore(model);
+    if (heroDev > 0 && tables?.configs?.has?.(RANK_IDS.HERO_DEV)) scores.set(RANK_IDS.HERO_DEV, BigInt(heroDev));
+    collectCampHeroPowers(model, heroTables, attributeTables, globalAttrsForModel, tables, scores);
     if (model.resources instanceof Map) {
       for (const [rankId, itemIds] of sprintRankItems.entries()) {
         if (!tables?.configs?.has?.(rankId)) continue;
