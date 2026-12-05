@@ -34,6 +34,8 @@ import { readRelicTables } from '../config/relic-tables.mjs';
 import { createCabinService, CAMPSITE_MODULE_ID } from './cabin-service.mjs';
 import { createHouseAssistantService, HOUSE_ASSISTANT_MODULE_ID } from './house-assistant-service.mjs';
 import { readHouseAssistantTables } from '../config/house-assistant-tables.mjs';
+import { createAssistantService, ASSISTANT_COMMANDS } from './assistant-service.mjs';
+import { readAssistantTables } from '../config/assistant-tables.mjs';
 import { createRankService } from './rank-service.mjs';
 import { createRankAchieveService } from './rank-achieve-service.mjs';
 import { createFirstWeekGoalService, FIRST_WEEK_GOAL_FEATURE_ID } from './first-week-goal-service.mjs';
@@ -58,6 +60,7 @@ import { createActivityScheduleOperations, OPERATIONS_BASELINE } from './activit
 import { createPlayerOperations } from './player-operations.mjs';
 import { resolveR1ActivityOccurrences } from '../config/activity-explicit-occurrences.mjs';
 import { createActivitySettlementService } from './activity-settlement-service.mjs';
+import { createDefaultSettlementFamilies } from './activity-settlement-families.mjs';
 import { createActivityOnlineSync, removeActivityLoginRows } from './activity-online-sync.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { backupSqlite } from './db-backup.mjs';
@@ -772,6 +775,13 @@ export function createLocalGame({
     tables: readHouseAssistantTables(),
     now: clock
   });
+  const assistant = createAssistantService({
+    store,
+    codec,
+    tables: readAssistantTables(),
+    now: clock,
+    logger
+  });
   const ranks = createRankService({ codec, store, heroTables, attributeTables, globalAttrsForModel: tacticsGlobalAttrs, now: clock, logger });
   const rankAchieve = createRankAchieveService({
     store, codec, tables: readRankAchieveTables(), resourceTables: tables, now: clock, logger
@@ -1056,7 +1066,7 @@ export function createLocalGame({
   const timeTemple=createTimeTempleService({store,codec,publish});
   const voucher=localWallet?createVoucherService({store,tables,logger}):undefined;
   const mail=createMailService({store,codec,tables,voucher,publish,now:secondsClock,logger});
-  activitySettlement=createActivitySettlementService({store,activityStore,mail,families:[],now:clock,logger});
+  activitySettlement=createActivitySettlementService({store,activityStore,mail,families:createDefaultSettlementFamilies(),now:clock,logger});
   const standardPermit=createPermitService({codec,tables,now:secondsClock});
   const monthPermit=createMonthPermitService({codec,tables,calendar});
   const monthPermitRepair=store.hasRoles()
@@ -3684,6 +3694,33 @@ export function createLocalGame({
         }
         return;
       }
+      if (assistant.supports(type)) {
+        try {
+          if (type === ASSISTANT_COMMANDS.SET_FUNC) {
+            const result = assistant.setFunc(request.data);
+            send(seq, result.data);
+            log({ event: 'assistant_committed', type, seq, updatedTids: result.updatedTids });
+          } else if (type === ASSISTANT_COMMANDS.DO_COMMAND) {
+            const result = assistant.doCommand(request.data);
+            send(seq, result.data);
+            log({ event: 'assistant_committed', type, seq, tid: result.tid, count: result.count });
+          } else {
+            let arg;
+            if (request.data?.length) {
+              const decoded = await decodeEtf(request.data);
+              arg = decoded?.value ?? decoded;
+            }
+            const result = assistant.startTry(arg);
+            send(seq, await encodeEtf(result.value));
+            log({ event: 'assistant_committed', type, seq, openTime: result.openTime });
+          }
+        } catch (error) {
+          const code = error instanceof GameError ? error.code : 2;
+          send(seq, Buffer.alloc(0), { err: code });
+          log({ event: 'assistant_rejected', type, seq, code, message: error.message });
+        }
+        return;
+      }
       if (recruit.supports(type)) {
         try {
           let input;
@@ -4109,6 +4146,7 @@ export function createLocalGame({
       arenaContest,
       artifact,
       artifactDrawAct,
+      assistant,
       battleRecords,
       benefitCommerce,
       buySkinAct,

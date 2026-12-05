@@ -189,6 +189,10 @@ function resetStaleProgress(modules, codec, nowSeconds) {
   for (const id of CAPTURED_PLAYER_MODULES) {
     if (modules.has(id)) clearModule(modules, id);
   }
+  modules.set(151, {
+    value: [serializedBinary(codec.pack('pb_assistant_data', { func_list: [], open_time: '0' }))],
+    improper: false
+  });
   modules.set(547, emptySerialized());
   resetPermits(modules, codec, nowSeconds);
 }

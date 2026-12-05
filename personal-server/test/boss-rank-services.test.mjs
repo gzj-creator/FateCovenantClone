@@ -85,7 +85,9 @@ test('WorldBoss enter, damage history, kill receive and achievement use real rec
   assert.equal(history.rank_list.length > 0, true);
   const diamonds = resource(fixture.store, 101500);
   const kill = await service.execute(91803);
-  assert.equal(codec.unpack('pb_world_boss_receive_kill_back', kill.data).person.receive_boss_tid, 1);
+  const killBack = codec.unpack('pb_world_boss_receive_kill_back', kill.data);
+  assert.equal(killBack.person.receive_boss_tid, 1);
+  assert.equal(killBack.person.rank_list[0].self_rank, 1);
   assert.equal(resource(fixture.store, 101500), diamonds + 300n);
   await assert.rejects(service.execute(91803), error => error.code === 5);
   const achievement = await service.execute(91805, { tid_list: [1] });

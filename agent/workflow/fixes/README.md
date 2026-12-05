@@ -156,6 +156,8 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | CT1 | 主线第四章通关奖励（9005 / 12020001）无法领取与通用任务奖励丢失 | [chapter-common-task-claim-20261203.md](chapter-common-task-claim-20261203.md) | 修复 `passedChapterCount`/`chapterState`/`PASSED_SECTION_PROGRESS` 包含已通关末关，还原四组 CommonTask 字节码奖励（`12020001` 发 `2002×10`）；55/55 专项通过，部署后待 APK 验收 |
 | AF1/DF1 | 圣器共鸣（37069）配置出错与钻石基金（532 / 93201 / 93202）买后全显示已领取 | [artifact-fetter-and-diamond-fund-20261204.md](artifact-fetter-and-diamond-fund-20261204.md) | `37069` 改为支持直接传 `Fetter.tid`；钻石基金购买与登录回填按日生成 `day_award` 并接入 `93201/93202` 领奖；专项回归通过，部署后待 APK 验收 |
 | BF1 | 商城通行证、图鉴一键提升、七日指引英雄计数、团长装扮与热门阵容位图 | [batch-five-live-fixes-20261204.md](batch-five-live-fixes-20261204.md) | 补齐 `401600` 战令经验与虚红点清理、`645` 多星一步提升、七日指引 `progress_fun`、`82602-82604` 模块 110 装扮、`91402` 0-based 领取位图；专项通过，部署后待 APK 验收 |
+| RA1 | 兔兔助手高级版点击“开始处理”显示配置出错 | [rabbit-assistant-config-error-20261206.md](rabbit-assistant-config-error-20261206.md) | 导出 `AssistantTable`，新增模块 `151` 与 `88901/88902/88903` 服务；7/7 临时 TCP 及 `check:command-dispatch` 通过，已部署一服、APK 待验收 |
+| RK1 | 活动排行榜未上榜、`TypeConfig` 索引错位与世界 Boss `self_rank=0` | [activity-leaderboard-rules-20261206.md](activity-leaderboard-rules-20261206.md) | 修复 `config.type` 外键与 `max_rank=0` 截断，补齐冲榜/小游戏/烘焙小屋/大厅养成/公会红包榜同步与烘焙结算邮件；30/30 通过，已部署一服、APK 待验收 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 

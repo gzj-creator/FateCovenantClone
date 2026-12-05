@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGameCodec } from '../protocol/game-codec.mjs';
 import { createRankService } from '../game/rank-service.mjs';
+import { createBakingSettlementFamily } from '../game/activity-settlement-families.mjs';
 import { readRankTables, RANK_IDS } from '../config/rank-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { grantResources } from '../game/resources.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 
 const codec = createGameCodec(), tables = readRankTables();
@@ -38,21 +41,23 @@ test('authoritative mission state produces a persistent real rank and survives r
   assert.deepEqual(objs(unpack(reopened, 2000, [RANK_IDS.MISSION], 'rank_to_client')), objs(board));
 });
 
-test('score ordering uses value, configured direction, minimum value and numeric tie breaker', t => {
+test('score ordering uses value, configured direction via Config.type, minimum value and numeric tie breaker', t => {
   const { service } = setup(t);
   for (const [participantId, value] of [[100003, 50], [100002, 50], [100004, 100], [100005, -1]]) {
     if (value < 0) continue;
-    service.recordScore({ rankId: RANK_IDS.SWAP_ARENA, participantId, value, serverId: 1 });
+    service.recordScore({ rankId: RANK_IDS.ARENA, participantId, value, serverId: 1 });
   }
-  const board = unpack(service, 2002, [RANK_IDS.SWAP_ARENA, 2], 'rank_to_client');
+  const board = unpack(service, 2002, [RANK_IDS.ARENA, 2], 'rank_to_client');
   assert.deepEqual(objs(board).map(item => item.id), ['100004', '100002']);
   assert.equal(board.total, '3');
 
-  service.recordScore({ rankId: 62, participantId: 100002, value: 2 });
-  service.recordScore({ rankId: 62, participantId: 100003, value: 1 });
-  const reverse = unpack(service, 2002, [62, 10], 'rank_to_client');
+  // SWAP_ARENA (rankId=53) has Config.type=36 -> TypeConfig[36].is_reverse_rank=true
+  // (smaller rank number beats larger rank number).
+  service.recordScore({ rankId: RANK_IDS.SWAP_ARENA, participantId: 100002, value: 2 });
+  service.recordScore({ rankId: RANK_IDS.SWAP_ARENA, participantId: 100003, value: 1 });
+  const reverse = unpack(service, 2002, [RANK_IDS.SWAP_ARENA, 10], 'rank_to_client');
   assert.deepEqual(objs(reverse).map(item => item.value), ['1', '2']);
-  assert.throws(() => service.recordScore({ rankId: RANK_IDS.SWAP_ARENA, participantId: 100002, value: -1 }), error => error.code === 1);
+  assert.throws(() => service.recordScore({ rankId: RANK_IDS.ARENA, participantId: 100002, value: -1 }), error => error.code === 1);
   assert.throws(() => service.execute(2000, [999999]), error => error.code === 1);
 });
 
@@ -60,7 +65,7 @@ test('R1 tie-break uses the first submitted time at the same score and keeps it 
   let clock = 1_800_000_000_000;
   const fixture = createGameFixture(t, codec, { prefix: 'fc-rank-tie-' });
   const service = createRankService({ codec, store: fixture.store, tables, now: () => clock });
-  const rankId = RANK_IDS.SWAP_ARENA;
+  const rankId = RANK_IDS.ARENA;
 
   for (const participantId of [100003, 100002, 100001]) {
     clock += 1_000;
@@ -205,4 +210,157 @@ test('malformed rank requests are rejected without client supplied state', t => 
   for (const [type, input] of [[2000, []], [2000, [0]], [2002, [RANK_IDS.POWER]], [2002, [RANK_IDS.POWER, 0]], [2005, [RANK_IDS.PET_SCORE]], [2006, []], [2007, [RANK_IDS.POWER]], [2008, [RANK_IDS.POWER]], [2010, [100001, []]], [2011, [0]]]) {
     assert.throws(() => service.execute(type, input), error => error.code === 1);
   }
+});
+
+test('sprint score items and extended progression ranks sync authoritatively for sole player', t => {
+  const { fixture, service } = setup(t);
+  const gameTables = readGameTables();
+  fixture.store.transaction(model => {
+    grantResources(model, [[1581000, 120], [1601000, 60]], gameTables);
+  });
+
+  const sprint265 = unpack(service, 2000, [265], 'rank_to_client');
+  assert.equal(sprint265.self_rank, 1);
+  assert.equal(sprint265.self_value, '120');
+  assert.deepEqual(objs(sprint265).map(item => [item.id, item.value]), [['100001', '120']]);
+
+  const sprint268 = unpack(service, 2000, [268], 'rank_to_client');
+  assert.equal(sprint268.self_rank, 1);
+  assert.equal(sprint268.self_value, '60');
+
+  const lineupPower = unpack(service, 2000, [29], 'rank_to_client');
+  assert.equal(lineupPower.self_rank, 1);
+  assert.ok(BigInt(lineupPower.self_value) > 0n);
+
+  const lineupLv = unpack(service, 2000, [28], 'rank_to_client');
+  assert.equal(lineupLv.self_rank, 1);
+  assert.ok(BigInt(lineupLv.self_value) > 0n);
+});
+
+test('baking house and minigame activity scores sync to rank_entries and reset daily board across game day', t => {
+  let clock = Date.parse('2026-12-06T02:00:00Z'); // 10:00 UTC+8
+  const fixture = createGameFixture(t, codec, { prefix: 'fc-rank-baking-' });
+  const service = createRankService({ codec, store: fixture.store, tables, now: () => clock });
+  const dayNow = Math.floor((clock / 1000 + 8 * 3600 - 5 * 3600) / 86400);
+
+  // Fresh account without minigame_act_state table returns empty board cleanly
+  const before = unpack(service, 2000, [439], 'rank_to_client');
+  assert.equal(Number(before.self_rank ?? 0), 0);
+  assert.equal((before.rank_list ?? []).length, 0);
+
+  fixture.store.inspect(db => {
+    db.exec(`CREATE TABLE IF NOT EXISTS minigame_act_state (
+      role_id INTEGER NOT NULL, act_key TEXT NOT NULL, kind TEXT NOT NULL,
+      data TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(role_id, act_key)
+    )`);
+    db.prepare('INSERT INTO minigame_act_state VALUES (?,?,?,?,?)').run(
+      100001, 'baking:1101002', 'baking',
+      JSON.stringify({ act_id: 1101002, version: 2, lv: 2, score: 110, daily_score: 110, day: dayNow }),
+      Math.floor(clock / 1000)
+    );
+    db.prepare('INSERT INTO minigame_act_state VALUES (?,?,?,?,?)').run(
+      100001, 'gopher:1001', 'gopher',
+      JSON.stringify({ version: 1, score: 45, day: dayNow }),
+      Math.floor(clock / 1000)
+    );
+  });
+
+  // Baking House version 2 total (439) and daily (440) + Gopher (233) all rank #1
+  const bakingTotal = unpack(service, 2000, [439], 'rank_to_client');
+  assert.equal(bakingTotal.self_rank, 1);
+  assert.equal(bakingTotal.self_value, '110');
+
+  const bakingDaily = unpack(service, 2000, [440], 'rank_to_client');
+  assert.equal(bakingDaily.self_rank, 1);
+  assert.equal(bakingDaily.self_value, '110');
+
+  const gopherBoard = unpack(service, 2000, [233], 'rank_to_client');
+  assert.equal(gopherBoard.self_rank, 1);
+  assert.equal(gopherBoard.self_value, '45');
+
+  // Next game day: total score (439) stays #1, daily score (440) clears out of ranked list
+  clock += 24 * 60 * 60 * 1000;
+  const nextTotal = unpack(service, 2000, [439], 'rank_to_client');
+  assert.equal(nextTotal.self_rank, 1);
+  assert.equal(nextTotal.self_value, '110');
+
+  const nextDaily = unpack(service, 2000, [440], 'rank_to_client');
+  assert.equal(Number(nextDaily.self_rank ?? 0), 0);
+  assert.equal((nextDaily.rank_list ?? []).length, 0);
+});
+
+test('categories 1-3: PvP, exploration, progression, camp hero power, and homeland 392 sync cleanly', t => {
+  const { fixture, service } = setup(t);
+  fixture.store.inspect(db => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS swap_arena_state (role_id INTEGER PRIMARY KEY, rank INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS hunter_arena_state (role_id INTEGER PRIMARY KEY, score INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS exploration_act_state (
+        role_id INTEGER NOT NULL, module TEXT NOT NULL, act_id INTEGER NOT NULL,
+        payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY(role_id, module, act_id)
+      );
+      CREATE TABLE IF NOT EXISTS relic_depot (role_id INTEGER NOT NULL, uid TEXT NOT NULL, level INTEGER NOT NULL, star INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS minigame_act_state (
+        role_id INTEGER NOT NULL, act_key TEXT NOT NULL, kind TEXT NOT NULL,
+        data TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(role_id, act_key)
+      );
+    `);
+    db.prepare('INSERT OR REPLACE INTO swap_arena_state VALUES (?,?)').run(100001, 1);
+    db.prepare('INSERT OR REPLACE INTO hunter_arena_state VALUES (?,?)').run(100001, 1250);
+    db.prepare('INSERT OR REPLACE INTO exploration_act_state VALUES (?,?,?,?,?,?)').run(
+      100001, 'treasure_hunt', 1, JSON.stringify({ box_award_num: 3, normal_award_num: 12 }), '2026-12-06', '2026-12-06'
+    );
+    db.prepare('INSERT INTO relic_depot VALUES (?,?,?,?)').run(100001, 'r1', 5, 2);
+    db.prepare('INSERT OR REPLACE INTO minigame_act_state VALUES (?,?,?,?,?)').run(
+      100001, 'homeland:1', 'homeland', JSON.stringify({ version: 1, score: 88, lv: 3 }), 1800000000
+    );
+  });
+
+  // Swap arena + cross swap arena (53, 100, 152, 193)
+  for (const id of [53, 100, 152, 193]) {
+    const b = unpack(service, 2000, [id], 'rank_to_client');
+    assert.equal(b.self_rank, 1, `rank ${id} should be #1`);
+    assert.equal(b.self_value, '1');
+  }
+  // Arena + Tournament/Hunter cross sprint (1, 95, 101, 178, 194)
+  for (const id of [1, 95, 101, 178, 194]) {
+    const b = unpack(service, 2000, [id], 'rank_to_client');
+    assert.equal(b.self_rank, 1, `rank ${id} should be #1`);
+    assert.equal(b.self_value, '1250');
+  }
+  // Treasure Hunt (19), Relic (46, 14), Hero Dev (97), Homeland TypeConfig-only (392)
+  assert.equal(unpack(service, 2000, [RANK_IDS.TREASURE_HUNT], 'rank_to_client').self_value, '15');
+  assert.equal(unpack(service, 2000, [RANK_IDS.RELIC], 'rank_to_client').self_value, '1');
+  assert.equal(unpack(service, 2000, [RANK_IDS.RELIC_POWER], 'rank_to_client').self_value, '150');
+  assert.equal(unpack(service, 2000, [RANK_IDS.HERO_DEV], 'rank_to_client').self_rank, 1);
+  assert.equal(unpack(service, 2000, [392], 'rank_to_client').self_value, '88');
+});
+
+test('category 4: baking settlement family snapshots rank_entries and enqueues #1 reward mail', t => {
+  const { fixture, service } = setup(t);
+  service.recordScore({ rankId: 439, participantId: 100001, value: 110, serverId: 1 });
+  const family = createBakingSettlementFamily();
+  assert.equal(family.matches({ family: 'baking' }), true);
+  assert.equal(family.currencyPolicy, 'clear_on_settle');
+
+  const snapshots = [], mails = [];
+  const ctx = {
+    serverId: 1,
+    instance: { family: 'baking', version: 2 },
+    runGlobalStep: (_name, fn) => fixture.store.inspect(db => fn({
+      db,
+      snapshotRanking: (boardKey, rows) => snapshots.push({ boardKey, rows })
+    })),
+    runRoleStep: (roleId, _name, fn) => fn({
+      enqueueMail: msg => mails.push({ roleId, ...msg })
+    })
+  };
+  family.settle(ctx);
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].boardKey, 'baking_score_439');
+  assert.deepEqual(snapshots[0].rows, [{ roleId: 100001, rank: 1, score: '110' }]);
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].roleId, 100001);
+  assert.ok(Array.isArray(mails[0].awards) && mails[0].awards.length > 0);
 });

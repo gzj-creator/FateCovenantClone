@@ -219,11 +219,21 @@ export function createWorldBossService({
       const state = readState(db, model.state.roleId);
       state.received[String(unclaimed.boss_tid)] = true;
       writeState(db, model.state.roleId, state, now());
+      const totals = new Map();
+      for (const row of db.prepare('SELECT role_id,damage FROM world_boss_daily WHERE boss_tid=?').all(Number(unclaimed.boss_tid))) {
+        const rid = String(row.role_id);
+        totals.set(rid, (totals.get(rid) ?? 0n) + BigInt(String(row.damage)));
+      }
+      const selfKey = String(model.state.roleId);
+      if (!totals.has(selfKey)) totals.set(selfKey, BigInt(String(unclaimed.damage ?? 0)));
+      const order = [...totals].sort((a, b) => a[1] === b[1] ? (a[0] < b[0] ? -1 : 1) : (a[1] > b[1] ? -1 : 1));
+      const selfRankIndex = order.findIndex(([rid]) => rid === selfKey);
+      const selfRank = selfRankIndex >= 0 ? selfRankIndex + 1 : 0;
       const value = {
         person: {
           atk_count: { count: 0, time: '0' }, receive_boss_tid: Number(unclaimed.boss_tid),
           attach_skill: [], max_damage: String(state.maxDamage ?? '0'),
-          rank_list: [{ boss_tid: Number(unclaimed.boss_tid), self_rank: 0, self_value: String(unclaimed.damage) }],
+          rank_list: [{ boss_tid: Number(unclaimed.boss_tid), self_rank: selfRank, self_value: String(unclaimed.damage) }],
           history_max_damage: String(state.maxDamage ?? '0'), last_atk_time: '0',
           receive_ref_day: String(unclaimed.day_index), period_fight_times: 0, achievements: Buffer.alloc(0)
         },
