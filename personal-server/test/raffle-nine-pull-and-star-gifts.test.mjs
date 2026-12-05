@@ -125,8 +125,11 @@ test('HD1: HundredDraw StarTask 544701 (16005 with extra_param "[1102002]") and 
   assert.ok(gift544701.value.res.changes.some(c => c.tid === '22002' && c.diff_num === '1'), '544701 must grant StarTask pay_award1 (22002 x 1)');
   const flag135 = gift544701.value.extra_ret_list.find(e => Number(e.flag) === 135);
   assert.ok(flag135, '544701 must emit flag 135 HundredDrawActMgr sync');
-  const limitInfo = codec.unpack('pb_recharge_limit_info', Buffer.isBuffer(flag135.data) ? flag135.data : Buffer.from(flag135.data, 'base64'));
-  assert.equal(limitInfo.buy_num_list.find(r => Number(r.recharge_id) === 544701)?.buy_num, 1);
+  const syncActData = codec.unpack('pb_hundred_draw_act_data', Buffer.isBuffer(flag135.data) ? flag135.data : Buffer.from(flag135.data, 'base64'));
+  assert.equal(String(syncActData.act_id), '1102002');
+  const row544701 = syncActData.buy_limit_info.buy_num_list.find(r => Number(r.recharge_id) === 544701);
+  assert.equal(row544701?.buy_num, 1);
+  assert.ok(Number(row544701?.refresh_time) > nowSec, 'refresh_time must be in the future');
 
   // Repeat purchase rejects with 307
   await assert.rejects(
@@ -197,6 +200,8 @@ test('US1: UpStarGift type 54 accepts bracketed "[actId]" extra_param, updates m
   }), { connection: 'conn-2', seq: 1 });
   const flag54 = res.value.extra_ret_list.find(e => Number(e.flag) === 54);
   assert.ok(flag54, 'type 54 UpStarGift must emit flag 54 sync');
-  const limitInfo = codec.unpack('pb_recharge_limit_info', Buffer.isBuffer(flag54.data) ? flag54.data : Buffer.from(flag54.data, 'base64'));
-  assert.equal(limitInfo.buy_num_list.find(r => Number(r.recharge_id) === product.tid)?.buy_num, 1);
+  const syncUpStar = codec.unpack('pb_time_limit_up_star', Buffer.isBuffer(flag54.data) ? flag54.data : Buffer.from(flag54.data, 'base64'));
+  const upStarRow = syncUpStar.buy_limit_info.buy_num_list.find(r => Number(r.recharge_id) === product.tid);
+  assert.equal(upStarRow?.buy_num, 1);
+  assert.ok(Number(upStarRow?.refresh_time) > nowSec, 'refresh_time must be in the future');
 });

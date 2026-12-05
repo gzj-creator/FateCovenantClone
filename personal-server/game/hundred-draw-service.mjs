@@ -239,8 +239,10 @@ export function createHundredDrawService({
 
   function rechargeInfo(activityId, db = null) {
     const counts = giftBuyCounts(activityId, db);
+    const at = seconds();
     const window = loginWindows.get(Number(activityId));
-    const refreshTime = Number(window?.end ?? 0);
+    const windowEnd = Number(window?.end ?? 0);
+    const refreshTime = windowEnd > at ? windowEnd : at + 365 * 86400;
     const buyNumList = [...counts.entries()]
       .filter(([, count]) => count > 0)
       .sort((left, right) => left[0] - right[0])
@@ -748,10 +750,18 @@ export function createHundredDrawService({
   }
 
   function rechargeExtra(activityId, db = null) {
-    return {
-      flag: rechargeHandle,
-      data: codec.pack('pb_recharge_limit_info', rechargeInfo(activityId, db))
+    const id = Number(activityId);
+    const config = configuration(id);
+    const at = seconds();
+    const read = database => {
+      const roleId = store.currentRoleId?.() ?? store.read().state.roleId;
+      const state = stateRow(database, roleId, id, at);
+      return {
+        flag: rechargeHandle,
+        data: codec.pack('pb_hundred_draw_act_data', actData(state, config, database))
+      };
     };
+    return db ? read(db) : store.inspect(read);
   }
 
   function decode(type, bytes) {

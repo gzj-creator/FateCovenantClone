@@ -32,8 +32,8 @@
 
 - [recruit-service.mjs](../../../personal-server/game/recruit-service.mjs)：`drawRaffleTicket` 返回未合并的 `res: { changes, is_overflow: false }`，保留每次抽取的独立 `pb_res_change`。
 - [welfare-service.mjs](../../../personal-server/game/welfare-service.mjs) 与 [gateway.mjs](../../../personal-server/game/gateway.mjs)：兼容单元素正整数数组 `"[actId]"`（JSON 与 ETF 列表），并识别 `isHundredDrawGift` / `isUpStarGift`。
-- [hundred-draw-service.mjs](../../../personal-server/game/hundred-draw-service.mjs)：新增 `isConfiguredGift` / `isGiftRunning` / `assertGiftAvailable`（含星级门槛 `311` 与 `pay_award_1..3` 解析）/ `giftPurchaseCount` / `recordGiftPurchase` / `rechargeExtra`（`flag: 135`），并在 `actData` 中下发 `buy_limit_info`。
-- [up-star-gift-service.mjs](../../../personal-server/game/up-star-gift-service.mjs)：新增 `isConfiguredGift` 与 `recordGiftPurchase`，购买 `type: 54` 礼包时同步更新模块 92 `buy_limit_info` 并返回 `flag: 54`。
+- [hundred-draw-service.mjs](../../../personal-server/game/hundred-draw-service.mjs)：新增 `isConfiguredGift` / `isGiftRunning` / `assertGiftAvailable`（含星级门槛 `311` 与 `pay_award_1..3` 解析）/ `giftPurchaseCount` / `recordGiftPurchase` / `rechargeExtra`（`flag: 135` 下发完整 `pb_hundred_draw_act_data` 且 `buy_limit_info.refresh_time > at`），并在 `actData` 中下发 `buy_limit_info`。
+- [up-star-gift-service.mjs](../../../personal-server/game/up-star-gift-service.mjs)：新增 `isConfiguredGift` 与 `recordGiftPurchase`，购买 `type: 54` 礼包时同步更新模块 92 `buy_limit_info`（`refresh_time > at`）并返回 `flag: 54`（完整 `pb_time_limit_up_star`）。
 - [wallet-service.mjs](../../../personal-server/game/wallet-service.mjs) 与 [gateway.mjs](../../../personal-server/game/gateway.mjs)：将 `hundredDraw` 与 `upStarGift` 接入 `wallet`（`supported`、`assertPurchaseAvailable`、`buy`、`purchaseGift`、`extra_params` 活动 ID 回显），并刷新 `command-dispatch-audit.json`。
 
 ## 5. 验证等级

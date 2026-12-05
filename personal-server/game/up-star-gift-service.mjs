@@ -619,19 +619,25 @@ export function createUpStarGiftService({ store, codec, tables, upStarTables, ca
     if (!state.master) return null;
     const entry = (state.master.info_list ?? []).find(candidate => Number(candidate.version) === Number(giftRow.version));
     if (!entry) return null;
+    const existingRefresh = Number(entry.buy_limit_info?.refresh_time ?? 0);
+    const refreshTime = existingRefresh > at ? existingRefresh : at + 365 * 86400;
     const limit = entry.buy_limit_info && typeof entry.buy_limit_info === 'object'
-      ? { refresh_time: Number(entry.buy_limit_info.refresh_time ?? 0), buy_num_list: [...(entry.buy_limit_info.buy_num_list ?? [])] }
-      : { refresh_time: 0, buy_num_list: [] };
+      ? { refresh_time: refreshTime, buy_num_list: [...(entry.buy_limit_info.buy_num_list ?? [])] }
+      : { refresh_time: refreshTime, buy_num_list: [] };
     const existing = limit.buy_num_list.find(item => Number(item.recharge_id) === Number(productId));
-    if (existing) existing.buy_num = Number(existing.buy_num ?? 0) + Number(buyNum);
-    else limit.buy_num_list.push({ recharge_id: Number(productId), buy_num: Number(buyNum), refresh_time: limit.refresh_time, used_extra_times: 0 });
+    if (existing) {
+      existing.buy_num = Number(existing.buy_num ?? 0) + Number(buyNum);
+      existing.refresh_time = refreshTime;
+    } else {
+      limit.buy_num_list.push({ recharge_id: Number(productId), buy_num: Number(buyNum), refresh_time: refreshTime, used_extra_times: 0 });
+    }
     entry.buy_limit_info = limit;
     state.group.module_login_data = encodeMaster(state.master);
     modules.set(UP_STAR_GIFT_MODULE_ID, serializedBinary(codec.pack('pb_act_login', activity)));
     model.state.modules.value = [...modules];
     return {
       activityId: Number(entry.act_id) || 0,
-      extra: { flag: rechargeHandle, data: codec.pack('pb_recharge_limit_info', limit) }
+      extra: { flag: rechargeHandle, data: codec.pack('pb_time_limit_up_star', wireEntry(entry)) }
     };
   }
 
