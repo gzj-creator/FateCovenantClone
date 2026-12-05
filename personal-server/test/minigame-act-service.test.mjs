@@ -1044,4 +1044,144 @@ test('BK1: baking version 2 (1101002) uses area_library=1 for 111005, supports 1
   assert.notEqual(Number(finishCheatRsp.act_data.order.cur_order_tid), 10001);
 });
 
+test('BK2: baking 111003/111004 allow non-adjacent merges, yeast wildcard, and proto3 zero coords/model across 111002/111003/111011/111012/111015', async t => {
+  const world = setup(t, { extraRunning: { 1101002: { type: 1101, version: 2 } } });
+  const order = minigameTables.baking.Order.byTid.get(10001);
+  const [reqCakeType, reqCakeLv] = order.cake_list[0].map(Number);
+
+  // 1. Non-adjacent 111003 merges: diagonal (4,4)->(5,3) and across-board (5,3)->(1,0) where proto3 omits y2=0.
+  setMiniState(world.store, 'baking:1101002', {
+    lv: 1, stamina: 50, stamina_time: NOW, score: 0, daily_score: 0, day: 0,
+    order_tid: 10001, order_time: NOW, order_end: 0, finish_times: 0, continuous: 0, give_up_list: [],
+    grid: [
+      { x: 4, y: 4, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 5, y: 3, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 1, y: 0, type: 1, cake_type: 1, lv: 2, clicks: 0 },
+      { x: 0, y: 1, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 2, y: 2, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 3, y: 2, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 3, y: 3, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 3, y: 4, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 4, y: 2, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 4, y: 3, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 2, y: 3, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 2, y: 4, type: 1, cake_type: 1, lv: 1, clicks: 0 }
+    ],
+    received_lv: [], batch_model: 1
+  });
+
+  // Diagonal merge (4,4) -> (5,3) (exact live failure seq=72/73)
+  const diagReq = await world.service.decode(111003, codec.pack('pb_baking_synthesize_req', {
+    act_id: '1101002', x1: 4, y1: 4, x2: 5, y2: 3
+  }));
+  const diagRsp = codec.unpack('pb_baking_synthesize_rsp', world.service.execute(111003, diagReq).data);
+  const at53 = diagRsp.act_data.grids.find(g => Number(g.x ?? 0) === 5 && Number(g.y ?? 0) === 3);
+  assert.equal(Number(at53.cake_lv), 2);
+
+  // Across-board merge (5,3) -> (1,0) where proto3 omits y2=0 (exact live failure seq=78)
+  const zeroYReq = await world.service.decode(111003, codec.pack('pb_baking_synthesize_req', {
+    act_id: '1101002', x1: 5, y1: 3, x2: 1, y2: 0
+  }));
+  assert.equal(zeroYReq.y2, undefined, 'proto3 must omit y2=0 so the test exercises real wire decoding');
+  const zeroYRsp = codec.unpack('pb_baking_synthesize_rsp', world.service.execute(111003, zeroYReq).data);
+  const at10 = zeroYRsp.act_data.grids.find(g => Number(g.x ?? 0) === 1 && Number(g.y ?? 0) === 0);
+  assert.equal(Number(at10.cake_lv), 3);
+
+  // Identical position is still rejected with code 1
+  const sameReq = await world.service.decode(111003, codec.pack('pb_baking_synthesize_req', {
+    act_id: '1101002', x1: 1, y1: 0, x2: 1, y2: 0
+  }));
+  assert.throws(() => world.service.execute(111003, sameReq), err => err.code === 1);
+
+  // 2. Yeast wildcard merge (BakingActUtil.CanMerge): yeast item_type=2 merges onto common cake of same level
+  const yeastRow = minigameTables.baking.CakeItem.rows.find(r => Number(r.item_type) === 2);
+  if (yeastRow) {
+    setMiniState(world.store, 'baking:1101002', {
+      lv: 1, stamina: 50, stamina_time: NOW, score: 0, daily_score: 0, day: 0,
+      order_tid: 10001, order_time: NOW, order_end: 0, finish_times: 0, continuous: 0, give_up_list: [],
+      grid: [
+        { x: 3, y: 3, type: 2, cake_type: Number(yeastRow.tid), lv: 2, clicks: 0 },
+        { x: 5, y: 5, type: 1, cake_type: 1, lv: 2, clicks: 0 }
+      ],
+      received_lv: [], batch_model: 0
+    });
+    const yReq = await world.service.decode(111003, codec.pack('pb_baking_synthesize_req', {
+      act_id: '1101002', x1: 3, y1: 3, x2: 5, y2: 5
+    }));
+    const yRsp = codec.unpack('pb_baking_synthesize_rsp', world.service.execute(111003, yReq).data);
+    assert.equal(yRsp.act_data.grids.length, 1);
+    assert.equal(Number(yRsp.act_data.grids[0].cake_type_tid), 1);
+    assert.equal(Number(yRsp.act_data.grids[0].cake_lv), 3);
+  }
+
+  // 3. 111004 batch synthesize merges non-adjacent cakes anywhere on the board
+  setMiniState(world.store, 'baking:1101002', {
+    lv: 1, stamina: 50, stamina_time: NOW, score: 0, daily_score: 0, day: 0,
+    order_tid: 10001, order_time: NOW, order_end: 0, finish_times: 0, continuous: 0, give_up_list: [],
+    grid: [
+      { x: 2, y: 2, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 4, y: 4, type: 1, cake_type: 1, lv: 1, clicks: 0 }
+    ],
+    received_lv: [], batch_model: 0
+  });
+  const batchReq = await world.service.decode(111004, codec.pack('pb_baking_batch_synthesize_req', { act_id: '1101002' }));
+  const batchRsp = codec.unpack('pb_baking_batch_synthesize_rsp', world.service.execute(111004, batchReq).data);
+  assert.equal(batchRsp.act_data.grids.length, 1);
+  assert.equal(Number(batchRsp.act_data.grids[0].cake_lv), 2);
+  assert.equal(batchRsp.synthesizes.length, 1);
+
+  // 4. Proto3 zero coordinates/values on 111002 swap, 111011 event, 111012 submit_order, and 111015 model=0
+  const eventRow = minigameTables.baking.SpecialEvent.rows[0];
+  setMiniState(world.store, 'baking:1101002', {
+    lv: 1, stamina: 50, stamina_time: NOW, score: 0, daily_score: 0, day: 0,
+    order_tid: 10001, order_time: NOW, order_end: 0, finish_times: 0, continuous: 0, give_up_list: [],
+    grid: [
+      { x: 0, y: 0, type: 1, cake_type: reqCakeType, lv: reqCakeLv, clicks: 0 },
+      { x: 0, y: 1, type: 4, cake_type: Number(eventRow.item), lv: Number(eventRow.reward_version), clicks: 0 },
+      { x: 1, y: 0, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 2, y: 2, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 2, y: 3, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 2, y: 4, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 3, y: 2, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 3, y: 3, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 3, y: 4, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 4, y: 2, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 4, y: 3, type: 1, cake_type: 1, lv: 1, clicks: 0 },
+      { x: 4, y: 4, type: 1, cake_type: 1, lv: 1, clicks: 0 }
+    ],
+    received_lv: [], batch_model: 1
+  });
+
+  // 111002 swap involving (0,0) and (1,0)
+  const swapReq = await world.service.decode(111002, codec.pack('pb_baking_swap_req', {
+    act_id: '1101002', x1: 0, y1: 0, x2: 1, y2: 0
+  }));
+  const swapRsp = codec.unpack('pb_baking_swap_rsp', world.service.execute(111002, swapReq).data);
+  assert.ok(swapRsp.act_data.grids.some(g => Number(g.x ?? 0) === 1 && Number(g.y ?? 0) === 0 && Number(g.cake_type_tid) === reqCakeType));
+
+  // 111011 handle_event at (0,1)
+  const evReq = await world.service.decode(111011, codec.pack('pb_baking_handle_event_req', {
+    act_id: '1101002', x: 0, y: 1, param1: 1
+  }));
+  const evRsp = codec.unpack('pb_baking_handle_event_rsp', world.service.execute(111011, evReq).data);
+  assert.equal(evRsp.act_data.grids.some(g => Number(g.grid_type) === 4), false);
+
+  // 111012 submit_order for cake now at (1,0) (y=0 omitted by proto3)
+  if (order.cake_list.length === 1 && Number(order.cake_list[0][2]) === 1) {
+    const subReq = await world.service.decode(111012, codec.pack('pb_baking_submit_order_req', {
+      act_id: '1101002', pos: [{ x: 1, y: 0 }]
+    }));
+    const subRsp = codec.unpack('pb_baking_submit_order_rsp', world.service.execute(111012, subReq).data);
+    assert.equal(Number(subRsp.act_data.order.finish_order_times), 1);
+  }
+
+  // 111015 select_batch_synthesize_model with model=0 (omitted by proto3)
+  const m0Req = await world.service.decode(111015, codec.pack('pb_baking_select_batch_synthesize_model_req', {
+    act_id: '1101002', model: 0
+  }));
+  assert.equal(m0Req.model, undefined, 'proto3 must omit model=0');
+  const m0Rsp = codec.unpack('pb_baking_select_batch_synthesize_model_rsp', world.service.execute(111015, m0Req).data);
+  assert.equal(Number(m0Rsp.act_data.batch_synthesize_model ?? 0), 0);
+});
+
 

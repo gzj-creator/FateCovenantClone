@@ -2842,14 +2842,19 @@ export function createMinigameActService({
     bakingGenerateOrder(state, config, version, ctx.at);
     return { addScore, granted };
   }
+  function bakingCakeItemType(cakeTid) {
+    return Number(t.baking.CakeItem.byTid.get(Number(cakeTid))?.item_type ?? 1);
+  }
   function bakingCellAtRequest(request, state, config) {
     const { width, height } = bakingSize(config);
-    const x = Number(request.x ?? request.x1), y = Number(request.y ?? request.y1);
+    // Proto3 omits default int64 0 on the wire (e.g. top row y=0 or left col x=0).
+    const x = Number(request.x ?? request.x1 ?? 0), y = Number(request.y ?? request.y1 ?? 0);
     if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0 || x >= width || y >= height) {
       throw new GameError(1, 'Baking position is outside the board');
     }
-    if (!bakingOpenCells(state, config).has(bakingKey(x, y))) throw new GameError(311, 'Baking position is not unlocked');
-    return { x, y, cell: bakingCell(state, x, y) };
+    const cell = bakingCell(state, x, y);
+    if (!cell && !bakingOpenCells(state, config).has(bakingKey(x, y))) throw new GameError(311, 'Baking position is not unlocked');
+    return { x, y, cell };
   }
 
   register(111010, {
@@ -2912,19 +2917,28 @@ export function createMinigameActService({
       const { key, state, config, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const first = bakingCellAtRequest({ x: request.x1, y: request.y1 }, state, config);
       const second = bakingCellAtRequest({ x: request.x2, y: request.y2 }, state, config);
-      if (Math.abs(first.x - second.x) + Math.abs(first.y - second.y) !== 1) throw new GameError(1, 'Baking synthesis positions are not adjacent');
+      if (first.x === second.x && first.y === second.y) throw new GameError(1, 'Baking synthesis positions are identical');
       if (!first.cell || !second.cell) throw new GameError(311, 'Baking synthesis needs two cakes');
-      if ((Number(first.cell.type) !== 1 && Number(first.cell.type) !== 2) || Number(first.cell.type) !== Number(second.cell.type)) {
+      const type1 = Number(first.cell.type), type2 = Number(second.cell.type);
+      if ((type1 !== 1 && type1 !== 2) || (type2 !== 1 && type2 !== 2)) {
         throw new GameError(311, 'Baking synthesis needs two cakes');
       }
-      if (Number(first.cell.cake_type) !== Number(second.cell.cake_type) || Number(first.cell.lv) !== Number(second.cell.lv)) {
-        throw new GameError(311, 'Baking synthesis cakes do not match');
-      }
+      const level = Number(first.cell.lv);
+      if (level !== Number(second.cell.lv)) throw new GameError(311, 'Baking synthesis cakes do not match');
       const maxLevel = Number(t.baking.Global.rows[0]?.level_max ?? 8);
-      if (Number(first.cell.lv) >= maxLevel) throw new GameError(311, 'Baking cake is already at max level');
-      const cellType = Number(first.cell.type), type = Number(first.cell.cake_type), level = Number(first.cell.lv);
+      if (level >= maxLevel) throw new GameError(311, 'Baking cake is already at max level');
+      // BakingActUtil.CanMerge: same cake_type, or yeast (item_type=2) wildcard with common cake (item_type=1) / yeast.
+      const cake1 = Number(first.cell.cake_type), cake2 = Number(second.cell.cake_type);
+      const itemType1 = bakingCakeItemType(cake1), itemType2 = bakingCakeItemType(cake2);
+      const isYeast1 = itemType1 === 2, isYeast2 = itemType2 === 2;
+      const canMerge = cake1 === cake2
+        || (isYeast1 && (isYeast2 || itemType2 === 1))
+        || (isYeast2 && itemType1 === 1);
+      if (!canMerge) throw new GameError(311, 'Baking synthesis cakes do not match');
+      const resultType = (isYeast1 && !isYeast2) ? type2 : (!isYeast1 && isYeast2) ? type1 : type2;
+      const resultCake = (isYeast1 && !isYeast2) ? cake2 : cake1;
       state.grid = state.grid.filter(cell => cell !== first.cell && cell !== second.cell);
-      state.grid.push({ x: second.x, y: second.y, type: cellType, cake_type: type, lv: level + 1, clicks: 0 });
+      state.grid.push({ x: second.x, y: second.y, type: resultType, cake_type: resultCake, lv: level + 1, clicks: 0 });
       state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
       return { schema: 'pb_baking_synthesize_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo) } };
@@ -2940,19 +2954,18 @@ export function createMinigameActService({
       let minLv = 0;
       for (let guard = 0; guard < 1000; guard += 1) {
         const pairs = [];
-        for (const cell of state.grid) {
-          if (Number(cell.type) !== 1) continue;
-          for (const [dx, dy] of [[1, 0], [0, 1]]) {
-            const other = bakingCell(state, Number(cell.x) + dx, Number(cell.y) + dy);
-            if (!other || Number(other.type) !== 1) continue;
-            if (Number(other.cake_type) !== Number(cell.cake_type) || Number(other.lv) !== Number(cell.lv)) continue;
-            if (Number(cell.lv) >= maxLevel) continue;
-            pairs.push([cell, other]);
+        const cakes = state.grid.filter(cell => Number(cell.type) === 1 && Number(cell.lv) < maxLevel);
+        for (let i = 0; i < cakes.length; i += 1) {
+          for (let j = i + 1; j < cakes.length; j += 1) {
+            const first = cakes[i], second = cakes[j];
+            if (Number(first.cake_type) !== Number(second.cake_type) || Number(first.lv) !== Number(second.lv)) continue;
+            pairs.push([first, second]);
           }
         }
         if (!pairs.length) break;
         pairs.sort((left, right) => (Number(left[0].lv) - Number(right[0].lv))
-          || (Number(left[1].y) - Number(right[1].y)) || (Number(left[1].x) - Number(right[1].x)));
+          || (Number(left[1].y) - Number(right[1].y)) || (Number(left[1].x) - Number(right[1].x))
+          || (Number(left[0].y) - Number(right[0].y)) || (Number(left[0].x) - Number(right[0].x)));
         const [first, second] = pairs[0];
         const type = Number(first.cake_type), level = Number(first.lv);
         state.grid = state.grid.filter(cell => cell !== first && cell !== second);
@@ -3141,12 +3154,12 @@ export function createMinigameActService({
       const seen = new Set();
       const cells = [];
       for (const position of positions) {
-        const x = Number(position.x), y = Number(position.y);
+        const x = Number(position.x ?? 0), y = Number(position.y ?? 0);
         const keyPos = bakingKey(x, y);
         if (seen.has(keyPos)) throw new GameError(1, 'Baking order submit contains duplicate positions');
         seen.add(keyPos);
-        if (!open.has(keyPos)) throw new GameError(311, 'Baking order position is not unlocked');
         const cell = bakingCell(state, x, y);
+        if (!cell && !open.has(keyPos)) throw new GameError(311, 'Baking order position is not unlocked');
         if (!cell || Number(cell.type) !== 1) throw new GameError(311, 'Baking order position has no cake');
         cells.push(cell);
       }
@@ -3209,7 +3222,7 @@ export function createMinigameActService({
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_select_batch_synthesize_model_req',
     handler: request => run('baking', ctx => {
       const { key, state, buyLimitInfo } = bakingCtx(ctx, request.act_id);
-      const model = Number(request.model ?? request.batch_synthesize_model);
+      const model = Number(request.model ?? request.batch_synthesize_model ?? 0);
       if (model !== 0 && model !== 1) throw new GameError(1, 'Baking batch model must be 0 or 1');
       state.batch_model = model;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
