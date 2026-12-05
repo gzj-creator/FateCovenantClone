@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createGameCodec, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { createGameCodec, decodeEtf, encodeEtf, E, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readActShopTables } from '../config/act-shop-tables.mjs';
@@ -19,7 +19,6 @@ const capture = JSON.parse(fs.readFileSync(new URL('../fixtures/login-modules.se
 
 function setupStore(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-dup-rank-shop-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const seed = () => ({
     version: 1, roleId: 100001, serverId: 1, createdAt: 1700000000,
     modules: structuredClone(capture.privateFlows.find(x => x.messageId === 'game:tcp-69:s2c:103').decoded[2]),
@@ -27,7 +26,10 @@ function setupStore(t) {
     guides: {}, lineups: null
   });
   const store = createGameStore({ databasePath: path.join(dir, 'game.sqlite'), seed, codec });
-  t.after(() => store.close());
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   return { dir, store };
 }
 
@@ -78,6 +80,60 @@ test('RK1: rank 2000 accepts activity rank requests with extra parameters like [
   const result = ranks.execute(2000, [439, 1101002]);
   const board = codec.unpack('rank_to_client', result.data);
   assert.equal(String(board.rank_id), '439');
+});
+
+test('RK2: rank 2000 and sibling commands handle nested ETF composite keys and TypeConfig-only IDs (392/402/416)', async t => {
+  const { store } = setupStore(t);
+  const ranks = createRankService({ store, codec });
+
+  // Exact wire-level ETF round-trips matching live client RankCmd.get_rank_data({ rankParam }):
+  // - 12-byte scalar [439] (Baking Room total score)
+  // - 20-byte nested [[402, 1]] (Dream House compact form observed in live events.jsonl)
+  // - 25-byte nested [[402, 1085008, 1]] / [[392, 1085008, 1]] (Dream House)
+  // - 25-byte nested [[416, 1101002, 2]] (Baking Room daily score)
+  const scalarWire = await encodeEtf(new E.OtpErlangList([439]));
+  assert.equal(scalarWire.length, 12);
+  assert.equal(String(codec.unpack('rank_to_client', ranks.execute(2000, await decodeEtf(scalarWire)).data).rank_id), '439');
+
+  const compact20Wire = await encodeEtf(new E.OtpErlangList([new E.OtpErlangList([402, 1])]));
+  assert.equal(compact20Wire.length, 20);
+  assert.equal(String(codec.unpack('rank_to_client', ranks.execute(2000, await decodeEtf(compact20Wire)).data).rank_id), '402');
+
+  for (const [rankType, extra] of [[402, [1085008, 1]], [392, [1085008, 1]], [416, [1101002, 2]]]) {
+    const nestedWire = await encodeEtf(new E.OtpErlangList([new E.OtpErlangList([rankType, ...extra])]));
+    const decoded = await decodeEtf(nestedWire);
+    const board = codec.unpack('rank_to_client', ranks.execute(2000, decoded).data);
+    assert.equal(String(board.rank_id), String(rankType));
+
+    // Plain nested JS array form also succeeds.
+    const plainBoard = codec.unpack('rank_to_client', ranks.execute(2000, [[rankType, ...extra]]).data);
+    assert.equal(String(plainBoard.rank_id), String(rankType));
+  }
+
+  // Composite periodKey isolates different days/stages of the same TypeConfig rank.
+  ranks.recordScore({ rankId: 416, periodKey: 'composite:1101002:1', participantId: 100001, value: 120 });
+  ranks.recordScore({ rankId: 416, periodKey: 'composite:1101002:2', participantId: 100001, value: 350 });
+  const day1 = codec.unpack('rank_to_client', ranks.execute(2000, [[416, 1101002, 1]]).data);
+  const day2 = codec.unpack('rank_to_client', ranks.execute(2000, [[416, 1101002, 2]]).data);
+  assert.equal(day1.self_value, '120');
+  assert.equal(day2.self_value, '350');
+
+  // Sibling rank commands accept composite keys too.
+  const info2001 = codec.unpack('rank_info', ranks.execute(2001, [[416, 1101002, 2], 100001]).data);
+  assert.deepEqual([info2001.rank_id, info2001.value], ['416', '350']);
+  const top2002 = codec.unpack('rank_to_client', ranks.execute(2002, [[416, 1101002, 1], 10]).data);
+  assert.equal(top2002.self_value, '120');
+  const top2006 = codec.unpack('rank_to_client', ranks.execute(2006, [[416, 1101002, 2]]).data);
+  assert.equal(top2006.self_value, '350');
+  const backup2008 = codec.unpack('rank_to_client', ranks.execute(2008, [416, 1101002, 2]).data);
+  assert.equal(backup2008.self_value, '350');
+  const batch2011 = codec.unpack('rank_to_client_list', ranks.execute(2011, [[416, 1101002, 1], [416, 1101002, 2]]).data);
+  assert.deepEqual(batch2011.client_list.map(b => b.self_value), ['120', '350']);
+
+  // Malformed nested/unconfigured rank keys are still rejected with code 1.
+  for (const bad of [[], [[]], [[0, 1]], [[999999, 1]], [[402, -1]], [[402, 'abc']]]) {
+    assert.throws(() => ranks.execute(2000, bad), err => err.code === 1);
+  }
 });
 
 test('SH1: shop 5080001 (GrandTourer / 峡谷飞车兑换) resolves to ShopItem 508* catalogue and supports purchase', t => {

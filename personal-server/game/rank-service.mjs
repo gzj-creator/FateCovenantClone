@@ -29,17 +29,60 @@ function positivePair(request, labels) {
   return request.map((value, index) => positiveInteger(value, labels[index]));
 }
 
-function rankIds(value, { allowEmpty = false } = {}) {
-  const ids = listValue(value);
-  if (!Array.isArray(ids) || ids.length > MAX_RANK_IDS || (!allowEmpty && ids.length === 0)) invalid('Invalid ranking list');
-  for (const id of ids) positiveInteger(id, 'rank ID');
-  return [...new Set(ids)];
+function subParamText(value) {
+  const raw = listValue(value);
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw) || raw < 0) invalid('Invalid rank ID');
+    return String(raw);
+  }
+  if (typeof raw === 'bigint') {
+    if (raw < 0n || raw > 0xffffffffffffffffn) invalid('Invalid rank ID');
+    return raw.toString();
+  }
+  if (typeof raw === 'string' && /^\d+$/.test(raw)) return raw;
+  invalid('Invalid rank ID');
 }
 
-function singleRankId(value) {
-  const ids = rankIds(value);
-  if (ids.length !== 1) invalid('Invalid ranking list');
-  return ids[0];
+function compositeSpec(items) {
+  if (!Array.isArray(items) || items.length === 0) invalid('Invalid rank ID');
+  const rankId = positiveInteger(listValue(items[0]), 'rank ID');
+  const extra = items.slice(1).map(subParamText);
+  return { rankId, periodKey: extra.length ? `composite:${extra.join(':')}` : DEFAULT_PERIOD };
+}
+
+function parseRankSpec(value, { minArrayLength = 2 } = {}) {
+  const raw = listValue(value);
+  if (Array.isArray(raw)) {
+    if (raw.length < minArrayLength) invalid('Invalid rank ID');
+    return compositeSpec(raw);
+  }
+  return { rankId: positiveInteger(raw, 'rank ID'), periodKey: DEFAULT_PERIOD };
+}
+
+function parseRank2000Spec(request) {
+  if (!Array.isArray(request) || request.length === 0) invalid('Invalid ranking list');
+  const first = listValue(request[0]);
+  if (Array.isArray(first)) {
+    if (request.length !== 1) invalid('Invalid ranking list');
+    return compositeSpec(first);
+  }
+  if (request.length === 1) return { rankId: positiveInteger(first, 'rank ID'), periodKey: DEFAULT_PERIOD };
+  return compositeSpec(request);
+}
+
+function rankSpecs(value, { allowEmpty = false } = {}) {
+  const items = listValue(value);
+  if (!Array.isArray(items) || items.length > MAX_RANK_IDS || (!allowEmpty && items.length === 0)) invalid('Invalid ranking list');
+  const seen = new Set();
+  const specs = [];
+  for (const item of items) {
+    const spec = parseRankSpec(item, { minArrayLength: 2 });
+    const key = `${spec.rankId}\u0000${spec.periodKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    specs.push(spec);
+  }
+  return specs;
 }
 
 function int64(value, label) {
@@ -123,9 +166,11 @@ function ensureTables(db) {
 }
 
 function configFor(tables, rankId) {
-  const config = tables?.configs?.get?.(rankId);
-  if (!config) invalid('Ranking is not configured');
-  const type = tables?.typeConfigs?.get?.(rankId);
+  const config = tables?.configs?.get?.(rankId) ?? null;
+  const type = tables?.typeConfigs?.get?.(rankId)
+    ?? (config?.type != null ? tables?.typeConfigs?.get?.(Number(config.type)) : null)
+    ?? null;
+  if (!config && !type) invalid('Ranking is not configured');
   return {
     config,
     type,
@@ -419,33 +464,35 @@ export function createRankService({
       const roleId = model?.state?.roleId ?? 0;
       const scopeKey = `server:${Number(model?.state?.serverId ?? 1)}`;
       if (type === 2000) {
-        const rankId = Array.isArray(request) && request.length >= 1
-          ? positiveInteger(Number(request[0]), 'rank ID')
-          : singleRankId(request);
-        const rules = configFor(tables, rankId);
-        return packed('rank_to_client', boardValue(currentRows(db, rankId, scopeKey), rankId, { limit: rules.showCount, selfRoleId: roleId, rules }));
+        const spec = parseRank2000Spec(request);
+        const rules = configFor(tables, spec.rankId);
+        return packed('rank_to_client', boardValue(currentRows(db, spec.rankId, scopeKey, spec.periodKey), spec.rankId, { limit: rules.showCount, selfRoleId: roleId, rules }));
       }
       if (type === 2001 || type === 2007) {
-        const [rankId, participantId] = positivePair(request, ['rank ID', 'role ID']);
-        configFor(tables, rankId);
-        return packed('rank_info', rankInfo(db, rankId, participantId, scopeKey));
+        if (!Array.isArray(request) || request.length !== 2) invalid('Invalid rank ID/role ID request');
+        const spec = parseRankSpec(request[0], { minArrayLength: 2 });
+        const participantId = positiveInteger(request[1], 'role ID');
+        configFor(tables, spec.rankId);
+        return packed('rank_info', rankInfo(db, spec.rankId, participantId, scopeKey, spec.periodKey));
       }
       if (type === 2002) {
-        const [rankId, topCount] = positivePair(request, ['rank ID', 'top count']);
-        const rules = configFor(tables, rankId);
-        return packed('rank_to_client', boardValue(currentRows(db, rankId, scopeKey), rankId, {
+        if (!Array.isArray(request) || request.length !== 2) invalid('Invalid rank ID/top count request');
+        const spec = parseRankSpec(request[0], { minArrayLength: 2 });
+        const topCount = positiveInteger(request[1], 'top count');
+        const rules = configFor(tables, spec.rankId);
+        return packed('rank_to_client', boardValue(currentRows(db, spec.rankId, scopeKey, spec.periodKey), spec.rankId, {
           limit: Math.min(topCount, rules.showCount), selfRoleId: roleId, rules
         }));
       }
       if (type === 2003 || type === 2010) {
-        let participantId = roleId, ids;
-        if (type === 2003 && Array.isArray(request) && Array.isArray(request[1])) {
-          participantId = positiveInteger(request[0], 'role ID'); ids = rankIds(request[1]);
+        let participantId = roleId, specs;
+        if (type === 2003 && Array.isArray(request) && request.length === 2 && Array.isArray(listValue(request[1]))) {
+          participantId = positiveInteger(request[0], 'role ID'); specs = rankSpecs(request[1]);
         } else if (type === 2010) {
           if (!Array.isArray(request) || request.length !== 2) invalid('Invalid batch rank info request');
-          participantId = positiveInteger(request[0], 'role ID'); ids = rankIds(request[1]);
-        } else ids = rankIds(request);
-        return packed('pb_rev_rank', { id: String(participantId), infos: ids.map(id => rankInfo(db, id, participantId, scopeKey)) });
+          participantId = positiveInteger(request[0], 'role ID'); specs = rankSpecs(request[1]);
+        } else specs = rankSpecs(request);
+        return packed('pb_rev_rank', { id: String(participantId), infos: specs.map(spec => rankInfo(db, spec.rankId, participantId, scopeKey, spec.periodKey)) });
       }
       if (type === 2004) {
         if (!request || !Array.isArray(request.seq_ranks) || request.seq_ranks.length > MAX_RANK_IDS) invalid('Invalid batch hero rank request');
@@ -459,7 +506,7 @@ export function createRankService({
       }
       if (type === 2005) {
         const pair = positivePair(request, ['cross rank ID', 'rank ID']);
-        const rankId = tables.configs.get(pair[1]) ? pair[1] : pair[0], rules = configFor(tables, rankId);
+        const rankId = (tables.configs.get(pair[1]) || tables.typeConfigs.get(pair[1])) ? pair[1] : pair[0], rules = configFor(tables, rankId);
         const grouped = new Map();
         for (const row of rankSorted(currentRows(db, rankId, scopeKey), rules).slice(0, rules.showCount)) {
           const serverId = String(row.server_id);
@@ -469,15 +516,15 @@ export function createRankService({
         return packed('pb_rank_cross_group_top', { top_list: [...grouped].map(([serverId, rankList]) => ({ server_id: serverId, rank_list: rankList })) });
       }
       if (type === 2006) {
-        const ids = rankIds(request), rankId = ids[0], rules = configFor(tables, rankId);
-        return packed('rank_to_client', boardValue(currentRows(db, rankId, scopeKey), rankId, { limit: 1, selfRoleId: roleId, rules }));
+        const specs = rankSpecs(request), spec = specs[0], rules = configFor(tables, spec.rankId);
+        return packed('rank_to_client', boardValue(currentRows(db, spec.rankId, scopeKey, spec.periodKey), spec.rankId, { limit: 1, selfRoleId: roleId, rules }));
       }
       if (type === 2008 || type === 2011) {
-        const ids = type === 2008 ? [positiveInteger(request, 'rank ID')] : rankIds(request, { allowEmpty: true });
-        const values = ids.map(rankId => {
-          const rules = configFor(tables, rankId);
-          const rows = backupRows(db, rankId, scopeKey) ?? currentRows(db, rankId, scopeKey);
-          return boardValue(rows, rankId, { limit: rules.showCount, selfRoleId: roleId, rules });
+        const specs = type === 2008 ? [parseRankSpec(request, { minArrayLength: 2 })] : rankSpecs(request, { allowEmpty: true });
+        const values = specs.map(spec => {
+          const rules = configFor(tables, spec.rankId);
+          const rows = backupRows(db, spec.rankId, scopeKey, spec.periodKey) ?? currentRows(db, spec.rankId, scopeKey, spec.periodKey);
+          return boardValue(rows, spec.rankId, { limit: rules.showCount, selfRoleId: roleId, rules });
         });
         return type === 2008 ? packed('rank_to_client', values[0]) : packed('rank_to_client_list', { client_list: values });
       }

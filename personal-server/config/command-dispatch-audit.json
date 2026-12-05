@@ -3,15 +3,15 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "02EE6B7E83209B0FF84CC1E48FC3B583855000ED77DFEE57F1745B3A99E37433"
+      "sha256": "B0912C6693F3958415C3549405D22F7A6AE03FDF371CBF8C9783DD299A64B16A"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",
-      "sha256": "005C7527E2EC55AD061A3ADD178EFE30E34ABEE2E5D029DC4F23A7DF20F6DAB9"
+      "sha256": "38FE0BD8D080010A315B4C6CBA25B9C3859F017B90702785ACCBAF875E004F80"
     },
     "staticInterfaces": {
       "path": "agent/workflow/interface-catalog/static-interfaces.json",
-      "sha256": "F7F44ACFA103B30658AF95B7FE7BEC133126C95D2E7AEBBDB9265F86206F7E55"
+      "sha256": "B36BD2A0E6DB5A8C725FD242E3F1FFD3E13585CA5F78C7197C00E9001A53822F"
     }
   },
   "method": "runtime supports() snapshot + ordered top-level gateway type conditions + static C2S metadata",
