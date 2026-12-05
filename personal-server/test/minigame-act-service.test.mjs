@@ -968,3 +968,80 @@ test('homeland 110912 room clean updates house_list, refresh_time, and completes
   assert.equal(room1.is_cleaned, true);
 });
 
+test('BK1: baking version 2 (1101002) uses area_library=1 for 111005, supports 111007/111008/111009, syncs privilege 1410001 buy_limit_info & +10% score, and keeps 111014 inside open cells', async t => {
+  const world = setup(t, {
+    extraActs: { 1101002: { type: 1101, version: 2 } }
+  });
+  seed(world.store, [[834602, 2], [834802, 2], [834902, 2]]);
+
+  // 1. 111005 make cake on Version 2 (area_library=1, not state.version=2) must succeed!
+  const makeReq = await world.service.decode(111005, codec.pack('pb_baking_make_cake_req', { act_id: '1101002', num: 2 }));
+  const makeRsp = codec.unpack('pb_baking_make_cake_rsp', world.service.execute(111005, makeReq).data);
+  assert.equal(makeRsp.act_data.grids.length, 2);
+  assert.equal(Number(makeRsp.act_data.res.stamina), 48);
+  for (const g of makeRsp.act_data.grids) {
+    assert.ok(Number(g.x) >= 3 && Number(g.x) <= 6 && Number(g.y) >= 3 && Number(g.y) <= 6);
+  }
+
+  // 2. 111014 one-key sort keeps cells inside unlocked Area 1 (3..6, 3..6), never (0,0)
+  const sortReq = await world.service.decode(111014, codec.pack('pb_baking_one_key_sort_req', { act_id: '1101002' }));
+  const sortRsp = codec.unpack('pb_baking_one_key_sort_rsp', world.service.execute(111014, sortReq).data);
+  for (const g of sortRsp.act_data.grids) {
+    assert.ok(Number(g.x) >= 3 && Number(g.x) <= 6 && Number(g.y) >= 3 && Number(g.y) <= 6);
+  }
+
+  // 3. 111007 use stamina item 834602 consumes item and restores stamina (+10 per item)
+  const useItemReq = await world.service.decode(111007, codec.pack('pb_baking_use_item_req', { act_id: '1101002', num: 1 }));
+  const useItemRsp = codec.unpack('pb_baking_use_item_rsp', world.service.execute(111007, useItemReq).data);
+  assert.equal(Number(useItemRsp.act_data.res.stamina), 58);
+  assert.equal(resource(world.store, 834602), 1n);
+
+  // 4. 111008 cheat_tid=2 (YEAST_ITEM) spends 834902 and spawns yeast army cell (type 3, cake 6, clicks 5)
+  const yeastCheatReq = await world.service.decode(111008, codec.pack('pb_baking_use_cheat_item_req', { act_id: '1101002', cheat_tid: 2 }));
+  const yeastCheatRsp = codec.unpack('pb_baking_use_cheat_item_rsp', world.service.execute(111008, yeastCheatReq).data);
+  assert.equal(resource(world.store, 834902), 1n);
+  const yeastCell = yeastCheatRsp.act_data.grids.find(g => Number(g.cake_type_tid) === 6);
+  assert.ok(yeastCell, 'cheat_tid=2 must spawn yeast army cell (cake_type_tid=6)');
+  assert.equal(Number(yeastCell.grid_type), 3);
+  assert.equal(Number(yeastCell.can_click_times), 5);
+
+  // 5. 111009 clicking the yeast army cell spawns a cake and decrements clicks (5 -> 4)
+  const clickReq = await world.service.decode(111009, codec.pack('pb_baking_yeast_click_req', {
+    act_id: '1101002', x: Number(yeastCell.x), y: Number(yeastCell.y)
+  }));
+  const clickRsp = codec.unpack('pb_baking_yeast_click_rsp', world.service.execute(111009, clickReq).data);
+  assert.equal(clickRsp.act_data.grids.length, yeastCheatRsp.act_data.grids.length + 1);
+  const yeastAfter = clickRsp.act_data.grids.find(g => Number(g.cake_type_tid) === 6);
+  assert.equal(Number(yeastAfter.can_click_times), 4);
+
+  // 6. Seed a committed recharge_orders row for privilege 1410001 and verify buy_limit_info + 111008 cheat_tid=1 (+10% score & lv up)
+  world.store.inspect(db => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS local_wallets (account_id TEXT PRIMARY KEY, role_id INTEGER NOT NULL, balance_cents INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS recharge_orders (order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, request_id TEXT, product_id INTEGER NOT NULL, price_cents INTEGER NOT NULL DEFAULT 0, payload_json TEXT, created_at TEXT, acknowledged INTEGER DEFAULT 1);
+    `);
+    db.prepare('INSERT OR REPLACE INTO local_wallets (account_id, role_id, balance_cents) VALUES (?, ?, 0)').run('acc-test-1', 100001);
+    db.prepare('INSERT OR REPLACE INTO recharge_orders (order_id, account_id, request_id, product_id, price_cents, payload_json, created_at, acknowledged) VALUES (?, ?, ?, ?, ?, ?, ?, 1)')
+      .run('ord-1410001', 'acc-test-1', 'req-1', 1410001, 6800, '{}', new Date(NOW * 1000).toISOString());
+  });
+  setMiniState(world.store, 'baking:1101002', {
+    lv: 1, stamina: 50, stamina_time: NOW, score: 0, daily_score: 0, day: 0,
+    order_tid: 10001, order_time: NOW, order_end: 0, finish_times: 0, continuous: 0, give_up_list: [],
+    grid: [], received_lv: [], batch_model: 0
+  });
+  const refreshRsp = codec.unpack('pb_baking_get_new_act_data_rsp', world.service.execute(111010, { act_id: 1101002 }).data);
+  const buyEntry = refreshRsp.act_data.buy_limit_info.buy_num_list.find(e => Number(e.recharge_id) === 1410001);
+  assert.ok(buyEntry && Number(buyEntry.buy_num) === 1, '1410001 purchase must populate pb_baking_act_data.buy_limit_info');
+  assert.ok(Number(refreshRsp.act_data.buy_limit_info.refresh_time) > NOW);
+
+  // cheat_tid=1 (FINISH_ORDER) spends 834802, adds 80 + 10% = 88 score, grants 834502 x88, and levels lv 1 -> 2
+  const finishCheatReq = await world.service.decode(111008, codec.pack('pb_baking_use_cheat_item_req', { act_id: '1101002', cheat_tid: 1 }));
+  const finishCheatRsp = codec.unpack('pb_baking_use_cheat_item_rsp', world.service.execute(111008, finishCheatReq).data);
+  assert.equal(resource(world.store, 834802), 1n);
+  assert.equal(Number(finishCheatRsp.act_data.res.score), 88);
+  assert.equal(Number(finishCheatRsp.act_data.lv), 2);
+  assert.equal(resource(world.store, 834502), 88n);
+  assert.notEqual(Number(finishCheatRsp.act_data.order.cur_order_tid), 10001);
+});
+
+

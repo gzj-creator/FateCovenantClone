@@ -29,7 +29,9 @@ const launchVersions = [
   },
   { selected: [106042, 106043, 106044, 106045], superseded: [106026, 106027, 106028, 106029, 106031, 106036, 106037] },
   { selected: [1015006], superseded: [1015005] },
-  { selected: [182608, 182609, 182610, 182611], superseded: [182604] }
+  { selected: [182608, 182609, 182610, 182611], superseded: [182604] },
+  // Baking Workshop (day-8 new-server launch): main event, shops and paid gift mall (186802).
+  { selected: [1101002, 186703, 186704, 186802], superseded: [] }
 ];
 
 export const SELECTED_LAUNCH_ACTIVITY_IDS = Object.freeze(launchVersions.flatMap(group => group.selected));
