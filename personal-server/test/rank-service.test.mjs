@@ -235,3 +235,55 @@ test('sprint score items and extended progression ranks sync authoritatively for
   assert.equal(lineupLv.self_rank, 1);
   assert.ok(BigInt(lineupLv.self_value) > 0n);
 });
+
+test('baking house and minigame activity scores sync to rank_entries and reset daily board across game day', t => {
+  let clock = Date.parse('2026-12-06T02:00:00Z'); // 10:00 UTC+8
+  const fixture = createGameFixture(t, codec, { prefix: 'fc-rank-baking-' });
+  const service = createRankService({ codec, store: fixture.store, tables, now: () => clock });
+  const dayNow = Math.floor((clock / 1000 + 8 * 3600 - 5 * 3600) / 86400);
+
+  // Fresh account without minigame_act_state table returns empty board cleanly
+  const before = unpack(service, 2000, [439], 'rank_to_client');
+  assert.equal(Number(before.self_rank ?? 0), 0);
+  assert.equal((before.rank_list ?? []).length, 0);
+
+  fixture.store.inspect(db => {
+    db.exec(`CREATE TABLE IF NOT EXISTS minigame_act_state (
+      role_id INTEGER NOT NULL, act_key TEXT NOT NULL, kind TEXT NOT NULL,
+      data TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(role_id, act_key)
+    )`);
+    db.prepare('INSERT INTO minigame_act_state VALUES (?,?,?,?,?)').run(
+      100001, 'baking:1101002', 'baking',
+      JSON.stringify({ act_id: 1101002, version: 2, lv: 2, score: 110, daily_score: 110, day: dayNow }),
+      Math.floor(clock / 1000)
+    );
+    db.prepare('INSERT INTO minigame_act_state VALUES (?,?,?,?,?)').run(
+      100001, 'gopher:1001', 'gopher',
+      JSON.stringify({ version: 1, score: 45, day: dayNow }),
+      Math.floor(clock / 1000)
+    );
+  });
+
+  // Baking House version 2 total (439) and daily (440) + Gopher (233) all rank #1
+  const bakingTotal = unpack(service, 2000, [439], 'rank_to_client');
+  assert.equal(bakingTotal.self_rank, 1);
+  assert.equal(bakingTotal.self_value, '110');
+
+  const bakingDaily = unpack(service, 2000, [440], 'rank_to_client');
+  assert.equal(bakingDaily.self_rank, 1);
+  assert.equal(bakingDaily.self_value, '110');
+
+  const gopherBoard = unpack(service, 2000, [233], 'rank_to_client');
+  assert.equal(gopherBoard.self_rank, 1);
+  assert.equal(gopherBoard.self_value, '45');
+
+  // Next game day: total score (439) stays #1, daily score (440) clears out of ranked list
+  clock += 24 * 60 * 60 * 1000;
+  const nextTotal = unpack(service, 2000, [439], 'rank_to_client');
+  assert.equal(nextTotal.self_rank, 1);
+  assert.equal(nextTotal.self_value, '110');
+
+  const nextDaily = unpack(service, 2000, [440], 'rank_to_client');
+  assert.equal(Number(nextDaily.self_rank ?? 0), 0);
+  assert.equal((nextDaily.rank_list ?? []).length, 0);
+});

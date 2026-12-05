@@ -200,7 +200,7 @@
 - 任务进度先看 `TaskType` 的 `progress_type`/`progress_fun`。`ONLY_STATE + progress_fun=0` 的状态进度为 1，不得附加选英雄、选宠物或战斗计数；修复时必须审计该 Type 的全部调用点，并覆盖首次领取、重复领取和重开库。[M1](only-state-task-state-20261118.md)
 - 引导 MethodScript 等待 `GuideNodeEnable` 时核对实际打开的表单和目标 step 日志，不能用大厅字幕代替成功证据。`364070` 的节点 `955` 由冒险笔记表单注册，旅途地图不是该表单；非持久化 step `205020` 无 8000 请求属正常，不改库跳过。[G6](guide-adventure-node-955-20261118.md)
 - 兔兔助手高级版“开始处理”先发 `88901 req_assistant_set_func`（无自定义失败回调），服务端须按 `AssistantTable.Func` 持久化到模块 `151` `pb_assistant_data` 并返回 `pb_assistant_setting_back`，不能再由 `benefit-commerce-service` 统一拒 5。`pb_count_flush` 字段为 `flush_time`/`count`，须通过同日限次与跨日重置 TCP 回归核对。[RA1](rabbit-assistant-config-error-20261206.md)
-- `RankTable.Config` 到 `RankTable.TypeConfig` 的外键是 `config.type` 而非 `rankId`，且 `max_rank=0` 表示无上限不能截断为 1；冲榜积分道具（`SprintRankTask.rank_score_item`）与已落地的进度榜须由 `rank-service` 权威同步，世界 Boss `91803` 不得硬编码 `self_rank=0`。[RK1](activity-leaderboard-rules-20261206.md)
+- `RankTable.Config` 到 `RankTable.TypeConfig` 的外键是 `config.type` 而非 `rankId`，且 `max_rank=0` 表示无上限不能截断为 1；冲榜积分道具（`SprintRankTask.rank_score_item`）、小游戏活动积分（`minigame_act_state`，含烘焙小屋 `439-442` 及日榜跨 05:00 清零）与已落地的进度榜须由 `rank-service` 权威同步，世界 Boss `91803` 不得硬编码 `self_rank=0`。[RK1](activity-leaderboard-rules-20261206.md)
 
 ### 13. 请求延迟与热路径
 
