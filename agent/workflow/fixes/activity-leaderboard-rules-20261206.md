@@ -23,7 +23,7 @@
 
 - `personal-server/game/rank-service.mjs`：
   - `configFor()` 改按 `Number(config.type ?? rankId)` 查询 `TypeConfig`（312/312 全命中）；`max_rank === 0` 按无上限处理（`Math.max(showCount, 5000)`）。
-  - `authoritativeScores()` 扩展同步：冲榜积分道具榜（按 `SprintType` + `SprintRankTask` 动态映射 `265/266/267/268`）、开服阵容等级/战力冲榜（`28/29`）、精英主线（`18`）、圣器星级（`47`）、交换竞技场（`53`）、跨服熔岩之塔（`108`）。
+  - `authoritativeScores()` 扩展同步：冲榜积分道具榜（按 `SprintType` + `SprintRankTask` 动态映射 `265/266/267/268`）、开服阵容等级/战力冲榜（`28/29`）、精英主线（`18`）、圣器星级（`47`）、交换竞技场（`53`）、跨服熔岩之塔（`108`），以及 `minigame_act_state` 中的小游戏活动榜（烘焙小屋总榜/日榜 `439/440/441/442`、打地鼠 `233`、三消 `275/276/281/282/423/424`、大富翁 `286/288/307`、梦境试炼 `283/290/293/299`、蘑菇怪 `227`；新号空表安全跳过，日榜跨 05:00 业务日自动清零）。
 - `personal-server/game/world-boss-service.mjs`：
   - `receive()` 按 `world_boss_daily` 累计伤害降序计算真实 1-based `self_rank`。
 - `personal-server/test/rank-service.test.mjs` 与 `personal-server/test/boss-rank-services.test.mjs`：

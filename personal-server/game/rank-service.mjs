@@ -2,9 +2,11 @@ import { GameError } from './hero-progression.mjs';
 import { rawBinary } from '../protocol/game-codec.mjs';
 import { readRankTables, RANK_IDS } from '../config/rank-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
+import { readMinigameActTables } from '../config/minigame-act-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { assembleLineup } from './attribute-service.mjs';
+import { gameDayIndex } from './time.mjs';
 
 const SUPPORTED_TYPES = new Set([2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011]);
 const MAX_RANK_IDS = 100;
@@ -240,6 +242,59 @@ function buildSprintRankItems(gameTables) {
   return byRank;
 }
 
+function addMinigameScore(scores, rankTables, rankId, rawScore, { allowZero = false } = {}) {
+  const id = Number(rankId ?? 0);
+  if (!Number.isSafeInteger(id) || id <= 0 || !rankTables?.configs?.has?.(id)) return;
+  const num = Number(rawScore ?? 0);
+  if (!Number.isSafeInteger(num) || num < 0) return;
+  if (num === 0 && !allowZero) return;
+  const value = BigInt(num);
+  const prev = scores.get(id);
+  if (prev === undefined || value > prev) scores.set(id, value);
+}
+
+function collectMinigameScores(db, roleId, minigameTables, rankTables, nowMs, scores) {
+  if (!minigameTables || !db) return;
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='minigame_act_state'").get()) return;
+  } catch {
+    return;
+  }
+  const rows = db.prepare('SELECT kind, data FROM minigame_act_state WHERE role_id=?').all(roleId);
+  if (!rows.length) return;
+  const currentDay = gameDayIndex(Math.floor(Number(nowMs) / 1000));
+  for (const row of rows) {
+    let state;
+    try { state = JSON.parse(row.data); } catch { continue; }
+    const version = Number(state?.version ?? 0);
+    if (row.kind === 'baking') {
+      const cfg = minigameTables.baking?.Version?.byTid?.get(version) ?? minigameTables.baking?.Version?.rows?.[0];
+      if (!cfg) continue;
+      addMinigameScore(scores, rankTables, cfg.score_rank_key, state.score);
+      const daily = Number(state.day) === currentDay ? Number(state.daily_score ?? 0) : 0;
+      addMinigameScore(scores, rankTables, cfg.daily_score_rank_key, daily, { allowZero: true });
+    } else if (row.kind === 'mushroom') {
+      const cfg = minigameTables.mushroom?.MushroomMonster?.byTid?.get(version) ?? minigameTables.mushroom?.MushroomMonster?.rows?.[0];
+      if (cfg) addMinigameScore(scores, rankTables, cfg.rank_id, state.max_score);
+    } else if (row.kind === 'gopher') {
+      const cfg = minigameTables.gopher?.BeatGopherVersion?.byTid?.get(version) ?? minigameTables.gopher?.BeatGopherVersion?.rows?.[0];
+      if (cfg) addMinigameScore(scores, rankTables, cfg.rank, state.score);
+    } else if (row.kind === 'triple_match') {
+      const cfg = minigameTables.tripleMatch?.Act?.byTid?.get(version) ?? minigameTables.tripleMatch?.Act?.rows?.[0];
+      if (!cfg) continue;
+      addMinigameScore(scores, rankTables, cfg.rank_tid, state.score);
+      const daily = Number(state.day) === currentDay ? Number(state.daily_score ?? state.score ?? 0) : 0;
+      addMinigameScore(scores, rankTables, cfg.rank_day_tid, daily, { allowZero: true });
+    } else if (row.kind === 'monopoly') {
+      const cfg = minigameTables.monopoly?.Ver?.byTid?.get(version) ?? minigameTables.monopoly?.Ver?.rows?.[0];
+      if (cfg) addMinigameScore(scores, rankTables, cfg.role_rank, state.score);
+    } else if (row.kind === 'dream_trial') {
+      const cfg = minigameTables.dreamTrial?.Version?.byTid?.get(version) ?? minigameTables.dreamTrial?.Version?.rows?.[0];
+      if (cfg) addMinigameScore(scores, rankTables, cfg.player_rank, state.score);
+    }
+  }
+}
+
 function heroStarCount(model) {
   return model.heroInfo.hero_list.reduce((sum, hero) => sum + Math.max(0, Number(hero.star ?? 0)), 0);
 }
@@ -269,6 +324,7 @@ export function createRankService({
   store,
   tables = readRankTables(),
   gameTables = readGameTables(),
+  minigameTables = readMinigameActTables(),
   heroTables = readHeroTables(),
   attributeTables = readAttributeTables(),
   globalAttrsForModel = () => ({}),
@@ -344,6 +400,7 @@ export function createRankService({
         if (total > 0n) scores.set(rankId, total);
       }
     }
+    collectMinigameScores(db, model.state.roleId, minigameTables, tables, now(), scores);
     return scores;
   }
 
