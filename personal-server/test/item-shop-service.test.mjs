@@ -287,4 +287,93 @@ test('gateway serves shop info and purchases over the real TCP handshake', async
   response = await request(1202, 4, await encodeEtf([204]));
   const again = codec.unpack('pb_query_shops_back', Buffer.from(response.data, 'base64')).shops;
   assert.equal(again[0].items_groups[0].item_list[0].buy_count, 1, 'TCP shop reads share the authoritative purchase state');
+
+  // Verify Spirit Courtyard manual refresh shop 301 & cell auto-refresh shops 413/415 over real TCP
+  response = await request(1202, 5, await encodeEtf([301, 413, 415]));
+  assert.equal(response.err, undefined);
+  const courtyardShops = codec.unpack('pb_query_shops_back', Buffer.from(response.data, 'base64')).shops;
+  const shop301 = courtyardShops.find(s => Number(s.id) === 301);
+  assert.equal(Number(shop301.version), 1762117200);
+  assert.equal(shop301.items_groups[0].item_list.length, 24);
+  const manualMeta = codec.unpack('pb_shop_manual_refresh', Buffer.from(shop301.items_groups[0].group_data_bin, 'base64'));
+  const nowSec = Math.floor(NOW / 1000);
+  assert.ok(Number(manualMeta.last_auto_refresh_time) + 28800 > nowSec, 'shop 301 must not trigger infinite auto-refresh loop');
+  assert.equal(Number(manualMeta.free_refresh_count ?? 0), 1);
+  assert.equal(Number(manualMeta.next_free_count_time ?? 0), 0);
+
+  const shop413 = courtyardShops.find(s => Number(s.id) === 413);
+  const shop415 = courtyardShops.find(s => Number(s.id) === 415);
+  assert.equal(Number(shop413.version), 1673852400);
+  assert.equal(Number(shop415.version), 1782766800);
+  const cellMeta413 = codec.unpack('pb_shop_cell_auto_refresh', Buffer.from(shop413.items_groups[0].group_data_bin, 'base64'));
+  assert.equal(cellMeta413.next_refresh_time.length, shop413.items_groups[0].item_list.length);
+  assert.ok(cellMeta413.next_refresh_time.every(ts => Number(ts) === 0 || Number(ts) > nowSec));
+
+  // Verify 105001 planting CropOutput.tid=801 over real TCP
+  response = await request(105001, 6, codec.pack('pb_req_spirit_courtyard_tree_plant', {
+    plant_list: [{ id: 1, tree_tid: 801 }]
+  }));
+  assert.equal(response.err, undefined, 'planting CropOutput.tid=801 must succeed over TCP');
+  const planted = codec.unpack('pb_rsp_spirit_courtyard_tree_plant', Buffer.from(response.data, 'base64'));
+  assert.equal(Number(planted.land.find(l => Number(l.id) === 1).crop_tid ?? 0), 801);
+});
+
+test('spirit courtyard manual refresh shop 301 supports free/paid refresh, shelf cell purchase, and auto-refresh', t => {
+  let clock = NOW;
+  const env = setup(t, { now: () => clock });
+  setResource(env, 42002, 50000);
+  setResource(env, DIAMOND, 2000);
+
+  const nowSec = Math.floor(clock / 1000);
+  const info1 = env.service.shopInfo(301);
+  assert.equal(Number(info1.version), 1762117200);
+  assert.equal(info1.items_groups[0].item_list.length, 24);
+  const meta1 = codec.unpack('pb_shop_manual_refresh', info1.items_groups[0].group_data_bin);
+  assert.equal(Number(meta1.free_refresh_count ?? 0), 1);
+  assert.equal(Number(meta1.next_free_count_time ?? 0), 0);
+  assert.ok(Number(meta1.last_auto_refresh_time ?? 0) + 28800 > nowSec);
+
+  // Purchase cell #1 via 1201 using the rolled shelf cell index
+  const firstItemTid = Number(info1.items_groups[0].item_list[0].tid);
+  const buy = env.service.execute(1201, { shop_id: 301, cell_index: 1, shop_item_id: firstItemTid, count: 1 }, { connection: 'c1', seq: 1 });
+  assert.ok(buy.value.changes.length >= 2);
+  assert.equal(env.service.shopInfo(301).items_groups[0].item_list[0].buy_count, 1);
+
+  // First 1208 uses free refresh (cost 0, resets shelf buy counts, schedules next_free_count_time)
+  const r1 = env.service.execute(1208, [301, true, nowSec], { connection: 'c1', seq: 2 });
+  assert.equal(r1.value.res.changes.length, 0);
+  assert.equal(resourceNum(env, DIAMOND), '2000');
+  const metaAfterFree = codec.unpack('pb_shop_manual_refresh', r1.value.shop.items_groups[0].group_data_bin);
+  assert.equal(Number(metaAfterFree.free_refresh_count ?? 0), 0);
+  assert.equal(Number(metaAfterFree.pay_refresh_count ?? 0), 0);
+  assert.equal(Number(metaAfterFree.all_refresh_count ?? 0), 1);
+  assert.equal(Number(metaAfterFree.next_free_count_time ?? 0), nowSec + 86400);
+  assert.equal(r1.value.shop.items_groups[0].item_list[0].buy_count, 0);
+
+  // Paid refreshes follow refresh_pay_count [100, 200, 300, 500, 500] and stop at max_pay_count=5
+  const expectedCosts = [100, 200, 300, 500, 500];
+  let expectedDiamond = 2000;
+  for (let i = 0; i < expectedCosts.length; i += 1) {
+    const paid = env.service.execute(1208, [301, false, nowSec], { connection: 'c1', seq: 3 + i });
+    expectedDiamond -= expectedCosts[i];
+    assert.equal(resourceNum(env, DIAMOND), String(expectedDiamond));
+    const m = codec.unpack('pb_shop_manual_refresh', paid.value.shop.items_groups[0].group_data_bin);
+    assert.equal(Number(m.pay_refresh_count ?? 0), i + 1);
+  }
+  assert.throws(() => env.service.execute(1208, [301, false, nowSec], { connection: 'c1', seq: 20 }), isGameError(311));
+
+  // Advance 8 hours -> auto-refresh rolls last_auto_refresh_time forward
+  clock += 28800 * 1000;
+  const infoAuto = env.service.shopInfo(301);
+  const metaAuto = codec.unpack('pb_shop_manual_refresh', infoAuto.items_groups[0].group_data_bin);
+  assert.ok(Number(metaAuto.last_auto_refresh_time ?? 0) > Number(meta1.last_auto_refresh_time ?? 0));
+  assert.ok(Number(metaAuto.last_auto_refresh_time ?? 0) + 28800 > Math.floor(clock / 1000));
+
+  // Advance full 24 hours from start -> free refresh replenishes and pay_refresh_count resets
+  clock = NOW + 86401 * 1000;
+  const infoNextDay = env.service.shopInfo(301);
+  const metaNextDay = codec.unpack('pb_shop_manual_refresh', infoNextDay.items_groups[0].group_data_bin);
+  assert.equal(Number(metaNextDay.free_refresh_count ?? 0), 1);
+  assert.equal(Number(metaNextDay.next_free_count_time ?? 0), 0);
+  assert.equal(Number(metaNextDay.pay_refresh_count ?? 0), 0);
 });

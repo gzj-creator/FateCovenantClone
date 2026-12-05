@@ -861,3 +861,110 @@ test('spirit assist, banquet and banquet award remain explicit evidence gaps', a
   assert.throws(() => world.service.execute(105015, {}), error => error instanceof GameError && error.code === 5);
 });
 
+test('spirit courtyard 105001/105002/105004/105011/105016 support CropOutput tids, hourly ticks, fruit drops, and speed items', async t => {
+  let clock = 1796485700;
+  const world = setup(t, { now: () => clock * 1000 });
+  seed(world.store, [[10014100, 2], [819002, 3], [820002, 2]]);
+
+  // Fresh login payload initializes lands 1 & 13 and 4 entrust orders
+  const login = codec.unpack('pb_spirit_courtyard_login', world.service.spiritLoginPayload(world.store.read().state.roleId));
+  assert.deepEqual(login.role_info.land_list.map(l => Number(l.id)), [1, 13]);
+  assert.equal(login.role_info.entrust_task_list.length, 4);
+
+  // Plant CropOutput.tid=801 on normal land 1 and special CropOutput.tid=10001 on land 13
+  const plantReq = await world.service.decode(105001, codec.pack('pb_req_spirit_courtyard_tree_plant', {
+    plant_list: [{ id: 1, tree_tid: 801 }, { id: 13, tree_tid: 10001 }]
+  }));
+  const plantRes = codec.unpack('pb_rsp_spirit_courtyard_tree_plant', world.service.execute(105001, plantReq).data);
+  assert.equal(Number(plantRes.land.find(l => Number(l.id) === 1).crop_tid), 801);
+  assert.equal(Number(plantRes.land.find(l => Number(l.id) === 13).crop_tid), 10001);
+  assert.equal(resource(world.store, 10014100), 1n, 'special crop must consume its seed');
+  assert.ok(plantRes.res.changes.some(c => c.tid === '10014100' && c.diff_num === '-1'));
+
+  // Mismatched crop/land type is rejected
+  const badPlant = await world.service.decode(105001, codec.pack('pb_req_spirit_courtyard_tree_plant', {
+    plant_list: [{ id: 1, tree_tid: 10001 }]
+  }));
+  assert.throws(() => world.service.execute(105001, badPlant), error => error instanceof GameError && error.code === 311);
+
+  // Use 2x normal speed item (819002) on land 1 -> advances 2 * 3600s and returns spent res
+  const useNormal = await world.service.decode(105016, codec.pack('pb_req_spirit_courtyard_use_item', {
+    item_tid: 819002, land_tid: 1, use_num: 2
+  }));
+  const speedNormal = codec.unpack('pb_rsp_spirit_courtyard_tree_get', world.service.execute(105016, useNormal).data);
+  assert.ok(speedNormal.res.changes.some(c => c.tid === '819002' && c.diff_num === '-2'));
+  assert.equal(resource(world.store, 819002), 1n);
+
+  // Harvest land 1 -> yields 2 ticks of output + fruits, populates show_res, keeps crop 801 planted
+  const harvest1 = codec.unpack('pb_rsp_spirit_courtyard_tree_get', world.service.execute(105002, { value: 1, values: [1] }).data);
+  assert.equal(Number(harvest1.land.find(l => Number(l.id) === 1).crop_tid), 801, 'normal land stays planted after harvest');
+  assert.ok(harvest1.show_res.length >= 2, 'harvest populates show_res including fruit drops');
+  assert.ok(harvest1.show_res.some(entry => Number(entry.tid) >= 20014100 && Number(entry.tid) <= 20074100), 'normal land harvest drops entrust fruits');
+
+  // Speed special land 13 with 820002 (43200s per item) until mature, then harvest clears land 13
+  const useSpecial = await world.service.decode(105016, codec.pack('pb_req_spirit_courtyard_use_item', {
+    item_tid: 820002, land_tid: 13, use_num: 2
+  }));
+  world.service.execute(105016, useSpecial);
+  const harvest13 = codec.unpack('pb_rsp_spirit_courtyard_tree_get', world.service.execute(105002, { value: 13, values: [13] }).data);
+  assert.equal(Number(harvest13.land.find(l => Number(l.id) === 13).crop_tid ?? 0), 0, 'special land clears after harvest');
+  assert.ok(harvest13.show_res.length >= 1);
+
+  // 105011 change crop on land 1 to 101 and 105004 remove via ETF list
+  const changeReq = await world.service.decode(105011, codec.pack('pb_req_spirit_courtyard_tree_plant', {
+    plant_list: [{ id: 1, tree_tid: 101 }]
+  }));
+  const changed = codec.unpack('pb_rsp_spirit_courtyard_tree_get', world.service.execute(105011, changeReq).data);
+  assert.equal(Number(changed.land.find(l => Number(l.id) === 1).crop_tid ?? 0), 101);
+  const removed = codec.unpack('pb_rsp_spirit_courtyard_tree_plant', world.service.execute(105004, { value: 1, values: [1] }).data);
+  assert.equal(Number(removed.land.find(l => Number(l.id) === 1).crop_tid ?? 0), 0);
+});
+
+test('spirit courtyard 105014 adds intimacy exp with MSB-first BitBlock, 105003 unlocks requested land with cost, 105006 & 105010 return res', async t => {
+  const world = setup(t);
+  seed(world.store, [[41002, 10], [101500, 200], [10014100, 3]]);
+
+  // Claim daily login intimacy task tid=1 (add_value=100 -> intimacy=100 -> intimacy_lv=2)
+  const taskRes = codec.unpack('pb_spirit_courtyard_in_task_res', world.service.execute(105014, { value: 1, values: [1] }).data);
+  assert.equal(Number(taskRes.role_info.intimacy), 100);
+  assert.equal(Number(taskRes.role_info.intimacy_lv), 2);
+  const bits = Buffer.from(taskRes.role_info.is_get_task_rewards, 'base64');
+  assert.equal((bits[0] & 0x40) !== 0, true, 'bit 1 must be set MSB-first to match Core.BitBlock:Get(1)');
+  assert.throws(() => world.service.execute(105014, { value: 1, values: [1] }), error => error instanceof GameError && error.code === 311);
+
+  // Unlock specific land 3 (requires intimacy_lv>=2 and cost 41002 x5)
+  const addLand = codec.unpack('pb_rsp_spirit_courtyard_tree_get', world.service.execute(105003, { value: 3, values: [3] }).data);
+  assert.ok(addLand.land.some(l => Number(l.id) === 3));
+  assert.equal(resource(world.store, 41002), 5n);
+  assert.ok(addLand.res.changes.some(c => c.tid === '41002' && c.diff_num === '-5'));
+
+  // 105006 entrust refresh returns diamond cost in res and increments entrust_update_times
+  const refreshRes = codec.unpack('pb_res_spirit_courtyard_update_task', world.service.execute(105006, {}).data);
+  assert.equal(Number(refreshRes.role_info.entrust_update_times), 1);
+  assert.ok(refreshRes.res.changes.some(c => c.tid === '101500' && c.diff_num === '-50'));
+  assert.equal(refreshRes.role_info.entrust_task_list.length, 4);
+
+  // 105010 fruit merge uses ItemStage + Crop.rage + MergeNumAddW -> target level 3
+  const mergeReq = await world.service.decode(105010, codec.pack('pb_req_spirit_courtyard_fruit_merge', {
+    item_list: [{ key: '10014100', value: '3' }]
+  }));
+  const mergeRes = codec.unpack('pb_res_to_client', world.service.execute(105010, mergeReq).data);
+  assert.ok(mergeRes.changes.some(c => c.tid === '10014100' && c.diff_num === '-3'));
+  assert.ok(mergeRes.changes.some(c => ['10024100', '10064100', '30124100'].includes(c.tid) && c.diff_num === '1'));
+});
+
+test('homeland 110912 room clean updates house_list, refresh_time, and completes homeland daily task 1', async t => {
+  const world = setup(t);
+  world.service.execute(110912, { value: 1 });
+  const taskRes = codec.unpack('pb_homeland_task_finish_rsp', world.service.execute(110904, { value: 1, values: [1] }).data);
+  assert.deepEqual(taskRes.task_tid_list.map(Number), [1]);
+  assert.equal(resource(world.store, 101500), 50n);
+
+  seed(world.store, [[41002, 5]]);
+  const lvRes = codec.unpack('pb_homeland_level_up_rsp', world.service.execute(110911, {}).data);
+  assert.ok(Number(lvRes.homeland.refresh_time) > 0, 'homeland depot must set non-zero daily refresh_time');
+  assert.ok(lvRes.homeland.house_list.length >= 1, 'homeland depot must populate unlocked houses');
+  const room1 = lvRes.homeland.house_list[0].room_list.find(r => Number(r.room_tid) === 1);
+  assert.equal(room1.is_cleaned, true);
+});
+

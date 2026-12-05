@@ -150,12 +150,18 @@ export function readGameTables() {
       'MarblesConst', 'Marbles'
     ]),
     ...pick(readGeneratedTables(table('ShopTable.data.lua.json'), [
-      'Item', 'Period', 'AutoRefresh', 'Main'
+      'Item', 'Period', 'AutoRefresh', 'Main', 'ManualRefresh', 'ManualRefreshSetting',
+      'CellLib', 'CellAutoRefresh', 'CellRefresh'
     ]), {
       Item: 'ShopItem',
       Period: 'ShopPeriod',
       AutoRefresh: 'ShopAutoRefresh',
-      Main: 'ShopMain'
+      Main: 'ShopMain',
+      ManualRefresh: 'ShopManualRefresh',
+      ManualRefreshSetting: 'ShopManualRefreshSetting',
+      CellLib: 'ShopCellLib',
+      CellAutoRefresh: 'ShopCellAutoRefresh',
+      CellRefresh: 'ShopCellRefresh'
     }),
     ...readGeneratedTables(table('MultiLoginTable.data.lua.json'), ['Const', 'MultiLogin']),
     ...readGeneratedTables(table('PrincessTable.data.lua.json'), ['EnergyAward', 'Gift', 'LoginAward', 'HolidayAward']),

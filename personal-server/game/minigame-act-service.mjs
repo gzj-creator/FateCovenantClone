@@ -14,6 +14,53 @@ import { INT64_MAX, int64 } from './develop-support.mjs';
 const LOGIN_MODULE = 92;
 const RUNNING_STATE_ID = 50;
 const DAY_SECONDS = 86400;
+const BEIJING_RESET_OFFSET = 10800; // UTC+8 05:00
+
+function beijingDay(at) {
+  return Math.floor((Number(at) + BEIJING_RESET_OFFSET) / DAY_SECONDS);
+}
+
+function beijingDayStart(at) {
+  return beijingDay(at) * DAY_SECONDS - BEIJING_RESET_OFFSET;
+}
+
+function etfIdList(request) {
+  const raw = Array.isArray(request?.values)
+    ? request.values
+    : (request?.value !== undefined && request?.value !== null ? [request.value] : []);
+  const ids = [];
+  for (const entry of raw) {
+    const num = Number(entry && typeof entry === 'object' && 'value' in entry ? entry.value : entry);
+    if (Number.isSafeInteger(num) && num > 0) ids.push(num);
+  }
+  return ids;
+}
+
+function mergeChanges(changes) {
+  const merged = new Map();
+  for (const change of changes ?? []) {
+    const key = String(change.tid);
+    const existing = merged.get(key);
+    if (existing) {
+      existing.new_num = String(change.new_num);
+      existing.diff_num = String(BigInt(existing.diff_num) + BigInt(change.diff_num));
+    } else {
+      merged.set(key, { ...change });
+    }
+  }
+  return [...merged.values()];
+}
+
+function aggregateAwards(pairs) {
+  const totals = new Map();
+  for (const [tid, count] of pairs ?? []) {
+    const key = Number(tid);
+    const amount = Number(count);
+    if (!Number.isSafeInteger(key) || key <= 0 || !Number.isSafeInteger(amount) || amount <= 0) continue;
+    totals.set(key, (totals.get(key) ?? 0) + amount);
+  }
+  return [...totals.entries()].map(([tid, num]) => ({ tid: String(tid), num: String(num) }));
+}
 
 function seconds(value) {
   const number = Number(value);
@@ -61,9 +108,16 @@ export function createMinigameActService({
   const iso = at => new Date(at * 1000).toISOString();
 
   function taskProgress(ctx, config) {
-    const typeConfig = tables.TaskType?.get(Number(config.task_type));
+    const normalized = {
+      ...config,
+      task_type: Number(config.task_type ?? config.type),
+      task_count: Number(config.task_count ?? config.target_count ?? 0),
+      task_param: Number(config.task_param ?? 0),
+      ext_param: Number(config.ext_param ?? 0)
+    };
+    const typeConfig = tables.TaskType?.get(normalized.task_type);
     if (typeConfig?.progress_type === 0) return 1;
-    return currentTaskProgress(ctx.model, config, codec, tables);
+    return currentTaskProgress(ctx.model, normalized, codec, tables, ctx.db);
   }
 
   store.inspect(db => {
@@ -638,26 +692,132 @@ export function createMinigameActService({
 
   // ---- PLAY-SPIRITCOURTYARD (105001-105016) ------------------------------
   const SPIRIT_KEY = 'spirit:1';
+  const spiritCropByConsume = new Map();
+  for (const row of t.spirit.Crop.rows) {
+    const consume = Number(row.consume ?? 0);
+    if (consume > 0) spiritCropByConsume.set(consume, row);
+  }
+
+  function spiritQualityRow(intimacyLv, completeNum) {
+    const candidates = t.spirit.EntrustQuality.rows
+      .filter(row => Number(row.intimacy_level ?? 0) <= Number(intimacyLv) && Number(row.complete_num ?? 0) <= Number(completeNum))
+      .sort((a, b) => Number(a.tid) - Number(b.tid));
+    return candidates.at(-1) ?? t.spirit.EntrustQuality.rows[0];
+  }
+
+  function generateSpiritEntrusts(state, roleId, { keepFinished = false } = {}) {
+    const kept = keepFinished ? (state.entrusts ?? []).filter(entry => entry.is_finish) : [];
+    const qualityRow = spiritQualityRow(state.intimacy_lv ?? 1, state.entrust_count ?? 0);
+    const qualityPlan = Array.isArray(qualityRow?.task_quality_list) && qualityRow.task_quality_list.length
+      ? qualityRow.task_quality_list
+      : [[10, 4]];
+    let nextUid = BigInt(state.next_entrust_uid ?? 0);
+    for (const existing of state.entrusts ?? []) {
+      const uidVal = BigInt(existing.uid ?? 0);
+      if (uidVal > nextUid) nextUid = uidVal;
+    }
+    const generated = [...kept];
+    const targetSlots = qualityPlan.flatMap(([quality, count]) => Array.from({ length: Math.max(0, Number(count)) }, () => Number(quality)));
+    const needed = Math.max(0, targetSlots.length - kept.length);
+    for (let i = 0; i < needed; i += 1) {
+      const quality = targetSlots[kept.length + i] ?? targetSlots[0] ?? 10;
+      const pool = t.spirit.EntrustOrder.rows.filter(order => Number(order.quality) === quality);
+      const fallbackPool = pool.length ? pool : t.spirit.EntrustOrder.rows;
+      const order = weightedPick(fallbackPool, { random, label: 'Spirit courtyard entrust' });
+      const libRows = t.spirit.EntrustOrderLib.rows.filter(candidate => Number(candidate.lib) === Number(order.lib));
+      const libs = [];
+      for (let pick = 0; pick < Number(order.num ?? 1); pick += 1) {
+        libs.push(Number(weightedPick(libRows, { random, label: 'Spirit courtyard entrust lib' }).tid));
+      }
+      nextUid += 1n;
+      generated.push({
+        uid: nextUid.toString(),
+        tid: Number(order.tid),
+        lib: libs,
+        is_public: false,
+        is_finish: false,
+        role_id: int64(roleId, 'spirit courtyard entrust role id', { min: 1n }),
+        assist_role_id: '0'
+      });
+    }
+    state.next_entrust_uid = nextUid.toString();
+    state.entrusts = generated;
+    return generated;
+  }
+
+  function spiritLevelForExp(intimacyExp) {
+    let level = 1;
+    for (const row of [...t.spirit.Intimacy.rows].sort((a, b) => Number(a.level) - Number(b.level))) {
+      if (Number(row.exp_needed ?? 0) <= Number(intimacyExp)) level = Number(row.level);
+    }
+    return level;
+  }
+
   function spiritState(ctx) {
+    const at = Number(ctx.at ?? currentSeconds());
     const state = loadState(ctx.db, ctx.roleId, SPIRIT_KEY);
+    let dirty = false;
     state.intimacy = Number(state.intimacy ?? 0);
-    state.intimacy_lv = Number(state.intimacy_lv ?? 1);
-    state.lands = Array.isArray(state.lands) && state.lands.length ? state.lands : [{ id: 1, crop_tid: 0, update_time: 0, mature_time: 0 }];
+    state.intimacy_lv = Math.max(Number(state.intimacy_lv ?? 1), spiritLevelForExp(state.intimacy));
+    if (!Array.isArray(state.lands) || !state.lands.length) {
+      state.lands = [
+        { id: 1, crop_tid: 0, update_time: 0, mature_time: 0, fix_award_list: [] },
+        { id: 13, crop_tid: 0, update_time: 0, mature_time: 0, fix_award_list: [] }
+      ];
+      dirty = true;
+    } else {
+      for (const land of state.lands) {
+        if (!Array.isArray(land.fix_award_list)) land.fix_award_list = [];
+      }
+    }
     state.entrusts = Array.isArray(state.entrusts) ? state.entrusts.map(entrust => ({
       ...entrust,
       uid: int64(entrust?.uid, 'spirit courtyard entrust uid', { min: 1n })
     })) : [];
-    state.task_claims = Array.isArray(state.task_claims) ? state.task_claims : [];
+    state.task_claims = Array.isArray(state.task_claims) ? state.task_claims.map(Number) : [];
     state.publish_count = Number(state.publish_count ?? 0);
+    state.entrust_count = Number(state.entrust_count ?? 0);
+    state.refresh_times = Number(state.refresh_times ?? 0);
+    state.assist_times = Number(state.assist_times ?? 0);
+    state.banquet_fruit_num = Number(state.banquet_fruit_num ?? 0);
+    state.is_banquet_award = Boolean(state.is_banquet_award);
+    state.day_update_time = Number(state.day_update_time ?? 0);
+
+    const today = beijingDay(at);
+    const lastDay = state.day_update_time > 0 ? beijingDay(state.day_update_time) : 0;
+    if (lastDay > 0 && lastDay < today) {
+      state.refresh_times = 0;
+      state.publish_count = 0;
+      state.assist_times = 0;
+      state.banquet_fruit_num = 0;
+      state.is_banquet_award = false;
+      const dailyTids = new Set(t.spirit.IntimacyTask.rows.filter(r => Number(r.enum) === 0).map(r => Number(r.tid)));
+      state.task_claims = state.task_claims.filter(tid => !dailyTids.has(Number(tid)));
+      generateSpiritEntrusts(state, ctx.roleId, { keepFinished: false });
+      state.day_update_time = beijingDayStart(at);
+      dirty = true;
+    } else if (!state.entrusts.length) {
+      generateSpiritEntrusts(state, ctx.roleId, { keepFinished: false });
+      if (!state.day_update_time) state.day_update_time = beijingDayStart(at);
+      dirty = true;
+    } else if (!state.day_update_time) {
+      state.day_update_time = beijingDayStart(at);
+      dirty = true;
+    }
+    state._dirty = dirty;
     return state;
   }
+
   function spiritLand(land) {
     return {
       id: Number(land.id),
       crop_tid: Number(land.crop_tid ?? 0),
       update_time: String(Number(land.update_time ?? 0)),
       mature_time: String(Number(land.mature_time ?? 0)),
-      fix_award_list: []
+      fix_award_list: (land.fix_award_list ?? []).map(pair => ({
+        key: String(pair.key ?? pair[0]),
+        value: String(pair.value ?? pair[1])
+      }))
     };
   }
   function spiritEntrust(entrust) {
@@ -672,28 +832,116 @@ export function createMinigameActService({
     };
   }
   function spiritRole(state) {
+    let taskBits = Buffer.alloc(0);
+    for (const tid of state.task_claims ?? []) {
+      const bitIndex = Number(tid);
+      if (Number.isSafeInteger(bitIndex) && bitIndex >= 0) taskBits = setBit(taskBits, bitIndex);
+    }
     return {
       intimacy: Number(state.intimacy ?? 0),
       intimacy_lv: Number(state.intimacy_lv ?? 1),
       land_list: state.lands.map(spiritLand),
       entrust_times: Number(state.entrust_count ?? 0),
       entrust_task_list: state.entrusts.map(spiritEntrust),
+      day_update_time: String(Number(state.day_update_time ?? 0)),
+      entrust_update_times: Number(state.refresh_times ?? 0),
+      is_get_task_rewards: taskBits,
+      base_vip_expire_day: String(Number(state.base_vip_expire_day ?? 0)),
+      high_vip_expire_day: String(Number(state.high_vip_expire_day ?? 0)),
       assist_times: Number(state.assist_times ?? 0),
-      is_get_task_rewards: bitmask(state.task_claims, t.spirit.IntimacyTask.rows.length)
+      banquet_fruit_num: Number(state.banquet_fruit_num ?? 0),
+      is_banquet_award: Boolean(state.is_banquet_award),
+      assist_log_list: [],
+      last_banquet_award_time: String(Number(state.last_banquet_award_time ?? 0))
     };
   }
   function spiritGuild() {
     return { entrust_task_list: [], banquet_total_score: 0, banquet_role_list: [], update_time: '0', reward_type: 0, fruit_lib_types: [], order_id: 0 };
   }
-  function spiritLoginPayload(roleId) {
-    return store.inspect(db => codec.pack('pb_spirit_courtyard_login', {
-      role_info: spiritRole(spiritState({ db, roleId })),
-      guild_info: spiritGuild()
-    }));
+  function saveSpiritState(db, roleId, state, at) {
+    const clean = { ...state };
+    delete clean._dirty;
+    saveState(db, roleId, SPIRIT_KEY, clean, at);
   }
-  function spiritOutputFor(crop) {
-    return t.spirit.CropOutput.rows.find(row => Number(row.belong) === Number(crop.type))
-      ?? t.spirit.CropOutput.rows[0];
+  function spiritLoginPayload(roleId) {
+    return store.inspect(db => {
+      const at = currentSeconds();
+      const state = spiritState({ db, roleId, at });
+      if (state._dirty) saveSpiritState(db, roleId, state, at);
+      return codec.pack('pb_spirit_courtyard_login', {
+        role_info: spiritRole(state),
+        guild_info: spiritGuild()
+      });
+    });
+  }
+  function spiritResolveCrop(treeTid, intimacyLv = 1) {
+    const id = Number(treeTid);
+    const directOutput = t.spirit.CropOutput.byTid.get(id);
+    if (directOutput) {
+      const crop = requireRow(t.spirit.Crop, directOutput.belong, 'Spirit courtyard crop');
+      return { output: directOutput, crop };
+    }
+    const directCrop = t.spirit.Crop.byTid.get(id);
+    if (directCrop) {
+      const outputs = t.spirit.CropOutput.rows
+        .filter(row => Number(row.belong) === Number(directCrop.tid))
+        .sort((a, b) => Number(a.level ?? 0) - Number(b.level ?? 0));
+      const matched = outputs.filter(row => Number(row.intimacy_level ?? 0) <= Number(intimacyLv)).at(-1) ?? outputs[0];
+      if (!matched) throw new GameError(5, 'Spirit courtyard crop output is not configured: ' + id);
+      return { output: matched, crop: directCrop };
+    }
+    throw new GameError(5, 'Spirit courtyard crop is not configured: ' + treeTid);
+  }
+  function spiritCollectOutput(output, ticks) {
+    const awards = [];
+    const fruitPool = (output.random_award ?? [])
+      .map(id => t.spirit.CropOutFruitLib.byTid.get(Number(id)))
+      .filter(Boolean);
+    const randomNum = Math.max(0, Number(output.random_award_num ?? 0));
+    for (let tick = 0; tick < ticks; tick += 1) {
+      for (const [libTid, count] of output.award ?? []) {
+        const lib = requireRow(t.spirit.CropOutputLib, libTid, 'Spirit courtyard crop output');
+        for (let index = 0; index < Number(count); index += 1) {
+          awards.push(...awardsOf(lib.award, 'Spirit courtyard crop reward'));
+        }
+      }
+      if (fruitPool.length && randomNum > 0) {
+        for (let roll = 0; roll < randomNum; roll += 1) {
+          const picked = weightedPick(fruitPool, { random, label: 'Spirit courtyard fruit output' });
+          if (Number(picked.type) > 0 && Number(picked.num) > 0) {
+            awards.push([Number(picked.type), Number(picked.num)]);
+          }
+        }
+      }
+    }
+    return awards;
+  }
+  function spiritHarvestLand(land, state, at) {
+    if (!Number(land.crop_tid)) return [];
+    const { output, crop } = spiritResolveCrop(land.crop_tid, state.intimacy_lv);
+    const fixPairs = (land.fix_award_list ?? [])
+      .map(pair => [Number(pair.key ?? pair[0]), Number(pair.value ?? pair[1])])
+      .filter(([tid, num]) => tid > 0 && num > 0);
+    if (Number(crop.type) === 1) {
+      const totalDuration = Math.max(1, Number(output.total_duration ?? 28800));
+      const interval = Math.max(1, Number(output.output_interval ?? 3600));
+      const rawElapsed = Math.max(0, at - Number(land.update_time ?? at));
+      const elapsed = Math.min(rawElapsed, totalDuration);
+      const ticks = Math.floor(elapsed / interval);
+      if (ticks <= 0 && !fixPairs.length) return [];
+      const awards = [...fixPairs, ...spiritCollectOutput(output, ticks)];
+      land.update_time = rawElapsed >= totalDuration ? at : (Number(land.update_time ?? at) + ticks * interval);
+      land.mature_time = land.update_time + totalDuration;
+      land.fix_award_list = [];
+      return awards;
+    }
+    if (Number(land.mature_time ?? 0) > at && !fixPairs.length) return [];
+    const awards = [...fixPairs, ...(Number(land.mature_time ?? 0) <= at ? spiritCollectOutput(output, 1) : [])];
+    land.crop_tid = 0;
+    land.update_time = at;
+    land.mature_time = 0;
+    land.fix_award_list = [];
+    return awards;
   }
 
   register(105001, {
@@ -702,58 +950,86 @@ export function createMinigameActService({
       const list = Array.isArray(request.plant_list) ? request.plant_list : [];
       if (!list.length) throw new GameError(1, 'Spirit courtyard plant list is empty');
       const state = spiritState(ctx);
+      const consumeCosts = [];
+      const updates = [];
       for (const item of list) {
         const land = state.lands.find(candidate => Number(candidate.id) === Number(item.id));
         if (!land) throw new GameError(311, 'Spirit courtyard land is not unlocked');
         if (Number(land.crop_tid)) throw new GameError(311, 'Spirit courtyard land is occupied');
-        const crop = requireRow(t.spirit.Crop, item.tree_tid, 'Spirit courtyard crop');
-        const output = spiritOutputFor(crop);
-        land.crop_tid = Number(crop.tid);
-        land.update_time = ctx.at;
-        land.mature_time = ctx.at + Number(output?.total_duration ?? 3600);
+        const landCfg = requireRow(t.spirit.Land, land.id, 'Spirit courtyard land');
+        const { output, crop } = spiritResolveCrop(item.tree_tid, state.intimacy_lv);
+        if (Number(landCfg.type) !== Number(crop.type)) throw new GameError(311, 'Spirit courtyard crop does not match land type');
+        if (Number(output.intimacy_level ?? 0) > Number(state.intimacy_lv)) throw new GameError(311, 'Spirit courtyard intimacy level is not reached');
+        if (Number(crop.consume ?? 0) > 0) consumeCosts.push([Number(crop.consume), 1]);
+        updates.push({ land, output });
       }
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
-      return { schema: 'pb_rsp_spirit_courtyard_tree_plant', actKey: SPIRIT_KEY, value: { land: state.lands.map(spiritLand), res: resOf({ changes: [] }) } };
+      const spent = consumeCosts.length ? spend(ctx, consumeCosts, 'Spirit courtyard') : { changes: [] };
+      for (const { land, output } of updates) {
+        land.crop_tid = Number(output.tid);
+        land.update_time = ctx.at;
+        land.mature_time = ctx.at + Number(output.total_duration ?? 3600);
+        land.fix_award_list = [];
+      }
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
+      return { schema: 'pb_rsp_spirit_courtyard_tree_plant', actKey: SPIRIT_KEY, value: { land: state.lands.map(spiritLand), res: resOf(spent) } };
     })
   });
 
   register(105002, {
     card: 'PLAY-SPIRITCOURTYARD', encoding: 'etf',
-    handler: () => run('spirit', ctx => {
+    handler: request => run('spirit', ctx => {
       const state = spiritState(ctx);
+      const requestedIds = new Set(etfIdList(request));
+      const targets = requestedIds.size
+        ? state.lands.filter(land => requestedIds.has(Number(land.id)))
+        : state.lands;
       const awards = [];
-      for (const land of state.lands) {
-        if (!Number(land.crop_tid)) continue;
-        if (Number(land.mature_time) > ctx.at) continue;
-        const crop = requireRow(t.spirit.Crop, land.crop_tid, 'Spirit courtyard crop');
-        const output = spiritOutputFor(crop);
-        for (const [libTid, count] of output.award ?? []) {
-          const lib = requireRow(t.spirit.CropOutputLib, libTid, 'Spirit courtyard crop output');
-          for (let index = 0; index < Number(count); index += 1) awards.push(...awardsOf(lib.award, 'Spirit courtyard crop reward'));
-        }
-        land.crop_tid = 0;
-        land.update_time = ctx.at;
-        land.mature_time = 0;
+      for (const land of targets) {
+        awards.push(...spiritHarvestLand(land, state, ctx.at));
       }
       const granted = grant(ctx, awards, 'Spirit courtyard');
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
       return {
         schema: 'pb_rsp_spirit_courtyard_tree_get', actKey: SPIRIT_KEY,
-        value: { land: state.lands.map(spiritLand), res: resOf(granted), show_res: [] }
+        value: { land: state.lands.map(spiritLand), res: resOf(granted), show_res: aggregateAwards(awards) }
       };
     })
   });
 
   register(105003, {
     card: 'PLAY-SPIRITCOURTYARD', encoding: 'etf',
-    handler: () => run('spirit', ctx => {
+    handler: request => run('spirit', ctx => {
       const state = spiritState(ctx);
-      const next = t.spirit.Land.rows.find(row => !state.lands.some(land => Number(land.id) === Number(row.tid)));
-      if (!next) throw new GameError(311, 'Spirit courtyard land list is complete');
-      if (Number(state.intimacy_lv) < Number(next.intimacy_level)) throw new GameError(311, 'Spirit courtyard intimacy level is not reached');
-      state.lands.push({ id: Number(next.tid), crop_tid: 0, update_time: 0, mature_time: 0 });
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
-      return { schema: 'pb_rsp_spirit_courtyard_tree_get', actKey: SPIRIT_KEY, value: { land: state.lands.map(spiritLand), res: resOf({ changes: [] }), show_res: [] } };
+      const requestedIds = etfIdList(request);
+      const targets = [];
+      if (requestedIds.length) {
+        for (const id of requestedIds) {
+          const row = requireRow(t.spirit.Land, id, 'Spirit courtyard land');
+          if (state.lands.some(land => Number(land.id) === Number(row.tid))) {
+            throw new GameError(311, 'Spirit courtyard land is already unlocked');
+          }
+          targets.push(row);
+        }
+      } else {
+        const next = t.spirit.Land.rows.find(row => !state.lands.some(land => Number(land.id) === Number(row.tid)));
+        if (!next) throw new GameError(311, 'Spirit courtyard land list is complete');
+        targets.push(next);
+      }
+      const costs = [];
+      for (const row of targets) {
+        if (Number(state.intimacy_lv) < Number(row.intimacy_level ?? 0)) {
+          throw new GameError(311, 'Spirit courtyard intimacy level is not reached');
+        }
+        if (Number(row.cost ?? 0) > 0 && Number(row.cost_num ?? 0) > 0) {
+          costs.push([Number(row.cost), Number(row.cost_num)]);
+        }
+      }
+      const spent = costs.length ? spend(ctx, costs, 'Spirit courtyard land') : { changes: [] };
+      for (const row of targets) {
+        state.lands.push({ id: Number(row.tid), crop_tid: 0, update_time: 0, mature_time: 0, fix_award_list: [] });
+      }
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
+      return { schema: 'pb_rsp_spirit_courtyard_tree_get', actKey: SPIRIT_KEY, value: { land: state.lands.map(spiritLand), res: resOf(spent), show_res: [] } };
     })
   });
 
@@ -761,13 +1037,18 @@ export function createMinigameActService({
     card: 'PLAY-SPIRITCOURTYARD', encoding: 'etf',
     handler: request => run('spirit', ctx => {
       const state = spiritState(ctx);
-      const land = state.lands.find(candidate => Number(candidate.id) === Number(request.value));
-      if (!land) throw new GameError(1, 'Unknown spirit courtyard land');
-      if (!Number(land.crop_tid)) throw new GameError(311, 'Spirit courtyard land is empty');
-      land.crop_tid = 0;
-      land.update_time = ctx.at;
-      land.mature_time = 0;
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
+      const ids = etfIdList(request);
+      if (!ids.length) throw new GameError(1, 'Unknown spirit courtyard land');
+      for (const id of ids) {
+        const land = state.lands.find(candidate => Number(candidate.id) === id);
+        if (!land) throw new GameError(1, 'Unknown spirit courtyard land');
+        if (!Number(land.crop_tid)) throw new GameError(311, 'Spirit courtyard land is empty');
+        land.crop_tid = 0;
+        land.update_time = ctx.at;
+        land.mature_time = 0;
+        land.fix_award_list = [];
+      }
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
       return { schema: 'pb_rsp_spirit_courtyard_tree_plant', actKey: SPIRIT_KEY, value: { land: state.lands.map(spiritLand), res: resOf({ changes: [] }) } };
     })
   });
@@ -790,12 +1071,12 @@ export function createMinigameActService({
       const granted = grant(ctx, awardsOf(order.award, 'Spirit courtyard entrust award'), 'Spirit courtyard entrust');
       entrust.is_finish = true;
       state.entrust_count = Number(state.entrust_count ?? 0) + 1;
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
       return {
         schema: 'pb_res_spirit_courtyard_submit_entrust', actKey: SPIRIT_KEY,
         value: {
           role_info: spiritRole(state), guild_info: spiritGuild(),
-          res: resOf({ changes: [...(spent.changes ?? []), ...(granted.changes ?? [])] })
+          res: resOf({ changes: mergeChanges([...(spent.changes ?? []), ...(granted.changes ?? [])]) })
         }
       };
     })
@@ -807,21 +1088,11 @@ export function createMinigameActService({
       const state = spiritState(ctx);
       const costs = t.spirit.EntrustRefreshCost.rows;
       const row = costs[Math.min(Number(state.refresh_times ?? 0), costs.length - 1)];
-      spend(ctx, awardsOf(row.cost_list, 'Spirit courtyard refresh cost'), 'Spirit courtyard');
+      const spent = spend(ctx, awardsOf(row.cost_list, 'Spirit courtyard refresh cost'), 'Spirit courtyard');
       state.refresh_times = Number(state.refresh_times ?? 0) + 1;
-      state.entrusts = [];
-      const orders = t.spirit.EntrustOrder.rows.filter(order => Number(order.quality) >= 10);
-      for (let index = 0; index < 3; index += 1) {
-        const order = weightedPick(orders, { label: 'Spirit courtyard entrust' });
-        const libs = [];
-        for (let pick = 0; pick < Number(order.num); pick += 1) {
-          const libRows = t.spirit.EntrustOrderLib.rows.filter(candidate => Number(candidate.lib) === Number(order.lib));
-          libs.push(Number(weightedPick(libRows, { label: 'Spirit courtyard entrust lib' }).tid));
-        }
-        state.entrusts.push({ uid: String(index + 1), tid: Number(order.tid), lib: libs, is_public: false, is_finish: false, role_id: int64(ctx.roleId, 'spirit courtyard entrust role id', { min: 1n }) });
-      }
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
-      return { schema: 'pb_res_spirit_courtyard_update_task', actKey: SPIRIT_KEY, value: { role_info: spiritRole(state), res: resOf({ changes: [] }) } };
+      generateSpiritEntrusts(state, ctx.roleId, { keepFinished: true });
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
+      return { schema: 'pb_res_spirit_courtyard_update_task', actKey: SPIRIT_KEY, value: { role_info: spiritRole(state), res: resOf(spent) } };
     })
   });
 
@@ -837,7 +1108,7 @@ export function createMinigameActService({
       if (Number(state.publish_count ?? 0) >= limit) throw new GameError(311, 'Spirit courtyard publish limit is reached');
       entrust.is_public = true;
       state.publish_count = Number(state.publish_count ?? 0) + 1;
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
       return { schema: 'pb_res_spirit_courtyard_publish_collaboration', actKey: SPIRIT_KEY, value: { entrust_info: spiritEntrust(entrust) } };
     })
   });
@@ -861,21 +1132,43 @@ export function createMinigameActService({
     handler: request => run('spirit', ctx => {
       const items = Array.isArray(request.item_list) ? request.item_list : [];
       if (!items.length) throw new GameError(1, 'Spirit courtyard merge list is empty');
-      let total = 0;
+      let totalCount = 0;
+      let totalRage = 0;
+      let maxStage = 0;
       const costs = [];
       for (const entry of items) {
         const tid = Number(entry.key ?? entry.tid);
         const count = Number(entry.value ?? entry.num);
-        if (!Number.isSafeInteger(tid) || tid <= 0 || !Number.isSafeInteger(count) || count <= 0) throw new GameError(1, 'Invalid spirit courtyard merge entry');
-        total += count;
+        if (!Number.isSafeInteger(tid) || tid <= 0 || !Number.isSafeInteger(count) || count <= 0) {
+          throw new GameError(1, 'Invalid spirit courtyard merge entry');
+        }
+        const stageInfo = t.spirit.ItemStage.byTid.get(tid);
+        if (!stageInfo) throw new GameError(5, 'Spirit courtyard merge item stage is not configured: ' + tid);
+        const crop = spiritCropByConsume.get(tid);
+        totalCount += count;
+        totalRage += Number(crop?.rage ?? 0) * count;
+        if (Number(stageInfo.stage) > maxStage) maxStage = Number(stageInfo.stage);
         costs.push([tid, count]);
       }
-      const stage = [...t.spirit.FruitMerge.rows].sort((left, right) => Number(left.level) - Number(right.level))
-        .filter(row => Number(row.level) <= total).at(-1);
-      if (!stage) throw new GameError(311, 'Spirit courtyard merge stage is not reached');
-      spend(ctx, costs, 'Spirit courtyard');
-      const granted = grant(ctx, [[Number(stage.result), 1]], 'Spirit courtyard');
-      return { schema: 'pb_res_to_client', actKey: SPIRIT_KEY, value: resOf(granted) };
+      const addWeight = t.spirit.MergeNumAddW.byTid.get(totalCount);
+      if (addWeight) totalRage += Number(addWeight.rage ?? 0);
+      const targetLevel = maxStage + 1;
+      const stageRow = t.spirit.FruitMerge.rows.find(row => Number(row.level) === targetLevel);
+      if (!stageRow) throw new GameError(311, 'Spirit courtyard merge stage is not configured for level: ' + targetLevel);
+      const spent = spend(ctx, costs, 'Spirit courtyard');
+      const rate = Math.min(1, Math.max(0, totalRage / Math.max(1, Number(stageRow.rage ?? 100))));
+      let rewardTid = Number(stageRow.result);
+      if (Number(random()) < rate) {
+        const libRows = t.spirit.FruitMergeLib.rows.filter(row => Number(row.type) === Number(stageRow.lib));
+        if (libRows.length) {
+          rewardTid = Number(weightedPick(libRows, { random, label: 'Spirit courtyard merge lib' }).get);
+        }
+      }
+      const granted = grant(ctx, [[rewardTid, 1]], 'Spirit courtyard');
+      return {
+        schema: 'pb_res_to_client', actKey: SPIRIT_KEY,
+        value: resOf({ changes: mergeChanges([...(spent.changes ?? []), ...(granted.changes ?? [])]) })
+      };
     })
   });
 
@@ -885,17 +1178,37 @@ export function createMinigameActService({
       const list = Array.isArray(request.plant_list) ? request.plant_list : [];
       if (!list.length) throw new GameError(1, 'Spirit courtyard plant list is empty');
       const state = spiritState(ctx);
+      const consumeCosts = [];
+      const plan = [];
       for (const item of list) {
         const land = state.lands.find(candidate => Number(candidate.id) === Number(item.id));
         if (!land) throw new GameError(311, 'Spirit courtyard land is not unlocked');
-        const crop = requireRow(t.spirit.Crop, item.tree_tid, 'Spirit courtyard crop');
-        const output = spiritOutputFor(crop);
-        land.crop_tid = Number(crop.tid);
-        land.update_time = ctx.at;
-        land.mature_time = ctx.at + Number(output?.total_duration ?? 3600);
+        const landCfg = requireRow(t.spirit.Land, land.id, 'Spirit courtyard land');
+        const { output, crop } = spiritResolveCrop(item.tree_tid, state.intimacy_lv);
+        if (Number(landCfg.type) !== Number(crop.type)) throw new GameError(311, 'Spirit courtyard crop does not match land type');
+        if (Number(output.intimacy_level ?? 0) > Number(state.intimacy_lv)) throw new GameError(311, 'Spirit courtyard intimacy level is not reached');
+        if (Number(crop.consume ?? 0) > 0) consumeCosts.push([Number(crop.consume), 1]);
+        plan.push({ land, output });
       }
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
-      return { schema: 'pb_rsp_spirit_courtyard_tree_get', actKey: SPIRIT_KEY, value: { land: state.lands.map(spiritLand), res: resOf({ changes: [] }), show_res: [] } };
+      const spent = consumeCosts.length ? spend(ctx, consumeCosts, 'Spirit courtyard') : { changes: [] };
+      const harvested = [];
+      for (const { land, output } of plan) {
+        if (Number(land.crop_tid)) harvested.push(...spiritHarvestLand(land, state, ctx.at));
+        land.crop_tid = Number(output.tid);
+        land.update_time = ctx.at;
+        land.mature_time = ctx.at + Number(output.total_duration ?? 3600);
+        land.fix_award_list = [];
+      }
+      const granted = harvested.length ? grant(ctx, harvested, 'Spirit courtyard') : { changes: [] };
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
+      return {
+        schema: 'pb_rsp_spirit_courtyard_tree_get', actKey: SPIRIT_KEY,
+        value: {
+          land: state.lands.map(spiritLand),
+          res: resOf({ changes: mergeChanges([...(spent.changes ?? []), ...(granted.changes ?? [])]) }),
+          show_res: aggregateAwards(harvested)
+        }
+      };
     })
   });
 
@@ -903,6 +1216,7 @@ export function createMinigameActService({
     card: 'PLAY-SPIRITCOURTYARD', encoding: 'pb', request: 'pb_req_spirit_courtyard_refresh_role_info',
     handler: () => run('spirit', ctx => {
       const state = spiritState(ctx);
+      if (state._dirty) saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
       return { schema: 'pb_res_spirit_courtyard_refresh_role_info', actKey: SPIRIT_KEY, value: { role_info: spiritRole(state), guild_info: spiritGuild() } };
     })
   });
@@ -917,7 +1231,7 @@ export function createMinigameActService({
       if (!entrust.is_public) throw new GameError(311, 'Spirit courtyard entrust is not published');
       entrust.is_public = false;
       state.publish_count = Math.max(0, Number(state.publish_count ?? 0) - 1);
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
       return {
         schema: 'pb_res_spirit_courtyard_cancel_collaboration', actKey: SPIRIT_KEY,
         value: { entrust_info: spiritEntrust(entrust), role_info: spiritRole(state), guild_info: spiritGuild() }
@@ -928,14 +1242,35 @@ export function createMinigameActService({
   register(105014, {
     card: 'PLAY-SPIRITCOURTYARD', encoding: 'etf',
     handler: request => run('spirit', ctx => {
-      const row = requireRow(t.spirit.IntimacyTask, request.value, 'Spirit courtyard intimacy task');
+      const tids = etfIdList(request);
+      if (!tids.length) throw new GameError(1, 'Spirit courtyard intimacy task list is empty');
       const state = spiritState(ctx);
-      if (state.task_claims.includes(Number(row.tid))) throw new GameError(311, 'Spirit courtyard intimacy task is already claimed');
-      if (Number(state.intimacy) < Number(row.target_count)) throw new GameError(311, 'Spirit courtyard intimacy task is not reached');
-      const granted = grant(ctx, awardsOf([[Number(row.add_value), 1]], 'Spirit courtyard intimacy task'), 'Spirit courtyard');
-      state.task_claims.push(Number(row.tid));
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
-      return { schema: 'pb_spirit_courtyard_in_task_res', actKey: SPIRIT_KEY, value: { role_info: spiritRole(state) }, meta: { granted: granted.changes.length } };
+      let addedExp = 0;
+      for (const tid of tids) {
+        const row = requireRow(t.spirit.IntimacyTask, tid, 'Spirit courtyard intimacy task');
+        if (state.task_claims.includes(Number(row.tid))) {
+          throw new GameError(311, 'Spirit courtyard intimacy task is already claimed');
+        }
+        let progress = 0;
+        try {
+          progress = taskProgress(ctx, row);
+        } catch (error) {
+          if (error instanceof GameError && error.code === 5 && Number(row.type) === 8104) {
+            progress = 0;
+          } else {
+            throw error;
+          }
+        }
+        if (progress < Number(row.target_count ?? 0)) {
+          throw new GameError(311, 'Spirit courtyard intimacy task is not reached');
+        }
+        addedExp += Number(row.add_value ?? 0);
+        state.task_claims.push(Number(row.tid));
+      }
+      state.intimacy = Number(state.intimacy ?? 0) + addedExp;
+      state.intimacy_lv = Math.max(Number(state.intimacy_lv ?? 1), spiritLevelForExp(state.intimacy));
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
+      return { schema: 'pb_spirit_courtyard_in_task_res', actKey: SPIRIT_KEY, value: { role_info: spiritRole(state) }, meta: { addedExp } };
     })
   });
 
@@ -956,10 +1291,19 @@ export function createMinigameActService({
       const state = spiritState(ctx);
       const land = state.lands.find(candidate => Number(candidate.id) === Number(request.land_tid));
       if (!land || !Number(land.crop_tid)) throw new GameError(311, 'Spirit courtyard land has no growing crop');
-      spend(ctx, [[itemTid, useNum]], 'Spirit courtyard');
-      land.mature_time = Math.max(ctx.at, Number(land.mature_time) - Number(item.value) * useNum);
-      saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
-      return { schema: 'pb_rsp_spirit_courtyard_tree_get', actKey: SPIRIT_KEY, value: { land: state.lands.map(spiritLand), res: resOf({ changes: [] }), show_res: [] } };
+      const { output, crop } = spiritResolveCrop(land.crop_tid, state.intimacy_lv);
+      if (Number(item.land) !== Number(crop.type)) throw new GameError(311, 'Spirit courtyard speed item does not match land type');
+      const spent = spend(ctx, [[itemTid, useNum]], 'Spirit courtyard');
+      if (Number(crop.type) === 1) {
+        const reduceSec = Number(output.output_interval ?? 3600) * Number(item.value) * useNum;
+        land.update_time = Math.max(0, Number(land.update_time ?? ctx.at) - reduceSec);
+        land.mature_time = Math.max(ctx.at, Number(land.mature_time ?? ctx.at) - reduceSec);
+      } else {
+        const reduceSec = Number(item.value) * useNum;
+        land.mature_time = Math.max(ctx.at, Number(land.mature_time ?? ctx.at) - reduceSec);
+      }
+      saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
+      return { schema: 'pb_rsp_spirit_courtyard_tree_get', actKey: SPIRIT_KEY, value: { land: state.lands.map(spiritLand), res: resOf(spent), show_res: [] } };
     })
   });
 
@@ -2060,7 +2404,10 @@ export function createMinigameActService({
       const uid = int64(uidValue, 'homeland furniture uid', { min: 1n });
       furniture[uid] = {
         tid: Number(int64(entry?.tid, 'homeland furniture tid', { min: 1n })),
-        room_tid: int64(entry?.room_tid ?? 0, 'homeland furniture room id')
+        room_tid: int64(entry?.room_tid ?? 0, 'homeland furniture room id'),
+        furniture_type: Number(entry?.furniture_type ?? 0),
+        x: Number(entry?.x ?? 0),
+        y: Number(entry?.y ?? 0)
       };
       if (BigInt(uid) > maxUid) maxUid = BigInt(uid);
     }
@@ -2068,9 +2415,64 @@ export function createMinigameActService({
     state.max_uid = maxUid.toString();
     state.total_like_count = int64(state.total_like_count ?? 0, 'homeland total like count');
     state.finish_tasks = Array.isArray(state.finish_tasks) ? state.finish_tasks.map(Number) : [];
+    const at = Number(ctx.at ?? currentSeconds());
+    const today = beijingDay(at);
+    const savedDay = Number(state.refresh_day ?? 0);
+    if (savedDay > 0 && savedDay < today) {
+      state.today_likes = [];
+      state.today_visits = [];
+      state.finish_tasks = [];
+      state.today_clean_count = 0;
+      for (const room of Object.values(state.rooms)) {
+        if (room && typeof room === 'object') room.is_cleaned = false;
+      }
+      state.refresh_day = today;
+    } else if (!savedDay) {
+      state.refresh_day = today;
+    }
+    state.today_clean_count = Number(state.today_clean_count ?? 0);
     return state;
   }
-  function homelandDepot(state) {
+  function homelandHouses(state) {
+    const byRoom = new Map();
+    for (const [uid, entry] of Object.entries(state.furniture ?? {})) {
+      const roomTid = Number(entry.room_tid ?? 0);
+      if (roomTid <= 0) continue;
+      if (!byRoom.has(roomTid)) byRoom.set(roomTid, []);
+      const cfg = t.homeland.Furniture.byTid.get(Number(entry.tid));
+      byRoom.get(roomTid).push({
+        furniture_type: Number(entry.furniture_type || cfg?.type || 0),
+        furniture_uid: int64(uid, 'homeland furniture uid', { min: 1n }),
+        x: Number(entry.x ?? 0),
+        y: Number(entry.y ?? 0),
+        furniture_tid: Number(entry.tid)
+      });
+    }
+    const unlockedHouses = (t.homeland.House?.rows ?? [])
+      .filter(house => Number(house.unlock_level ?? 1) <= Number(state.level ?? 1))
+      .sort((a, b) => Number(a.tid) - Number(b.tid));
+    return unlockedHouses.map((house, hIdx) => {
+      const rooms = (t.homeland.Room?.rows ?? [])
+        .filter(room => Number(room.house) === Number(house.tid) && Number(room.unlock_level ?? 1) <= Number(state.level ?? 1))
+        .sort((a, b) => Number(a.tid) - Number(b.tid));
+      return {
+        house_tid: Number(house.tid),
+        sort_index: hIdx + 1,
+        house_style_tid: 1,
+        room_list: rooms.map((room, rIdx) => {
+          const saved = state.rooms?.[String(room.tid)] ?? {};
+          return {
+            room_tid: Number(room.tid),
+            is_cleaned: Boolean(saved.is_cleaned),
+            hero_tid: Number(saved.hero_tid ?? 0),
+            sort_index: rIdx + 1,
+            furniture_list: byRoom.get(Number(room.tid)) ?? []
+          };
+        })
+      };
+    });
+  }
+  function homelandDepot(state, at = currentSeconds()) {
     return {
       max_uid: int64(state.max_uid, 'homeland maximum furniture uid'),
       furniture_list: Object.entries(state.furniture).map(([uid, entry]) => ({
@@ -2079,30 +2481,38 @@ export function createMinigameActService({
       })),
       level: state.level,
       prosperity: state.prosperity,
-      house_list: [],
+      house_list: homelandHouses(state),
       finish_tasks: state.finish_tasks.map(Number),
       today_like_role_ids: state.today_likes.map(value => int64(value, 'homeland like role id', { min: 1n })),
       today_visit_role_ids: state.today_visits.map(value => int64(value, 'homeland visit role id', { min: 1n })),
       today_visit_record_list: [],
       today_like_record_list: [],
       total_like_count: state.total_like_count,
-      refresh_time: String(0)
+      refresh_time: String(beijingDayStart(at))
     };
   }
 
   register(110904, {
     card: 'PLAY-HOMELAND', encoding: 'etf',
-    handler: () => run('homeland', ctx => {
+    handler: request => run('homeland', ctx => {
       const state = homelandState(ctx);
+      const requested = new Set(etfIdList(request));
       const finished = [];
       const awards = [];
       for (const row of t.homeland.Task.rows) {
-        if (state.finish_tasks.includes(Number(row.tid))) continue;
-        const progress = taskProgress(ctx, row);
+        const tid = Number(row.tid);
+        if (requested.size && !requested.has(tid)) continue;
+        if (state.finish_tasks.includes(tid)) continue;
+        let progress = taskProgress(ctx, row);
+        if (Number(row.task_type) === 1307) {
+          progress = Math.max(progress, Number(state.today_clean_count ?? 0));
+        } else if (Number(row.task_type) === 100817) {
+          progress = Math.max(progress, state.today_visits.length, state.today_likes.length);
+        }
         if (progress < Number(row.task_count)) continue;
         awards.push(...awardsOf(row.award, 'Homeland task award'));
-        state.finish_tasks.push(Number(row.tid));
-        finished.push(Number(row.tid));
+        state.finish_tasks.push(tid);
+        finished.push(tid);
       }
       const granted = grant(ctx, awards, 'Homeland task');
       saveState(ctx.db, ctx.roleId, HOMELAND_KEY, state, ctx.at);
@@ -2140,7 +2550,7 @@ export function createMinigameActService({
       saveState(ctx.db, ctx.roleId, HOMELAND_KEY, state, ctx.at);
       return {
         schema: 'pb_homeland_visit_record_rsp', actKey: HOMELAND_KEY,
-        value: { level: state.level, prosperity: state.prosperity, house_list: [], total_like_count: state.total_like_count, today_visit_role_ids: state.today_visits }
+        value: { level: state.level, prosperity: state.prosperity, house_list: homelandHouses(state), total_like_count: state.total_like_count, today_visit_role_ids: state.today_visits }
       };
     })
   });
@@ -2175,7 +2585,7 @@ export function createMinigameActService({
       saveState(ctx.db, ctx.roleId, HOMELAND_KEY, state, ctx.at);
       return {
         schema: 'pb_homeland_level_up_rsp', actKey: HOMELAND_KEY,
-        value: { homeland: homelandDepot(state), res: resOf({ changes: spent.changes ?? [] }) }
+        value: { homeland: homelandDepot(state, ctx.at), res: resOf({ changes: spent.changes ?? [] }) }
       };
     })
   });
@@ -2185,7 +2595,9 @@ export function createMinigameActService({
     handler: request => run('homeland', ctx => {
       const room = Number(request.value ?? request.fields?.room_tid ?? 0);
       const state = homelandState(ctx);
-      state.rooms[String(room)] = { cleaned_at: ctx.at };
+      const existing = state.rooms[String(room)] ?? {};
+      if (!existing.is_cleaned) state.today_clean_count = Number(state.today_clean_count ?? 0) + 1;
+      state.rooms[String(room)] = { ...existing, cleaned_at: ctx.at, is_cleaned: true };
       saveState(ctx.db, ctx.roleId, HOMELAND_KEY, state, ctx.at);
       return { schema: '', actKey: HOMELAND_KEY, value: {} };
     })
@@ -2197,25 +2609,102 @@ export function createMinigameActService({
       const state = homelandState(ctx);
       for (const house of request.house_list ?? []) {
         for (const room of house.room_list ?? []) {
+          const roomTid = int64(room.room_tid ?? 0, 'homeland furniture room id');
+          const roomKey = String(roomTid);
+          if (Number(roomTid) > 0) {
+            state.rooms[roomKey] = {
+              ...(state.rooms[roomKey] ?? {}),
+              hero_tid: Number(room.hero_tid ?? state.rooms[roomKey]?.hero_tid ?? 0)
+            };
+          }
           for (const item of room.furniture_list ?? []) {
             const uid = int64(item.furniture_uid, 'homeland furniture uid', { min: 1n });
             const tid = Number(int64(item.furniture_tid, 'homeland furniture tid', { min: 1n }));
             if (!t.homeland.Furniture.byTid.has(tid)) throw new GameError(5, 'Homeland furniture is not configured: ' + tid);
             state.furniture[uid] = {
               tid,
-              room_tid: int64(room.room_tid ?? 0, 'homeland furniture room id')
+              room_tid: roomTid,
+              furniture_type: Number(item.furniture_type ?? t.homeland.Furniture.byTid.get(tid)?.type ?? 0),
+              x: Number(item.x ?? 0),
+              y: Number(item.y ?? 0)
             };
             if (BigInt(uid) > BigInt(state.max_uid)) state.max_uid = uid;
           }
         }
       }
       saveState(ctx.db, ctx.roleId, HOMELAND_KEY, state, ctx.at);
-      return { schema: 'pb_homeland_depot', actKey: HOMELAND_KEY, value: homelandDepot(state) };
+      return { schema: 'pb_homeland_depot', actKey: HOMELAND_KEY, value: homelandDepot(state, ctx.at) };
     })
   });
 
   // ---- PLAY-BAKINGACT (111001-111015) ------------------------------------
   const BAKING_TYPES = [1101, 1103];
+  function bakingVipRows(config, version) {
+    const lib = Number(config?.privilege_library ?? version);
+    const rows = t.baking.Vip.rows.filter(row => Number(row.belonging_version) === lib);
+    return rows.length ? rows : t.baking.Vip.rows;
+  }
+  function bakingPurchasedCount(ctx, rechargeId) {
+    const id = Number(rechargeId);
+    if (!Number.isSafeInteger(id) || id <= 0) return 0;
+    let dbCount = 0;
+    try {
+      const hasOrders = ctx.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='recharge_orders'").get();
+      const hasWallets = ctx.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_wallets'").get();
+      if (hasOrders && hasWallets) {
+        dbCount = Number(ctx.db.prepare(
+          'SELECT COUNT(*) AS n FROM recharge_orders o JOIN local_wallets w ON w.account_id=o.account_id WHERE w.role_id=? AND o.product_id=?'
+        ).get(ctx.roleId, id)?.n ?? 0);
+      }
+    } catch {}
+    if (dbCount > 0) return dbCount;
+    try {
+      const mod19 = new Map(ctx.model?.state?.modules?.value ?? []).get(19);
+      if (mod19) {
+        const login = codec.unpack('res_recharge_login', rawBinary(mod19));
+        const records = (login?.buy_gift_record_list ?? []).filter(r => Number(r.recharge_tid) === id);
+        if (records.length > 0) return records.length;
+      }
+    } catch {}
+    return 0;
+  }
+  function bakingBuyLimitInfo(ctx, config, version) {
+    const deadline = Number(ctx.at) + 30 * DAY_SECONDS;
+    const buyNumList = [];
+    for (const vip of bakingVipRows(config, version)) {
+      const rechargeId = Number(vip.base_recharge);
+      const buyNum = bakingPurchasedCount(ctx, rechargeId);
+      if (buyNum > 0) {
+        buyNumList.push({
+          recharge_id: rechargeId,
+          buy_num: buyNum,
+          refresh_time: deadline,
+          used_extra_times: 0
+        });
+      }
+    }
+    return { refresh_time: deadline, buy_num_list: buyNumList };
+  }
+  function bakingPrivilegeBonusPer(ctx, config, version) {
+    for (const vip of bakingVipRows(config, version)) {
+      if (bakingPurchasedCount(ctx, vip.base_recharge) > 0) return Math.max(0, Number(vip.add_score_per ?? 0));
+    }
+    return 0;
+  }
+  function bakingLvRows(config, version) {
+    const lib = Number(config?.lv_library ?? version);
+    const rows = t.baking.Lv.rows.filter(row => Number(row.belonging_version) === lib);
+    return rows.length ? rows : t.baking.Lv.rows;
+  }
+  function bakingSyncLevel(state, config, version) {
+    const score = Number(state.score ?? 0);
+    let best = Math.max(1, Number(state.lv ?? 1));
+    for (const row of bakingLvRows(config, version)) {
+      const lv = Number(row.level ?? 1);
+      if (score >= Number(row.up_need_exp ?? 0) && lv > best) best = lv;
+    }
+    state.lv = best;
+  }
   function bakingCtx(ctx, actId) {
     const resolved = Number(actId) > 0 ? Number(actId) : runningActIds(BAKING_TYPES, ctx.at).at(-1);
     if (!resolved) throw new GameError(309, 'Baking activity is not running');
@@ -2248,8 +2737,10 @@ export function createMinigameActService({
       state.stamina = Math.min(Number(config.max_stamina), state.stamina + ticks * Number(config.recover_num));
       state.stamina_time += ticks * interval;
     }
-    if (!state.order_tid) bakingGenerateOrder(state, version, ctx.at);
-    return { key, state, config, version };
+    bakingSyncLevel(state, config, version);
+    if (!state.order_tid) bakingGenerateOrder(state, config, version, ctx.at);
+    const buyLimitInfo = bakingBuyLimitInfo(ctx, config, version);
+    return { key, state, config, version, buyLimitInfo };
   }
   function bakingGrids(state) {
     return state.grid.map(cell => ({
@@ -2258,7 +2749,7 @@ export function createMinigameActService({
       can_click_times: Number(cell.clicks ?? 0)
     }));
   }
-  function bakingData(state) {
+  function bakingData(state, buyLimitInfo = { refresh_time: 0, buy_num_list: [] }) {
     return {
       act_id: state.act_id,
       lv: state.lv,
@@ -2276,13 +2767,14 @@ export function createMinigameActService({
         score: state.score, stamina: state.stamina, stamina_last_update_time: String(state.stamina_time),
         daily_score: state.daily_score, last_update_time: String(ctxTimestamp(state))
       },
-      buy_limit_info: {},
+      buy_limit_info: buyLimitInfo,
       batch_synthesize_model: state.batch_model
     };
   }
   function ctxTimestamp(state) { return Number(state.updated ?? 0); }
-  function bakingLv(state, version) {
-    return t.baking.Lv.rows.find(row => Number(row.belonging_version) === Number(version) && Number(row.level) === Number(state.lv))
+  function bakingLv(state, config, version) {
+    const lib = Number(config?.lv_library ?? version);
+    return t.baking.Lv.rows.find(row => Number(row.belonging_version) === lib && Number(row.level) === Number(state.lv))
       ?? t.baking.Lv.rows.find(row => Number(row.level) === Number(state.lv));
   }
   function bakingSize(config) {
@@ -2296,8 +2788,11 @@ export function createMinigameActService({
   function bakingOpenCells(state, config) {
     const { width, height } = bakingSize(config);
     const cakeCount = state.grid.filter(cell => Number(cell.type) === 1).length;
+    const areaLib = Number(config?.area_library ?? state.version);
+    const areaRows = t.baking.Area.rows.filter(row => Number(row.belonging_version) === areaLib);
+    const effectiveAreas = areaRows.length ? areaRows : t.baking.Area.rows;
     const open = new Set();
-    for (const area of t.baking.Area.rows.filter(row => Number(row.belonging_version) === Number(state.version))) {
+    for (const area of effectiveAreas) {
       if (cakeCount < Number(area.need_cake_num)) continue;
       const [sx, sy] = area.grid_start_range ?? [0, 0];
       const [ex, ey] = area.grid_end_range ?? [width - 1, height - 1];
@@ -2307,9 +2802,15 @@ export function createMinigameActService({
     }
     return open;
   }
+  function bakingEmptySlots(state, config) {
+    const open = bakingOpenCells(state, config);
+    return [...open].map(key => key.split(',').map(Number))
+      .filter(([x, y]) => !state.grid.some(cell => Number(cell.x) === x && Number(cell.y) === y))
+      .sort((left, right) => (left[1] - right[1]) || (left[0] - right[0]));
+  }
   function bakingOrderRow(tid) { return t.baking.Order.byTid.get(Number(tid)); }
-  function bakingGenerateOrder(state, version, at, { forceTimed = false } = {}) {
-    const level = bakingLv(state, version);
+  function bakingGenerateOrder(state, config, version, at, { forceTimed = false } = {}) {
+    const level = bakingLv(state, config, version);
     const entries = (level?.order_weight_list ?? []).map(entry => ({ weight: Number(entry[0]), group: Number(entry[1]) }));
     const timed = entries.filter(entry => t.baking.Order.rows.some(row => Number(row.group) === entry.group && Number(row.expire_time) > 0));
     const pool = forceTimed && timed.length ? timed : entries;
@@ -2322,6 +2823,24 @@ export function createMinigameActService({
     state.order_time = Number(at);
     state.order_end = Number(order.expire_time) > 0 ? Number(at) + Number(order.expire_time) : 0;
     return order;
+  }
+  function bakingCompleteOrder(ctx, state, config, version, order) {
+    const scoreRate = Number(t.baking.Global.rows[0]?.score_rate ?? 1) || 1;
+    const baseScore = Number(order.add_score ?? 0) * scoreRate;
+    const bonusPer = bakingPrivilegeBonusPer(ctx, config, version);
+    const addScore = baseScore + (bonusPer > 0 ? Math.floor(baseScore * bonusPer / 10000) : 0);
+    state.score += addScore;
+    state.daily_score += addScore;
+    state.finish_times += 1;
+    if (Number(order.expire_time) > 0) state.continuous = 0;
+    else state.continuous += 1;
+    bakingSyncLevel(state, config, version);
+    const awards = Array.isArray(order.award) ? awardsOf(order.award, 'Baking order award') : [];
+    const scoreItem = Number(config.score_item ?? 0);
+    if (scoreItem > 0 && addScore > 0) awards.push([scoreItem, addScore]);
+    const granted = grant(ctx, awards, 'Baking order');
+    bakingGenerateOrder(state, config, version, ctx.at);
+    return { addScore, granted };
   }
   function bakingCellAtRequest(request, state, config) {
     const { width, height } = bakingSize(config);
@@ -2336,24 +2855,25 @@ export function createMinigameActService({
   register(111010, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_get_new_act_data_req',
     handler: request => run('baking', ctx => {
-      const { key, state } = bakingCtx(ctx, request.act_id);
+      const { key, state, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_get_new_act_data_rsp', actKey: key, value: { act_data: bakingData(state) } };
+      return { schema: 'pb_baking_get_new_act_data_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo) } };
     })
   });
 
   register(111001, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_rec_lv_award_req',
     handler: request => run('baking', ctx => {
-      const { key, state, version } = bakingCtx(ctx, request.act_id);
+      const { key, state, config, version, buyLimitInfo } = bakingCtx(ctx, request.act_id);
+      const lvLib = Number(config?.lv_library ?? version);
       const ids = (request.lv_tid_list ?? (request.tid ? [request.tid] : [])).map(Number);
       if (!ids.length) throw new GameError(1, 'Baking level award list is empty');
       if (new Set(ids).size !== ids.length) throw new GameError(1, 'Baking level award list contains duplicates');
       const awards = [];
       for (const tid of ids) {
         const row = requireRow(t.baking.Lv, tid, 'Baking level');
-        if (Number(row.belonging_version) !== version) throw new GameError(1, 'Baking level does not belong to this version');
+        if (Number(row.belonging_version) !== lvLib) throw new GameError(1, 'Baking level does not belong to this version');
         if (Number(row.level) > Number(state.lv)) throw new GameError(311, 'Baking level is not reached');
         if (state.received_lv.includes(Number(row.tid))) throw new GameError(311, 'Baking level award is already claimed');
         awards.push(...awardsOf(row.award, 'Baking level award'));
@@ -2361,14 +2881,14 @@ export function createMinigameActService({
       }
       const granted = grant(ctx, awards, 'Baking');
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_rec_lv_award_rsp', actKey: key, value: { act_data: bakingData(state), res: resOf(granted) } };
+      return { schema: 'pb_baking_rec_lv_award_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo), res: resOf(granted) } };
     })
   });
 
   register(111002, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_swap_req',
     handler: request => run('baking', ctx => {
-      const { key, state, config } = bakingCtx(ctx, request.act_id);
+      const { key, state, config, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const first = bakingCellAtRequest({ x: request.x1, y: request.y1 }, state, config);
       const second = bakingCellAtRequest({ x: request.x2, y: request.y2 }, state, config);
       if (first.x === second.x && first.y === second.y) throw new GameError(1, 'Baking swap positions are identical');
@@ -2382,37 +2902,39 @@ export function createMinigameActService({
       }
       state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_swap_rsp', actKey: key, value: { act_data: bakingData(state) } };
+      return { schema: 'pb_baking_swap_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo) } };
     })
   });
 
   register(111003, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_synthesize_req',
     handler: request => run('baking', ctx => {
-      const { key, state, config } = bakingCtx(ctx, request.act_id);
+      const { key, state, config, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const first = bakingCellAtRequest({ x: request.x1, y: request.y1 }, state, config);
       const second = bakingCellAtRequest({ x: request.x2, y: request.y2 }, state, config);
       if (Math.abs(first.x - second.x) + Math.abs(first.y - second.y) !== 1) throw new GameError(1, 'Baking synthesis positions are not adjacent');
       if (!first.cell || !second.cell) throw new GameError(311, 'Baking synthesis needs two cakes');
-      if (Number(first.cell.type) !== 1 || Number(second.cell.type) !== 1) throw new GameError(311, 'Baking synthesis needs two cakes');
+      if ((Number(first.cell.type) !== 1 && Number(first.cell.type) !== 2) || Number(first.cell.type) !== Number(second.cell.type)) {
+        throw new GameError(311, 'Baking synthesis needs two cakes');
+      }
       if (Number(first.cell.cake_type) !== Number(second.cell.cake_type) || Number(first.cell.lv) !== Number(second.cell.lv)) {
         throw new GameError(311, 'Baking synthesis cakes do not match');
       }
       const maxLevel = Number(t.baking.Global.rows[0]?.level_max ?? 8);
       if (Number(first.cell.lv) >= maxLevel) throw new GameError(311, 'Baking cake is already at max level');
-      const type = Number(first.cell.cake_type), level = Number(first.cell.lv);
+      const cellType = Number(first.cell.type), type = Number(first.cell.cake_type), level = Number(first.cell.lv);
       state.grid = state.grid.filter(cell => cell !== first.cell && cell !== second.cell);
-      state.grid.push({ x: second.x, y: second.y, type: 1, cake_type: type, lv: level + 1, clicks: 0 });
+      state.grid.push({ x: second.x, y: second.y, type: cellType, cake_type: type, lv: level + 1, clicks: 0 });
       state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_synthesize_rsp', actKey: key, value: { act_data: bakingData(state) } };
+      return { schema: 'pb_baking_synthesize_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo) } };
     })
   });
 
   register(111004, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_batch_synthesize_req',
     handler: request => run('baking', ctx => {
-      const { key, state, config } = bakingCtx(ctx, request.act_id);
+      const { key, state, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const maxLevel = Number(t.baking.Global.rows[0]?.level_max ?? 8);
       const synthesizes = [];
       let minLv = 0;
@@ -2442,7 +2964,7 @@ export function createMinigameActService({
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
       return {
         schema: 'pb_baking_batch_synthesize_rsp', actKey: key,
-        value: { act_data: bakingData(state), synthesizes, min_lv: minLv }
+        value: { act_data: bakingData(state, buyLimitInfo), synthesizes, min_lv: minLv }
       };
     })
   });
@@ -2450,25 +2972,20 @@ export function createMinigameActService({
   register(111005, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_make_cake_req',
     handler: request => run('baking', ctx => {
-      const { key, state, config, version } = bakingCtx(ctx, request.act_id);
+      const { key, state, config, version, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const cost = Number(config.make_cost_stamina) || 1;
       if (state.stamina < cost) throw new GameError(311, 'Baking stamina is exhausted');
-      const level = bakingLv(state, version);
-      const open = bakingOpenCells(state, config);
-      const occupied = state.grid.filter(cell => open.has(bakingKey(cell.x, cell.y))).length;
-      const free = Math.max(0, open.size - occupied);
+      const level = bakingLv(state, config, version);
+      const slots = bakingEmptySlots(state, config);
       const maxMake = Number(t.baking.Global.rows[0]?.make_num ?? 10);
       const requested = request.num === undefined ? 1 : Number(request.num);
       if (!Number.isSafeInteger(requested) || requested <= 0) throw new GameError(1, 'Invalid baking make count');
-      const count = Math.min(requested, Math.floor(state.stamina / cost), free, maxMake);
+      const count = Math.min(requested, Math.floor(state.stamina / cost), slots.length, maxMake);
       if (count <= 0) throw new GameError(311, 'Baking board or stamina cannot fit another cake');
       const weights = (level?.cake_weight_list ?? []).map(entry => ({ weight: Number(entry[0]), value: Number(entry[1]) }));
       const levels = (level?.cake_lv_list ?? []).map((value, index) => ({
         weight: Number((level?.cake_lv_weight_list ?? [])[index] ?? 0), value: Number(value)
       })).filter(entry => entry.weight > 0);
-      const slots = [...open].map(key => key.split(',').map(Number))
-        .filter(([x, y]) => !state.grid.some(cell => Number(cell.x) === x && Number(cell.y) === y))
-        .sort((left, right) => (left[1] - right[1]) || (left[0] - right[0]));
       for (let index = 0; index < count; index += 1) {
         const cake = weights.length ? Number(weightedPick(weights, { label: 'Baking cake' }).value) : 1;
         const cakeLv = levels.length ? Number(weightedPick(levels, { label: 'Baking cake level' }).value) : 1;
@@ -2478,14 +2995,14 @@ export function createMinigameActService({
       state.stamina -= cost * count;
       state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_make_cake_rsp', actKey: key, value: { act_data: bakingData(state) } };
+      return { schema: 'pb_baking_make_cake_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo) } };
     })
   });
 
   register(111006, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_give_up_order_req',
     handler: request => run('baking', ctx => {
-      const { key, state, config, version } = bakingCtx(ctx, request.act_id);
+      const { key, state, config, version, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const order = bakingOrderRow(state.order_tid);
       if (!order) throw new GameError(311, 'Baking has no current order');
       const spent = spend(ctx, [[Number(config.abandon_item), Number(config.abandon_item_num)]], 'Baking give up order');
@@ -2494,57 +3011,106 @@ export function createMinigameActService({
         remain_times: Number(order.expire_time) > 0 ? Math.max(0, Number(state.order_end) - ctx.at) : 0
       });
       state.continuous = 0;
-      bakingGenerateOrder(state, version, ctx.at);
+      bakingGenerateOrder(state, config, version, ctx.at);
       state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_give_up_order_rsp', actKey: key, value: { act_data: bakingData(state), res: resOf(spent) } };
+      return { schema: 'pb_baking_give_up_order_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo), res: resOf(spent) } };
     })
   });
 
   register(111007, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_use_item_req',
     handler: request => run('baking', ctx => {
-      const { key, state } = bakingCtx(ctx, request.act_id);
-      const tid = Number(request.item_tid ?? request.tid);
-      const num = Math.max(1, Number(request.num ?? request.use_num) || 1);
-      if (!Number.isSafeInteger(tid) || tid <= 0) throw new GameError(1, 'Invalid baking item');
+      const { key, state, config, buyLimitInfo } = bakingCtx(ctx, request.act_id);
+      const tid = Number(request.item_tid ?? request.tid ?? config.item);
+      const num = Number(request.num ?? request.use_num ?? 1);
+      if (!Number.isSafeInteger(tid) || tid <= 0 || !Number.isSafeInteger(num) || num <= 0) {
+        throw new GameError(1, 'Invalid baking item');
+      }
+      const maxStamina = Math.max(Number(config.max_stamina ?? 200), Number(config.absolute_max_stamina ?? 1000));
+      if (state.stamina >= maxStamina) throw new GameError(311, 'Baking stamina is already full');
       const spent = spend(ctx, [[tid, num]], 'Baking');
+      const recoverPer = Math.max(1, Number(config.item_recover ?? 10));
+      state.stamina = Math.min(maxStamina, state.stamina + num * recoverPer);
+      state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_use_item_rsp', actKey: key, value: { act_data: bakingData(state), res: resOf(spent) } };
+      return { schema: 'pb_baking_use_item_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo), res: resOf(spent) } };
     })
   });
 
   register(111008, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_use_cheat_item_req',
     handler: request => run('baking', ctx => {
-      const { key, state } = bakingCtx(ctx, request.act_id);
-      const row = requireRow(t.baking.Cheat, request.tid, 'Baking cheat item');
-      spend(ctx, [[Number(row.cost_item), Number(row.cost_item_num)]], 'Baking cheat');
-      const awards = Number(row.item) > 0 ? [[Number(row.item), Number(row.effect_value)]] : [];
-      const granted = grant(ctx, awards, 'Baking cheat');
+      const { key, state, config, version, buyLimitInfo } = bakingCtx(ctx, request.act_id);
+      const cheatTid = Number(request.cheat_tid ?? request.tid);
+      const row = requireRow(t.baking.Cheat, cheatTid, 'Baking cheat item');
+      const cheatLib = Number(config?.cheat_item_library ?? version);
+      if (Number(row.belonging_version) !== cheatLib) throw new GameError(1, 'Baking cheat item does not belong to this version');
+      const effectType = Number(row.effect_type);
+      const changes = [];
+      if (effectType === 1) {
+        const order = bakingOrderRow(state.order_tid);
+        if (!order) throw new GameError(311, 'Baking has no current order');
+        const spent = spend(ctx, [[Number(row.cost_item), Number(row.cost_item_num)]], 'Baking cheat');
+        changes.push(...(spent?.changes ?? []));
+        const { granted } = bakingCompleteOrder(ctx, state, config, version, order);
+        changes.push(...(granted?.changes ?? []));
+      } else if (effectType === 2) {
+        const slots = bakingEmptySlots(state, config);
+        if (!slots.length) throw new GameError(311, 'Baking board has no empty cell for yeast');
+        const spent = spend(ctx, [[Number(row.cost_item), Number(row.cost_item_num)]], 'Baking cheat');
+        changes.push(...(spent?.changes ?? []));
+        const [x, y] = slots[0];
+        const cakeItemTid = Number(row.item) || 6;
+        const cakeItem = t.baking.CakeItem.byTid.get(cakeItemTid);
+        const gridType = Number(cakeItem?.item_type ?? 3);
+        const clicks = Math.max(1, Number(row.effect_value ?? 5));
+        state.grid.push({ x, y, type: gridType, cake_type: cakeItemTid, lv: 1, clicks });
+      } else {
+        throw new GameError(5, 'Unsupported baking cheat effect: ' + effectType);
+      }
+      state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_use_cheat_item_rsp', actKey: key, value: { act_data: bakingData(state), res: resOf(granted) } };
+      return { schema: 'pb_baking_use_cheat_item_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo), res: resOf({ changes }) } };
     })
   });
 
   register(111009, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_yeast_click_req',
     handler: request => run('baking', ctx => {
-      const { key, state } = bakingCtx(ctx, request.act_id);
+      const { key, state, config, version, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const x = Number(request.x ?? 0), y = Number(request.y ?? 0);
-      const cell = state.grid.find(entry => Number(entry.x) === x && Number(entry.y) === y && Number(entry.type) === 2);
+      const cell = state.grid.find(entry => Number(entry.x) === x && Number(entry.y) === y && (Number(entry.type) === 2 || Number(entry.type) === 3));
       if (!cell) throw new GameError(311, 'Baking yeast cell is not present');
       if (Number(cell.clicks ?? 0) <= 0) throw new GameError(311, 'Baking yeast cell has no clicks left');
+      const slots = bakingEmptySlots(state, config);
+      if (!slots.length && Number(cell.clicks) > 1) throw new GameError(311, 'Baking board has no empty cell for yeast spawn');
+      const level = bakingLv(state, config, version);
+      const weights = (level?.cake_weight_list ?? []).map(entry => ({ weight: Number(entry[0]), value: Number(entry[1]) }));
+      const yeastLevels = (level?.yeast_lv_list ?? []).map((value, index) => ({
+        weight: Number((level?.yeast_lv_weight_list ?? [])[index] ?? 0), value: Number(value)
+      })).filter(entry => entry.weight > 0);
+      const cake = weights.length ? Number(weightedPick(weights, { label: 'Baking yeast cake' }).value) : 1;
+      const cakeLv = yeastLevels.length ? Number(weightedPick(yeastLevels, { label: 'Baking yeast cake level' }).value) : 1;
       cell.clicks = Number(cell.clicks) - 1;
+      let spawnPos = slots[0];
+      if (cell.clicks <= 0) {
+        state.grid = state.grid.filter(entry => entry !== cell);
+        if (!spawnPos) spawnPos = [x, y];
+      }
+      if (spawnPos) {
+        state.grid.push({ x: spawnPos[0], y: spawnPos[1], type: 1, cake_type: cake, lv: cakeLv, clicks: 0 });
+      }
+      state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_yeast_click_rsp', actKey: key, value: { act_data: bakingData(state) } };
+      return { schema: 'pb_baking_yeast_click_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo) } };
     })
   });
 
   register(111011, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_handle_event_req',
     handler: request => run('baking', ctx => {
-      const { key, state, config } = bakingCtx(ctx, request.act_id);
+      const { key, state, config, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const position = bakingCellAtRequest({ x: request.x, y: request.y }, state, config);
       if (!position.cell || Number(position.cell.type) !== 4) throw new GameError(311, 'Baking event cell is not present');
       const events = t.baking.SpecialEvent.rows.filter(row => Number(row.item) === Number(position.cell.cake_type));
@@ -2558,14 +3124,14 @@ export function createMinigameActService({
       state.grid = state.grid.filter(cell => cell !== position.cell);
       state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_handle_event_rsp', actKey: key, value: { act_data: bakingData(state), res: resOf(granted) } };
+      return { schema: 'pb_baking_handle_event_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo), res: resOf(granted) } };
     })
   });
 
   register(111012, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_submit_order_req',
     handler: request => run('baking', ctx => {
-      const { key, state, config, version } = bakingCtx(ctx, request.act_id);
+      const { key, state, config, version, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const order = bakingOrderRow(state.order_tid);
       if (!order) throw new GameError(311, 'Baking has no current order');
       if (Number(state.order_end) > 0 && ctx.at > Number(state.order_end)) throw new GameError(311, 'Baking order has expired');
@@ -2598,56 +3164,56 @@ export function createMinigameActService({
       }
       if ([...required.values()].some(value => value !== 0)) throw new GameError(311, 'Baking order is not complete');
       state.grid = state.grid.filter(cell => !cells.includes(cell));
-      const scoreRate = Number(t.baking.Global.rows[0]?.score_rate ?? 1) || 1;
-      const addScore = Number(order.add_score ?? 0) * scoreRate;
-      state.score += addScore;
-      state.daily_score += addScore;
-      state.finish_times += 1;
-      if (Number(order.expire_time) > 0) state.continuous = 0;
-      else state.continuous += 1;
-      const awards = Array.isArray(order.award) ? awardsOf(order.award, 'Baking order award') : [];
-      const granted = grant(ctx, awards, 'Baking order');
-      bakingGenerateOrder(state, version, ctx.at);
+      const { granted } = bakingCompleteOrder(ctx, state, config, version, order);
       state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_submit_order_rsp', actKey: key, value: { act_data: bakingData(state), res: resOf(granted) } };
+      return { schema: 'pb_baking_submit_order_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo), res: resOf(granted) } };
     })
   });
 
   register(111013, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_refresh_time_limit_order_req',
     handler: request => run('baking', ctx => {
-      const { key, state, version } = bakingCtx(ctx, request.act_id);
+      const { key, state, config, version, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const order = bakingOrderRow(state.order_tid);
       if (!order) throw new GameError(311, 'Baking has no current order');
       if (Number(order.expire_time) <= 0) throw new GameError(311, 'Baking current order is not timed');
-      bakingGenerateOrder(state, version, ctx.at, { forceTimed: true });
+      bakingGenerateOrder(state, config, version, ctx.at, { forceTimed: true });
       state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_refresh_time_limit_order_rsp', actKey: key, value: { act_data: bakingData(state) } };
+      return { schema: 'pb_baking_refresh_time_limit_order_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo) } };
     })
   });
 
   register(111014, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_one_key_sort_req',
     handler: request => run('baking', ctx => {
-      const { key, state } = bakingCtx(ctx, request.act_id);
-      state.grid.sort((left, right) => (Number(left.type) - Number(right.type)) || (Number(left.cake_type ?? 0) - Number(right.cake_type ?? 0)));
-      state.grid = state.grid.map((cell, index) => ({ ...cell, x: index % 7, y: Math.floor(index / 7) }));
+      const { key, state, config, buyLimitInfo } = bakingCtx(ctx, request.act_id);
+      const openSlots = [...bakingOpenCells(state, config)]
+        .map(k => k.split(',').map(Number))
+        .sort((left, right) => (left[1] - right[1]) || (left[0] - right[0]));
+      state.grid.sort((left, right) => (Number(left.type) - Number(right.type))
+        || (Number(left.cake_type ?? 0) - Number(right.cake_type ?? 0))
+        || (Number(right.lv ?? 0) - Number(left.lv ?? 0)));
+      state.grid = state.grid.map((cell, index) => {
+        const pos = openSlots[index] ?? [index % 7, Math.floor(index / 7)];
+        return { ...cell, x: pos[0], y: pos[1] };
+      });
+      state.updated = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_one_key_sort_rsp', actKey: key, value: { act_data: bakingData(state) } };
+      return { schema: 'pb_baking_one_key_sort_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo) } };
     })
   });
 
   register(111015, {
     card: 'PLAY-BAKINGACT', encoding: 'pb', request: 'pb_baking_select_batch_synthesize_model_req',
     handler: request => run('baking', ctx => {
-      const { key, state } = bakingCtx(ctx, request.act_id);
+      const { key, state, buyLimitInfo } = bakingCtx(ctx, request.act_id);
       const model = Number(request.model ?? request.batch_synthesize_model);
       if (model !== 0 && model !== 1) throw new GameError(1, 'Baking batch model must be 0 or 1');
       state.batch_model = model;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_baking_select_batch_synthesize_model_rsp', actKey: key, value: { act_data: bakingData(state) } };
+      return { schema: 'pb_baking_select_batch_synthesize_model_rsp', actKey: key, value: { act_data: bakingData(state, buyLimitInfo) } };
     })
   });
 
@@ -2742,10 +3308,10 @@ export function createMinigameActService({
     {
       types: BAKING_TYPES,
       login: (ctx, actId) => {
-        const { key, state } = bakingCtx(ctx, actId);
+        const { key, state, buyLimitInfo } = bakingCtx(ctx, actId);
         state.updated = ctx.at;
         saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-        return codec.pack('pb_baking_act_data', bakingData(state));
+        return codec.pack('pb_baking_act_data', bakingData(state, buyLimitInfo));
       }
     }
   ];

@@ -13,8 +13,45 @@ import { consumeResources, grantResources } from './resources.mjs';
 // remaining digits address the cell. Each row carries the awarded item, its amount per purchase,
 // the currency tid, a price tier list [volume, unit price] and a per-cycle purchase limit.
 const DAY_SECONDS = 86400;
+const BEIJING_RESET_OFFSET = 10800; // UTC+8 05:00 == UTC 21:00 == epoch + 3h mod 86400
 const MAX_PURCHASE_COUNT = 999;
 const PET_SHOP_IDS = new Set([5070005]);
+
+function beijingDayIndex(seconds) {
+  return Math.floor((Number(seconds) + BEIJING_RESET_OFFSET) / DAY_SECONDS);
+}
+
+function nextBeijingDailyReset(seconds) {
+  return (beijingDayIndex(seconds) + 1) * DAY_SECONDS - BEIJING_RESET_OFFSET;
+}
+
+function nextBeijingWeeklyReset(seconds) {
+  const day = beijingDayIndex(seconds);
+  // 1970-01-01 (day 0) is Thursday -> Monday is day % 7 === 4.
+  const daysSinceMonday = ((day - 4) % 7 + 7) % 7;
+  return (day + (7 - daysSinceMonday)) * DAY_SECONDS - BEIJING_RESET_OFFSET;
+}
+
+function nextBeijingMonthlyReset(seconds) {
+  const bjMs = (Number(seconds) + 8 * 3600) * 1000;
+  const dt = new Date(bjMs);
+  const year = dt.getUTCFullYear();
+  const month = dt.getUTCMonth();
+  const isBeforeFirstReset = dt.getUTCDate() === 1 && dt.getUTCHours() < 5;
+  const targetYear = isBeforeFirstReset ? year : (month === 11 ? year + 1 : year);
+  const targetMonth = isBeforeFirstReset ? month : (month + 1) % 12;
+  return Math.floor(Date.UTC(targetYear, targetMonth, 1, 5 - 8, 0, 0) / 1000);
+}
+
+function nextCellRefreshTimestamp(refreshType, seconds) {
+  switch (Number(refreshType ?? 0)) {
+    case 0: return 0;
+    case 1: return nextBeijingDailyReset(seconds);
+    case 2: return nextBeijingWeeklyReset(seconds);
+    case 3: return nextBeijingMonthlyReset(seconds);
+    default: return nextBeijingDailyReset(seconds);
+  }
+}
 
 function requestKey(prefix, context) {
   const value = String(context?.requestId ?? `${prefix}:${context?.connection ?? 'direct'}:${context?.seq ?? 0}`);
@@ -90,6 +127,7 @@ export function createShopService({
   codec,
   tables,
   now = Date.now,
+  random = Math.random,
   logger = () => {},
   fallbackShopInfo = shopId => ({ id: Number(shopId), version: 0, items_groups: [] }),
   refreshRules = null
@@ -127,25 +165,78 @@ export function createShopService({
     CREATE INDEX IF NOT EXISTS shop_purchases_shop_idx ON shop_purchases(role_id, shop_id, day);
   `));
 
-  // shop id -> rows in configured order
+  // shop id -> rows in configured order, plus item-lib and cell-lib indices for
+  // manual-refresh shops (such as Spirit Courtyard shop 301).
   const catalogue = new Map();
+  const itemsByLib = new Map();
   for (const [, row] of tables.ShopItem ?? []) {
     const tid = Number(row?.tid);
     if (!Number.isSafeInteger(tid) || tid <= 0) continue;
     const shopId = Math.floor(tid / 10000000);
     if (!catalogue.has(shopId)) catalogue.set(shopId, []);
     catalogue.get(shopId).push(row);
+    const libId = Math.floor(tid / 1000);
+    if (!itemsByLib.has(libId)) itemsByLib.set(libId, []);
+    itemsByLib.get(libId).push(row);
   }
   for (const rows of catalogue.values()) {
     rows.sort((left, right) => (Number(left.sort_weight ?? 0) - Number(right.sort_weight ?? 0)) || (Number(left.tid) - Number(right.tid)));
   }
+  const cellLibsByShop = new Map();
+  for (const [, row] of tables.ShopCellLib ?? []) {
+    const tid = Number(row?.tid);
+    if (!Number.isSafeInteger(tid) || tid <= 0) continue;
+    const shopId = Math.floor(tid / 10000);
+    if (!cellLibsByShop.has(shopId)) cellLibsByShop.set(shopId, []);
+    cellLibsByShop.get(shopId).push(row);
+  }
+  for (const rows of cellLibsByShop.values()) {
+    rows.sort((left, right) => Number(left.tid) - Number(right.tid));
+  }
 
   function configRow(shopId) {
+    const id = Number(shopId);
     return {
-      auto: tables.ShopAutoRefresh?.get(Number(shopId)) ?? null,
-      period: tables.ShopPeriod?.get(Number(shopId)) ?? null,
-      main: tables.ShopMain?.get(Number(shopId)) ?? null
+      auto: tables.ShopAutoRefresh?.get(id) ?? null,
+      period: tables.ShopPeriod?.get(id) ?? null,
+      main: tables.ShopMain?.get(id) ?? null,
+      manual: tables.ShopManualRefresh?.get(id) ?? null,
+      manualSetting: tables.ShopManualRefreshSetting?.get(id) ?? null,
+      cellAuto: tables.ShopCellAutoRefresh?.get(id) ?? null
     };
+  }
+
+  function weightedPickItem(rows) {
+    if (!rows.length) return null;
+    if (rows.length === 1) return rows[0];
+    const total = rows.reduce((sum, row) => sum + Math.max(1, Number(row.weight ?? 0) || 1), 0);
+    let roll = Math.min(0.999999999, Math.max(0, Number(random()))) * total;
+    for (const row of rows) {
+      roll -= Math.max(1, Number(row.weight ?? 0) || 1);
+      if (roll < 0) return row;
+    }
+    return rows.at(-1);
+  }
+
+  function rollManualShelf(shopId) {
+    const cells = cellLibsByShop.get(Number(shopId)) ?? [];
+    if (!cells.length) return rowsOf(shopId);
+    const chosen = [];
+    const usedByLib = new Map();
+    for (const cell of cells) {
+      const libId = Number(cell.shop_item_lib);
+      const pool = (itemsByLib.get(libId) ?? []).filter(row => !row.is_hide);
+      if (!pool.length) continue;
+      if (!usedByLib.has(libId)) usedByLib.set(libId, new Set());
+      const used = usedByLib.get(libId);
+      const remaining = pool.filter(row => !used.has(Number(row.tid)));
+      const pick = weightedPickItem(remaining.length ? remaining : pool);
+      if (pick) {
+        used.add(Number(pick.tid));
+        chosen.push(pick);
+      }
+    }
+    return chosen.length ? chosen : rowsOf(shopId);
   }
 
   function resolveCatalogueShopId(shopId) {
@@ -175,8 +266,8 @@ export function createShopService({
   }
 
   function versionOf(shopId) {
-    const { auto, period } = configRow(shopId);
-    return Number(period?.version ?? auto?.version ?? 0) || 0;
+    const { auto, period, manual, cellAuto } = configRow(shopId);
+    return Number(period?.version ?? auto?.version ?? manual?.version ?? cellAuto?.version ?? 0) || 0;
   }
 
   // Price tiers are [volume, unit price] pairs. The request count picks the highest tier whose
@@ -236,10 +327,120 @@ export function createShopService({
       .run(roleId, Number(shopId), turn, now);
   }
 
-  function groupData(shopId, db) {
-    const { auto } = configRow(shopId);
+  function ensureManualRefreshState(shopId, db, nowSec = currentSeconds()) {
+    const { manual, manualSetting } = configRow(shopId);
+    if (!manual || !manualSetting) return null;
+    const roleId = store.read().state.roleId;
+    const autoInterval = Math.max(1, Number(manualSetting.auto_refresh_time ?? 28800));
+    const freeInterval = Math.max(1, Number(manualSetting.free_refresh_time ?? DAY_SECONDS));
+    const maxFree = Math.max(0, Number(manualSetting.max_free_refresh_count ?? 1));
+    const addFree = Math.max(1, Number(manualSetting.add_refresh_count ?? 1));
+    const offsetInSlot = (((nowSec + BEIJING_RESET_OFFSET) % autoInterval) + autoInterval) % autoInterval;
+    const currentSlotStart = nowSec - offsetInSlot;
+
+    const existing = db.prepare('SELECT * FROM shop_refresh_state WHERE role_id=? AND shop_id=?').get(roleId, Number(shopId));
+    let state;
+    let dirty = false;
+    let needAutoRoll = false;
+    if (!existing) {
+      state = {
+        all_refresh_count: 0,
+        free_refresh_count: maxFree,
+        pay_refresh_count: 0,
+        last_refresh_time: 0,
+        next_free_count_time: 0,
+        last_auto_refresh_time: currentSlotStart,
+        privilege_used_times: 0
+      };
+      dirty = true;
+      needAutoRoll = true;
+    } else {
+      state = {
+        all_refresh_count: Number(existing.all_refresh_count ?? 0),
+        free_refresh_count: Number(existing.free_refresh_count ?? 0),
+        pay_refresh_count: Number(existing.pay_refresh_count ?? 0),
+        last_refresh_time: Number(existing.last_refresh_time ?? 0),
+        next_free_count_time: Number(existing.next_free_count_time ?? 0),
+        last_auto_refresh_time: Number(existing.last_auto_refresh_time ?? 0),
+        privilege_used_times: Number(existing.privilege_used_times ?? 0)
+      };
+      if (state.last_refresh_time > 0 && beijingDayIndex(state.last_refresh_time) < beijingDayIndex(nowSec)) {
+        state.pay_refresh_count = 0;
+        state.all_refresh_count = 0;
+        state.privilege_used_times = 0;
+        dirty = true;
+      }
+      if (state.free_refresh_count < maxFree && state.next_free_count_time > 0 && nowSec >= state.next_free_count_time) {
+        const extraCycle = Math.floor((nowSec - state.next_free_count_time) / freeInterval);
+        const replenished = state.free_refresh_count + (extraCycle + 1) * addFree;
+        if (replenished >= maxFree) {
+          state.free_refresh_count = maxFree;
+          state.next_free_count_time = 0;
+        } else {
+          state.free_refresh_count = replenished;
+          state.next_free_count_time = state.next_free_count_time + (extraCycle + 1) * freeInterval;
+        }
+        dirty = true;
+      }
+      if (state.free_refresh_count >= maxFree && state.next_free_count_time !== 0) {
+        state.next_free_count_time = 0;
+        dirty = true;
+      } else if (state.free_refresh_count < maxFree && state.next_free_count_time <= nowSec) {
+        state.next_free_count_time = nowSec + freeInterval;
+        dirty = true;
+      }
+      if (!hasShelf(shopId, db) || state.last_auto_refresh_time <= 0 || state.last_auto_refresh_time + autoInterval <= nowSec) {
+        state.last_auto_refresh_time = currentSlotStart;
+        dirty = true;
+        needAutoRoll = true;
+      }
+    }
+
+    if (dirty) {
+      db.prepare(`INSERT INTO shop_refresh_state
+        (role_id,shop_id,all_refresh_count,free_refresh_count,pay_refresh_count,last_refresh_time,next_free_count_time,last_auto_refresh_time,privilege_used_times)
+        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(role_id,shop_id) DO UPDATE SET
+        all_refresh_count=excluded.all_refresh_count, free_refresh_count=excluded.free_refresh_count,
+        pay_refresh_count=excluded.pay_refresh_count, last_refresh_time=excluded.last_refresh_time,
+        next_free_count_time=excluded.next_free_count_time, last_auto_refresh_time=excluded.last_auto_refresh_time,
+        privilege_used_times=excluded.privilege_used_times`)
+        .run(roleId, Number(shopId), state.all_refresh_count, state.free_refresh_count, state.pay_refresh_count,
+          state.last_refresh_time, state.next_free_count_time, state.last_auto_refresh_time, state.privilege_used_times);
+    }
+    if (needAutoRoll) {
+      const rolled = rollManualShelf(shopId);
+      saveShelf(shopId, rolled, state.all_refresh_count, db);
+      db.prepare('DELETE FROM shop_buy_totals WHERE role_id=? AND shop_id=? AND day=?')
+        .run(roleId, Number(shopId), dayKey(nowSec));
+    }
+    return state;
+  }
+
+  function groupData(shopId, db, cells = null) {
+    const { auto, manual, manualSetting, cellAuto } = configRow(shopId);
+    const nowSec = currentSeconds();
+    if (manual && manualSetting) {
+      const state = ensureManualRefreshState(shopId, db, nowSec);
+      return codec.pack('pb_shop_manual_refresh', {
+        last_refresh_time: state.last_refresh_time,
+        next_free_count_time: state.next_free_count_time,
+        free_refresh_count: state.free_refresh_count,
+        pay_refresh_count: state.pay_refresh_count,
+        all_refresh_count: state.all_refresh_count,
+        last_auto_refresh_time: String(state.last_auto_refresh_time),
+        privilege_used_times: String(state.privilege_used_times)
+      });
+    }
+    if (cellAuto) {
+      const cellList = cells ?? rowsOf(shopId);
+      const nextTimes = cellList.map((_, index) => {
+        const refreshRow = tables.ShopCellRefresh?.get(Number(shopId) * 100 + (index + 1));
+        return String(nextCellRefreshTimestamp(refreshRow?.refresh_type ?? 0, nowSec));
+      });
+      return codec.pack('pb_shop_cell_auto_refresh', { next_refresh_time: nextTimes });
+    }
     if (!auto) return Buffer.alloc(0);
-    const day = dayKey(currentSeconds());
+    const day = dayKey(nowSec);
     const counts = buyCounts(shopId, day, db);
     const limitTotal = [...counts.values()].reduce((sum, value) => sum + value, 0);
     const history = historyBought(shopId, db).map(row => ({ buy_count: row.buy_count, day: row.day }));
@@ -252,8 +453,10 @@ export function createShopService({
 
   function shopInfo(shopId, db = null) {
     const id = Number(shopId);
-    const day = dayKey(currentSeconds());
+    const nowSec = currentSeconds();
+    const day = dayKey(nowSec);
     const run = database => {
+      ensureManualRefreshState(id, database, nowSec);
       const counts = buyCounts(id, day, database);
       const shelves = shelfOf(id, database);
       const configured = rowsOf(id);
@@ -265,7 +468,7 @@ export function createShopService({
         version: versionOf(id),
         items_groups: [{
           item_list: cells.map(row => ({ tid: Number(row.tid), buy_count: counts.get(Number(row.tid)) ?? 0 })),
-          group_data_bin: groupData(id, database)
+          group_data_bin: groupData(id, database, cells)
         }]
       };
     };
@@ -277,17 +480,28 @@ export function createShopService({
     return ids.map(id => isOrdinaryShop(id) ? shopInfo(id) : fallbackShopInfo(id));
   }
 
-  function resolveRequest(record) {
+  function resolveRequest(record, db = null) {
     const count = Number(record.count ?? 1);
     if (!Number.isSafeInteger(count) || count <= 0 || count > MAX_PURCHASE_COUNT) throw new GameError(1, 'Invalid shop purchase count');
     let shopItemId = Number(record.shopItemId ?? 0);
     let shopId = Number(record.shopId ?? 0);
+    const readShelf = targetShop => {
+      const run = database => (hasShelf(targetShop, database) ? shelfOf(targetShop, database) : null);
+      return db ? run(db) : store.inspect(run);
+    };
     if (!shopItemId && shopId) {
-      const rows = rowsOf(shopId);
+      const persisted = readShelf(shopId);
       const cell = Number(record.cellIndex ?? 0);
-      const row = rows[cell > 0 ? cell - 1 : 0];
-      if (!row) throw new GameError(1, 'Shop cell is empty');
-      shopItemId = Number(row.tid);
+      if (persisted) {
+        const slot = cell > 0 ? persisted.find(entry => Number(entry.cell_index) === cell) : persisted[0];
+        if (!slot) throw new GameError(1, 'Shop cell is empty');
+        shopItemId = Number(slot.shop_item_id);
+      } else {
+        const rows = rowsOf(shopId);
+        const row = rows[cell > 0 ? cell - 1 : 0];
+        if (!row) throw new GameError(1, 'Shop cell is empty');
+        shopItemId = Number(row.tid);
+      }
     }
     if (!Number.isSafeInteger(shopItemId) || shopItemId <= 0) throw new GameError(1, 'Shop item is missing');
     const row = rowOf(shopItemId);
@@ -295,9 +509,22 @@ export function createShopService({
     const ownerShop = Math.floor(shopItemId / 10000000);
     if (shopId && shopId !== ownerShop) throw new GameError(1, 'Shop item does not belong to this shop');
     if (!isOrdinaryShop(ownerShop)) throw new GameError(1, 'Shop is not an ordinary mall shop');
-    const cellRows = rowsOf(ownerShop);
-    const cellIndex = cellRows.findIndex(entry => Number(entry.tid) === shopItemId) + 1;
-    if (record.cellIndex && Number(record.cellIndex) !== cellIndex) throw new GameError(1, 'Shop cell does not match its item');
+    const persisted = readShelf(ownerShop);
+    let cellIndex;
+    if (persisted) {
+      if (record.cellIndex) {
+        const matched = persisted.find(entry => Number(entry.cell_index) === Number(record.cellIndex) && Number(entry.shop_item_id) === shopItemId);
+        if (!matched) throw new GameError(1, 'Shop cell does not match its item');
+        cellIndex = Number(matched.cell_index);
+      } else {
+        const matched = persisted.find(entry => Number(entry.shop_item_id) === shopItemId);
+        cellIndex = matched ? Number(matched.cell_index) : 0;
+      }
+    } else {
+      const cellRows = rowsOf(ownerShop);
+      cellIndex = cellRows.findIndex(entry => Number(entry.tid) === shopItemId) + 1;
+      if (record.cellIndex && Number(record.cellIndex) !== cellIndex) throw new GameError(1, 'Shop cell does not match its item');
+    }
     const limit = Number(row.purchase_limit ?? 0);
     const itemCount = Number(row.count ?? 1);
     if (!Number.isSafeInteger(itemCount) || itemCount <= 0) throw new GameError(5, 'Shop item amount is invalid');
@@ -311,7 +538,7 @@ export function createShopService({
 
   function purchase(records, { type, context, source = 'buy', day: requestedDay = null }) {
     if (!Array.isArray(records) || !records.length) throw new GameError(1, 'Empty shop purchase');
-    const requests = records.map(resolveRequest);
+    const requests = records.map(record => resolveRequest(record));
     const key = requestKey('shop' + type, context);
     const day = Number.isSafeInteger(Number(requestedDay)) && Number(requestedDay) > 0 ? Number(requestedDay) : dayKey(currentSeconds());
     const result = store.transaction((model, db) => {
@@ -394,10 +621,48 @@ export function createShopService({
   function refreshShop(shopId, { type = 1208, context = {} } = {}) {
     const id = Number(shopId);
     if (!isOrdinaryShop(id)) throw new GameError(1, 'Shop is not an ordinary mall shop');
-    const { auto } = configRow(id);
-    if (!auto) throw new GameError(5, 'Shop does not support manual refresh');
+    const { auto, manual, manualSetting } = configRow(id);
+    if (!auto && !(manual && manualSetting)) throw new GameError(5, 'Shop does not support manual refresh');
     const result = store.transaction((model, db) => {
       const seconds = currentSeconds();
+      if (manual && manualSetting) {
+        const state = ensureManualRefreshState(id, db, seconds);
+        const maxFree = Math.max(0, Number(manualSetting.max_free_refresh_count ?? 1));
+        const freeInterval = Math.max(1, Number(manualSetting.free_refresh_time ?? DAY_SECONDS));
+        const maxPay = Math.max(0, Number(manualSetting.max_pay_count ?? 0));
+        const free = Number(state.free_refresh_count) > 0;
+        let cost = [];
+        if (refreshRules?.costFor) {
+          cost = refreshRules.costFor(id, { freeCount: Number(state.free_refresh_count), payCount: Number(state.pay_refresh_count) }) ?? [];
+        } else if (!free) {
+          if (Number(state.pay_refresh_count) >= maxPay) throw new GameError(311, 'Shop refresh limit reached');
+          const payTiers = Array.isArray(manualSetting.refresh_pay_count) ? manualSetting.refresh_pay_count : [];
+          const amount = Number(payTiers[Math.min(Number(state.pay_refresh_count), Math.max(0, payTiers.length - 1))] ?? 0);
+          const currency = Number(manualSetting.refresh_currency ?? 0);
+          if (currency > 0 && amount > 0) cost = [{ tid: currency, amount }];
+        }
+        const deducted = cost.length ? consumeResources(model, cost.map(entry => [Number(entry.tid), Number(entry.amount)])) : { changes: [] };
+        const nextAll = Number(state.all_refresh_count) + 1;
+        const nextFree = free ? Number(state.free_refresh_count) - 1 : Number(state.free_refresh_count);
+        const nextPay = free ? Number(state.pay_refresh_count) : Number(state.pay_refresh_count) + 1;
+        let nextFreeTime = Number(state.next_free_count_time ?? 0);
+        if (nextFree < maxFree && nextFreeTime <= seconds) nextFreeTime = seconds + freeInterval;
+        if (nextFree >= maxFree) nextFreeTime = 0;
+        db.prepare(`INSERT INTO shop_refresh_state
+          (role_id,shop_id,all_refresh_count,free_refresh_count,pay_refresh_count,last_refresh_time,next_free_count_time,last_auto_refresh_time,privilege_used_times)
+          VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(role_id,shop_id) DO UPDATE SET
+          all_refresh_count=excluded.all_refresh_count, free_refresh_count=excluded.free_refresh_count,
+          pay_refresh_count=excluded.pay_refresh_count, last_refresh_time=excluded.last_refresh_time,
+          next_free_count_time=excluded.next_free_count_time, last_auto_refresh_time=excluded.last_auto_refresh_time`)
+          .run(model.state.roleId, id, nextAll, nextFree, nextPay, seconds, nextFreeTime,
+            Number(state.last_auto_refresh_time || seconds), Number(state.privilege_used_times ?? 0));
+        saveShelf(id, rollManualShelf(id), nextAll, db);
+        db.prepare('DELETE FROM shop_buy_totals WHERE role_id=? AND shop_id=? AND day=?')
+          .run(model.state.roleId, id, dayKey(seconds));
+        const res = { changes: deducted.changes, is_overflow: false };
+        const info = shopInfo(id, db);
+        return { value: { shop: info, res }, data: codec.pack('pb_manual_refresh_shop_back', { shop: info, res }) };
+      }
       const state = db.prepare('SELECT * FROM shop_refresh_state WHERE role_id=? AND shop_id=?').get(model.state.roleId, id)
         ?? { all_refresh_count: 0, free_refresh_count: 0, pay_refresh_count: 0, last_refresh_time: 0, next_free_count_time: 0, last_auto_refresh_time: 0, privilege_used_times: 0 };
       const free = Number(state.free_refresh_count) > 0;
