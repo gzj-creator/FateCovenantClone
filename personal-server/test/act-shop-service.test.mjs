@@ -202,7 +202,7 @@ async function connect(t, instance) {
   return { request, modules: new Map(decoded[2].value) };
 }
 
-test('gateway routes 104801 before benefit-commerce and keeps 104802/104803 fail-closed', async t => {
+test('gateway routes 104801/104802/104803 to actShop before benefit-commerce', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-act-shop-gateway-'));
   const events = [];
   const instance = game(directory, event => events.push(event));
@@ -223,10 +223,10 @@ test('gateway routes 104801 before benefit-commerce and keeps 104802/104803 fail
   assert.ok(events.some(event => event.event === 'act_shop_committed' && event.type === 104801));
 
   const buy = await request(104802, codec.pack('pb_act_buy_goods_req', { act_tid: 182007, goods_tid: 102, count: 1 }));
-  assert.equal(buy.err.err, 5);
+  assert.equal(buy.err.err, 1);
   const claim = await request(104803, codec.pack('pb_act_shop_level_rewards_req', { act_tid: 182007, shop_level_tid: 1 }));
-  assert.equal(claim.err.err, 5);
-  assert.equal(events.filter(event => event.event === 'benefit_command_refused' && [104802, 104803].includes(event.type)).length, 2);
+  assert.equal(claim.err.err, 1);
+  assert.equal(events.filter(event => event.event === 'act_shop_rejected' && [104802, 104803].includes(event.type)).length, 2);
 
   const malformed = await request(104801, Buffer.from([0xff]));
   assert.equal(malformed.err.err, 1);

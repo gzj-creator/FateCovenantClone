@@ -419,7 +419,10 @@ export function createRankService({
       const roleId = model?.state?.roleId ?? 0;
       const scopeKey = `server:${Number(model?.state?.serverId ?? 1)}`;
       if (type === 2000) {
-        const rankId = singleRankId(request), rules = configFor(tables, rankId);
+        const rankId = Array.isArray(request) && request.length >= 1
+          ? positiveInteger(Number(request[0]), 'rank ID')
+          : singleRankId(request);
+        const rules = configFor(tables, rankId);
         return packed('rank_to_client', boardValue(currentRows(db, rankId, scopeKey), rankId, { limit: rules.showCount, selfRoleId: roleId, rules }));
       }
       if (type === 2001 || type === 2007) {

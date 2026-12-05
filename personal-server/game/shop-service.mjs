@@ -148,14 +148,24 @@ export function createShopService({
     };
   }
 
-  function isOrdinaryShop(shopId) {
+  function resolveCatalogueShopId(shopId) {
     const id = Number(shopId);
-    if (!Number.isSafeInteger(id) || id <= 0) return false;
-    return catalogue.has(id) && !PET_SHOP_IDS.has(id);
+    if (!Number.isSafeInteger(id) || id <= 0 || PET_SHOP_IDS.has(id)) return 0;
+    if (catalogue.has(id)) return id;
+    if (id >= 1000000) {
+      const base = Math.floor(id / 10000);
+      if (catalogue.has(base)) return base;
+    }
+    return 0;
+  }
+
+  function isOrdinaryShop(shopId) {
+    return resolveCatalogueShopId(shopId) > 0;
   }
 
   function rowsOf(shopId) {
-    return catalogue.get(Number(shopId)) ?? [];
+    const resolved = resolveCatalogueShopId(shopId);
+    return resolved > 0 ? (catalogue.get(resolved) ?? []) : [];
   }
 
   function rowOf(shopItemId) {

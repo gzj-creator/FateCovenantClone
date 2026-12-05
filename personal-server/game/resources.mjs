@@ -11,7 +11,13 @@ import { GameError } from './hero-progression.mjs';
 import { addRoleExp } from './role-level.mjs';
 import { emitRoleLevelUp } from './event-bus.mjs';
 import { readArtifactTables } from '../config/artifact-tables.mjs';
+import { readHeroTables } from '../config/hero-tables.mjs';
 import { artifactResourceRow } from './artifact-rules.mjs';
+
+let heroTablesCache = null;
+function heroTablesCached() {
+  return (heroTablesCache ??= readHeroTables());
+}
 
 const ITEM_GROUP_HANDLERS = new Map([
   // Module 6 containers are selected by the exact client resource type and
@@ -279,22 +285,90 @@ function grantRoleExp(model, amount, tables, options) {
   return result;
 }
 
-function grantRawHero(model, id, amount, tables, options) {
+function heroDuplicateConversion(id, tables) {
+  const config = tables?.Hero?.get?.(Number(id));
+  const chipTid = Number(config?.chip ?? 0);
+  if (chipTid <= 0) return null;
+  const qualityRow = heroTablesCached().Quality?.get?.(Number(config?.quality ?? 0));
+  const piecesPerCopy = Number(qualityRow?.convert_piece_new ?? tables?.Chip?.get?.(chipTid)?.need_num ?? 0);
+  if (!(piecesPerCopy > 0)) return null;
+  return { chipTid, piecesPerCopy };
+}
+
+function pointItemChipConversion(id, tables) {
+  for (const row of tables?.Chip?.values?.() ?? []) {
+    if (Number(row?.point_item) === Number(id) && Number(row?.need_num) > 0) {
+      return { chipTid: Number(row.tid), piecesPerCopy: Number(row.need_num) };
+    }
+  }
+  return null;
+}
+
+function grantConvertedChips(model, modules, chipTid, chipDelta, tables, codec) {
+  const chipHandler = rewardHandlerFor(chipTid, tables);
+  if (chipHandler?.kind !== 'item') return null;
+  const chipNewNum = grantItem(model, modules, chipTid, chipDelta, chipHandler);
+  return {
+    tid: String(chipTid),
+    new_num: String(chipNewNum),
+    diff_num: String(chipDelta),
+    new_bin: codec.pack('pb_res_obj', { tid: String(chipTid), num: String(chipNewNum) })
+  };
+}
+
+function grantRawHero(model, modules, id, amount, tables, codec, options) {
   model.heroInfo.hero_list ??= [];
   const existing = model.heroInfo.hero_list.find(hero => Number(hero.tid) === id);
+  const conversion = heroDuplicateConversion(id, tables);
   if (existing) {
+    if (conversion) {
+      existing.count = 1;
+      const chipChange = grantConvertedChips(model, modules, conversion.chipTid, Number(amount) * conversion.piecesPerCopy, tables, codec);
+      if (chipChange) {
+        return { alreadyOwned: true, newNum: '1', diffNum: '0', hero: null, extraChanges: [chipChange] };
+      }
+    }
     existing.count = Number(checkedQuantity(existing.count, amount, INT32_MAX));
-    return { newNum: String(existing.count), hero: null };
+    return { alreadyOwned: true, newNum: String(existing.count), diffNum: String(amount), hero: null, extraChanges: [] };
   }
   const config = tables.Hero.get(id);
+  const extraCopies = Math.max(0, Number(amount) - 1);
   const hero = {
-    tid: String(id), count: Number(checkedQuantity(0, amount, INT32_MAX)), uid: String(id), level: 1,
+    tid: String(id), count: 1, uid: String(id), level: 1,
     star: options.heroStar ?? Number(config?.star ?? 0), star_progress: 0, breakthrough_level: 0,
     source: options.heroSource ?? 1, quality: Number(config?.quality ?? 0),
     relic: [], up_star_high_consume: [], source_point_list: [], pendant_select_list: []
   };
   model.heroInfo.hero_list.push(hero);
-  return { newNum: String(amount), hero };
+  const extraChanges = [];
+  if (extraCopies > 0 && conversion) {
+    const chipChange = grantConvertedChips(model, modules, conversion.chipTid, extraCopies * conversion.piecesPerCopy, tables, codec);
+    if (chipChange) extraChanges.push(chipChange);
+  }
+  return { alreadyOwned: false, newNum: '1', diffNum: '1', hero, extraChanges };
+}
+
+export function repairLegacyDuplicateHeroCounts(model, tables, codec = defaultCodec()) {
+  const list = model?.heroInfo?.hero_list ?? [];
+  const modules = new Map(model.state.modules.value);
+  const repaired = [];
+  for (const hero of list) {
+    const count = Number(hero?.count ?? 1);
+    if (!Number.isSafeInteger(count) || count <= 1) continue;
+    const tid = Number(hero.tid);
+    const conversion = heroDuplicateConversion(tid, tables);
+    if (!conversion) continue;
+    const extraCopies = count - 1;
+    const chipDelta = extraCopies * conversion.piecesPerCopy;
+    const chipChange = grantConvertedChips(model, modules, conversion.chipTid, chipDelta, tables, codec);
+    if (!chipChange) continue;
+    hero.count = 1;
+    repaired.push({ heroTid: tid, extraCopies, chipTid: conversion.chipTid, chipDelta });
+  }
+  if (repaired.length) {
+    model.state.modules.value = [...modules];
+  }
+  return { changed: repaired.length > 0, repaired };
 }
 
 function grantFigure(model, id, amount, handler) {
@@ -485,14 +559,21 @@ export function grantResources(model, awards, tables, options = {}) {
         break;
       }
       case 'hero': {
-        const result = grantRawHero(model, id, amount, tables, options);
-        newNum = result.newNum;
+        const result = grantRawHero(model, modules, id, amount, tables, codec, options);
         // HeroRes.ResChange iterates change.extra as an ETF list of serialized
-        // `hero` messages and calls HeroMgr.AddHeroes. Without this payload the
-        // award is persisted server-side but remains absent in the open client,
-        // so the immediately following tutorial lineup cannot find the hero.
-        if (result.hero) changeExtra = { extra: encodeEtfBinaryList([codec.pack('hero', result.hero)]) };
-        break;
+        // `hero` messages and calls HeroMgr.AddHeroes. Duplicate heroes convert
+        // to hero chips so the client receives the chip change instead of a
+        // duplicate hero entry.
+        if (!result.alreadyOwned || !result.extraChanges.length) {
+          changes.push({
+            tid: String(id),
+            new_num: String(result.newNum),
+            diff_num: String(result.diffNum),
+            ...(result.hero ? { extra: encodeEtfBinaryList([codec.pack('hero', result.hero)]) } : {})
+          });
+        }
+        for (const extraChange of result.extraChanges) changes.push(extraChange);
+        continue;
       }
       case 'figure': newNum = grantFigure(model, id, amount, handler); break;
       case 'relic': newNum = grantRelic(modules, id, amount, codec); break;
@@ -510,10 +591,22 @@ export function grantResources(model, awards, tables, options = {}) {
         continue;
       }
       case 'skin': newNum = grantSkin(modules, id, amount, codec); break;
-      case 'pet':
+      case 'pet': {
+        const data = readSerialized(modules, 158, 0, 'pb_pet_develop_data', { pets: [], slots: [] }, codec);
+        const alreadyOwned = (data.pets ?? []).some(entry => Number(entry.tid) === id);
         newNum = grantUniqueEntity(modules, 158, 0, 'pb_pet_develop_data', 'pets', id,
           { pets: [], slots: [] }, codec, tid => ({ tid: String(tid), level: 1 }));
-        break;
+        const extraCopies = alreadyOwned ? Number(amount) : Math.max(0, Number(amount) - 1);
+        const conversion = extraCopies > 0 ? pointItemChipConversion(id, tables) : null;
+        const chipChange = conversion
+          ? grantConvertedChips(model, modules, conversion.chipTid, extraCopies * conversion.piecesPerCopy, tables, codec)
+          : null;
+        if (!alreadyOwned || !chipChange) {
+          changes.push({ tid: String(id), new_num: String(newNum), diff_num: alreadyOwned ? '0' : '1' });
+        }
+        if (chipChange) changes.push(chipChange);
+        continue;
+      }
       case 'treasure': {
         const result = grantTreasure(modules, id, amount, Number(item.quality ?? 0), codec);
         newNum = result.newNum;
@@ -521,10 +614,22 @@ export function grantResources(model, awards, tables, options = {}) {
         break;
       }
       case 'fantasyEquip': newNum = grantFantasyEquip(modules, id, amount, codec); break;
-      case 'elves':
+      case 'elves': {
+        const data = readSerialized(modules, 538, null, 'pb_elves_develop', { elves: [], help_slots: [] }, codec);
+        const alreadyOwned = (data.elves ?? []).some(entry => Number(entry.tid) === id);
         newNum = grantUniqueEntity(modules, 538, null, 'pb_elves_develop', 'elves', id,
           { elves: [], help_slots: [] }, codec, tid => ({ tid: String(tid) }));
-        break;
+        const extraCopies = alreadyOwned ? Number(amount) : Math.max(0, Number(amount) - 1);
+        const conversion = extraCopies > 0 ? pointItemChipConversion(id, tables) : null;
+        const chipChange = conversion
+          ? grantConvertedChips(model, modules, conversion.chipTid, extraCopies * conversion.piecesPerCopy, tables, codec)
+          : null;
+        if (!alreadyOwned || !chipChange) {
+          changes.push({ tid: String(id), new_num: String(newNum), diff_num: alreadyOwned ? '0' : '1' });
+        }
+        if (chipChange) changes.push(chipChange);
+        continue;
+      }
       case 'elvesBead': newNum = grantElvesBead(modules, id, amount, codec); break;
       case 'houseAssistant': newNum = grantHouseAssistant(modules, id, amount, codec); break;
       default: throw new GameError(5, `Reward handler is invalid: ${handler.key}`);

@@ -68,6 +68,7 @@ import { readGameTables } from '../config/game-tables.mjs';
 import { readOnlineGiftTables } from '../config/online-gift-tables.mjs';
 import { createOnlineGiftService } from './online-gift-service.mjs';
 import { createWalletService } from './wallet-service.mjs';
+import { repairLegacyDuplicateHeroCounts } from './resources.mjs';
 import { createWelfareService } from './welfare-service.mjs';
 import { createTaskService } from './task-service.mjs';
 import { createEveryTaskService } from './every-task-service.mjs';
@@ -1056,6 +1057,10 @@ export function createLocalGame({
     ? store.transaction(model=>monthlyCard.repairLegacyClaimBits({model}))
     : { changed: false, repaired: [] };
   if(monthlyCardRepair.changed) logger({event:'monthly_card_claim_bits_repaired',cards:monthlyCardRepair.repaired});
+  const duplicateHeroRepair=store.hasRoles()
+    ? store.transaction(model=>repairLegacyDuplicateHeroCounts(model,tables,codec))
+    : { changed: false, repaired: [] };
+  if(duplicateHeroRepair.changed) logger({event:'duplicate_hero_counts_repaired',repaired:duplicateHeroRepair.repaired});
   const minigameAct=createMinigameActService({store,codec,tables,minigameTables:readMinigameActTables(),calendar,now:clock,random,logger});
   const upStarGift=createUpStarGiftService({store,codec,tables,upStarTables:readUpStarGiftTables(),calendar,now:clock,logger});
   const hundredDraw=createHundredDrawService({store,codec,tables,calendar,now:clock,random,logger});
@@ -2821,7 +2826,12 @@ export function createLocalGame({
       }
       if (actShop.supports(type)) {
         try {
-          const input = unpackRequest('pb_act_shop_info_req', request.data);
+          const schema = type === 104802
+            ? 'pb_act_buy_goods_req'
+            : type === 104803
+              ? 'pb_act_shop_level_rewards_req'
+              : 'pb_act_shop_info_req';
+          const input = unpackRequest(schema, request.data);
           const result = actShop.execute(type, input);
           send(seq, result.data);
           log({ event: 'act_shop_committed', type, seq, ...result.value });
@@ -3337,7 +3347,7 @@ export function createLocalGame({
           send(seq, result.data); log({ event: 'rank_sent', type, seq, boardCount: result.value.client_list?.length ?? 1 });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;
-          send(seq, Buffer.alloc(0), { err: code }); log({ event: 'rank_rejected', type, seq, code });
+          send(seq, Buffer.alloc(0), { err: code }); log({ event: 'rank_rejected', type, seq, code, message: error.message });
         }
         return;
       }
