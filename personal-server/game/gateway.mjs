@@ -1042,6 +1042,15 @@ export function createLocalGame({
       for (const notification of notifications) publish(notification.type, notification.data, { kind: 'role', roleId });
     });
   });
+  eventBus.on('countStat.updated', ({ roleId, statTid, expandIds, data }) => {
+    if (!data || !Number.isSafeInteger(Number(statTid))) return;
+    const payload = codec.pack('pb_count_statics_send_list', {
+      data_list: [{ data, expand_id_list: (expandIds ?? []).map(Number), stat_tid: Number(statTid) }]
+    });
+    eventBus.afterCommit(() => {
+      publish(2000, payload, { kind: 'role', roleId });
+    });
+  });
   const timeTemple=createTimeTempleService({store,codec,publish});
   const voucher=localWallet?createVoucherService({store,tables,logger}):undefined;
   const mail=createMailService({store,codec,tables,voucher,publish,now:secondsClock,logger});

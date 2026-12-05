@@ -9,14 +9,20 @@ import {
 } from './energy.mjs';
 import { GameError } from './hero-progression.mjs';
 import { addRoleExp } from './role-level.mjs';
-import { emitRoleLevelUp } from './event-bus.mjs';
+import { emitModelEvent, emitRoleLevelUp } from './event-bus.mjs';
 import { readArtifactTables } from '../config/artifact-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { artifactResourceRow } from './artifact-rules.mjs';
+import { addActivityVitality } from './activity-vitality.mjs';
 
 let heroTablesCache = null;
 function heroTablesCached() {
   return (heroTablesCache ??= readHeroTables());
+}
+let gameTablesCache = null;
+function gameTablesCached() {
+  return (gameTablesCache ??= readGameTables());
 }
 
 const ITEM_GROUP_HANDLERS = new Map([
@@ -667,6 +673,25 @@ export function consumeResources(model, costs, insufficientCode = 301, options =
         item.produce_time = now;
       }
       change.new_bin = missionEnergyBin(codec, item);
+      if (amount > 0n && model?.state?.modules?.value) {
+        try {
+          const recorded = addActivityVitality({
+            model,
+            codec,
+            gameTables: options.tables ?? gameTablesCached(),
+            statistic: { slot: 62, ids: ['1'] },
+            amount: Number(amount),
+            seconds: now
+          });
+          if (recorded) {
+            emitModelEvent(model, 'countStat.updated', {
+              statTid: 62,
+              expandIds: [1],
+              data: recorded.data
+            });
+          }
+        } catch {}
+      }
     }
     changes.push(change);
   }

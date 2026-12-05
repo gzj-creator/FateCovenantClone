@@ -253,17 +253,48 @@ export function createRoleService(options) {
     return rows;
   }
 
-  function ownedFigure(db, roleId, role, kind, tid) {
-    if (!figureRow(kind, tid)) return null;
-    if (kind === 'head') {
-      const needLevel = Number(figureRow(kind, tid)?.need_level ?? 0);
-      if (needLevel <= Number(role.level ?? 1)) return { tid: String(tid), expire_time: '0', is_red: false, level: 0 };
-      return null;
-    }
-    const stable = stableEntries(role, kind).find(row => Number(row.tid) === Number(tid));
+  function ownedFigure(db, roleId, role, kind, tid, model = null) {
+    const row = figureRow(kind, tid);
+    if (!row) return null;
+    const stable = stableEntries(role, kind).find(entry => Number(entry.tid) === Number(tid));
     if (stable) return stable;
     const stored = db.prepare('SELECT * FROM role_figure_items WHERE role_id=? AND kind=? AND tid=?').get(roleId, kind, Number(tid));
-    return stored ? { tid: String(tid), expire_time: String(stored.expire_time), is_red: stored.red === 1, level: 0 } : null;
+    if (stored) return { tid: String(tid), expire_time: String(stored.expire_time), is_red: stored.red === 1, level: 0 };
+    const limitField = kind === 'head' ? 'limit_head_list'
+      : kind === 'frame' ? 'limit_frame_list'
+        : kind === 'title' ? 'limit_title_list'
+          : 'limit_bubble_list';
+    const limitEntry = (role?.figure_have_info?.[limitField] ?? []).find(entry => Number(entry?.tid) === Number(tid));
+    if (limitEntry) return { tid: String(tid), expire_time: String(limitEntry.expire_time ?? '0'), is_red: Boolean(limitEntry.is_red), level: Number(limitEntry.level ?? 0) };
+    const simpleField = kind === 'head' ? 'head_info'
+      : kind === 'frame' ? 'frame_info'
+        : kind === 'title' ? 'title_info'
+          : 'chat_bubble';
+    if (Number(role?.figure_simple_info?.[simpleField]?.tid ?? 0) === Number(tid)) {
+      return { tid: String(tid), expire_time: '0', is_red: false, level: 0 };
+    }
+    if (kind === 'frame' && Number(tid) === 200108) {
+      return { tid: '200108', expire_time: '0', is_red: false, level: 0 };
+    }
+    if (kind === 'head') {
+      const needLevel = Number(row.need_level ?? 0);
+      if (needLevel <= Number(role.level ?? 1)) return { tid: String(tid), expire_time: '0', is_red: false, level: 0 };
+      const styleTid = Number(row.style ?? 0);
+      if (styleTid > 0 && model?.heroInfo?.hero_list?.some(hero => Number(hero.tid) === styleTid)) {
+        return { tid: String(tid), expire_time: '0', is_red: false, level: 0 };
+      }
+      const mod110 = model?.state?.modules?.value ? new Map(model.state.modules.value).get(110) : null;
+      if (mod110) {
+        try {
+          const slot = Array.isArray(mod110.value) ? mod110.value[0] : mod110;
+          const fashion = codec.unpack('pb_fashion_data', rawBinary(slot));
+          if ((fashion.info_list ?? []).length > 0) {
+            return { tid: String(tid), expire_time: '0', is_red: false, level: 0 };
+          }
+        } catch {}
+      }
+    }
+    return null;
   }
 
   function figureItems(db, roleId, role, kind) {
@@ -435,23 +466,44 @@ export function createRoleService(options) {
     return 'head';
   }
 
+  function figureTargetsFromInput(input) {
+    const raw = termValue(input);
+    if (Array.isArray(raw)) {
+      const ints = raw.map(termInt).filter(value => value !== null);
+      if (ints.length === 2 && ints[0] >= 0 && ints[0] <= 10 && ints[1] >= 100000) {
+        return [ints[1]];
+      }
+      if (ints.length >= 2 && ints.some(value => value >= 100000)) {
+        return ints.filter(value => value > 0);
+      }
+      if (ints.length >= 1) return [ints[0]];
+      return [];
+    }
+    const single = firstInt(input);
+    return single === null ? [] : [single];
+  }
+
   function setFigure(input) {
-    const tid = firstInt(input);
-    if (tid === null || tid < 0) throw new GameError(1, 'Invalid figure tid');
+    const targets = figureTargetsFromInput(input);
+    if (!targets.length || targets.some(tid => tid < 0)) throw new GameError(1, 'Invalid figure tid');
     return store.transaction((model, db) => {
       const figure = ensureFigure(model.role);
-      if (tid === 0) {
+      if (targets.length === 1 && targets[0] === 0) {
         figure.head_info = { tid: '0', expire_time: '0', is_red: false, level: 0 };
-        return { value: { tid }, data: codec.pack('pb_figure_simple_info', figure) };
+        return { value: { tid: 0 }, data: codec.pack('pb_figure_simple_info', figure) };
       }
-      const kind = figureKindForTid(tid);
-      const entry = ownedFigure(db, model.state.roleId, model.role, kind, tid);
-      if (!entry) throw new GameError(420, 'Figure is not owned');
-      if (kind === 'frame') figure.frame_info = entry;
-      else if (kind === 'title') figure.title_info = entry;
-      else if (kind === 'bubble') figure.chat_bubble = entry;
-      else figure.head_info = entry;
-      return { value: { tid, kind }, data: codec.pack('pb_figure_simple_info', figure) };
+      let lastKind = 'head';
+      for (const tid of targets) {
+        const kind = figureKindForTid(tid);
+        const entry = ownedFigure(db, model.state.roleId, model.role, kind, tid, model);
+        if (!entry) throw new GameError(420, 'Figure is not owned');
+        if (kind === 'frame') figure.frame_info = entry;
+        else if (kind === 'title') figure.title_info = entry;
+        else if (kind === 'bubble') figure.chat_bubble = entry;
+        else figure.head_info = entry;
+        lastKind = kind;
+      }
+      return { value: { tid: targets.at(-1), tids: targets, kind: lastKind }, data: codec.pack('pb_figure_simple_info', figure) };
     });
   }
 

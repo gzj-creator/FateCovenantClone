@@ -287,8 +287,12 @@ export function createLineupService({
     for (const value of types) {
       const type = integerValue(value);
       if (type === null) fail(1, 'Invalid lineup type');
-      const playLineup = model.playLineups.find(candidate => Number(candidate.type) === type);
-      if (!playLineup) fail(51552, 'Unknown lineup type');
+      let playLineup = model.playLineups.find(candidate => Number(candidate.type) === type);
+      if (!playLineup) {
+        if (!customTypes.has(type)) fail(51552, 'Unknown lineup type');
+        playLineup = { type, team_list: [], custom_lineup_index: 0 };
+        model.playLineups.push(playLineup);
+      }
       if (!customTypes.has(type)) fail(51552, 'Lineup type does not accept custom presets');
       const foreign = presets.some(preset => Number(preset.index) !== index
         && (preset.lineup_type_list ?? []).map(Number).includes(type));
@@ -344,12 +348,13 @@ export function createLineupService({
           for (const entry of entries) {
             if (seen.has(entry.type)) fail(51552, 'Duplicate lineup type');
             seen.add(entry.type);
-            const existing = model.playLineups.findIndex(lineup => lineup.type === entry.type);
-            if (existing < 0) fail(51552, 'Unknown lineup type');
+            const existing = model.playLineups.findIndex(lineup => Number(lineup.type) === Number(entry.type));
+            if (existing < 0 && !lineupTables.Type.has(Number(entry.type))) fail(51552, 'Unknown lineup type');
             const teams = new Set();
             for (const team of entry.team_list ?? []) { validateTeam(model, team, heroTables); if (teams.has(team.team_id)) fail(51558, 'Duplicate team'); teams.add(team.team_id); }
             if (!teams.size) fail(51558, 'Missing lineup team');
-            model.playLineups[existing] = structuredClone(entry);
+            if (existing < 0) model.playLineups.push(structuredClone(entry));
+            else model.playLineups[existing] = structuredClone(entry);
           }
           schema = 'pb_edit_lineup_rsp'; value = { lineup_list: entries };
         } else if (type === EDIT_PRE_LINEUP || type === LINEUP_EXCHANGE_VERSION) {
