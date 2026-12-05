@@ -39,6 +39,10 @@ import { canGainEnergy, effectiveAttack, effectiveDefense, effectiveMaxHp, Effec
 import { STAT_TYPES, STATUS_TYPES } from './effect-types.mjs';
 import { BUFF_CHANGE_REASON, BUFF_SIGN, PROMPT, provenBuffTid } from './report-codes.mjs';
 import { isTianjiAbility } from '../../config/fight-ability-types.mjs';
+import { BATCH_A_RULES, BATCH_A_HANDLERS } from './proprietary-rules-ults.mjs';
+import { BATCH_B_RULES, BATCH_B_HANDLERS } from './proprietary-rules-chaos-mastery.mjs';
+import { BATCH_C_RULES, BATCH_C_HANDLERS } from './proprietary-rules-apex-mastery.mjs';
+import { BATCH_D_RULES, BATCH_D_HANDLERS } from './proprietary-rules-ssr-mastery.mjs';
 
 const ENEMY_TARGET = { targetType: 'all-enemies' };
 const CONTROL_STATUS_TYPES = new Set(['freeze', 'stun', 'silence', 'frightened']);
@@ -537,6 +541,10 @@ export let PROPRIETARY_SKILL_RULES = [
     reportedEffectTypes: ['damage'],
     config: { triggerEvery: 5, attackRatio: 15, maxPerRound: 5 }
   },
+  ...BATCH_A_RULES,
+  ...BATCH_B_RULES,
+  ...BATCH_C_RULES,
+  ...BATCH_D_RULES,
 ];
 
 export function setProprietarySkillRules(rules) {
@@ -622,6 +630,9 @@ function summonLeft(owner) {
       statType: 'attack-percent', magnitude: policy.attackBonusPerLeave, sourceSkill: policy.attackBonusSkill ?? 'summon-leave'
     });
     result.attackBonus = policy.attackBonusPerLeave;
+  }
+  for (const fn of policy.onLeaveHooks ?? []) {
+    if (typeof fn === 'function') fn(owner, result);
   }
   if (policy.resummonTimes > 0 && policy.resummoned < policy.resummonTimes) {
     policy.resummoned += 1;
@@ -1830,6 +1841,9 @@ const HANDLERS = Object.freeze({
       emitProprietary(hookState.events, {
         kind: 'damage', id: actionId, harms, reason: 'nanako-meteor-rain',
       });
+      if (typeof owner.proprietary?.onMeteorRain === 'function') {
+        owner.proprietary.onMeteorRain(owner, enemies, hookState, actionId);
+      }
       return null;
     };
     registerHook(unit, PROPRIETARY_HOOKS.DAMAGE_DEALT, (owner, payload, hookState) => {
@@ -1843,6 +1857,10 @@ const HANDLERS = Object.freeze({
     }, { maxPerRound: cfg.maxPerRound });
     return { triggerEvery: cfg.triggerEvery, attackRatio: cfg.attackRatio, maxPerRound: cfg.maxPerRound };
   },
+  ...BATCH_A_HANDLERS,
+  ...BATCH_B_HANDLERS,
+  ...BATCH_C_HANDLERS,
+  ...BATCH_D_HANDLERS,
 });
 
 /**

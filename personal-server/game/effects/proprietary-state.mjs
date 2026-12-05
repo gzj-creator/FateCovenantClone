@@ -388,12 +388,12 @@ export function expireTimedShields(unit, round) {
  * A unit protected by an active summon does not lose HP to a hit that would be
  * fatal; the summon records the damage instead (【迪迪】 rule).
  */
-export function absorbDamage(unit, rawDamage, { events = null, sourceId = null } = {}) {
+export function absorbDamage(unit, rawDamage, { events = null, sourceId = null, ignoreShield = false } = {}) {
   const amount = Math.max(0, Math.floor(finite(rawDamage)));
   const state = proprietaryOf(unit);
   const oldShield = nonNegative(unit.shield);
-  const absorbed = Math.min(oldShield, amount);
-  removeShieldAmount(unit, absorbed);
+  const absorbed = ignoreShield ? 0 : Math.min(oldShield, amount);
+  if (absorbed > 0) removeShieldAmount(unit, absorbed);
   let remaining = amount - absorbed;
 
   let superAbsorbed = 0;
@@ -426,7 +426,11 @@ export function absorbDamage(unit, rawDamage, { events = null, sourceId = null }
     }
   }
 
-  unit.hp = Math.max(0, oldHp - remaining);
+  let nextHp = Math.max(0, oldHp - remaining);
+  if (nextHp === 0 && typeof state.canSurviveFatal === 'function' && state.canSurviveFatal(unit)) {
+    nextHp = 1;
+  }
+  unit.hp = nextHp;
   if (unit.hp === 0) unit.alive = false;
   return { damage: amount, absorbed, superAbsorbed, summonAbsorbed, oldHp, newHp: unit.hp };
 }

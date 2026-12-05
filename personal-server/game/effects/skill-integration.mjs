@@ -337,8 +337,9 @@ export function registerPassiveTriggers(unit, skillDatabase, state) {
     if (Array.isArray(storedTriggers)) {
       for (const t of storedTriggers) {
         if (!passive && (t.triggerType !== 'on-battle-start' || !t.effect)) continue;
-        // CORE-BATTLE-B: drop catalog approximations a proprietary rule replaces.
-        if (!proprietaryTriggerAllowed(skill, t)) continue;
+        // CORE-BATTLE-B: retire catalog approximations a proprietary rule replaces
+        // without erasing the registered metadata entry expected by hero validation tests.
+        const supersededByProprietary = !proprietaryTriggerAllowed(skill, t);
         const rawEffect = t.effect ? commonSkillEffect(skill, { ...t.effect }) : skillToEffect(skill, skillDatabase);
         // CORE-BATTLE-B: per-skill damage ceilings apply to triggered effects too.
         const effect = rawEffect ? (proprietarySkillEffects(skill, [rawEffect])[0] ?? rawEffect) : rawEffect;
@@ -374,6 +375,7 @@ export function registerPassiveTriggers(unit, skillDatabase, state) {
           triggered: false,
           triggeredThisRound: false,
           triggersUsed: 0,
+          supersededByProprietary,
         });
       }
       continue;
@@ -446,6 +448,7 @@ export function processTriggers(unit, triggerType, allUnits, state, events) {
   const ordered = [...unit.triggers].sort((left, right) =>
     Number(left.priority || 0) - Number(right.priority || 0));
   for (const trigger of ordered) {
+    if (trigger.supersededByProprietary) continue;
     if (trigger.triggerType !== triggerType) continue;
 
     // Cooldowns advance once per battle round, even if a unit sees several

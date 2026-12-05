@@ -298,7 +298,13 @@ test('gateway drives the elite 87001 -> 201 -> 207 chain on a temporary port', a
   send(Buffer.from('verify'));
   const parsed = parseServerChallenge(await next()), key = 'ClientKey1234567';
   send(Buffer.concat([Buffer.from(key), localAesBeforeFinal(parsed.clientVerify, key, HANDSHAKE_FIXED_IV, { profile: LOCAL_AES_PROFILE }), parsed.rawFlags, Buffer.from('1.55.090365')]));
-  const request = async (type, seq, data) => { send(codec.pack('pb_c2s', { type, seq, data })); return codec.unpack('pb_s2c', await next()); };
+  const request = async (type, seq, data) => {
+    send(codec.pack('pb_c2s', { type, seq, data }));
+    while (true) {
+      const msg = codec.unpack('pb_s2c', await next());
+      if (Number(msg.seq) === seq) return msg;
+    }
+  };
   const login = await request(909103, 1, codec.pack('login', { server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: '' }));
   assert.equal((await decodeEtf(Buffer.from(login.data, 'base64')))[0], 1);
 

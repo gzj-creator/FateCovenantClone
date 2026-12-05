@@ -231,7 +231,15 @@ export function effectiveDodgeChance(attacker, defender, actionType = null, allU
   return Math.max(0, Math.min(1, evasion - hitRate));
 }
 
+const CONTROL_STATUS_TYPES = new Set([
+  STATUS_TYPES.FREEZE,
+  STATUS_TYPES.STUN,
+  STATUS_TYPES.SILENCE,
+  STATUS_TYPES.FRIGHTENED,
+]);
+
 export function effectiveEnergyLossResist(unit) {
+  if (unit?.proprietary?.immuneEnergyLoss) return 1;
   return Math.max(0, Math.min(1, statTotal(unit, STAT_TYPES.ENERGY_LOSS_RESIST)));
 }
 
@@ -410,9 +418,12 @@ export class EffectExecutor {
       }
     }
 
-    const isTrueDamage = effect.damageType === DAMAGE_TYPES.TRUE;
-    const isPercentHp = effect.damageType === 'percent-max-hp' || effect.damageType === 'percent-current-hp';
     const actionType = actionScopedType(this.state);
+    const isTrueDamage = effect.damageType === DAMAGE_TYPES.TRUE
+      || (actionType === 'ultimate' && Boolean(actor?.proprietary?.nextUltimateTrueDamage));
+    const ignoreShield = Boolean(effect.ignoreShield)
+      || (actionType === 'ultimate' && Boolean(actor?.proprietary?.ultimateIgnoresShield));
+    const isPercentHp = effect.damageType === 'percent-max-hp' || effect.damageType === 'percent-current-hp';
     if (!isTrueDamage && !isPercentHp && effect.canDodge !== false && actor.team !== target.team) {
       const guaranteed = Number(target?.proprietary?.guaranteedDodge ?? 0);
       if (guaranteed > 0) {
@@ -423,6 +434,15 @@ export class EffectExecutor {
       if (dodgeChance > 0 && this.random() < dodgeChance) {
         return { type: 'dodge', actor: actor.id, target: target.id, dodged: true };
       }
+    }
+    if ((actionType === 'ultimate' || actionType === 'tianji') && actor.team !== target.team
+      && Number(target?.proprietary?.immuneSkillHits) > 0) {
+      target.proprietary.immuneSkillHits -= 1;
+      return {
+        type: 'damage', actor: actor.id, target: target.id, value: 0, hpDamage: 0, absorbed: 0,
+        crit: false, oldHp: target.hp, newHp: target.hp, oldShield: target.shield || 0, newShield: target.shield || 0,
+        damageReduction: 1, immune: true, consumedDurations: [],
+      };
     }
     const ignoreDefense = Math.max(0, Math.min(1,
       finiteNumber(effect.ignoreDefense) + effectiveIgnoreDefense(actor, target, actionType, this.state?.allUnits)
@@ -451,6 +471,13 @@ export class EffectExecutor {
     ));
     const damageReduction = effectiveDamageReduction(target, actionType, actor, this.state.allUnits);
     finalDamage = Math.max(1, Math.floor(finalDamage * (1 - damageReduction)));
+    if (isTrueDamage) {
+      const trueMult = Number(actor?.proprietary?.trueDamageMultiplier ?? 1);
+      const trueRed = Math.max(0, Math.min(0.9, Number(target?.proprietary?.trueDamageTakenReduction ?? 0)));
+      if (trueMult !== 1 || trueRed > 0) {
+        finalDamage = Math.max(1, Math.floor(finalDamage * trueMult * (1 - trueRed) + 1e-9));
+      }
+    }
     // "单个目标的伤害不超过…" clauses are per-effect ceilings, not a global cap.
     if (effect.damageCap) {
       finalDamage = capDamage(finalDamage, effect.damageCap, {
@@ -459,7 +486,7 @@ export class EffectExecutor {
       });
     }
 
-    const result = this.applyDamage(finalDamage, actor, target, { isCrit, damageReduction, noEnergyOnHit: effect.noEnergyOnHit });
+    const result = this.applyDamage(finalDamage, actor, target, { isCrit, damageReduction, noEnergyOnHit: effect.noEnergyOnHit, ignoreShield });
     if (isTrueDamage && actionType === 'artifact') result.prompt = PROMPT.HARM_REAL;
     return result;
   }
@@ -479,10 +506,10 @@ export class EffectExecutor {
     };
   }
 
-  applyDamage(finalDamage, actor, target, { isCrit = false, damageReduction = 0, statusTick = false, noEnergyOnHit = false } = {}) {
+  applyDamage(finalDamage, actor, target, { isCrit = false, damageReduction = 0, statusTick = false, noEnergyOnHit = false, ignoreShield = false } = {}) {
     const oldHp = target.hp;
     const oldShield = Math.max(0, Number(target.shield) || 0);
-    const applied = absorbDamage(target, finalDamage, { sourceId: actor.id, events: this.state?.events });
+    const applied = absorbDamage(target, finalDamage, { sourceId: actor.id, events: this.state?.events, ignoreShield });
     const absorbed = applied.absorbed + applied.superAbsorbed + applied.summonAbsorbed;
 
     const hpDamage = recordActionDamage(actor, target, oldHp, target.hp, absorbed, this.state);
@@ -803,6 +830,15 @@ export class EffectExecutor {
     if (!target.alive) return null;
 
     const isBuff = effect.beneficial ?? this.isStatusBuff(effect.statusType);
+    if (!isBuff && actor.team !== target.team && CONTROL_STATUS_TYPES.has(effect.statusType)) {
+      const prop = target?.proprietary;
+      if (prop?.controlImmuneRound1 && currentRound(this.state) === 1) return null;
+      if (Number(prop?.controlImmuneCharges) > 0) {
+        prop.controlImmuneCharges -= 1;
+        return null;
+      }
+      if (Number(prop?.controlImmuneChance) > 0 && this.random() < Number(prop.controlImmuneChance)) return null;
+    }
     if (!isBuff && actor.team !== target.team && effect.resistible !== false) {
       const resistance = Math.min(1,
         statTotal(target, STAT_TYPES.STATUS_RESIST) - statTotal(actor, STAT_TYPES.STATUS_HIT));
