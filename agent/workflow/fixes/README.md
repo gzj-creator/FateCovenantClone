@@ -137,6 +137,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | RK1 | 活动排行榜未上榜、`TypeConfig` 索引错位与世界 Boss `self_rank=0` | [activity-leaderboard-rules-20261206.md](activity-leaderboard-rules-20261206.md) | 修复 `config.type` 外键与 `max_rank=0` 截断，接入冲榜积分道具/扩展进度榜同步与世界 Boss 真实排名；24/24 通过，未部署、APK 待验收 |
 | AS2 | 夜璃百抽兑换商店购买提示“仅显示商品不可操作” | [yeli-act-shop-shadow-20261206.md](yeli-act-shop-shadow-20261206.md) | 过滤被正式运行 ActShop 同 version 遮蔽的旧 companion（`182810` 不再遮蔽 `182811`），补齐 `104802/104803` 与模块 183 同步；临时 TCP 回归通过，待部署与 APK 验收 |
 | SKH1 | 装扮图鉴团长点亮收集度不变 | [skin-handbook-captain-fashion-20261206.md](skin-handbook-captain-fashion-20261206.md) | 导出 `FashionTable` 评分，补齐 `76007/76008` 对模块 110 团长时装 (`point_role`) 的点亮、评分累加与模块 65 槽 1 同步；16/16 通过，待部署与 APK 验收 |
+| HB1 | 天极/超凡图鉴庇护者解锁与圣器图鉴点亮提示配置出错 | [legend-bless-and-artifact-handbook-20261206.md](legend-bless-and-artifact-handbook-20261206.md) | `89802` 支持客户端 `[bookTid, blessHeroTid]` 且按 `IsCanBless` 仅验星级门槛；实现 `37073` 圣器图鉴点亮/升星与模块 50 持久化；21/21 通过，待部署与 APK 验收 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 
