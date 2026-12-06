@@ -168,7 +168,9 @@ export function createGuildAuctionService({ store, codec, tables, coopTables, no
   }
 
   function get(input) {
-    if (etfArgs(input).length) throw new GameError(1, 'Auction get takes no parameters');
+    // Clients may pass an optional ETF parameter (e.g. auction type / page id)
+    // alongside an empty list []; accept both on read rather than rejecting with code 1.
+    etfArgs(input);
     return store.transaction((model, db) => {
       ensureCoopTables(db);
       const at = toSeconds(now);

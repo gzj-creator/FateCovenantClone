@@ -155,6 +155,8 @@ test('guild auction keeps large item uid strings exact through wish and bid', as
   const view = await env.services.auction.execute(107603, await encodeEtf([]));
   const items = codec.unpack('guild_auction_get_req', view.data).guild_auction_info.data_list[0].item_list;
   assert.equal(items.find(item => item.uid === itemUid).bid_price, '60');
+  const viewWithArg = await env.services.auction.execute(107603, await encodeEtf([1]));
+  assert.equal(codec.unpack('guild_auction_get_req', viewWithArg.data).guild_auction_info.data_list[0].item_list.find(item => item.uid === itemUid).bid_price, '60');
 });
 
 test('expedition, channel and guild nation commands expose real state', async t => {

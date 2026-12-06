@@ -2045,7 +2045,9 @@ export function createMinigameActService({
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
       const bosses = t.dreamTrial.Monster.rows.map(row => ({
         boss_id: String(Number(row.tid)),
-        damage: 0
+        lost_hp: String(Number(state.boss_lost_hp?.[String(row.tid)] ?? 0)),
+        last_update_time: String(Number(state.last_update_time ?? 0)),
+        damage: String(Number(state.boss_damages?.[String(row.tid)] ?? 0))
       }));
       return {
         schema: 'pb_dream_trial_guild_info_rsp', actKey: key,
@@ -3653,19 +3655,23 @@ export function createMinigameActService({
 
   // ---- login synchronisation ---------------------------------------------
   function dreamRoleData(state) {
+    const damageList = Object.entries(state.boss_damages ?? {}).map(([bossId, dmg]) => ({
+      boss_id: String(bossId),
+      damage: String(Math.max(0, Math.floor(Number(dmg) || 0)))
+    }));
     return {
       version: Number(state.version ?? 0),
       challenge_score: Number(state.challenge_score ?? 0),
       seize_score: Number(state.seize_score ?? 0),
       challenge_times: Number(state.challenge_times ?? 0),
-      last_challenge_time: String(0),
+      last_challenge_time: String(Number(state.last_challenge_time ?? 0)),
       raided_times: Number(state.raided_times ?? 0),
-      last_update_time: String(0),
+      last_update_time: String(Number(state.last_update_time ?? 0)),
       rob_times: Number(state.rob_times ?? 0),
-      last_rob_time: String(0),
-      enemy_list: [],
-      report_list: [],
-      damage_list: []
+      last_rob_time: String(Number(state.last_rob_time ?? 0)),
+      enemy_list: (state.enemy_list ?? []).map(String),
+      report_list: state.report_list ?? [],
+      damage_list: damageList
     };
   }
 
