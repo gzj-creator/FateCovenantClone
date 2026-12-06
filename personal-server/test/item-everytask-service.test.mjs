@@ -210,15 +210,15 @@ test('one-key daily claim follows table order and keeps complete rewards when an
   setStatistics(env.store, 1, 1, 10);
   const before = resource(env.store, 101500);
   const result = env.service.execute(9006);
-  assert.deepEqual(result.value.claimed.map(row => row.taskId), [2, 3]);
-  assert.ok(result.value.skipped.some(row => row.taskId === 1));
+  assert.deepEqual(result.value.claimed.map(row => row.taskId), [1, 2, 3]);
   assert.ok(result.value.skipped.some(row => row.taskId === 4 && row.reason === 'incomplete'));
-  assert.equal(resource(env.store, 101500), before + 20n);
+  assert.equal(resource(env.store, 101500), before + 30n);
   const state = dailyState(env.store);
+  assert.equal(hasBit(Buffer.from(state.finish_tid_list, 'base64'), 1), true);
   assert.equal(hasBit(Buffer.from(state.finish_tid_list, 'base64'), 2), true);
   assert.equal(hasBit(Buffer.from(state.finish_tid_list, 'base64'), 3), true);
   assert.equal(hasBit(Buffer.from(state.finish_tid_list, 'base64'), 4), false);
-  assert.equal(state.vitality, 40);
+  assert.equal(state.vitality, 60);
 });
 
 test('daily activity reward enforces its threshold, grants its table reward and prevents duplicate stages', t => {

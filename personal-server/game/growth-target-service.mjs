@@ -227,7 +227,7 @@ export function createGrowthTargetService({
     };
   }
 
-  function progressOf(model, task) {
+  function progressOf(model, task, db = null) {
     let value;
     try {
       if (progressForTask) {
@@ -240,12 +240,13 @@ export function createGrowthTargetService({
         }
         if (Number(typeConfig.progress_type) === STATISTICS_PROGRESS_TYPE) {
           value = statisticTaskProgress({ model, typeConfig, codec, gameTables, label: `Growth target task ${task.tid}` });
-        } else if (Number(typeConfig.progress_type) === 1 && Number(typeConfig.progress_fun) === PASSED_SECTION_PROGRESS_FUN) {
-          value = currentTaskProgress(model, { task_type: Number(task.type) }, codec, gameTables);
         } else {
-          fail(
-            CODE_UNAVAILABLE,
-            `Growth target task ${task.tid} type ${task.type} progress_type ${Number(typeConfig.progress_type ?? 0)} progress_fun ${Number(typeConfig.progress_fun ?? 0)} is unavailable`
+          value = currentTaskProgress(
+            model,
+            { ...task, task_type: Number(task.type) },
+            codec,
+            gameTables,
+            db
           );
         }
       }
@@ -424,27 +425,41 @@ export function createGrowthTargetService({
     }
   }
 
-  // ActivityMgr decodes module_login_data with the activity's Lua entity, so the
-  // role payload is ETF-wrapped exactly like the task-activity login block.
+  // ActivityTable.Func[18] (GrowthTargetMgr, 公主历练) has is_parallel=true.
+  // ActivityMgr.ParseParallelAct passes the list of ActivityServerData in
+  // act_parallel_list[i].states_data to GrowthTargetMgr.LoginParse(isReconnect,
+  // list, Codec.DecodeErl(module_login_data)). Putting it in act_list causes
+  // ParseSimpleAct to pass a single object instead of a list, failing ArrayKit.Find
+  // and leaving GrowthTargetMainForm empty.
   function applyLoginEntry(activity, active, state) {
     activity.act_list ??= [];
     activity.act_parallel_list ??= [];
-    let entry = activity.act_list.find(candidate => Number(candidate?.state_data?.act_id) === active.actId);
-    if (!entry) {
-      entry = { state_data: { act_id: active.actId }, module_login_data: '' };
-      activity.act_list.push(entry);
+    activity.act_list = activity.act_list.filter(
+      candidate => Number(candidate?.state_data?.act_id) !== active.actId
+    );
+    let group = activity.act_parallel_list.find(
+      candidate => Array.isArray(candidate?.states_data)
+        && candidate.states_data.some(item => Number(item?.act_id) === active.actId)
+    );
+    if (!group) {
+      group = { states_data: [{ act_id: active.actId }], module_login_data: '' };
+      activity.act_parallel_list.push(group);
     }
-    entry.state_data ??= {};
-    entry.state_data.act_id = active.actId;
-    entry.state_data.cur_state_id = RUNNING_STATE_ID;
-    entry.state_data.history_time = Array.isArray(entry.state_data.history_time) ? entry.state_data.history_time : [];
-    const running = entry.state_data.history_time.find(item => Number(item?.state_id) === RUNNING_STATE_ID);
+    let stateData = group.states_data.find(item => Number(item?.act_id) === active.actId);
+    if (!stateData) {
+      stateData = { act_id: active.actId };
+      group.states_data.push(stateData);
+    }
+    stateData.act_id = active.actId;
+    stateData.cur_state_id = RUNNING_STATE_ID;
+    stateData.history_time = Array.isArray(stateData.history_time) ? stateData.history_time : [];
+    const running = stateData.history_time.find(item => Number(item?.state_id) === RUNNING_STATE_ID);
     const start = Number(active.window?.start ?? 0);
-    if (!running) entry.state_data.history_time.push({ state_id: RUNNING_STATE_ID, enter_time: start });
-    entry.module_login_data = wrapEtfBinary(
+    if (!running) stateData.history_time.push({ state_id: RUNNING_STATE_ID, enter_time: start });
+    group.module_login_data = wrapEtfBinary(
       codec.pack('pb_growth_target_role', rolePayload(active.actId, state))
     ).toString('base64');
-    return entry;
+    return group;
   }
 
   function rolePayload(actId, state) {

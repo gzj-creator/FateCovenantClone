@@ -153,7 +153,7 @@ test('rejects unknown ids, mixed groups and unimplemented progress', t => {
   assert.throws(() => env.service.execute(9005, 0), error => error.code === 1);
   assert.throws(
     () => env.service.execute(9005, 16020001),
-    error => error.code === 5 && error.message === 'Common task progress is not implemented'
+    error => error.code === 5 && error.message === 'Common task is not complete'
   );
   assert.equal(claimCount(env.store), 0);
 });

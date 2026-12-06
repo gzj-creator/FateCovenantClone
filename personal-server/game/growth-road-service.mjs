@@ -2,6 +2,7 @@ import { activityWindow } from './activity-calendar.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { setBit } from './bit-block.mjs';
+import { wrapEtfBinary } from './etf-binary.mjs';
 import { readGrowthRoadTables } from '../config/growth-road-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 
@@ -84,9 +85,14 @@ function trimBits(bits) {
   return bits.subarray(0, length);
 }
 
-function bitsFor(ids) {
+// GrowthRoadMgr.GetTaskBitState indexes task_award by taskTid % 1000, and
+// GrowthRoadMgr.GetMilestoneBitState indexes progress_award by progressTid % 100.
+function bitsFor(ids, modulo = 0) {
   let bits = Buffer.alloc(0);
-  for (const id of [...ids].sort((left, right) => left - right)) bits = setBit(bits, id);
+  for (const id of [...ids].sort((left, right) => left - right)) {
+    const bit = modulo > 0 ? id % modulo : id;
+    bits = setBit(bits, bit);
+  }
   return trimBits(bits);
 }
 
@@ -181,8 +187,8 @@ export function createGrowthRoadService({
     return {
       version,
       progress_value: Number(row?.progress_value ?? 0),
-      progress_award: bitsFor(claimedIds(db, roleId, version, 'progress')),
-      task_award: bitsFor(claimedIds(db, roleId, version, 'task')),
+      progress_award: bitsFor(claimedIds(db, roleId, version, 'progress'), 100),
+      task_award: bitsFor(claimedIds(db, roleId, version, 'task'), 1000),
       rev_overdue: Boolean(row?.rev_overdue)
     };
   }
@@ -306,6 +312,42 @@ export function createGrowthRoadService({
         return infoState(db, roleId, tables.version);
       });
       return codec.pack('pb_growth_road_master', { data_list: [info] });
+    },
+    // ActivityTable.Func[17] (GrowthRoadMgr) has is_parallel=true; module 92
+    // act_parallel_list delivers ETF-wrapped pb_growth_road_master to
+    // GrowthRoadMgr.LoginParse.
+    synchronizeLogin(activity, at = now()) {
+      if (!activity || typeof activity !== 'object') return [];
+      let active;
+      try { active = activeAt(at); } catch { return []; }
+      if (!active.open && !active.expired) return [];
+      const payload = this.loginPayload(at);
+      activity.act_list ??= [];
+      activity.act_parallel_list ??= [];
+      activity.act_list = activity.act_list.filter(
+        candidate => Number(candidate?.state_data?.act_id) !== active.activityId
+      );
+      let group = activity.act_parallel_list.find(
+        candidate => Array.isArray(candidate?.states_data)
+          && candidate.states_data.some(item => Number(item?.act_id) === active.activityId)
+      );
+      if (!group) {
+        group = { states_data: [{ act_id: active.activityId }], module_login_data: '' };
+        activity.act_parallel_list.push(group);
+      }
+      let stateData = group.states_data.find(item => Number(item?.act_id) === active.activityId);
+      if (!stateData) {
+        stateData = { act_id: active.activityId };
+        group.states_data.push(stateData);
+      }
+      stateData.act_id = active.activityId;
+      stateData.cur_state_id = 50;
+      stateData.history_time = Array.isArray(stateData.history_time) ? stateData.history_time : [];
+      if (!stateData.history_time.some(item => Number(item?.state_id) === 50)) {
+        stateData.history_time.push({ state_id: 50, enter_time: Number(active.window.start) });
+      }
+      group.module_login_data = wrapEtfBinary(payload).toString('base64');
+      return [active.activityId];
     },
     moduleId: GROWTH_ROAD_MODULE_ID
   };

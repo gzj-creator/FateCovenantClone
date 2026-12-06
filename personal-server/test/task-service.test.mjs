@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGameCodec, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
-import { createTaskService } from '../game/task-service.mjs';
+import { createTaskService, currentTaskProgress } from '../game/task-service.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 
 const codec = createGameCodec(), tables = readGameTables();
@@ -429,4 +429,68 @@ test('rolls back the claim marker and reward on encoding or SQLite failure', t =
   assert.throws(() => env.service.execute(9010, 10001), /deny linear task/);
   assert.deepEqual(env.store.state(), before);
   assert.equal(claimCount(env.store), 0);
+});
+
+test('all 536 LinearTask, DailyTask, WeeklyTask and MainTask rows evaluate without unimplemented progress errors', t => {
+  const env = setup(t);
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(107, serializedBinary(codec.pack('pb_destiny_data', { cur_stage: 1, slot_state: Buffer.alloc(0) })));
+    model.state.modules.value = [...modules];
+  });
+  const model = env.store.read();
+  env.store.inspect(db => {
+    for (const [label, map] of [
+      ['LinearTask', tables.LinearTask],
+      ['DailyTask', tables.DailyTask],
+      ['WeeklyTask', tables.WeeklyTask],
+      ['MainTask', tables.MainTask]
+    ]) {
+      for (const row of map.values()) {
+        const progress = currentTaskProgress(
+          model,
+          { ...row, task_type: row.task_type ?? row.type },
+          codec,
+          tables,
+          db
+        );
+        assert.equal(Number.isSafeInteger(progress) && progress >= 0, true, `${label} ${row.tid} (type ${row.task_type ?? row.type})`);
+      }
+    }
+  });
+});
+
+test('claims linear task 10018 (chapter 5 award, task_type=1204, pf=437) only after normal chapter award is claimed', t => {
+  const env = setup(t);
+  assert.throws(
+    () => env.service.execute(9010, 10018),
+    error => error.code === 5 && error.message === 'Linear task is not complete'
+  );
+  // Advance past chapter 6 so common task 12020003 (chapter 6 award) can be claimed via 9005.
+  setMission(env.store, 70201);
+  env.service.execute(9005, 12020003);
+
+  const result = env.service.execute(9010, 10018);
+  assert.equal(result.value.task.receive_tid, 10018);
+  assert.ok(result.value.res_change.changes.length > 0);
+  env.reopen();
+  assert.equal(taskModule(env.store).task_list.find(entry => entry.type === 1)?.receive_tid, 10018);
+});
+
+test('evaluates MethodTable DynamicArgs 152/153 hero cells, 154 figure rank, and 1803 daily login accurately', t => {
+  const env = setup(t);
+  env.store.transaction(model => {
+    model.role.figure_simple_info = { ...(model.role.figure_simple_info ?? {}), rank: 3 };
+    model.heroInfo.cell_list = [
+      { index: 1, level: 20, break_level: 2 },
+      { index: 2, level: 15, break_level: 1 },
+      { index: 3, level: 10, break_level: 1 },
+      { index: 4, level: 5, break_level: 0 }
+    ];
+  });
+  const model = env.store.read();
+  assert.equal(currentTaskProgress(model, { task_type: 5801, task_param: 10 }, codec, tables), 3);
+  assert.equal(currentTaskProgress(model, { task_type: 5802, task_param: 1 }, codec, tables), 3);
+  assert.equal(currentTaskProgress(model, { task_type: 1807, task_param: 0 }, codec, tables), 3);
+  assert.equal(currentTaskProgress(model, { task_type: 1803, task_param: 0 }, codec, tables), 1);
 });

@@ -3,31 +3,56 @@ import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { readCommonTaskTables } from '../config/common-task-tables.mjs';
 import { readMissionTables } from '../config/mission-tables.mjs';
+import { readEquipTables } from '../config/equip-tables.mjs';
+import { readHeroTables } from '../config/hero-tables.mjs';
+import { CAMPSITE_MODULE_ID } from '../config/cabin-tables.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
 
 const TASK_MODULE = 90;
 const MISSION_MODULE = 8;
+const HERO_MODULE = 10;
+const EQUIP_MODULE = 12;
 const PEAK_TOWER_MODULE = 13;
 const STATISTICS_MODULE = 21;
+const GUILD_MODULE = 24;
+const ARTIFACT_MODULE = 50;
 const DESTINY_MODULE = 107;
+const MARTIAL_CLUB_MODULE = 123;
 const ELITE_MISSION_MODULE = 140;
+const HERO_FAVOR_SLOT = 4;
 const ROLE_STATISTICS_TYPE = 0;
 const MAIN_LINEAR_TASK_PROGRESS = 1201;
+const NORMAL_CHAPTER_AWARD_COMMON_TYPE = 1202;
 const ROLE_LEVEL_PROGRESS = 1;
-const ROLE_RANK_PROGRESS = 154;
-const DESTINY_REAL_STAGE_PROGRESS = 155;
-const HERO_MAX_STAR_PROGRESS = 66;
-const HERO_MAX_MASTERY_BREAK_PROGRESS = 81;
-const HERO_STAR_COUNT_BY_TYPE_PARAM = 82;
-const HERO_LEVEL_COUNT_PROGRESS = 149;
-const HERO_BREAKTHROUGH_COUNT_PROGRESS = 150;
-const HERO_QUALITY_COUNT_PROGRESS = 152;
-const HERO_STAR_COUNT_PROGRESS = 153;
-const HERO_QUALITY_COUNT_BY_TYPE_PARAM = 203;
 const PASSED_SECTION_PROGRESS = 2;
 const PASSED_CHAPTER_PROGRESS = 10;
 const PEAK_TOWER_LAYER_PROGRESS = 12;
+const GUILD_JOINED_PROGRESS = 54;
+const HERO_MAX_STAR_PROGRESS = 66;
+const HERO_MAX_MASTERY_BREAK_PROGRESS = 81;
+const HERO_STAR_COUNT_BY_TYPE_PARAM = 82;
+const EQUIP_REFINE_COUNT_PROGRESS = 148;
+const EQUIP_STRENGTH_COUNT_PROGRESS = 149;
+const EQUIP_QUALITY_COUNT_PROGRESS = 150;
+const EQUIP_INSCRIPTION_COUNT_PROGRESS = 151;
+const HERO_CELL_LEVEL_COUNT_PROGRESS = 152;
+const HERO_CELL_BREAK_COUNT_PROGRESS = 153;
+const ROLE_RANK_PROGRESS = 154;
+const DESTINY_REAL_STAGE_PROGRESS = 155;
+const CAMPSITE_UNLOCK_CELL_COUNT_PROGRESS = 162;
+const ARTIFACT_STAR_COUNT_PROGRESS = 163;
+const HERO_FAVOR_TOTAL_LEVEL_PROGRESS = 175;
+const FRIEND_COUNT_PROGRESS = 185;
+const MARTIAL_CLUB_PASS_BOSS_PROGRESS = 187;
+const HERO_QUALITY_COUNT_BY_TYPE_PARAM = 203;
+const HERO_FAVOR_LEVEL_COUNT_PROGRESS = 240;
+const MARTIAL_CLUB_PASS_TEAM_BOSS_PROGRESS = 241;
 const ELITE_CHAPTER_PROGRESS = 247;
+const ELITE_MISSION_ID_PROGRESS = 257;
+const RELIC_WEAR_COUNT_PROGRESS = 279;
+const MISSION_DEFEATED_BOSS_PROGRESS = 321;
+const ELITE_MISSION_DEFEATED_BOSS_PROGRESS = 329;
+const NORMAL_MAX_AWARD_CHAPTER_PROGRESS = 437;
 const COMMON_TASK_BASE_NUMBER = 10000;
 const LINEAR_TASK_CLAIM = 'linear_task';
 const COMMON_TASK_CLAIM = 'common_task';
@@ -113,7 +138,228 @@ function ownedHeroCount(model, tables, predicate) {
   return count;
 }
 
-export function currentTaskProgress(model, config, codec, tables, db = null) {
+function heroCellCount(model, predicate) {
+  let count = 0;
+  for (const cell of model.heroInfo?.cell_list ?? []) {
+    if (predicate(cell)) count += 1;
+  }
+  return count;
+}
+
+function readRoleEquips(model, codec) {
+  const module = new Map(model.state.modules.value).get(EQUIP_MODULE);
+  if (!module) return [];
+  const rawSlot = Array.isArray(module.value) ? module.value[0] : module;
+  if (rawSlot == null) return [];
+  try {
+    const bytes = rawBinary(rawSlot);
+    if (!bytes.length) return [];
+    const data = codec.unpack('pb_role_equip', bytes);
+    return Array.isArray(data?.equips) ? data.equips : [];
+  } catch {
+    return [];
+  }
+}
+
+function maxStatisticProgress(model, config, codec, tables) {
+  const typeConfig = tables.TaskType.get(Number(config.task_type));
+  if (!typeConfig) throw new GameError(5, 'Linear task statistics are not configured');
+  const statisticsType = Number(typeConfig.data);
+  const roleStatistics = [...tables.CountStatistics.values()]
+    .filter(row => !row.custom_login && Number(row.type) === ROLE_STATISTICS_TYPE);
+  const statisticsIndex = roleStatistics.findIndex(row => Number(row.tid) === statisticsType);
+  if (statisticsIndex < 0) throw new GameError(5, 'Linear task statistics are not configured');
+  const module = new Map(model.state.modules.value).get(STATISTICS_MODULE);
+  if (!module || !Array.isArray(module.value)) return 0;
+  const payload = module.value[statisticsIndex + 1];
+  if (payload == null) return 0;
+  let data;
+  try {
+    const bytes = rawBinary(payload);
+    if (!bytes.length) return 0;
+    data = codec.unpack('pb_count_statics_data', bytes);
+  } catch {
+    throw new GameError(5, 'Linear task statistics are invalid');
+  }
+  const filterIds = Array.isArray(typeConfig.stat_expand) && typeConfig.stat_expand.length
+    ? new Set(typeConfig.stat_expand.map(String))
+    : null;
+  let best = 0n;
+  for (const row of data.list ?? []) {
+    if (filterIds && !filterIds.has(String(row.id))) continue;
+    const value = BigInt(row.total ?? 0);
+    if (value > best) best = value;
+  }
+  if (best > BigInt(Number.MAX_SAFE_INTEGER)) throw new GameError(5, 'Linear task statistics are invalid');
+  return Number(best);
+}
+
+function normalMaxAwardChapterProgress(model, codec, db, commonTasks) {
+  const ct = commonTasks ?? readCommonTaskTables();
+  const groupRows = ct.groups.get(NORMAL_CHAPTER_AWARD_COMMON_TYPE);
+  const slot = ct.slots.get(NORMAL_CHAPTER_AWARD_COMMON_TYPE);
+  if (!groupRows || !Number.isSafeInteger(slot) || slot < 0) return 0;
+
+  let receiveList = Buffer.alloc(0);
+  const module = new Map(model.state.modules.value).get(TASK_MODULE);
+  if (module && Array.isArray(module.value) && module.value[slot] != null) {
+    try {
+      const bytes = rawBinary(module.value[slot]);
+      if (bytes.length) {
+        const parsed = codec.unpack('pb_common_task', bytes);
+        receiveList = binaryField(parsed.receive_list);
+      }
+    } catch {
+      receiveList = Buffer.alloc(0);
+    }
+  }
+
+  const claimedFromDb = new Set();
+  if (db) {
+    try {
+      const rows = db.prepare(
+        'SELECT claim_key FROM reward_claims WHERE role_id=? AND claim_type=?'
+      ).all(model.state.roleId, COMMON_TASK_CLAIM);
+      for (const r of rows) claimedFromDb.add(Number(r.claim_key));
+    } catch {}
+  }
+
+  let maxChapter = 0;
+  for (const row of groupRows.values()) {
+    const tid = Number(row.tid);
+    const bit = tid % COMMON_TASK_BASE_NUMBER;
+    if (hasBit(receiveList, bit) || claimedFromDb.has(tid)) {
+      const target = Number(row.target_count ?? 0);
+      if (target > maxChapter) maxChapter = target;
+    }
+  }
+  return maxChapter;
+}
+
+function guildJoinedProgress(model, codec) {
+  const module = new Map(model.state.modules.value).get(GUILD_MODULE);
+  if (!module) return 0;
+  const rawSlot = Array.isArray(module.value) ? module.value[0] : module;
+  if (rawSlot == null) return 0;
+  try {
+    const bytes = rawBinary(rawSlot);
+    if (!bytes.length) return 0;
+    const login = codec.unpack('pb_res_guild_login', bytes);
+    const guildId = Number(login?.guild_info?.guild_id ?? login?.guild_id ?? 0);
+    return guildId > 0 ? 1 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function missionDefeatedBossProgress(model, codec, bossTid, elite = false) {
+  const modId = elite ? ELITE_MISSION_MODULE : MISSION_MODULE;
+  const schema = elite ? 'pb_elite_mission' : 'pb_mission';
+  const module = new Map(model.state.modules.value).get(modId);
+  if (!module) return 0;
+  const rawSlot = Array.isArray(module.value) ? module.value[0] : module;
+  if (rawSlot == null) return 0;
+  try {
+    const bytes = rawBinary(rawSlot);
+    if (!bytes.length) return 0;
+    const mission = codec.unpack(schema, bytes);
+    const bits = binaryField(mission.boss_bin);
+    return hasBit(bits, Number(bossTid)) ? 1 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function campsiteUnlockCellCountProgress(model, codec) {
+  const module = new Map(model.state.modules.value).get(CAMPSITE_MODULE_ID);
+  if (!module) return 0;
+  const rawSlot = Array.isArray(module.value) ? module.value[0] : module;
+  if (rawSlot == null) return 0;
+  try {
+    const bytes = rawBinary(rawSlot);
+    if (!bytes.length) return 0;
+    const data = codec.unpack('pb_campsite_data', bytes);
+    let count = 0;
+    for (const group of data.groups_data ?? []) {
+      const bits = binaryField(group.cell_states);
+      for (const byte of bits) {
+        let b = byte;
+        while (b) {
+          count += b & 1;
+          b >>= 1;
+        }
+      }
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+function artifactStarCountProgress(model, codec, minStar) {
+  const module = new Map(model.state.modules.value).get(ARTIFACT_MODULE);
+  if (!module) return 0;
+  const rawSlot = Array.isArray(module.value) ? module.value[0] : module;
+  if (rawSlot == null) return 0;
+  try {
+    const bytes = rawBinary(rawSlot);
+    if (!bytes.length) return 0;
+    const info = codec.unpack('pb_artifact_info', bytes);
+    return (info.artifact_list ?? []).filter(a => Number(a.star ?? 0) >= minStar).length;
+  } catch {
+    return 0;
+  }
+}
+
+function heroFavorLevels(model, codec) {
+  const module = new Map(model.state.modules.value).get(HERO_MODULE);
+  if (!module || !Array.isArray(module.value) || module.value[HERO_FAVOR_SLOT] == null) return [];
+  try {
+    const bytes = rawBinary(module.value[HERO_FAVOR_SLOT]);
+    if (!bytes.length) return [];
+    const data = codec.unpack('pb_role_hero_favour', bytes);
+    const favourTable = readHeroTables().FavourLevel;
+    const configs = favourTable ? [...favourTable.values()].sort((a, b) => Number(a.tid) - Number(b.tid)) : [];
+    return (data.favours ?? []).map(row => {
+      const value = Number(row.favour ?? 0);
+      let level = 1;
+      for (const cfg of configs) {
+        if (Number(cfg.need_favor ?? 0) > value) break;
+        level = Number(cfg.tid);
+      }
+      return level;
+    });
+  } catch {
+    return [];
+  }
+}
+
+function martialClubPassBossProgress(model, codec, field) {
+  const module = new Map(model.state.modules.value).get(MARTIAL_CLUB_MODULE);
+  if (!module) return 0;
+  const rawSlot = Array.isArray(module.value) ? module.value[0] : module;
+  if (rawSlot == null) return 0;
+  try {
+    const bytes = rawBinary(rawSlot);
+    if (!bytes.length) return 0;
+    const data = codec.unpack('pb_martial_club_role', bytes);
+    return Number(data[field] ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+function friendCountProgress(model, db) {
+  if (db) {
+    try {
+      const row = db.prepare('SELECT COUNT(*) AS cnt FROM friend_links WHERE role_id=?').get(model.state.roleId);
+      return Number(row?.cnt ?? 0);
+    } catch {}
+  }
+  return 0;
+}
+
+export function currentTaskProgress(model, config, codec, tables, db = null, options = {}) {
   const taskType = Number(config.task_type);
   if (taskType === MAIN_LINEAR_TASK_PROGRESS) {
     const module = new Map(model.state.modules.value).get(MISSION_MODULE);
@@ -122,11 +368,30 @@ export function currentTaskProgress(model, config, codec, tables, db = null) {
     return Number(mission.mission_id ?? 0);
   }
   const typeConfig = tables.TaskType.get(taskType);
-  if (typeConfig?.progress_type === 2) return totalStatisticProgress(model, config, codec, tables);
-  if (typeConfig?.progress_type === 1) {
-    const progressFun = Number(typeConfig.progress_fun);
+  if (!typeConfig) throw new GameError(5, 'Linear task progress is not implemented');
+  const progressType = Number(typeConfig.progress_type ?? 0);
+  const progressFun = Number(typeConfig.progress_fun ?? 0);
+
+  if (progressType === 2) return totalStatisticProgress(model, config, codec, tables);
+  if (progressType === 3) return maxStatisticProgress(model, config, codec, tables);
+
+  if (progressType === 0) {
+    if (progressFun === 0) return 1;
+    if (progressFun === GUILD_JOINED_PROGRESS) return guildJoinedProgress(model, codec);
+    if (progressFun === MISSION_DEFEATED_BOSS_PROGRESS) {
+      return missionDefeatedBossProgress(model, codec, config.task_param ?? typeConfig.progress_param ?? 0, false);
+    }
+    if (progressFun === ELITE_MISSION_DEFEATED_BOSS_PROGRESS) {
+      return missionDefeatedBossProgress(model, codec, config.task_param ?? typeConfig.progress_param ?? 0, true);
+    }
+    throw new GameError(5, 'Linear task progress is not implemented');
+  }
+
+  if (progressType === 1) {
     if (progressFun === ROLE_LEVEL_PROGRESS) return Number(model.role?.level ?? 0);
-    if (progressFun === ROLE_RANK_PROGRESS) return Number(model.role?.rank ?? 0);
+    if (progressFun === ROLE_RANK_PROGRESS) {
+      return Number(model.role?.figure_simple_info?.rank ?? model.role?.rank ?? 0);
+    }
     if (progressFun === DESTINY_REAL_STAGE_PROGRESS) return destinyStageProgress(model, codec);
     if (progressFun === HERO_MAX_STAR_PROGRESS) return heroMaxProgress(model, config, 'star');
     if (progressFun === HERO_MAX_MASTERY_BREAK_PROGRESS) return heroMaxProgress(model, config, 'mastery_break');
@@ -142,29 +407,84 @@ export function currentTaskProgress(model, config, codec, tables, db = null) {
       const key = journeyKey(eliteMissionCursorRow(model, codec, tables));
       return key == null ? 0 : passedChapterCount(tables.EliteMission.values(), key);
     }
-    if (progressFun === HERO_QUALITY_COUNT_PROGRESS) {
-      const minQuality = Number(config.task_param ?? 0);
-      return ownedHeroCount(model, tables, (hero, cfg) => Number(hero.quality ?? cfg?.quality ?? 0) >= minQuality);
+    if (progressFun === ELITE_MISSION_ID_PROGRESS) {
+      const module = new Map(model.state.modules.value).get(ELITE_MISSION_MODULE);
+      if (!module) return 0;
+      const bytes = rawBinary(module.value?.[0] ?? module);
+      if (!bytes.length) return 0;
+      const info = codec.unpack('pb_elite_mission', bytes);
+      return Number(info.mission_id ?? 0);
+    }
+    if (progressFun === NORMAL_MAX_AWARD_CHAPTER_PROGRESS) {
+      return normalMaxAwardChapterProgress(model, codec, db, options.commonTasks);
+    }
+    if (progressFun === EQUIP_REFINE_COUNT_PROGRESS) {
+      const minRefine = Number(config.task_param || typeConfig.progress_param || 0);
+      return readRoleEquips(model, codec).filter(e => Number(e.refine ?? 0) >= minRefine).length;
+    }
+    if (progressFun === EQUIP_STRENGTH_COUNT_PROGRESS) {
+      const minLevel = Number(config.task_param || typeConfig.progress_param || 0);
+      return readRoleEquips(model, codec).filter(e => Number(e.level ?? 0) >= minLevel).length;
+    }
+    if (progressFun === EQUIP_QUALITY_COUNT_PROGRESS) {
+      const minQuality = Number(config.task_param || typeConfig.progress_param || 0);
+      const equipTable = readEquipTables().Equip;
+      return readRoleEquips(model, codec).filter(e => {
+        const quality = Number(equipTable.get(Number(e.tid))?.quality ?? 0);
+        return quality >= minQuality;
+      }).length;
+    }
+    if (progressFun === EQUIP_INSCRIPTION_COUNT_PROGRESS) {
+      const minInscription = Number(config.task_param || typeConfig.progress_param || 0);
+      return readRoleEquips(model, codec).filter(e => Number(e.inscription ?? 0) >= minInscription).length;
+    }
+    if (progressFun === HERO_CELL_LEVEL_COUNT_PROGRESS) {
+      const minLevel = Number(config.task_param || typeConfig.progress_param || 0);
+      return heroCellCount(model, cell => Number(cell.level ?? 0) >= minLevel);
+    }
+    if (progressFun === HERO_CELL_BREAK_COUNT_PROGRESS) {
+      const minBreak = Number(config.task_param || typeConfig.progress_param || 0);
+      return heroCellCount(model, cell => Number(cell.break_level ?? 0) >= minBreak);
     }
     if (progressFun === HERO_QUALITY_COUNT_BY_TYPE_PARAM) {
       const minQuality = Number(typeConfig.progress_param || config.task_param || 0);
       return ownedHeroCount(model, tables, (hero, cfg) => Number(hero.quality ?? cfg?.quality ?? 0) >= minQuality);
     }
-    if (progressFun === HERO_STAR_COUNT_PROGRESS) {
-      const minStar = Number(config.task_param ?? 0);
-      return ownedHeroCount(model, tables, (hero, cfg) => Math.max(Number(hero.star ?? 0), Number(cfg?.star ?? 0)) >= minStar);
-    }
     if (progressFun === HERO_STAR_COUNT_BY_TYPE_PARAM) {
       const minStar = Number(typeConfig.progress_param || config.task_param || 0);
       return ownedHeroCount(model, tables, (hero, cfg) => Math.max(Number(hero.star ?? 0), Number(cfg?.star ?? 0)) >= minStar);
     }
-    if (progressFun === HERO_LEVEL_COUNT_PROGRESS) {
-      const minLevel = Number(config.task_param ?? 0);
-      return ownedHeroCount(model, tables, hero => Number(hero.level ?? 0) >= minLevel);
+    if (progressFun === CAMPSITE_UNLOCK_CELL_COUNT_PROGRESS) {
+      return campsiteUnlockCellCountProgress(model, codec);
     }
-    if (progressFun === HERO_BREAKTHROUGH_COUNT_PROGRESS) {
-      const minBreak = Number(config.task_param ?? 0);
-      return ownedHeroCount(model, tables, hero => Number(hero.breakthrough_level ?? 0) >= minBreak);
+    if (progressFun === ARTIFACT_STAR_COUNT_PROGRESS) {
+      const minStar = Number(typeConfig.progress_param || config.task_param || 0);
+      return artifactStarCountProgress(model, codec, minStar);
+    }
+    if (progressFun === HERO_FAVOR_TOTAL_LEVEL_PROGRESS) {
+      return heroFavorLevels(model, codec).reduce((sum, lv) => sum + lv, 0);
+    }
+    if (progressFun === HERO_FAVOR_LEVEL_COUNT_PROGRESS) {
+      const minLv = Number(config.task_param || typeConfig.progress_param || 0);
+      return heroFavorLevels(model, codec).filter(lv => lv >= minLv).length;
+    }
+    if (progressFun === FRIEND_COUNT_PROGRESS) {
+      return friendCountProgress(model, db);
+    }
+    if (progressFun === MARTIAL_CLUB_PASS_BOSS_PROGRESS) {
+      return martialClubPassBossProgress(model, codec, 'pass_boss');
+    }
+    if (progressFun === MARTIAL_CLUB_PASS_TEAM_BOSS_PROGRESS) {
+      return martialClubPassBossProgress(model, codec, 'pass_team_boss');
+    }
+    if (progressFun === RELIC_WEAR_COUNT_PROGRESS) {
+      let count = 0;
+      for (const hero of model.heroInfo?.hero_list ?? []) {
+        for (const uid of hero.relic ?? []) {
+          if (Number(uid) > 0) count += 1;
+        }
+      }
+      return count;
     }
   }
   throw new GameError(5, 'Linear task progress is not implemented');
@@ -595,7 +915,7 @@ export function createTaskService({ store, codec, tables, commonTasks = readComm
         return linearClaimResult(canonical, task, [], true);
       }
 
-      const progress = currentTaskProgress(model, config, codec, tables, db);
+      const progress = currentTaskProgress(model, config, codec, tables, db, { commonTasks });
       if (progress < Number(config.target_count)) throw new GameError(5, 'Linear task is not complete');
 
       // snapshot_val belongs to the task that is currently active and needs

@@ -102,18 +102,24 @@ function response(type, result) {
 
 function runtimeActivity(enterTime = 1700000000) {
   return {
-    act_list: [{
-      state_data: {
+    act_list: [],
+    act_parallel_list: [{
+      states_data: [{
         act_id: activeActivityId,
         cur_state_id: 50,
         history_time: [{ state_id: 50, enter_time: enterTime }]
-      },
+      }],
       module_login_data: ''
     }],
-    act_parallel_list: [],
     act_pause_list: [],
     act_custom_list: []
   };
+}
+
+function parallelGroup(activity, actId = activeActivityId) {
+  return (activity.act_parallel_list ?? []).find(
+    group => (group.states_data ?? []).some(state => Number(state?.act_id) === actId)
+  );
 }
 
 test('GrowthTargetTable exposes three complete versions and independent rewards', () => {
@@ -171,7 +177,10 @@ test('69007 claims a completed task, keeps finish and award states separate and 
   harness.reopen();
   const activity = runtimeActivity();
   assert.deepEqual(harness.service.synchronizeLogin(activity), [activeActivityId]);
-  const decoded = await decodeEtf(Buffer.from(activity.act_list[0].module_login_data, 'base64'));
+  assert.equal(activity.act_list.some(entry => Number(entry?.state_data?.act_id) === activeActivityId), false);
+  const group = parallelGroup(activity);
+  assert.ok(group?.module_login_data);
+  const decoded = await decodeEtf(Buffer.from(group.module_login_data, 'base64'));
   const role = codec.unpack('pb_growth_target_role', decoded.value);
   assert.deepEqual(role.act_data_list[0].task_award_list.map(Number), [100106]);
   assert.deepEqual(role.act_data_list[0].finish_task_list.map(Number), [100106]);
@@ -190,7 +199,7 @@ test('incomplete, daily, unavailable and cross-version tasks fail before state o
   );
   assert.throws(
     () => service.execute(GROWTH_TARGET_COMMANDS.taskAward, { act_tid: activeActivityId, task_tid_list: [100101] }),
-    error => error.code === 5 && /progress_fun/.test(error.message)
+    error => error.code === 5 && /not complete/.test(error.message) && error.message.includes('decisionId=')
   );
   assert.throws(
     () => service.execute(GROWTH_TARGET_COMMANDS.taskAward, { act_tid: activeActivityId, task_tid_list: [200106] }),
@@ -224,10 +233,11 @@ test('69006 uses finish_task_list independently from task_award_list', async t =
   harness.reopen({ progressForTask: () => 0 });
   const activity = runtimeActivity(1711111111);
   harness.service.synchronizeLogin(activity);
-  const decoded = await decodeEtf(Buffer.from(activity.act_list[0].module_login_data, 'base64'));
+  const group = parallelGroup(activity);
+  const decoded = await decodeEtf(Buffer.from(group.module_login_data, 'base64'));
   const role = codec.unpack('pb_growth_target_role', decoded.value);
   assert.deepEqual(role.act_data_list[0].phase_award_list.map(Number), [phaseTid]);
-  assert.equal(activity.act_list[0].state_data.history_time[0].enter_time, 1711111111);
+  assert.equal(group.states_data[0].history_time[0].enter_time, 1711111111);
 });
 
 test('69006 fails closed when any phase task lacks a proven completion producer', t => {
@@ -262,10 +272,12 @@ test('login synchronization derives and persists supported finish_task rows with
   completeTask(harness.store, 100106);
   const activity = runtimeActivity();
   assert.deepEqual(harness.service.synchronizeLogin(activity), [activeActivityId]);
-  const decoded = await decodeEtf(Buffer.from(activity.act_list[0].module_login_data, 'base64'));
+  assert.equal(activity.act_list.some(entry => Number(entry?.state_data?.act_id) === activeActivityId), false);
+  const group = parallelGroup(activity);
+  const decoded = await decodeEtf(Buffer.from(group.module_login_data, 'base64'));
   const role = codec.unpack('pb_growth_target_role', decoded.value);
   assert.deepEqual(role.act_data_list[0].task_award_list, []);
-  assert.deepEqual(role.act_data_list[0].finish_task_list.map(Number), [100106]);
+  assert.equal(role.act_data_list[0].finish_task_list.map(Number).includes(100106), true);
   const row = stateRow(harness.store);
   assert.equal(JSON.parse(row.finish_task_json).includes(100106), true);
   assert.deepEqual(JSON.parse(row.task_award_json), []);

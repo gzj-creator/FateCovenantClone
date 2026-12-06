@@ -1449,6 +1449,7 @@ export function createLocalGame({
     if (upStarGiftLogin.activityIds.length) {
       logger({ event: 'up_star_gift_login_synced', ...upStarGiftLogin });
     }
+    growthRoad.synchronizeLogin(activity, loginSeconds);
     for (const service of itemCommandServices) service.synchronizeLogin?.(activity, loginSeconds);
     // Activity services above can add rows that were absent from the captured
     // login snapshot. Run the calendar once more so those rows carry the same

@@ -178,7 +178,10 @@ test('69006/69007 use ETF+PB, fail closed, persist, and project through module 9
   liveGame = game;
   let client = await connectClient(t, game, 'growth-gateway', 'growth-session');
   let activity = activityModule(client.modules);
-  let projected = activity.act_list.find(entry => Number(entry.state_data?.act_id) === 18001);
+  assert.equal(activity.act_list.some(entry => Number(entry.state_data?.act_id) === 18001), false);
+  let projected = activity.act_parallel_list.find(group =>
+    (group.states_data ?? []).some(state => Number(state?.act_id) === 18001)
+  );
   assert.ok(projected?.module_login_data);
   let wrapped = await decodeEtf(Buffer.from(projected.module_login_data, 'base64'));
   let role = codec.unpack('pb_growth_target_role', wrapped.value);
@@ -217,11 +220,14 @@ test('69006/69007 use ETF+PB, fail closed, persist, and project through module 9
   liveGame = reopened;
   client = await connectClient(t, reopened, 'growth-gateway', 'growth-session');
   activity = activityModule(client.modules);
-  projected = activity.act_list.find(entry => Number(entry.state_data?.act_id) === 18001);
+  assert.equal(activity.act_list.some(entry => Number(entry.state_data?.act_id) === 18001), false);
+  projected = activity.act_parallel_list.find(group =>
+    (group.states_data ?? []).some(state => Number(state?.act_id) === 18001)
+  );
   wrapped = await decodeEtf(Buffer.from(projected.module_login_data, 'base64'));
   role = codec.unpack('pb_growth_target_role', wrapped.value);
   assert.deepEqual(role.act_data_list[0].task_award_list.map(Number), [100106]);
-  assert.deepEqual(role.act_data_list[0].finish_task_list.map(Number), [100106]);
+  assert.equal(role.act_data_list[0].finish_task_list.map(Number).includes(100106), true);
 });
 
 test('69101/69102 use ETF requests, return pb_task_award_back, persist and project on SQLite reopen', { timeout: 25000 }, async t => {
