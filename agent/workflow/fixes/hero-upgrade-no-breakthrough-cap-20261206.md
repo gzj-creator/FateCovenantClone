@@ -45,3 +45,11 @@
 ## 7. 未验证项和已知边界
 
 - 仅修复 `636` 升级上限校验；APK 真机升级动画与界面刷新待用户重登验证。
+
+## 根治补充（2026-12-06 复审）
+
+- 全量审计 `personal-server/game/*.mjs` 的升级/突破/阶数门禁：英雄专精 `659`（`MasteryBreak.mastery_level_limit` 表驱动，未突破上限 0 属表内语义，线上 `3015` 属合法拒绝）、圣器 `37070/37071`（`up_level_limit` 表驱动）、幻装突破、魔法阵（`break_level_interval` 常量）、好感度（`FavourBreak` 表）均有表/常量依据；**唯一无依据的自造门禁是 `636` 的 `UpStage[break_level+1]`，已移除**。
+- 防复发测试（`test/hero-progression.test.mjs`）：
+  - `636 is never rejected by breakthrough state for any break_level`：遍历全部 `UpStage` 突破阶（含超出末阶），断言团长等级允许时 `636` 一律成功且不改突破阶。
+  - `source guard`：断言 `hero-progression.mjs` 的 `upgrade()`（去注释后）不得出现 `UpStage`、`break_level`、`breakthrough_level`、`331`。
+- 规则：新增任何养成门禁前，必须先在客户端 Lua/静态表中找到对应字段或函数依据并在注释写明来源；无依据一律不加。

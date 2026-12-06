@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -606,4 +606,32 @@ test('gateway authenticates locally and handles PB upgrades, ETF stars, business
   assert.equal(codec.unpack('res_recharge_success',Buffer.from(notification.data,'base64')).order,order.order_id);
   response=await request(16003,30,await encodeEtf(binary(order.order_id)));assert.equal(response.err,undefined);assert.equal(response.seq,30);
   assert.equal(game.wallet.snapshot().orders[0].acknowledged,1);
+});
+
+test('636 is never rejected by breakthrough state for any break_level (HP1 invariant)', t => {
+  // Root-cause guard: upgrade legality depends only on role cap, max level and materials,
+  // never on UpStage/break_level. Sweep every configured break level.
+  const env = setup(t);
+  const stages = [...tables.UpStage.keys()].sort((a, b) => a - b);
+  assert.ok(stages.length >= 50);
+  for (const breakLevel of [0, ...stages, stages.at(-1) + 1]) {
+    env.store.transaction(model => {
+      const cell = model.heroInfo.cell_list.find(entry => entry.index === 1);
+      cell.level = 1;
+      cell.break_level = breakLevel;
+      for (const hero of model.heroInfo.hero_list.filter(hero => hero.uid === '2010101')) { hero.level = 1; hero.breakthrough_level = breakLevel; }
+      model.role.level = 60;
+      grantResources(model, [[101800, 100000000], [201500, 100000000]], gameTables);
+    });
+    const result = codec.unpack('pb_hero_up_lv_ret', env.progression.execute(636, { hero_uid: '2010101', cell_index: 1, up_lv_count: 59 }).data);
+    assert.equal(result.new_lv, 60, 'break_level ' + breakLevel);
+    assert.equal(env.store.read().heroInfo.cell_list.find(cell => cell.index === 1).break_level, breakLevel);
+  }
+});
+
+test('hero-progression never reintroduces a breakthrough cap in 636 upgrade (source guard)', () => {
+  const source = fs.readFileSync(new URL('../game/hero-progression.mjs', import.meta.url), 'utf8');
+  const upgradeBody = source.slice(source.indexOf('function upgrade('), source.indexOf('function breakthrough(')).replace(/\/\/.*$/gm, '');
+  assert.ok(upgradeBody.length > 100);
+  assert.doesNotMatch(upgradeBody, /UpStage|break_level|breakthrough_level|\b331\b/);
 });
