@@ -41,13 +41,13 @@ export function createHeroProgression({ store, codec, tables }) {
     const count = integer(request.up_lv_count, 1, 299);
     const { cell, heroes } = cellHeroes(model, request.cell_index, request.hero_uid);
     const level = cell.level ?? 1, target = level + count;
-    if (target > 300) fail(3010, 'Hero is at maximum level');
+    const maxLevel = tables.UpLevel.size + 1;
+    if (target > maxLevel) fail(3010, 'Hero is at maximum level');
     if (target > model.role.level * tables.DevelopConst.get(1).hero_lv_rate) fail(3023, 'Hero level exceeds role level');
-    // UpStage rows describe the level gate for the next breakthrough. The row
-    // for the current break level is the gate that has already been met (and
-    // row 0 is level 1), so using it here rejects the very first upgrade.
-    const nextStage = tables.UpStage.get((cell.break_level ?? 0) + 1);
-    if (nextStage && target > nextStage.need_hero_lv) fail(331, 'Hero breakthrough required');
+    // HeroDevelopMgr.CanUpgrade / GetHeroUpgradeLevel cap 636 upgrades solely by
+    // MaxLevel (UpLevelCount + 1 = 300), HeroMaxLimit (role.level * hero_lv_rate),
+    // and UpLevel material costs. UpStage.need_hero_lv only gates 638 breakthrough
+    // (BreachCheckHeroLv: hero.level >= UpStage[break_level].need_hero_lv).
     const costs = [];
     for (let current = level; current < target; current++) {
       const config = tables.UpLevel.get(current);

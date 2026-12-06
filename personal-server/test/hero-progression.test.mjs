@@ -197,23 +197,44 @@ test('upgrade validates role cap, binding, count, materials and breakthrough wit
   assert.deepEqual(env.store.state(), noExp);
 });
 
-test('first upgrade uses the next breakthrough gate and enforces its boundary', t => {
+test('upgrade follows HeroDevelopMgr.GetHeroUpgradeLevel without breakthrough cap, while enforcing role level and max level', t => {
   const env = setup(t);
   const first = codec.unpack('pb_hero_up_lv_ret', env.progression.execute(636, { hero_uid: '2010101', cell_index: 1, up_lv_count: 1 }).data);
   assert.equal(first.new_lv, 2);
   assert.equal(first.change_hero_list.find(hero => hero.uid === '2010101').level, 2);
   assert.equal(env.store.read().heroInfo.cell_list.find(cell => cell.index === 1).level, 2);
 
+  // Live realm-1 regression: role Lv 57, cell Lv 18 with break_level=2 must be
+  // allowed to upgrade past UpStage[3].need_hero_lv (26) up to role Lv 57 (no 331).
   env.store.transaction(model => {
-    model.heroInfo.cell_list.find(cell => cell.index === 1).level = 16;
-    for (const hero of model.heroInfo.hero_list.filter(hero => hero.uid === '2010101')) hero.level = 16;
-    model.role.level = 40;
+    const cell = model.heroInfo.cell_list.find(entry => entry.index === 1);
+    cell.level = 18;
+    cell.break_level = 2;
+    for (const hero of model.heroInfo.hero_list.filter(hero => hero.uid === '2010101')) {
+      hero.level = 18;
+      hero.breakthrough_level = 2;
+    }
+    model.role.level = 57;
+    grantResources(model, [[101800, 10000000], [201500, 10000000]], gameTables);
   });
-  const boundary = codec.unpack('pb_hero_up_lv_ret', env.progression.execute(636, { hero_uid: '2010101', cell_index: 1, up_lv_count: 1 }).data);
-  assert.equal(boundary.new_lv, 17);
-  const beforeRejected = env.store.state();
-  rejected(() => env.progression.execute(636, { hero_uid: '2010101', cell_index: 1, up_lv_count: 1 }), 331);
-  assert.deepEqual(env.store.state(), beforeRejected);
+  const jumped = codec.unpack('pb_hero_up_lv_ret', env.progression.execute(636, { hero_uid: '2010101', cell_index: 1, up_lv_count: 39 }).data);
+  assert.equal(jumped.new_lv, 57);
+  assert.equal(jumped.change_hero_list.find(hero => hero.uid === '2010101').level, 57);
+  assert.equal(env.store.read().heroInfo.cell_list.find(cell => cell.index === 1).break_level, 2);
+  env.reopen();
+  assert.equal(env.store.read().heroInfo.cell_list.find(cell => cell.index === 1).level, 57);
+
+  // Exceeding role.level * hero_lv_rate is still rejected with 3023.
+  const atRoleCap = env.store.state();
+  rejected(() => env.progression.execute(636, { hero_uid: '2010101', cell_index: 1, up_lv_count: 1 }), 3023);
+  assert.deepEqual(env.store.state(), atRoleCap);
+
+  // Exceeding MaxLevel (UpLevelCount + 1 = 300) is still rejected with 3010.
+  env.store.transaction(model => {
+    model.role.level = 305;
+    model.heroInfo.cell_list.find(entry => entry.index === 1).level = 300;
+  });
+  rejected(() => env.progression.execute(636, { hero_uid: '2010101', cell_index: 1, up_lv_count: 1 }), 3010);
 });
 
 test('breakthrough atomically consumes two materials and synchronizes cell and hero', t => {
