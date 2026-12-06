@@ -100,9 +100,11 @@ export function rowsOf(table) {
   return Array.isArray(table) ? [...table] : [];
 }
 
+export const THOUSAND_DRAW_LOGIN_MODULE_ID = 551;
+
 export function createDrawActivityService({
   store, codec, tables, activityTables = name => readActivityTables(name),
-  calendar = null, now = Date.now, random = Math.random, logger = () => {}
+  calendar = null, peakTowerLayer = null, now = Date.now, random = Math.random, logger = () => {}
 }) {
   if (!store?.transaction || !store?.inspect) throw new Error('Draw activity store is unavailable');
   if (!codec?.pack || !codec?.unpack) throw new Error('Draw activity codec is unavailable');
@@ -234,7 +236,7 @@ export function createDrawActivityService({
   const engine = {
     store, codec, tables, fail, intOf, seconds, stateOf, recordLog, counter, bump,
     claimed, markClaimed, weightedPick, drawFromLib, tx, rewardValue, decode,
-    etfNumber, etfArray, random, log, activityTables
+    etfNumber, etfArray, random, log, activityTables, peakTowerLayer
   };
   const families = createDrawFamilies(engine);
   function execute(type, request = {}) {
@@ -341,10 +343,15 @@ export function createDrawActivityService({
     }
     return { activityIds: synced.map(row => row.actId), loginActivities };
   }
+  function thousandDrawLoginPayload(roleId = store.state().roleId) {
+    const state = store.inspect(db => stateOf(db, roleId, 'thousand_draw', 0, seconds()));
+    return families.thousandDrawLoginPayload(state);
+  }
   return {
     supports: type => families.handlers.has(Number(type)), execute,
     commands: DRAW_ACTIVITY_COMMANDS, families: families.modules,
     stateOf: (roleId, module, version) => store.inspect(db => stateOf(db, roleId, module, version, seconds())),
-    synchronizeLogin
+    synchronizeLogin,
+    thousandDrawLoginPayload
   };
 }

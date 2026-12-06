@@ -88,7 +88,7 @@ import { createMissionExtraService } from './mission-extra-service.mjs';
 import { createActivityReadService } from './activity-read-service.mjs';
 import { createHundredDrawService } from './hundred-draw-service.mjs';
 import { createBonusDrawService } from './bonus-draw-service.mjs';
-import { createDrawActivityService, DRAW_ACTIVITY_ETF_COMMANDS } from './draw-activity-service.mjs';
+import { createDrawActivityService, DRAW_ACTIVITY_ETF_COMMANDS, THOUSAND_DRAW_LOGIN_MODULE_ID } from './draw-activity-service.mjs';
 import { createCmsService } from './cms-service.mjs';
 import { createGuildNationAssistService } from './guild-nation-assist-service.mjs';
 import { createGuildBossService } from './guild-boss-service.mjs';
@@ -1136,7 +1136,7 @@ export function createLocalGame({
   const bonusDraw=createBonusDrawService({store,codec,tables,now:clock,random,logger});
   // F-block draw activities with recovered table evidence (DRAW-TURNTABLEACT,
   // DRAW-CAPSULETOY draw, DRAW-THREEADMONITION extra draws).
-  const drawActivity=createDrawActivityService({store,codec,tables,calendar,now:clock,random,logger});
+  const drawActivity=createDrawActivityService({store,codec,tables,calendar,peakTowerLayer:roleId=>peakTower.state(roleId).layer,now:clock,random,logger});
   // Fishing reads whose request body is an ETF integer argument (activity id).
   const fishingEtfTypes=new Set([110303,110308,110309]);
   const cms=createCmsService({codec,store,tables,now:clock});
@@ -1272,6 +1272,7 @@ export function createLocalGame({
     if (ptState?.exists) {
       modules.set(PEAK_TOWER_MODULE, binary(codec.pack('pb_peak_tower_data', peakTower.dataOf(ptState))));
     }
+    modules.set(THOUSAND_DRAW_LOGIN_MODULE_ID, binary(drawActivity.thousandDrawLoginPayload(state.roleId)));
     const guideLogin = projectGuideLoginModule({
       entry: storedModules.get(GUIDE_LOGIN_MODULE_ID),
       guides: state.guides,

@@ -1,4 +1,5 @@
 import { setBit } from './bit-block.mjs';
+import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { activityRows } from '../config/draw-activities-tables.mjs';
 
@@ -769,76 +770,185 @@ export function createDrawFamilies(engine) {
     fail(5, 'Fantasy equipment pipe play requires authoritative board generation and settlement rules');
   });
 
-  // Thousand draw keeps the awards until 104502 claims them. The request has
-  // only one element type; the corresponding table column selects its draw
-  // library and the next tower-layer row advances the round.
-  function thousandConfig(type) {
-    const activity = activityTables('ThousandDrawTable');
-    const rows = tableRows(activity, 'thousandDraw')
-      .filter(row => Math.floor(Number(row.tid) / 1000) === type)
-      .sort((left, right) => Number(left.tower_layer) - Number(right.tower_layer));
-    if (!rows.length) fail(1, 'Thousand draw element type is not configured');
-    return { activity, rows };
+  // Thousand draw (module 551, ThousandDrawMgr):
+  // - One unified role state (draw_activity_state module='thousand_draw', version=0)
+  //   with shared round (1..max_round=25, then 26 when complete) and per-camp pending
+  //   10-pull results across all 4 camps (1=Light, 2=Fire, 3=Wind, 4=Dark).
+  // - Each 104501 draws total_times (10) cards from row tid = type * 1000 + round:
+  //   one_draw_lib (SSR, [one_random_min_times..one_random_max_times]),
+  //   two_draw_lib (SR, [two_random_min_times..two_random_max_times]),
+  //   three_draw_lib (R, remaining cards to reach total_times).
+  // - Each camp can be drawn once per round; 104502 requires all 4 camps drawn and
+  //   PeakTower layer >= row.tower_layer, grants the chosen camp's 10 cards, advances
+  //   round by 1, clears all 4 camps' pending results, and syncs module 551.
+  const THOUSAND_DRAW_MODULE_ID = 551;
+  const THOUSAND_DRAW_STATE_VERSION = 0;
+  const THOUSAND_DRAW_CAMPS = Object.freeze([1, 2, 3, 4]);
+  const PEAK_TOWER_MODULE_ID = 13;
+
+  function thousandMaxRound(activity) {
+    const constRow = activityRows(activity, 'Const').get(1) ?? first(activityRows(activity, 'Const'));
+    const maxRound = Number(constRow?.max_round ?? 25);
+    return Number.isSafeInteger(maxRound) && maxRound >= 1 ? maxRound : 25;
   }
-  function thousandInfo(state, type) {
-    const pending = counterObject(state, 'pending');
-    const awards = (Array.isArray(pending[String(type)]) ? pending[String(type)] : []).map(entry => ({
-      key: Number(entry[0]), value: Number(entry[1])
-    }));
-    return { round: Number(state.counters.round ?? 1), type_info_list: awards.length ? [{ type, award_list: awards }] : [] };
+  function thousandRoundOf(state) {
+    const round = Number(state?.counters?.round ?? 1);
+    return Number.isSafeInteger(round) && round >= 1 ? round : 1;
   }
-  function thousandDraw(activity, lib) {
-    const group = activityRows(activity, 'Group').get(Number(lib));
-    const ranges = pairs(group?.lib_range);
-    if (!ranges.length) fail(5, `Thousand draw library ${lib} is not configured`);
-    const row = weightedPick(ranges, entry => entry[0]);
-    const itemTid = Number(row[1]);
-    const items = tableRows(activity, 'Item');
-    const item = activityRows(activity, 'Item').get(itemTid) ?? items.find(entry => Number(entry.res) === itemTid);
-    const award = item ? [Number(item.res), Number(item.num) * Number(row[2] || 1)] : [itemTid, Number(row[2])];
-    if (!Number.isSafeInteger(award[0]) || award[0] <= 0 || !Number.isSafeInteger(award[1]) || award[1] <= 0) {
-      fail(5, `Thousand draw library ${lib} contains an invalid award`);
+  function thousandInfo(state) {
+    const round = thousandRoundOf(state);
+    const pending = state?.counters?.pending && typeof state.counters.pending === 'object' && !Array.isArray(state.counters.pending)
+      ? state.counters.pending
+      : {};
+    const typeInfoList = [];
+    for (const camp of THOUSAND_DRAW_CAMPS) {
+      const awards = pairs(pending[String(camp)]).map(([key, value]) => ({ key, value }));
+      if (awards.length) typeInfoList.push({ type: camp, award_list: awards });
     }
-    return { awards: [award], groupId: Number(lib) };
+    return { round, type_info_list: typeInfoList };
+  }
+  function syncThousandDrawModule(model, roleInfo) {
+    if (!model?.state?.modules?.value) return;
+    const modules = new Map(model.state.modules.value);
+    modules.set(THOUSAND_DRAW_MODULE_ID, serializedBinary(codec.pack('pb_thousand_draw_role_info', roleInfo)));
+    model.state.modules.value = [...modules];
+  }
+  function thousandRandomInt(minValue, maxValue) {
+    const min = Math.floor(Number(minValue));
+    const max = Math.floor(Number(maxValue));
+    if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || max < min) {
+      fail(5, 'Thousand draw random count range is invalid');
+    }
+    if (max === min) return min;
+    const roll = Math.max(0, Math.min(0.999999999, Number(engine.random()) || 0));
+    return min + Math.floor(roll * (max - min + 1));
+  }
+  function thousandPickFromGroup(activity, groupId) {
+    const group = activityRows(activity, 'Group').get(Number(groupId));
+    const rawRanges = Array.isArray(group?.lib_range) ? group.lib_range : [];
+    const ranges = rawRanges
+      .filter(entry => Array.isArray(entry) && entry.length >= 2 && Number(entry[0]) > 0)
+      .map(entry => [Number(entry[0]), Number(entry[1]), Number(entry[2] ?? 1)]);
+    if (!ranges.length) fail(5, `Thousand draw library ${groupId} is not configured`);
+    const picked = weightedPick(ranges, entry => entry[0]);
+    const itemTid = picked[1];
+    const itemCount = picked[2];
+    const items = activityRows(activity, 'Item');
+    const item = items.get(itemTid);
+    const award = item
+      ? [Number(item.res), Math.max(1, Number(item.num) || 1) * Math.max(1, itemCount || 1)]
+      : [itemTid, itemCount];
+    if (!Number.isSafeInteger(award[0]) || award[0] <= 0 || !Number.isSafeInteger(award[1]) || award[1] <= 0) {
+      fail(5, `Thousand draw library ${groupId} contains an invalid award`);
+    }
+    return award;
+  }
+  function thousandDrawBatch(activity, row) {
+    const totalTimes = Number(row.total_times ?? 10);
+    if (!Number.isSafeInteger(totalTimes) || totalTimes < 1) {
+      fail(5, `Thousand draw row ${row.tid} has invalid total_times`);
+    }
+    const oneCount = row.one_draw_lib
+      ? thousandRandomInt(row.one_random_min_times ?? 1, row.one_random_max_times ?? row.one_random_min_times ?? 1)
+      : 0;
+    const twoCount = row.two_draw_lib
+      ? thousandRandomInt(row.two_random_min_times ?? 0, row.two_random_max_times ?? row.two_random_min_times ?? 0)
+      : 0;
+    const threeCount = totalTimes - oneCount - twoCount;
+    if (oneCount < 0 || twoCount < 0 || threeCount < 0) {
+      fail(5, `Thousand draw row ${row.tid} count breakdown exceeds total_times`);
+    }
+    const awards = [];
+    for (let i = 0; i < oneCount; i++) awards.push(thousandPickFromGroup(activity, row.one_draw_lib));
+    for (let i = 0; i < twoCount; i++) awards.push(thousandPickFromGroup(activity, row.two_draw_lib));
+    for (let i = 0; i < threeCount; i++) {
+      if (!row.three_draw_lib) fail(5, `Thousand draw row ${row.tid} has no three_draw_lib`);
+      awards.push(thousandPickFromGroup(activity, row.three_draw_lib));
+    }
+    // Fisher-Yates shuffle so SSR/SR/R cards distribute naturally across the 10 slots.
+    for (let i = awards.length - 1; i > 0; i--) {
+      const roll = Math.max(0, Math.min(0.999999999, Number(engine.random()) || 0));
+      const j = Math.floor(roll * (i + 1));
+      [awards[i], awards[j]] = [awards[j], awards[i]];
+    }
+    return { awards, totalTimes };
+  }
+  function thousandPeakTowerLayer(model, db, roleId) {
+    if (typeof engine.peakTowerLayer === 'function') {
+      return Number(engine.peakTowerLayer(roleId)) || 0;
+    }
+    if (db) {
+      const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='peak_tower_state'").get();
+      if (hasTable) {
+        const row = db.prepare('SELECT layer FROM peak_tower_state WHERE role_id=?').get(roleId);
+        if (row) return Number(row.layer ?? 0) || 0;
+      }
+    }
+    const mod13 = model?.state?.modules?.value ? new Map(model.state.modules.value).get(PEAK_TOWER_MODULE_ID) : null;
+    if (mod13) {
+      try {
+        const bytes = rawBinary(mod13);
+        if (bytes.length) return Number(codec.unpack('pb_peak_tower_data', bytes).layer ?? 0) || 0;
+      } catch {}
+    }
+    return 0;
+  }
+  function thousandDrawLoginPayload(state) {
+    return codec.pack('pb_thousand_draw_role_info', thousandInfo(state));
   }
   add('thousand_draw', [C.thousandDraw], request => {
     const input = engine.decode('pb_request_thousand_draw', request.bytes);
-    const type = intOf(input.type, 'thousand draw type', { max: 3 });
-    const { rows } = thousandConfig(type);
-    return tx('thousand_draw', type, ({ state }) => {
-      const round = Number(state.counters.round ?? 1);
-      const row = rows[(round - 1) % rows.length];
-      const lib = Number(type === 1 ? row.one_draw_lib : type === 2 ? row.two_draw_lib : row.three_draw_lib);
-      if (!lib) fail(5, `Thousand draw type ${type} has no draw library`);
-      const drawn = thousandDraw(activityTables('ThousandDrawTable'), lib);
+    const type = intOf(input.type, 'thousand draw type', { min: 1, max: 4 });
+    const activity = activityTables('ThousandDrawTable');
+    const maxRound = thousandMaxRound(activity);
+    return tx('thousand_draw', THOUSAND_DRAW_STATE_VERSION, ({ model, state }) => {
+      const round = thousandRoundOf(state);
+      if (round > maxRound) fail(310, 'Thousand draw has completed all rounds');
+      const row = activityRows(activity, 'thousandDraw').get(type * 1000 + round);
+      if (!row) fail(1, 'Thousand draw camp configuration is missing');
       const pending = counterObject(state, 'pending');
-      pending[String(type)] = [...(Array.isArray(pending[String(type)]) ? pending[String(type)] : []), ...drawn.awards];
-      if (Number(state.counters.drawTimes ?? 0) + 1 >= Number(row.total_times)) {
-        state.counters.drawTimes = 0;
-        state.counters.round = round + 1;
-      } else {
-        state.counters.drawTimes = Number(state.counters.drawTimes ?? 0) + 1;
+      if (pairs(pending[String(type)]).length > 0) {
+        fail(310, 'Thousand draw camp is already drawn in current round');
       }
-      const roleInfo = thousandInfo(state, type);
+      const drawn = thousandDrawBatch(activity, row);
+      state.counters.round = round;
+      pending[String(type)] = drawn.awards;
+      const roleInfo = thousandInfo(state);
+      syncThousandDrawModule(model, roleInfo);
       return packed(codec, 'pb_response_thousand_draw', { role_info: roleInfo }, {
-        value: roleInfo, libTid: drawn.libTid, awards: drawn.awards
+        value: roleInfo, round, type, awards: drawn.awards
       });
     });
   });
   add('thousand_draw', [C.thousandAward], request => {
     const input = engine.decode('pb_request_thousand_award', request.bytes);
-    const type = intOf(input.type, 'thousand draw award type', { max: 3 });
-    thousandConfig(type);
-    return tx('thousand_draw', type, ({ model, state }) => {
+    const type = intOf(input.type, 'thousand draw award type', { min: 1, max: 4 });
+    const activity = activityTables('ThousandDrawTable');
+    const maxRound = thousandMaxRound(activity);
+    return tx('thousand_draw', THOUSAND_DRAW_STATE_VERSION, ({ model, db, roleId, state }) => {
+      const round = thousandRoundOf(state);
+      if (round > maxRound) fail(310, 'Thousand draw has completed all rounds');
+      const row = activityRows(activity, 'thousandDraw').get(type * 1000 + round);
+      if (!row) fail(1, 'Thousand draw camp configuration is missing');
       const pending = counterObject(state, 'pending');
+      if (!THOUSAND_DRAW_CAMPS.every(camp => pairs(pending[String(camp)]).length > 0)) {
+        fail(311, 'Thousand draw requires drawing all four camps before claiming');
+      }
+      const requiredLayer = Number(row.tower_layer ?? 0);
+      const currentLayer = thousandPeakTowerLayer(model, db, roleId);
+      if (currentLayer < requiredLayer) {
+        fail(311, `Thousand draw requires Peak Tower layer ${requiredLayer}`);
+      }
       const awards = pairs(pending[String(type)]);
       if (!awards.length) fail(311, 'Thousand draw has no award to claim');
-      const granted = grantResources(model, awards, tables);
-      delete pending[String(type)];
-      const roleInfo = thousandInfo(state, type);
+      const granted = grantResources(model, awards, tables, { codec });
+      state.counters.round = round + 1;
+      state.counters.pending = {};
+      const roleInfo = thousandInfo(state);
+      syncThousandDrawModule(model, roleInfo);
       const value = { role_info: roleInfo, res: res(granted.changes) };
       return packed(codec, 'pb_response_thousand_award', value, {
-        value, type, changes: granted.changes
+        value, round, type, changes: granted.changes
       });
     });
   });
@@ -1125,5 +1235,5 @@ export function createDrawFamilies(engine) {
     });
   });
 
-  return { handlers, modules, prayLoginPayload };
+  return { handlers, modules, prayLoginPayload, thousandDrawLoginPayload };
 }

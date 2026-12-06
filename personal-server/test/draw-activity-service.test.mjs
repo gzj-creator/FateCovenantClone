@@ -17,7 +17,7 @@ const fixedNow = 1793400000000;
 const SERVER_OPENED_AT = 1792789200;
 const ACTIVITY_REFERENCE_OPENED_AT = 1790784000;
 
-function setup(t, random = () => 0) {
+function setup(t, random = () => 0, { peakTowerLayer = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-draw-activity-'));
   const file = path.join(dir, 'game.sqlite');
   const seed = () => ({
@@ -26,16 +26,18 @@ function setup(t, random = () => 0) {
     rolePb: codec.pack('to_client_role_info', { level: 9, nick_name: Buffer.from('Draw Activity Test') }).toString('base64'),
     guides: {}, lineups: null
   });
+  let towerLayer = typeof peakTowerLayer === 'function' ? peakTowerLayer : () => Number(peakTowerLayer ?? 0);
   let store = createGameStore({ databasePath: file, seed, codec });
-  let service = createDrawActivityService({ store, codec, tables, now: () => fixedNow, random });
+  let service = createDrawActivityService({ store, codec, tables, peakTowerLayer: roleId => towerLayer(roleId), now: () => fixedNow, random });
   t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   return {
     get store() { return store; },
     get service() { return service; },
+    setPeakTowerLayer(value) { towerLayer = () => Number(value); },
     reopen(nextRandom = random) {
       store.close();
       store = createGameStore({ databasePath: file, seed, codec });
-      service = createDrawActivityService({ store, codec, tables, now: () => fixedNow, random: nextRandom });
+      service = createDrawActivityService({ store, codec, tables, peakTowerLayer: roleId => towerLayer(roleId), now: () => fixedNow, random: nextRandom });
     }
   };
 }
@@ -227,24 +229,97 @@ test('child puzzle draw consumes the configured item and records its library awa
   assert.equal(e.service.stateOf(100001, 'child_puzzle', 1).counters.draw_times, 1);
 });
 
-test('thousand draw keeps awards pending until the matching award command claims them', async t => {
+test('thousand draw generates 10-card camp batches across all 4 camps, enforces tower layer, advances rounds, and syncs module 551', async t => {
   const e = setup(t);
-  const drawn = e.service.execute(DRAW_ACTIVITY_COMMANDS.thousandDraw, {
-    bytes: codec.pack('pb_request_thousand_draw', { type: 1 })
+  // Legacy broken per-camp rows (version 1/2) must not pollute the unified version-0 state.
+  e.store.inspect(db => {
+    db.prepare(`INSERT INTO draw_activity_state
+      (role_id,module,version,counters_json,claims_json,selections_json,created_at,updated_at)
+      VALUES (100001,'thousand_draw',1,'{"pending":{"1":[[1030401,1]]},"drawTimes":1}','{}','{}','2026-12-06T00:00:00.000Z','2026-12-06T00:00:00.000Z')`).run();
   });
-  assert.equal(drawn.value.type_info_list[0].type, 1);
-  assert.ok(drawn.value.type_info_list[0].award_list.length > 0);
-  assert.equal(e.store.read().resources.get(String(drawn.awards[0][0]))?.num ?? undefined, undefined);
+
+  const expectedRound1Ssr = { 1: 1030401, 2: 2030101, 3: 3030301, 4: 4030201 };
+  for (let camp = 1; camp <= 4; camp++) {
+    const drawn = e.service.execute(DRAW_ACTIVITY_COMMANDS.thousandDraw, {
+      bytes: codec.pack('pb_request_thousand_draw', { type: camp })
+    });
+    assert.equal(Number(drawn.value.round), 1);
+    assert.equal(drawn.value.type_info_list.length, camp);
+    const entry = drawn.value.type_info_list.find(row => Number(row.type) === camp);
+    assert.ok(entry);
+    assert.equal(entry.award_list.length, 10);
+    assert.ok(entry.award_list.some(award => Number(award.key) === expectedRound1Ssr[camp] && Number(award.value) === 1));
+    assert.equal(e.store.read().heroInfo.hero_list.some(hero => Number(hero.tid) === expectedRound1Ssr[camp]), false);
+    if (camp < 4) {
+      // Cannot claim until all 4 camps are drawn in the current round.
+      assert.throws(
+        () => e.service.execute(DRAW_ACTIVITY_COMMANDS.thousandAward, {
+          bytes: codec.pack('pb_request_thousand_award', { type: camp })
+        }),
+        error => error.code === 311
+      );
+    }
+  }
+
+  // Re-drawing an already drawn camp in the same round is rejected.
+  assert.throws(
+    () => e.service.execute(DRAW_ACTIVITY_COMMANDS.thousandDraw, {
+      bytes: codec.pack('pb_request_thousand_draw', { type: 1 })
+    }),
+    error => error.code === 310
+  );
+
+  // Module 551 login payload persists all 4 drawn camps across reopen.
+  e.reopen();
+  const loginBeforeClaim = codec.unpack('pb_thousand_draw_role_info', e.service.thousandDrawLoginPayload(100001));
+  assert.equal(Number(loginBeforeClaim.round), 1);
+  assert.deepEqual(loginBeforeClaim.type_info_list.map(row => Number(row.type)), [1, 2, 3, 4]);
+  assert.ok(loginBeforeClaim.type_info_list.every(row => row.award_list.length === 10));
+
+  // Round 1 requires Peak Tower layer >= 40.
+  e.setPeakTowerLayer(19);
+  assert.throws(
+    () => e.service.execute(DRAW_ACTIVITY_COMMANDS.thousandAward, {
+      bytes: codec.pack('pb_request_thousand_award', { type: 4 })
+    }),
+    error => error.code === 311
+  );
+
+  e.setPeakTowerLayer(40);
   const claimed = e.service.execute(DRAW_ACTIVITY_COMMANDS.thousandAward, {
-    bytes: codec.pack('pb_request_thousand_award', { type: 1 })
+    bytes: codec.pack('pb_request_thousand_award', { type: 4 })
   });
-  assert.equal(claimed.value.res.changes.length, 1);
-  assert.equal(e.service.stateOf(100001, 'thousand_draw', 1).counters.pending['1'], undefined);
+  assert.equal(Number(claimed.value.role_info.round), 2);
+  assert.deepEqual(claimed.value.role_info.type_info_list, []);
+  assert.ok(claimed.value.res.changes.length >= 1);
+  assert.ok(e.store.read().heroInfo.hero_list.some(hero => Number(hero.tid) === 4030201));
+
+  // Module 551 reflects round 2 with empty type_info_list; re-claiming in round 2 before drawing rejects.
+  const mod551 = codec.unpack('pb_thousand_draw_role_info', rawBinary(new Map(e.store.state().modules.value).get(551)));
+  assert.equal(Number(mod551.round), 2);
+  assert.deepEqual(mod551.type_info_list, []);
+  assert.throws(
+    () => e.service.execute(DRAW_ACTIVITY_COMMANDS.thousandAward, {
+      bytes: codec.pack('pb_request_thousand_award', { type: 4 })
+    }),
+    error => error.code === 311
+  );
+
+  // Reaching round > max_round (25) closes further draws and claims.
+  e.store.inspect(db => {
+    db.prepare(`UPDATE draw_activity_state SET counters_json='{"round":26,"pending":{}}' WHERE role_id=100001 AND module='thousand_draw' AND version=0`).run();
+  });
+  assert.throws(
+    () => e.service.execute(DRAW_ACTIVITY_COMMANDS.thousandDraw, {
+      bytes: codec.pack('pb_request_thousand_draw', { type: 1 })
+    }),
+    error => error.code === 310
+  );
   assert.throws(
     () => e.service.execute(DRAW_ACTIVITY_COMMANDS.thousandAward, {
       bytes: codec.pack('pb_request_thousand_award', { type: 1 })
     }),
-    error => error.code === 311
+    error => error.code === 310
   );
 });
 

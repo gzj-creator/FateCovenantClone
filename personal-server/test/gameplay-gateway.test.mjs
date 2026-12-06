@@ -1384,3 +1384,131 @@ test('gateway syncs elite draw achievement stat 76 in module 21 slot 49, pushes 
   const achieveRow = drawInfo2.achieve_list.find(row => Number(row.tid) === 2);
   assert.equal(Buffer.from(achieveRow.award_state, 'base64')[0], 0x60);
 });
+
+test('gateway serves thousand draw 10-pulls across all 4 camps, persists module 551 on relogin, and advances rounds on 104502', { timeout: 30000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-thousand-draw-tcp-'));
+  const openedAt = Date.parse('2026-11-21T05:00:00+08:00') / 1000;
+  const game = createLocalGame({
+    databasePath: path.join(dir, 'game.sqlite'),
+    statePath: path.join(dir, 'absent.json'),
+    capturePath,
+    serverOpenedAt: openedAt,
+    now: () => Date.parse('2026-12-06T08:30:00Z'),
+    random: () => 0,
+    verifySession: (uid, token) => uid === 'local-user' && token === 'test-session',
+    logger: () => {}
+  });
+  const sockets = [];
+  t.after(async () => {
+    for (const s of sockets) s.destroy();
+    await game.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const address = await game.listen(0);
+
+  const openSession = async () => {
+    const socket = net.connect(address.port, '127.0.0.1');
+    sockets.push(socket);
+    const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 });
+    const queue = [], waiters = [];
+    socket.on('data', chunk => {
+      for (const data of decoder.push(chunk)) {
+        if (waiters.length) waiters.shift()(data);
+        else queue.push(data);
+      }
+    });
+    const next = () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('TCP reply timed out')), 5000);
+      waiters.push(data => { clearTimeout(timer); resolve(data); });
+    });
+    const send = payload => socket.write(encodeGameFrame(payload));
+    await once(socket, 'connect');
+    send(Buffer.from('verify'));
+    const parsed = parseServerChallenge(await next()), key = 'ClientKey1234567';
+    send(Buffer.concat([Buffer.from(key), localAesBeforeFinal(parsed.clientVerify, key, HANDSHAKE_FIXED_IV, { profile: LOCAL_AES_PROFILE }), parsed.rawFlags, Buffer.from('1.55.090365')]));
+    const requestWithPushes = async (type, seq, data) => {
+      send(codec.pack('pb_c2s', { type, seq, data }));
+      const pushes = [];
+      while (true) {
+        const frame = codec.unpack('pb_s2c', await next());
+        if (frame.seq === seq) return { frame, pushes };
+        pushes.push(frame);
+      }
+    };
+    const { frame: login } = await requestWithPushes(909103, 1, codec.pack('login', { server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: '' }));
+    return { socket, requestWithPushes, loginDecoded: await decodeEtf(Buffer.from(login.data, 'base64')) };
+  };
+
+  const readMod551 = decoded => {
+    const modList = decoded[2].value ?? decoded[2];
+    const mod551 = modList.find(entry => Number(entry[0]) === 551);
+    assert.ok(mod551, 'login response must carry module 551');
+    return codec.unpack('pb_thousand_draw_role_info', Buffer.from(mod551[1].value ?? mod551[1]));
+  };
+
+  // Unlock FunOpen 1531 (TID_THOUSAND_DRAW) in module 3 (res_fun_open_login) for this test role.
+  game.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const mod3 = modules.get(3);
+    const login = codec.unpack('res_fun_open_login', Buffer.from(mod3.value.data));
+    login.target_list ??= [];
+    let target = login.target_list.find(entry => Number(entry.target_tid) === 1);
+    if (!target) { target = { target_tid: 1, fun_open_state: '' }; login.target_list.push(target); }
+    const orig = Buffer.from(target.fun_open_state ?? '', 'base64');
+    const idx = 531;
+    const nextBuf = Buffer.alloc(Math.max(orig.length, Math.floor(idx / 8) + 1));
+    orig.copy(nextBuf);
+    nextBuf[Math.floor(idx / 8)] |= (128 >> (idx % 8));
+    target.fun_open_state = nextBuf.toString('base64');
+    modules.set(3, { value: { type: 'Buffer', data: [...codec.pack('res_fun_open_login', login)] }, bits: 8 });
+    model.state.modules.value = [...modules];
+  });
+
+  const session1 = await openSession();
+  const initial551 = readMod551(session1.loginDecoded);
+  assert.equal(Number(initial551.round), 1);
+  assert.deepEqual(initial551.type_info_list ?? [], []);
+
+  for (let camp = 1; camp <= 4; camp++) {
+    const { frame } = await session1.requestWithPushes(104501, 10 + camp, codec.pack('pb_request_thousand_draw', { type: camp }));
+    assert.equal(frame.err, undefined);
+    const rsp = codec.unpack('pb_response_thousand_draw', Buffer.from(frame.data, 'base64'));
+    assert.equal(Number(rsp.role_info.round), 1);
+    assert.equal(rsp.role_info.type_info_list.length, camp);
+    const campRow = rsp.role_info.type_info_list.find(entry => Number(entry.type) === camp);
+    assert.equal(campRow.award_list.length, 10);
+  }
+  session1.socket.destroy();
+
+  // Relogin verifies module 551 restores all 4 drawn camps and 10 awards each.
+  const session2 = await openSession();
+  const relogin551 = readMod551(session2.loginDecoded);
+  assert.equal(Number(relogin551.round), 1);
+  assert.deepEqual(relogin551.type_info_list.map(entry => Number(entry.type)), [1, 2, 3, 4]);
+  assert.ok(relogin551.type_info_list.every(entry => entry.award_list.length === 10));
+
+  // Below Peak Tower layer 40, claiming 104502 is rejected with 311.
+  const { frame: rejectedClaim } = await session2.requestWithPushes(104502, 20, codec.pack('pb_request_thousand_award', { type: 4 }));
+  assert.equal(rejectedClaim.err?.err, 311);
+
+  // Set Peak Tower layer to 40 and claim camp 4; round advances to 2 and persists across relogin.
+  const activeRoleId = game.store.state().roleId;
+  game.store.inspect(db => {
+    db.prepare(`INSERT INTO peak_tower_state
+      (role_id, layer, max_layer, max_layer_time, award_time, buy_goods, sweep_day, sweep_used, tower_award, updated_at)
+      VALUES (?, 40, 40, '2026-12-06T00:00:00.000Z', '1970-01-01T00:00:00.000Z', '[]', '2026-12-06', 0, '', '2026-12-06T00:00:00.000Z')
+      ON CONFLICT(role_id) DO UPDATE SET layer=40, max_layer=40`).run(activeRoleId);
+  });
+  const { frame: claimOk } = await session2.requestWithPushes(104502, 21, codec.pack('pb_request_thousand_award', { type: 4 }));
+  assert.equal(claimOk.err, undefined);
+  const claimRsp = codec.unpack('pb_response_thousand_award', Buffer.from(claimOk.data, 'base64'));
+  assert.equal(Number(claimRsp.role_info.round), 2);
+  assert.deepEqual(claimRsp.role_info.type_info_list ?? [], []);
+  assert.ok(claimRsp.res.changes.length >= 1);
+  session2.socket.destroy();
+
+  const session3 = await openSession();
+  const afterClaim551 = readMod551(session3.loginDecoded);
+  assert.equal(Number(afterClaim551.round), 2);
+  assert.deepEqual(afterClaim551.type_info_list ?? [], []);
+});
