@@ -174,6 +174,25 @@ test('89802 derives the target from slot 1..3, checks open star and ownership, a
   assert.deepEqual(readBook(env.store).active_list[0].bless_hero_list, [BLESS_HERO_TID]);
 });
 
+test('89802 accepts client [bookTid, blessHeroTid] payload for Ye Li even when blessing hero is unowned', t => {
+  const env = setup(t);
+  const yeliTid = 5040101;
+  const blessHeroes = tables.bookForHeroTid(yeliTid).bless_hero;
+  addOwnedHero(env.store, yeliTid, 8);
+  writeBook(env.store, [{ tid: yeliTid, star: 8, level: 0, stage: 0, bless_hero_list: [] }]);
+
+  // Slot 1 (need_star=6) and Slot 2 (need_star=8) unlock with blessHeroTid directly, without owning those heroes.
+  const first = env.service.execute(89802, [yeliTid, blessHeroes[0]]);
+  assert.deepEqual(first.value.bless_hero_list, [blessHeroes[0]]);
+  const second = env.service.execute(89802, [yeliTid, blessHeroes[1]]);
+  assert.deepEqual(second.value.bless_hero_list, [blessHeroes[0], blessHeroes[1]]);
+
+  // Slot 3 (need_star=10) rejects at 8 stars; duplicate rejects; unknown hero rejects.
+  assert.throws(() => env.service.execute(89802, [yeliTid, blessHeroes[2]]), error => error.code === 5 && /requires 10 stars/.test(error.message));
+  assert.throws(() => env.service.execute(89802, [yeliTid, blessHeroes[0]]), error => error.code === 5 && /already active/.test(error.message));
+  assert.throws(() => env.service.execute(89802, [yeliTid, 9999999]), error => error.code === 5);
+});
+
 test('89803 consumes the configured hero chip and 89804 enforces star, level and stage order', t => {
   const env = setup(t);
   addOwnedHero(env.store, BOOK_TID, 10);

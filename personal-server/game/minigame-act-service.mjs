@@ -762,6 +762,26 @@ export function createMinigameActService({
     return level;
   }
 
+  function ensureSpiritFreeLands(state, at = currentSeconds()) {
+    const today = beijingDay(at);
+    const normalBlessActive = Number(state.base_vip_expire_day ?? 0) > today;
+    const highBlessActive = Number(state.high_vip_expire_day ?? 0) > today;
+    const existing = new Set(state.lands.map(land => Number(land.id)));
+    let added = false;
+    for (const row of t.spirit.Land.rows) {
+      if (Number(row.cost ?? 0) > 0 || Number(row.cost_num ?? 0) > 0) continue;
+      if (Number(row.intimacy_level ?? 1) > Number(state.intimacy_lv ?? 1)) continue;
+      if (row.need_normal_bless && !normalBlessActive) continue;
+      if (row.need_high_bless && !highBlessActive) continue;
+      const tid = Number(row.tid);
+      if (existing.has(tid)) continue;
+      state.lands.push({ id: tid, crop_tid: 0, update_time: 0, mature_time: 0, fix_award_list: [] });
+      existing.add(tid);
+      added = true;
+    }
+    if (added) state.lands.sort((left, right) => Number(left.id) - Number(right.id));
+    return added;
+  }
   function spiritState(ctx) {
     const at = Number(ctx.at ?? currentSeconds());
     const state = loadState(ctx.db, ctx.roleId, SPIRIT_KEY);
@@ -779,6 +799,7 @@ export function createMinigameActService({
         if (!Array.isArray(land.fix_award_list)) land.fix_award_list = [];
       }
     }
+    if (ensureSpiritFreeLands(state, at)) dirty = true;
     state.entrusts = Array.isArray(state.entrusts) ? state.entrusts.map(entrust => ({
       ...entrust,
       uid: int64(entrust?.uid, 'spirit courtyard entrust uid', { min: 1n })

@@ -122,8 +122,6 @@ test('protobuf benefit requests reach the family refusal instead of code 1', asy
   const { request } = await connect(t, instance);
 
   const cases = [
-    [104802, 'pb_act_buy_goods_req', { act_tid: 182007, goods_tid: 102, count: 1 }],
-    [104803, 'pb_act_shop_level_rewards_req', { act_tid: 182007, shop_level_tid: 1 }],
     [105401, 'pb_premium_free_award_req', { activity_id: 184005, free_gift_id: 100001 }],
     [106101, 'pb_vickrey_auction_act_info_req', { activity_id: 1008004 }],
     [107301, 'pb_subscription_act_subscribe_req', { activity_id: 1015005, round_id: 0 }],
@@ -139,9 +137,9 @@ test('protobuf benefit requests reach the family refusal instead of code 1', asy
     assert.equal(typeof refused.reason, 'string');
     assert.ok(refused.reason.length > 0);
   }
-  const actShopWriteRefusal = events.find(event => event.type === 104802 && event.event === 'benefit_command_refused');
-  assert.equal(Number(actShopWriteRefusal.request?.act_tid), 182007, 'refusal log keeps the decoded request fields');
-  assert.equal(actShopWriteRefusal.card, 'PAY-ACTSHOP');
+  const giftBoxRefusal = events.find(event => event.type === 106301 && event.event === 'benefit_command_refused');
+  assert.equal(Number(giftBoxRefusal.request?.activity_id), 1013004, 'refusal log keeps the decoded request fields');
+  assert.equal(giftBoxRefusal.card, 'PAY-GIFTBOXACT');
 });
 
 test('refused writes leave login modules untouched and stay refused on repeat', async t => {
@@ -150,11 +148,11 @@ test('refused writes leave login modules untouched and stay refused on repeat', 
   const before = JSON.stringify(instance.store.state().modules.value);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const reply = await request(104802, codec.pack('pb_act_buy_goods_req', { act_tid: 182007, goods_tid: 102, count: 1 }));
+    const reply = await request(106301, codec.pack('pb_gift_box_receive_req', { activity_id: 1013004, gift_id_list: [1, 2] }));
     assert.equal(reply?.err?.err, 5);
   }
-  const claim = await request(104803, codec.pack('pb_act_shop_level_rewards_req', { act_tid: 182007, shop_level_tid: 1 }));
-  assert.equal(claim?.err?.err, 5);
+  const subscribe = await request(107301, codec.pack('pb_subscription_act_subscribe_req', { activity_id: 1015005, round_id: 0 }));
+  assert.equal(subscribe?.err?.err, 5);
   assert.equal(JSON.stringify(instance.store.state().modules.value), before);
 });
 

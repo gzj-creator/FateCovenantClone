@@ -173,10 +173,10 @@ test('spirit courtyard blessings apply gameplay effects: land unlock gate, -20% 
   const expectedSpecialDuration = Math.floor((43200 * 8000) / 10000);
   assert.equal(Number(land13.mature_time) - Number(land13.update_time), expectedSpecialDuration);
 
-  // Now activate Normal Bless (630041): Land 4 unlocks and normal crop harvest gets +10% (ceil) main output.
+  // Now activate Normal Bless (630041): free Land 4 auto-unlocks and normal crop harvest gets +10% (ceil) main output.
   game.wallet.buy({ account_id: accountId, product_id: 630041, request_id: 'fx-normal-1' });
-  const unlockLand4 = game.minigameAct.execute(105003, { value: 4 });
-  assert.ok(unlockLand4.value.land.some(l => Number(l.id) === 4));
+  const plantLand4 = game.minigameAct.execute(105001, { plant_list: [{ id: 4, tree_tid: 101 }] });
+  assert.ok(plantLand4.value.land.some(l => Number(l.id) === 4 && Number(l.crop_tid) === 101));
 
   // Plant normal crop (output 101, output_interval 3600) on Land 1, advance 1 hour, harvest with Normal Bless.
   game.minigameAct.execute(105001, { plant_list: [{ id: 1, tree_tid: 101 }] });

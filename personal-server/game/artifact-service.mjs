@@ -299,6 +299,64 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
     });
   }
 
+  function handbookLevelUp(input) {
+    const tid = scalarId(input?.tid, 'tid');
+    const rawTimes = input?.times === undefined || input?.times === null || Number(input.times) === 0 ? 1 : Number(input.times);
+    const times = scalarId(rawTimes, 'times');
+    if (times > 30) fail(INVALID, 'Artifact handbook times is too large');
+    return store.transaction(model => {
+      const { modules, info } = readInfo(model);
+      const { row } = ownedRow(info, tid);
+      const artifactCfg = tables.artifact(tid);
+      if (!artifactCfg) fail(UNAVAILABLE, 'Artifact config is missing');
+      const baseQuality = tables.qualityOf(tid);
+      if (!baseQuality) fail(UNAVAILABLE, 'Artifact quality is not configured');
+      const initStar = Number(artifactCfg.init_star ?? 0);
+      const curQuality = Number(row.quality || baseQuality);
+      const curStar = Number(row.star ?? initStar);
+      const meetsNode = nodeTid => {
+        const nodeQuality = Math.floor(nodeTid / 100);
+        const nodeStar = nodeTid % 100;
+        return curQuality > nodeQuality || (curQuality === nodeQuality && curStar >= nodeStar);
+      };
+
+      info.handbook_list ??= [];
+      let entry = info.handbook_list.find(item => Number(item?.key) === tid);
+      let currentNode = entry ? Number(entry.value) : 0;
+      for (let step = 0; step < times; step += 1) {
+        let nextNode;
+        if (!currentNode) {
+          nextNode = baseQuality * 100 + initStar;
+        } else {
+          const currentCfg = tables.handbookAdditions.get(currentNode);
+          if (!currentCfg) fail(UNAVAILABLE, 'Artifact handbook node ' + currentNode + ' is not configured');
+          nextNode = Number(currentCfg.next ?? 0);
+          if (!nextNode) fail(UNAVAILABLE, 'Artifact handbook is already at max level');
+        }
+        if (!tables.handbookAdditions.has(nextNode)) {
+          fail(UNAVAILABLE, 'Artifact handbook node ' + nextNode + ' is not configured');
+        }
+        if (!meetsNode(nextNode)) {
+          fail(UNAVAILABLE, 'Artifact quality or star does not meet handbook requirement');
+        }
+        currentNode = nextNode;
+      }
+      if (entry) {
+        entry.value = String(currentNode);
+      } else {
+        entry = { key: String(tid), value: String(currentNode) };
+        info.handbook_list.push(entry);
+      }
+      writeInfo(model, modules, info);
+      const handbook = { key: String(tid), value: String(currentNode) };
+      log({ event: 'artifact_handbook_level_up', tid, nodeTid: currentNode, times });
+      return {
+        data: codec.pack('pb_artifact_handbook_level_up_rsp', { handbook }),
+        valueForLog: { tid, nodeTid: currentNode, times }
+      };
+    });
+  }
+
   function resOf(consumed) {
     return { changes: consumed.changes, is_overflow: false };
   }
@@ -344,7 +402,7 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
       case ARTIFACT_COMMANDS.levelUp: return levelUp(input);
       case ARTIFACT_COMMANDS.breakLevelUp: return breakLevelUp(input);
       case ARTIFACT_COMMANDS.inject: return unsupported('Artifact inject semantics are not recovered')(input);
-      case ARTIFACT_COMMANDS.handbookLevelUp: return unsupported('Artifact handbook level is not recovered')(input);
+      case ARTIFACT_COMMANDS.handbookLevelUp: return handbookLevelUp(input);
       case ARTIFACT_COMMANDS.flyUp: return flyUp(input);
       case ARTIFACT_COMMANDS.changeSkin: return unsupported('Artifact skin table is not recovered')(input);
       default: return fail(INVALID, 'Unknown artifact command');
