@@ -48,3 +48,19 @@
 
 - 装扮图鉴点亮后的团长/全队属性战力加成（`SkinHandbookAttr`）接入战斗属性不在本轮范围。
 - 真机界面点亮后的收集度与红点刷新待用户验收。
+
+## 2026-12-06 18:21 复发复盘（每次登录上号装扮图鉴都要重新点亮）
+
+- **现象与真实证据**：
+  - 用户反馈每次重新登录，装扮图鉴都要重新点亮。
+  - 线上数据库角色 1 的模块 `65` 有 3 个槽位：`slot 0`（8 字节）、`slot 1`（`pb_skin_handbook: { skin_list: [11, 27, 36], score: 900 }`）、`slot 2`（**0 字节为空**）。
+  - 反汇编 `4497159346882619400-SkinMgr.lua.bin` proto 0 (`LoginParse`) 确认模块 `65` 三槽顺序（Lua 1-based）：
+    - `moduleData[1]`（JS `value[0]`）→ `pb_skin_info`
+    - `moduleData[2]`（JS `value[1]`）→ `pb_skin_exchange`
+    - `moduleData[3]`（JS `value[2]`）→ `pb_skin_handbook` → `SkinHandBookMgr.SetParseData(...)`
+- **上一条记录为何没拦住**：
+  - SKH1 未反汇编 `SkinMgr.LoginParse` 核实模块 `65` 的槽位下标，误把 `pb_skin_handbook` 写进 JS `value[1]`（对应 `pb_skin_exchange`），并把测试也写成了断言 `value[1]`，导致每次登录 `SkinMgr.LoginParse` 读 `value[2]` 都是空的。
+- **修复与防复发**：
+  - `personal-server/game/skin-service.mjs`：`syncModuleSkinHandbook` 改为写入 `module.value[2]`（不足 3 槽自动补齐空 `serializedBinary`）。
+  - `personal-server/test/block-j-role-support.test.mjs`：断言改查 `m65.value[2]`。
+  - 线上同步修复角色 1 的 `login_modules` 模块 `65`：将已点亮的 `[11, 27, 36], score: 900` 移入 `slot 2` 并将 `slot 1` 恢复为空，重登即可直接保留点亮状态。

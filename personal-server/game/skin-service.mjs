@@ -43,8 +43,10 @@ export function createSkinService({ store, codec, tables, now = Date.now, logger
   function syncModuleSkinHandbook(model, skinList, score) {
     const modules = new Map(model.state.modules.value);
     const module = modules.get(65);
-    if (!module || !Array.isArray(module.value) || module.value.length < 2) return;
-    module.value[1] = serializedBinary(codec.pack('pb_skin_handbook', { skin_list: skinList, score }));
+    if (!module || !Array.isArray(module.value)) return;
+    // SkinMgr.LoginParse (Lua 1-based): [1]=pb_skin_info, [2]=pb_skin_exchange, [3]=pb_skin_handbook.
+    while (module.value.length < 3) module.value.push(serializedBinary(Buffer.alloc(0)));
+    module.value[2] = serializedBinary(codec.pack('pb_skin_handbook', { skin_list: skinList, score }));
     model.state.modules.value = [...modules];
   }
 

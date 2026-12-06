@@ -379,10 +379,11 @@ test('skin handbook activates captain fashions from module 110, adds FashionTabl
   assert.equal(expectedScore, Number(env.tables.Skin.get(170112).score) + 360);
   assert.equal(fashionData.score, expectedScore);
 
-  // Module 65 slot 1 is updated for relogin.
-  const m65Slot1 = codec.unpack('pb_skin_handbook', rawBinary(new Map(env.store.read().state.modules.value).get(65).value[1]));
-  assert.deepEqual(m65Slot1.skin_list, [11, 36]);
-  assert.equal(m65Slot1.score, expectedScore);
+  // Module 65 slot 2 (Lua [3]: pb_skin_handbook) is updated for relogin; slot 1 (pb_skin_exchange) is untouched.
+  const m65 = new Map(env.store.read().state.modules.value).get(65);
+  const m65Slot2 = codec.unpack('pb_skin_handbook', rawBinary(m65.value[2]));
+  assert.deepEqual(m65Slot2.skin_list, [11, 36]);
+  assert.equal(m65Slot2.score, expectedScore);
 
   // Reopen database preserves both 76008 response and module 65 slot 1.
   env.reopen();
