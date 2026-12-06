@@ -427,12 +427,26 @@ test('rank upgrades enforce level, power and item gates; rank 22 is free and awa
     model.role.level = 33;
     model.state.rolePower.power = '150000';
   });
-  result = await role.execute(1313, {});
+  result = await role.execute(1313, { etf: [1] });
   let response = codec.unpack('pb_role_figure_rank_award_back', result.data);
-  assert.equal(response.res.changes.find(row => row.tid === '101500').diff_num, '100');
-  const bits = Buffer.from(response.rank_award_bin, 'base64');
-  assert.equal(hasBit(bits, 1), true);
+  assert.equal(response.res.changes.find(row => row.tid === '101500').diff_num, '50');
+  let bits = Buffer.from(response.rank_award_bin, 'base64');
+  // Client RoleFigureMgr.GetRankAwardIsGot (P63): bit = cfg.tid * 2 + (tagType - 1)
   assert.equal(hasBit(bits, 2), true);
+  assert.equal(hasBit(bits, 3), false);
+
+  result = await role.execute(1313, { etf: [2] });
+  response = codec.unpack('pb_role_figure_rank_award_back', result.data);
+  assert.equal(response.res.changes.find(row => row.tid === '101500').diff_num, '50');
+  bits = Buffer.from(response.rank_award_bin, 'base64');
+  assert.equal(hasBit(bits, 2), true);
+  assert.equal(hasBit(bits, 3), true);
+  // Persisted on figure_simple_info.rank_award_bin (field 10 of pb_figure_simple_info) for relogin
+  const persistedBits = Buffer.from(env.store.read().role.figure_simple_info.rank_award_bin, 'base64');
+  assert.equal(hasBit(persistedBits, 2), true);
+  assert.equal(hasBit(persistedBits, 3), true);
+  assert.equal(env.store.read().role.figure_have_info?.rank_award_bin, undefined);
+
   const second = await role.execute(1313, {});
   assert.equal(second.value.changes, 0);
   assert.deepEqual(codec.unpack('pb_role_figure_rank_award_back', second.data).res.changes, []);

@@ -748,10 +748,12 @@ export function createRoleService(options) {
 
   function currentPower(model) {
     const saved = model.state.rolePower;
-    // Current rank gates read live power after a configuration change. The
-    // last recorded power remains available to historical power awards.
-    if (saved && (saved.hero_number_version ?? 0) !== heroNumberVersion()) return lineupPower(model);
-    return String(saved?.power ?? '0');
+    const live = Number(lineupPower(model) ?? 0);
+    // Current rank gates read live power after a configuration change, and fall back
+    // to max(saved, live) when 1314 refreshPower has not yet been called.
+    if (saved && (saved.hero_number_version ?? 0) !== heroNumberVersion()) return String(live);
+    const savedNum = Number(saved?.power ?? 0);
+    return String(Math.max(Number.isSafeInteger(savedNum) ? savedNum : 0, Number.isSafeInteger(live) ? live : 0));
   }
 
   function upRank() {
@@ -786,31 +788,57 @@ export function createRoleService(options) {
     });
   }
 
-  function rankAward() {
-    return store.transaction((model, db) => {
+  function migrateLegacyRankAwardBits(role) {
+    const figure = ensureFigure(role);
+    const have = role.figure_have_info;
+    const legacy = termBinary(have?.rank_award_bin);
+    let bits = termBinary(figure.rank_award_bin) ?? Buffer.alloc(0);
+    let migrated = false;
+    if (legacy && legacy.length) {
+      for (let bit = 1; bit < legacy.length * 8; bit++) {
+        if (!hasBit(legacy, bit)) continue;
+        // Legacy bug wrote (rank-1)*2+1 / +2 into figure_have_info.rank_award_bin.
+        // Client RoleFigureMgr.GetRankAwardIsGot (P63) reads tid*2+(tagType-1) = legacyBit + 1
+        // from figure_simple_info.rank_award_bin.
+        bits = setBit(bits, bit + 1);
+      }
+      figure.rank_award_bin = bits.toString('base64');
+      delete have.rank_award_bin;
+      migrated = true;
+    }
+    return { bits, migrated };
+  }
+
+  function rankAward(input = null) {
+    const tagType = firstInt(input);
+    const wantLevel = tagType === null || tagType === 0 || tagType === 1;
+    const wantPower = tagType === null || tagType === 0 || tagType === 2;
+    return store.transaction(model => {
       const figure = ensureFigure(model.role);
       const rank = Number(figure.rank ?? 0);
       const row = rankRow(rank);
       if (!row) throw new GameError(5, 'Role rank configuration is missing');
-      model.role.figure_have_info ??= {};
-      let bits = termBinary(model.role.figure_have_info.rank_award_bin) ?? Buffer.alloc(0);
-      const levelBit = (rank - 1) * 2 + 1;
-      const powerBit = (rank - 1) * 2 + 2;
+      let { bits } = migrateLegacyRankAwardBits(model.role);
+      // RoleFigureMgr.GetRankAwardIsGot (P63): bit = cfg.tid * 2 + (tagType - 1)
+      // RoleFigureReqTagType.LEVEL = 1 => rank * 2
+      // RoleFigureReqTagType.POWER = 2 => rank * 2 + 1
+      const levelBit = rank * 2;
+      const powerBit = rank * 2 + 1;
       const awards = [];
       const levelAward = Number(row.level_award ?? 0), levelAwardNum = Number(row.level_award_num ?? 0);
       const powerAward = Number(row.power_award ?? 0), powerAwardNum = Number(row.power_award_num ?? 0);
-      if (levelAward > 0 && levelAwardNum > 0 && Number(model.role.level ?? 0) >= Number(row.level ?? 0) && !hasBit(bits, levelBit)) {
+      if (wantLevel && levelAward > 0 && levelAwardNum > 0 && Number(model.role.level ?? 0) >= Number(row.level ?? 0) && !hasBit(bits, levelBit)) {
         awards.push([levelAward, levelAwardNum]);
         bits = setBit(bits, levelBit);
       }
-      if (powerAward > 0 && powerAwardNum > 0 && !hasBit(bits, powerBit) && Number(currentPower(model)) >= Number(row.power ?? 0)) {
+      if (wantPower && powerAward > 0 && powerAwardNum > 0 && !hasBit(bits, powerBit) && Number(currentPower(model)) >= Number(row.power ?? 0)) {
         awards.push([powerAward, powerAwardNum]);
         bits = setBit(bits, powerBit);
       }
-      model.role.figure_have_info.rank_award_bin = bits.toString('base64');
+      figure.rank_award_bin = bits.toString('base64');
       const granted = awards.length ? grantResources(model, awards, tables, { codec }) : { changes: [] };
       return {
-        value: { rank, changes: granted.changes.length },
+        value: { rank, tagType, changes: granted.changes.length },
         data: codec.pack('pb_role_figure_rank_award_back', {
           rank_award_bin: bits,
           res: { changes: granted.changes, is_overflow: false }
@@ -1139,7 +1167,7 @@ export function createRoleService(options) {
       case 1310: return setFigureStyle(context.etf);
       case 1311: return setRoleNameSex(context.etf);
       case 1312: return upRank();
-      case 1313: return rankAward();
+      case 1313: return rankAward(context.etf);
       case 1314: return refreshPower();
       case 1315: return setChatBubble(context.etf);
       case 1317: return watchVideoAward();
@@ -1194,6 +1222,8 @@ export function createRoleService(options) {
           changed = true;
         }
       }
+
+      if (migrateLegacyRankAwardBits(model.role).migrated) changed = true;
 
       return { changed };
     });
