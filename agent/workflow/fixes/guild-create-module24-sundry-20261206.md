@@ -73,3 +73,23 @@
   - 新增 `personal-server/scripts/migrate-role-uids.mjs`：事务化将存量 `role_id <= 100000` 迁移为 `seq * 100000 + server_id`（`1 → 100001`、`2 → 200001`），遍历全部含 `role_id` 列的表以及 `rank_entries`/`rank_score_reached`/`rank_backups`/`gm_mail_batches`/`roles.metadata_json`，提交前强校验 `PRAGMA foreign_key_check` 为空且 `PRAGMA quick_check = ok`。
   - 新增测试 `personal-server/test/role-uid-migration.test.mjs`，并更新 `launch-profile.test.mjs`、`diamond-bank-gateway.test.mjs`；20/20 通过。
 
+## 9. 2026-12-06 进公会后弹窗“正在解除公会”/公会任务空白/龙息之地无反应/红包报错（`func_data` ETF 子功能初始化）
+
+- **真机日志证据**（设备 `cf103355` `Info_2026_12_06- -19_16_15.txt` 19:31:07–19:32:14）：
+  - 创建公会成功进入后连续触发 4 处同源 Lua 崩溃：
+    1. `GuildVoteMgr.lua.txt:108/124/152`：`ipairs(nil)`，触发误弹 `GuildDissolveVoteForm`（正在解除公会）且点击「拒绝解散」继续报 `ipairs(nil)`；
+    2. `GuildActiveMgr.lua.txt:277`：`attempt to index field 'loginData' (a nil value)` → 公会任务界面空白；
+    3. `GuildExploreMapPreData.lua.txt:65`：`attempt to index field 'personData' (a nil value)` → 龙息之地点击无反应；
+    4. `GuildRedEnvelopeActiveMgr.lua.txt:201/308`：`pairs(nil)` → 公会红包入口与主界面报错。
+- **根因**：
+  - `pb_res_guild_login.func_data` 与 `pb_guild_create_back.func_data` 此前返回空字节 `Buffer.alloc(0)`，`GuildMgr.ParseFuncData` 跳过解码与回调，导致 `GuildTable.FuncByIndex(1..11)` 中所有子管理器均未收到 `LoginParse`/`CreateHandle` 初始化。
+- **修复**：
+  - `personal-server/game/guild-roster-service.mjs` 新增同步 ETF 编码器 `encodeGuildFuncData(codec, { day, nowSec })`，按 `GuildTable.FuncByIndex(1..11)` 位置顺序编码 11 项子功能数据：
+    - `1` (`tid=7` `GuildRedEnvelopeMgr`)：单二进制 `pb_client_red_envelope_login`；
+    - `2` (`tid=12` `GuildActiveMgr`)：单元素列表 `[pb_role_guild_active]`；
+    - `4` (`tid=16` `GuildExploreMgr`)：单二进制 `pb_guild_explore_login`（含 `explore_guild_bin`、`explore_person_bin`、`explore_pre_person`）；
+    - `11` (`tid=24` `GuildVoteMgr`)：单元素列表 `[pb_guild_vote_list]`。
+  - `hydrateLoginSubfields` 在角色已有公会且 `func_data` 为空时自动补齐；`guild-society-service.mjs` 的 `21001` 同步持久化并在 `pb_guild_create_back.func_data` 返回该 ETF 载荷。
+  - `guild-society-gateway.test.mjs` 新增 `decodeEtf(func_data)` 11 槽结构与子 PB 解包断言，37/37 通过。
+
+

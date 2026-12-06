@@ -2,6 +2,7 @@ import { GameError } from './hero-progression.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { serverDayNumber } from './activity-calendar.mjs';
+import { encodeGuildFuncData } from './guild-roster-service.mjs';
 
 // GuildCmd 21001-21031, GuildDataCmd 171 and GuildActiveCmd 85501-85505.
 // Requests are either protobuf (see GUILD_SOCIETY_REQUEST_SCHEMAS) or ETF; the
@@ -442,15 +443,17 @@ export function createGuildSocietyService({
       (guild_id,name,badge,level,active,audit_type,level_limit,power_limit,leader_role_id,member_count,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(Number(guildId), name, badge, 1, 0, 1, 1, 0, Number(actor), 1, isoNow(), isoNow());
+    const funcData = encodeGuildFuncData(codec, { day, nowSec });
     login.guildId = guildId;
     login.guild = guild;
     login.guild_applies = [];
+    login.func_data = funcData;
     setSub(login, 'sundry', 'pb_guild_sundry_role', sundry);
     setSub(login, 'guild_active', 'pb_guild_day_active', { day: String(day), active: 0 });
     appendLog(db, guildId, 'create', { role: actor });
     writeLogin(model, modules, login);
     return {
-      data: codec.pack('pb_guild_create_back', { guild, func_data: Buffer.alloc(0), res, sundry }),
+      data: codec.pack('pb_guild_create_back', { guild, func_data: funcData, res, sundry }),
       value: { guildId, name, memberCount: 1, costDiamond: CREATE_COST_ITEM_COUNT }
     };
   }

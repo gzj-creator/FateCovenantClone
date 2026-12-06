@@ -30,6 +30,83 @@ function nonEmptyBytes(value) {
   return false;
 }
 
+function etfBinaryTerm(bytes) {
+  const buf = Buffer.from(bytes ?? Buffer.alloc(0));
+  const out = Buffer.alloc(5 + buf.length);
+  out[0] = 109; // BINARY_EXT
+  out.writeUInt32BE(buf.length, 1);
+  buf.copy(out, 5);
+  return out;
+}
+
+function etfListTerm(termBuffers) {
+  if (!termBuffers.length) return Buffer.from([106]); // NIL_EXT
+  const header = Buffer.alloc(5);
+  header[0] = 108; // LIST_EXT
+  header.writeUInt32BE(termBuffers.length, 1);
+  return Buffer.concat([header, ...termBuffers, Buffer.from([106])]);
+}
+
+// Positional Erlang ETF list aligned 1-to-1 with GuildTable.FuncByIndex(1..11):
+//   1: GuildRedEnvelopeMgr (tid 7)   -> single pb_client_red_envelope_login binary
+//   2: GuildActiveMgr      (tid 12)  -> [pb_role_guild_active binary]
+//   3: GuildEmployMgr      (tid 15)  -> []
+//   4: GuildExploreMgr     (tid 16)  -> single pb_guild_explore_login binary
+//   5..10: War/Trial/Duel/Racing/Boss/Joint (tid 18..23) -> []
+//   11: GuildVoteMgr       (tid 24)  -> [pb_guild_vote_list binary]
+export function encodeGuildFuncData(codec, { day, nowSec }) {
+  const d = Math.max(1, Math.floor(Number(day) || 1));
+  const sec = Math.max(1, Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000)));
+  const redEnvBin = codec.pack('pb_client_red_envelope_login', {
+    active_red_envelopes: [],
+    fetched_red_envelopes: [],
+    inactive_envelope: []
+  });
+  const activeBin = codec.pack('pb_role_guild_active', {
+    got_award: Buffer.alloc(0),
+    active_refresh_day: d,
+    active_finish: [],
+    active: 0,
+    week_active: 0,
+    week_award: Buffer.alloc(0),
+    finish_award: Buffer.alloc(0),
+    special_active: 0,
+    active_sum: '0',
+    special_active_finish: [],
+    special_finish_award: Buffer.alloc(0),
+    yesterday_active: 0,
+    last_week_active: 0,
+    day_special_active: 0
+  });
+  const exploreBin = codec.pack('pb_guild_explore_login', {
+    explore_guild_bin: codec.pack('pb_guild_explore_guild', {
+      flush_data: { flush_time: String(d), count_list: [] }
+    }),
+    explore_person_bin: codec.pack('pb_guild_explore_person', {
+      refresh_sec: String(sec)
+    }),
+    explore_pre_person: codec.pack('pb_guild_explore_pre_person', {
+      state: 0
+    })
+  });
+  const voteBin = codec.pack('pb_guild_vote_list', { vote_list: [] });
+
+  const entries = [
+    etfBinaryTerm(redEnvBin),                // 1: GuildRedEnvelopeMgr
+    etfListTerm([etfBinaryTerm(activeBin)]), // 2: GuildActiveMgr
+    etfListTerm([]),                         // 3: GuildEmployMgr
+    etfBinaryTerm(exploreBin),               // 4: GuildExploreMgr
+    etfListTerm([]),                         // 5: GuildWarMgr
+    etfListTerm([]),                         // 6: GuildExploreTrialMgr
+    etfListTerm([]),                         // 7: GuildDuelData
+    etfListTerm([]),                         // 8: GuildRacingMgr
+    etfListTerm([]),                         // 9: GuildBossMgr
+    etfListTerm([]),                         // 10: GuildJointMissionData
+    etfListTerm([etfBinaryTerm(voteBin)])    // 11: GuildVoteMgr
+  ];
+  return Buffer.concat([Buffer.from([131]), etfListTerm(entries)]);
+}
+
 function hydrateLoginSubfields(login, codec, nowSec) {
   const stamp = Math.max(1, Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000)));
   const day = Math.max(1, Math.floor((stamp + 8 * 3600 - 5 * 3600) / 86400));
@@ -61,6 +138,9 @@ function hydrateLoginSubfields(login, codec, nowSec) {
   }
   if (!nonEmptyBytes(next.guild_box_receive)) {
     next.guild_box_receive = codec.pack('pb_guild_box', { day: String(day) });
+  }
+  if (BigInt(String(next.guildId ?? '0')) !== 0n && !nonEmptyBytes(next.func_data)) {
+    next.func_data = encodeGuildFuncData(codec, { day, nowSec: stamp });
   }
   return next;
 }
