@@ -391,9 +391,15 @@ test('skin handbook activates captain fashions from module 110, adds FashionTabl
   assert.equal(reopened.score, expectedScore);
 });
 
-test('rank upgrades enforce level, power and item gates; rank 22 is free and awards are idempotent', async t => {
+test('rank upgrades enforce current-rank level, power and item gates; 1313 uses LEVEL=0/POWER=1 and repairs shifted bits', async t => {
   const env = setup(t);
   const role = env.role();
+  // Rank 0 -> 1 is initial activation (client ReqUpRank skips CheckUpLevelCondition when curRank == 0)
+  let result = await role.execute(1312, {});
+  assert.equal(result.value.rank, 1);
+  assert.deepEqual(result.value.changes, []);
+
+  // Rank 1 -> 2 checks FigureRank(1): level 33, power 150000, item 34002 x 1
   env.store.transaction(model => {
     model.role.level = 32;
     model.state.rolePower = { lineup_type: 1, power: '149999' };
@@ -404,48 +410,63 @@ test('rank upgrades enforce level, power and item gates; rank 22 is free and awa
   env.store.transaction(model => { model.state.rolePower.power = '150000'; });
   await assert.rejects(() => role.execute(1312, {}), error => error.code === 301);
   env.grant([[34002, 3]]);
-  let result = await role.execute(1312, {});
-  assert.equal(result.value.rank, 1);
-  assert.deepEqual(codec.unpack('pb_role_figure_up_back', result.data).res.changes.map(row => [row.tid, row.diff_num]), [['34002', '-1']]);
-
-  env.store.transaction(model => { model.role.level = 36; model.state.rolePower.power = '350000'; });
   result = await role.execute(1312, {});
   assert.equal(result.value.rank, 2);
+  assert.deepEqual(codec.unpack('pb_role_figure_up_back', result.data).res.changes.map(row => [row.tid, row.diff_num]), [['34002', '-1']]);
+
+  // Rank 2 -> 3 checks FigureRank(2): level 36, power 350000, item 34002 x 2
+  env.store.transaction(model => { model.role.level = 36; model.state.rolePower.power = '350000'; });
+  result = await role.execute(1312, {});
+  assert.equal(result.value.rank, 3);
   assert.equal(env.store.read().resources.get('34002').num, '0');
 
+  // Rank 21 -> 22 checks FigureRank(21): level 120, power 150000000, item 578002 x 10
   env.store.transaction(model => {
     model.role.figure_simple_info.rank = 21;
-    model.role.level = 1;
-    model.state.rolePower.power = '0';
+    model.role.level = 120;
+    model.state.rolePower.power = '150000000';
   });
+  env.grant([[578002, 10]]);
   result = await role.execute(1312, {});
   assert.equal(result.value.rank, 22);
-  assert.deepEqual(result.value.changes, []);
+  assert.deepEqual(codec.unpack('pb_role_figure_up_back', result.data).res.changes.map(row => [row.tid, row.diff_num]), [['578002', '-10']]);
 
+  // 1313: RoleFigureReqTagType = { LEVEL = 0, POWER = 1 }
+  // GetRankAwardIsGot(cfg, tagType) = cfg.tid * 2 + (tagType - 1) => rank 1 LEVEL=bit 1, POWER=bit 2
   env.store.transaction(model => {
     model.role.figure_simple_info.rank = 1;
     model.role.level = 33;
     model.state.rolePower.power = '150000';
   });
-  result = await role.execute(1313, { etf: [1] });
+  result = await role.execute(1313, { etf: [0] });
   let response = codec.unpack('pb_role_figure_rank_award_back', result.data);
   assert.equal(response.res.changes.find(row => row.tid === '101500').diff_num, '50');
   let bits = Buffer.from(response.rank_award_bin, 'base64');
-  // Client RoleFigureMgr.GetRankAwardIsGot (P63): bit = cfg.tid * 2 + (tagType - 1)
-  assert.equal(hasBit(bits, 2), true);
-  assert.equal(hasBit(bits, 3), false);
+  assert.equal(hasBit(bits, 1), true);
+  assert.equal(hasBit(bits, 2), false);
 
-  result = await role.execute(1313, { etf: [2] });
+  result = await role.execute(1313, { etf: [1] });
   response = codec.unpack('pb_role_figure_rank_award_back', result.data);
   assert.equal(response.res.changes.find(row => row.tid === '101500').diff_num, '50');
   bits = Buffer.from(response.rank_award_bin, 'base64');
+  assert.equal(hasBit(bits, 1), true);
   assert.equal(hasBit(bits, 2), true);
-  assert.equal(hasBit(bits, 3), true);
   // Persisted on figure_simple_info.rank_award_bin (field 10 of pb_figure_simple_info) for relogin
   const persistedBits = Buffer.from(env.store.read().role.figure_simple_info.rank_award_bin, 'base64');
+  assert.equal(hasBit(persistedBits, 1), true);
   assert.equal(hasBit(persistedBits, 2), true);
-  assert.equal(hasBit(persistedBits, 3), true);
   assert.equal(env.store.read().role.figure_have_info?.rank_award_bin, undefined);
+
+  // Repair RR1 off-by-one shifted live save: rank=1, rank_award_bin="MAA=" (bits 2 & 3, bit 1 unset) -> bits 1 & 2
+  env.store.transaction(model => {
+    model.role.figure_simple_info.rank = 1;
+    model.role.figure_simple_info.rank_award_bin = 'MAA=';
+  });
+  role.ensureLoginState();
+  const repairedBits = Buffer.from(env.store.read().role.figure_simple_info.rank_award_bin, 'base64');
+  assert.equal(hasBit(repairedBits, 1), true);
+  assert.equal(hasBit(repairedBits, 2), true);
+  assert.equal(hasBit(repairedBits, 3), false);
 
   const second = await role.execute(1313, {});
   assert.equal(second.value.changes, 0);

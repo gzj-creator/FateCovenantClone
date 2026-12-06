@@ -762,15 +762,19 @@ export function createRoleService(options) {
       const current = Number(figure.rank ?? 0);
       const next = rankRow(current + 1);
       if (!next) throw new GameError(5, 'Role rank configuration is missing');
-      if (Number(model.role.level ?? 0) < Number(next.level ?? 0)) {
+      // Client RoleFigureMgr.ReqUpRank (P41) -> CheckUpLevelCondition(curRank) (P70):
+      // rank 0 -> 1 is initial activation (no cost/gate); for curRank > 0, level/power/item
+      // requirements come from RoleTable.FigureRank(curRank) (e.g. rank 1 -> 2 uses tid=1).
+      const req = current > 0 ? rankRow(current) : null;
+      if (req && Number(model.role.level ?? 0) < Number(req.level ?? 0)) {
         throw new GameError(430, 'Role level is too low for the next rank');
       }
       const power = Number(currentPower(model));
-      if (!Number.isSafeInteger(power) || power < Number(next.power ?? 0)) {
+      if (req && (!Number.isSafeInteger(power) || power < Number(req.power ?? 0))) {
         throw new GameError(431, 'Role power is too low for the next rank');
       }
-      const item = Number(next.item ?? 0);
-      const count = Number(next.item_count ?? 0);
+      const item = Number(req?.item ?? 0);
+      const count = Number(req?.item_count ?? 0);
       let consumed = { changes: [] };
       if (count > 0) {
         const resource = model.resources.get(String(item));
@@ -797,13 +801,24 @@ export function createRoleService(options) {
     if (legacy && legacy.length) {
       for (let bit = 1; bit < legacy.length * 8; bit++) {
         if (!hasBit(legacy, bit)) continue;
-        // Legacy bug wrote (rank-1)*2+1 / +2 into figure_have_info.rank_award_bin.
-        // Client RoleFigureMgr.GetRankAwardIsGot (P63) reads tid*2+(tagType-1) = legacyBit + 1
-        // from figure_simple_info.rank_award_bin.
-        bits = setBit(bits, bit + 1);
+        // Legacy bug wrote valid bits (rank*2-1 / rank*2) into figure_have_info.rank_award_bin.
+        // Copy directly to figure_simple_info.rank_award_bin without shifting.
+        bits = setBit(bits, bit);
       }
       figure.rank_award_bin = bits.toString('base64');
       delete have.rank_award_bin;
+      migrated = true;
+    }
+    // Repair RR1 off-by-one shift where RoleFigureReqTagType was misread as LEVEL=1/POWER=2,
+    // writing bits rank*2 / rank*2+1 (leaving bit 1 unset and setting impossible bit rank*2+1).
+    const rank = Number(figure.rank ?? 0);
+    if (rank > 0 && bits.length && !hasBit(bits, 1) && hasBit(bits, rank * 2 + 1)) {
+      let repaired = Buffer.alloc(0);
+      for (let bit = 2; bit < bits.length * 8; bit++) {
+        if (hasBit(bits, bit)) repaired = setBit(repaired, bit - 1);
+      }
+      bits = repaired;
+      figure.rank_award_bin = bits.toString('base64');
       migrated = true;
     }
     return { bits, migrated };
@@ -811,8 +826,12 @@ export function createRoleService(options) {
 
   function rankAward(input = null) {
     const tagType = firstInt(input);
-    const wantLevel = tagType === null || tagType === 0 || tagType === 1;
-    const wantPower = tagType === null || tagType === 0 || tagType === 2;
+    // Client RoleFigureMgr.lua.bin root: RoleFigureReqTagType = { LEVEL = 0, POWER = 1 }
+    if (tagType !== null && tagType !== 0 && tagType !== 1) {
+      throw new GameError(1, `Invalid role rank award tag type: ${tagType}`);
+    }
+    const wantLevel = tagType === null || tagType === 0;
+    const wantPower = tagType === null || tagType === 1;
     return store.transaction(model => {
       const figure = ensureFigure(model.role);
       const rank = Number(figure.rank ?? 0);
@@ -820,10 +839,10 @@ export function createRoleService(options) {
       if (!row) throw new GameError(5, 'Role rank configuration is missing');
       let { bits } = migrateLegacyRankAwardBits(model.role);
       // RoleFigureMgr.GetRankAwardIsGot (P63): bit = cfg.tid * 2 + (tagType - 1)
-      // RoleFigureReqTagType.LEVEL = 1 => rank * 2
-      // RoleFigureReqTagType.POWER = 2 => rank * 2 + 1
-      const levelBit = rank * 2;
-      const powerBit = rank * 2 + 1;
+      // RoleFigureReqTagType.LEVEL = 0 => rank * 2 - 1 (rank 1 => bit 1)
+      // RoleFigureReqTagType.POWER = 1 => rank * 2     (rank 1 => bit 2)
+      const levelBit = rank * 2 - 1;
+      const powerBit = rank * 2;
       const awards = [];
       const levelAward = Number(row.level_award ?? 0), levelAwardNum = Number(row.level_award_num ?? 0);
       const powerAward = Number(row.power_award ?? 0), powerAwardNum = Number(row.power_award_num ?? 0);
