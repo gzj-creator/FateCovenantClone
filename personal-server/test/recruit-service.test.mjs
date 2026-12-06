@@ -845,27 +845,109 @@ test('statistics push encoding failure rolls back the entire draw', t => {
 
 test('wish selection uses the client exchange catalog for adventure and elite pools', t => {
   const env = setup(t);
-  rejected(() => env.service.execute(642, { draw_lib: 2, choose_item_list: [{ index: 0, hero_tid: 1030101 }] }), 305);
-  rejected(() => env.service.execute(642, { draw_lib: 1, choose_item_list: [{ index: 0, hero_tid: 1030101 }] }), 305);
-  setDrawCounts(env, { 1: 50, 2: 50 });
+  const setRechargeAndOpenTime = (totalAmount, openTime) => {
+    env.store.transaction(model => {
+      const modules = new Map(model.state.modules.value);
+      const m1 = modules.get(1);
+      if (Array.isArray(m1)) m1[4] = openTime;
+      else if (Array.isArray(m1?.value)) m1.value[4] = openTime;
+      const m19 = modules.get(19);
+      const login = m19 ? codec.unpack('res_recharge_login', rawBinary(m19)) : {};
+      login.total_amount = totalAmount;
+      modules.set(19, serializedBinary(codec.pack('res_recharge_login', login)));
+      model.state.modules.value = [...modules];
+    });
+  };
+  setRechargeAndOpenTime(0, 1795122000);
+  // Both pools start locked below their FunOpen thresholds (lib 2: normal >= 30, lib 1: normal >= 100).
+  rejected(() => env.service.execute(642, { draw_lib: 2, choose_item_list: [{ index: 1, hero_tid: 1030101 }] }), 305);
+  rejected(() => env.service.execute(642, { draw_lib: 1, choose_item_list: [{ index: 1, hero_tid: 1030101 }] }), 305);
 
+  // FunOpen 1243 (955132601225): normal draw >= 30 unlocks elite (lib 2) SSR wish slots 1 & 2 immediately,
+  // while DrawExchangeSlot 3 (quality 60, 419271000003) still requires elite draw >= 100.
+  setDrawCounts(env, { 1: 41, 2: 0 });
+  rejected(() => env.service.execute(642, { draw_lib: 1, choose_item_list: [{ index: 1, hero_tid: 1030101 }] }), 305);
   rejected(() => env.service.execute(642, {
-    draw_lib: 1,
-    choose_item_list: [
-      { index: 0, hero_tid: 1030601 },
-      { index: 1, hero_tid: 3030501 },
-      { index: 2, hero_tid: 4030601 }
-    ]
-  }), 5);
-
+    draw_lib: 2,
+    choose_item_list: [{ index: 1, hero_tid: 1030601 }, { index: 3, hero_tid: 2040201 }]
+  }), 305);
   let response = codec.unpack('pb_hero_recruit', env.service.execute(642, {
-    draw_lib: 1,
+    draw_lib: 2,
     choose_item_list: [
-      { index: 0, hero_tid: 1030601 },
-      { index: 1, hero_tid: 3030501 }
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 }
     ]
   }).data);
   assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['1030601', '3030501']);
+
+  // FunOpen 1228 (955132601228) counts only normal (lib 1) draws, not total draws across pools.
+  setDrawCounts(env, { 1: 50, 2: 50 });
+  rejected(() => env.service.execute(642, { draw_lib: 1, choose_item_list: [{ index: 1, hero_tid: 1030101 }] }), 305);
+
+  // Normal draw >= 100 with 0 recharge on a modern server unlocks NormalDrawWishCell 1 only.
+  setDrawCounts(env, { 1: 100, 2: 50 });
+  rejected(() => env.service.execute(642, {
+    draw_lib: 1,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 }
+    ]
+  }), 305);
+  response = codec.unpack('pb_hero_recruit', env.service.execute(642, {
+    draw_lib: 1,
+    choose_item_list: [{ index: 1, hero_tid: 1030601 }]
+  }).data);
+  assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['1030601']);
+
+  // MethodScript 306289200002 unlocks NormalDrawWishCell 2 at 300 normal draws or >= 10000 cents recharge.
+  setRechargeAndOpenTime(10000, 1795122000);
+  rejected(() => env.service.execute(642, {
+    draw_lib: 1,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 },
+      { index: 3, hero_tid: 4030601 }
+    ]
+  }), 305);
+  response = codec.unpack('pb_hero_recruit', env.service.execute(642, {
+    draw_lib: 1,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 }
+    ]
+  }).data);
+  assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['1030601', '3030501']);
+
+  // MethodScript 955132601241 unlocks NormalDrawWishCell 3 at >= 50000 cents recharge;
+  // HeroDrawNewBucketListForm._HandleNormalDrawWishCache sends all 3 slots in 642.
+  setRechargeAndOpenTime(50000, 1795122000);
+  response = codec.unpack('pb_hero_recruit', env.service.execute(642, {
+    draw_lib: 1,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 },
+      { index: 3, hero_tid: 4030601 }
+    ]
+  }).data);
+  assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['1030601', '3030501', '4030601']);
+  rejected(() => env.service.execute(642, {
+    draw_lib: 1,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 },
+      { index: 3, hero_tid: 4030601 },
+      { index: 4, hero_tid: 2030601 }
+    ]
+  }), 5);
+
+  // Clear slot 3 so extra_wish_list (657) can independently test non-overlapping extra wish behavior.
+  env.service.execute(642, {
+    draw_lib: 1,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 }
+    ]
+  });
   rejected(() => env.service.execute(657, {
     draw_lib: 1,
     choose_item_list: [
@@ -880,54 +962,87 @@ test('wish selection uses the client exchange catalog for adventure and elite po
   assert.deepEqual(response.extra_wish_list.map(item => item.tid), ['4030601']);
   rejected(() => env.service.execute(642, {
     draw_lib: 1,
-    choose_item_list: [{ index: 0, hero_tid: 4030601 }]
+    choose_item_list: [{ index: 1, hero_tid: 4030601 }]
   }), 5);
-  response = codec.unpack('pb_hero_recruit', env.service.execute(643, [1, 0]).data);
+  response = codec.unpack('pb_hero_recruit', env.service.execute(643, [1, 1]).data);
   assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['3030501']);
 
+  // Elite draw >= 100 unlocks DrawExchangeSlot 3 (quality 60 UR 2040201).
+  setDrawCounts(env, { 1: 100, 2: 100 });
   response = codec.unpack('pb_hero_recruit', env.service.execute(642, {
     draw_lib: 2,
     choose_item_list: [
-      { index: 0, hero_tid: 1030601 },
-      { index: 1, hero_tid: 3030501 },
-      { index: 2, hero_tid: 2040201 }
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 },
+      { index: 3, hero_tid: 2040201 }
     ]
   }).data);
   assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['1030601', '3030501', '2040201']);
   rejected(() => env.service.execute(642, {
     draw_lib: 2,
     choose_item_list: [
-      { index: 0, hero_tid: 1030101 },
-      { index: 1, hero_tid: 1030201 },
-      { index: 2, hero_tid: 1030301 }
+      { index: 1, hero_tid: 1030101 },
+      { index: 2, hero_tid: 1030201 },
+      { index: 3, hero_tid: 1030301 }
     ]
   }), 5);
   rejected(() => env.service.execute(642, {
     draw_lib: 2,
-    choose_item_list: [{ index: 2, hero_tid: 1040101 }]
+    choose_item_list: [{ index: 3, hero_tid: 1040101 }]
   }), 5);
   rejected(() => env.service.execute(642, {
     draw_lib: 2,
-    choose_item_list: [{ index: 0, hero_tid: 5040601 }]
+    choose_item_list: [{ index: 1, hero_tid: 5040601 }]
   }), 5);
   response = codec.unpack('pb_hero_recruit', env.service.execute(657, {
     draw_lib: 2,
     choose_item_list: [{ index: 1, hero_tid: 2030101 }]
   }).data);
   assert.equal(response.extra_wish_list[0].tid, '2030101');
-  response = codec.unpack('pb_hero_recruit', env.service.execute(643, [2, 0]).data);
+  response = codec.unpack('pb_hero_recruit', env.service.execute(643, [2, 1]).data);
   assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['3030501', '2040201']);
   response = codec.unpack('pb_hero_recruit', env.service.execute(658, [2, 1]).data);
   assert.equal(response.extra_wish_list.length, 0);
   // 651/652/673 are covered by test/hero-support-service.test.mjs.
 });
 
+test('elite wish works immediately after 30 adventure draws and participates in targeted draws', t => {
+  const env = setup(t, () => 0.98);
+  setDrawCounts(env, { 1: 41, 2: 0 });
+  setPity(env, 2, 0);
+  const chosen = codec.unpack('pb_hero_recruit', env.service.execute(642, {
+    draw_lib: 2,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030101 },
+      { index: 2, hero_tid: 3030501 }
+    ]
+  }).data);
+  assert.deepEqual(chosen.wish_hero_list.map(item => item.tid), ['1030101', '3030501']);
+  env.reopen();
+  assert.deepEqual(recruitInfo(env, 2).wish_hero_list.map(item => item.tid), ['1030101', '3030501']);
+
+  env.seed(3002, 10);
+  const result = env.service.execute(601, { draw_lib: 2, point_draw_num: 1 });
+  assert.equal(result.valueForLog.results[0].quality, 50);
+  assert.equal(result.valueForLog.results[0].wishHero, true);
+  assert.ok([1030101, 3030501].includes(result.valueForLog.results[0].tid));
+
+  // Legacy account with existing elite progress (adventure=0, elite=1) can also set elite SSR wish.
+  const legacy = setup(t);
+  setDrawCounts(legacy, { 1: 0, 2: 1 });
+  const legacyResp = codec.unpack('pb_hero_recruit', legacy.service.execute(642, {
+    draw_lib: 2,
+    choose_item_list: [{ index: 1, hero_tid: 1030101 }]
+  }).data);
+  assert.deepEqual(legacyResp.wish_hero_list.map(item => item.tid), ['1030101']);
+});
+
 test('adventure wish can target a client-listed hero outside the random pool', t => {
   const env = setup(t, () => 0.99);
-  setDrawCounts(env, { 1: 50, 2: 50 });
+  setDrawCounts(env, { 1: 100, 2: 0 });
   env.service.execute(642, {
     draw_lib: 1,
-    choose_item_list: [{ index: 0, hero_tid: 1030601 }]
+    choose_item_list: [{ index: 1, hero_tid: 1030601 }]
   });
   env.seed(2002, 10);
 
@@ -946,7 +1061,7 @@ test('adventure wish can target a client-listed hero outside the random pool', t
 
 test('extra wishes participate in targeted draws and record satisfaction', t => {
   const env = setup(t, () => 0);
-  setDrawCounts(env, { 1: 50, 2: 50 });
+  setDrawCounts(env, { 1: 100, 2: 0 });
   env.service.execute(657, {
     draw_lib: 1,
     choose_item_list: [{ index: 0, hero_tid: 3030501 }]
