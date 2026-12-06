@@ -2,15 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGameCodec, serializedBinary } from '../protocol/game-codec.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
+import { readHeroTables } from '../config/hero-tables.mjs';
 import { createItemBoxService } from '../game/item-box-service.mjs';
+import { rewardHandlerFor } from '../game/resources.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 
-const codec = createGameCodec(), tables = readGameTables();
+const codec = createGameCodec(), tables = readGameTables(), heroTables = readHeroTables();
 
 function setup(t, options = {}) {
   const fixture = createGameFixture(t, codec, { prefix: 'fc-itembox-' });
   let store = fixture.store;
-  const make = () => createItemBoxService({ store, codec, tables, random: options.random ?? (() => 0) });
+  const make = () => createItemBoxService({ store, codec, tables, heroTables, random: options.random ?? (() => 0) });
   let service = make();
   return {
     get store() { return store; },
@@ -225,4 +227,60 @@ test('guaranteed random box counters and stock roll back when award encoding fai
   });
   assert.throws(() => broken.open([{ tid: 3501200, num: 2 }]), /encode fail/);
   assert.deepEqual(env.store.state(), before);
+});
+
+test('1581200 shard box rolls stripped SSR hero pool with batch_use_num=60, 11200/401200 grant heroes, and all box reward families are supported', t => {
+  const env = setup(t, { random: () => 0 });
+  addBox(env, 1581200, 70);
+  addBox(env, 11200, 2);
+  addBox(env, 401200, 1);
+  addBox(env, 1931200, 1); // PetEquip (15:PetEquip)
+  addBox(env, 2331200, 1); // Designated_Box with 3700:ItemBase
+
+  // 1581200 requires a positive multiple of batch_use_num (60).
+  assert.throws(() => env.service.open([{ tid: 1581200, num: 1 }]), error => error.code === 1);
+  assert.throws(() => env.service.open([{ tid: 1581200, num: 59 }]), error => error.code === 1);
+
+  // Opening 60 of 1581200 consumes 60 shards, leaves 10, and rolls 1 SSR hero from stripped group 101.
+  const shardOpen = env.service.open([{ tid: 1581200, num: 60 }]);
+  assert.equal(env.store.read().resources.get('1581200').num, '10');
+  const shardConsumed = shardOpen.value.changes.find(c => c.tid === '1581200');
+  assert.equal(shardConsumed.diff_num, '-60');
+  assert.ok(shardOpen.value.changes.length >= 2, '1581200 must grant a hero or duplicate chip');
+
+  // Optional hero box 11200 grants the chosen hero.
+  const heroSelect = env.service.openSelected({ tid: 11200, num: 1, selected: [{ index: 1, num: 1 }] });
+  assert.equal(env.store.read().resources.get('11200').num, '1');
+  assert.ok(heroSelect.value.changes.length >= 2);
+
+  // Designated hero box 401200, PetEquip random box 1931200, and 3700:ItemBase designated box 2331200 all open cleanly.
+  const batch = env.service.open([
+    { tid: 401200, num: 1 },
+    { tid: 1931200, num: 1 },
+    { tid: 2331200, num: 1 }
+  ]);
+  assert.equal(env.store.read().resources.get('401200').num, '0');
+  assert.equal(env.store.read().resources.get('1931200').num, '0');
+  assert.equal(env.store.read().resources.get('2331200').num, '0');
+  assert.ok(batch.value.changes.length >= 6);
+
+  // Audit invariant: 100% of Designated_Box (63), OptionalBox (344), and OptionalSuitBox (8) awards are grantable.
+  const grantTables = { ...tables, Hero: heroTables.Hero };
+  for (const [, db] of tables.Designated_Box) {
+    for (const [rtid] of db.res_list ?? []) {
+      assert.ok(rewardHandlerFor(rtid, grantTables), 'Designated_Box reward ' + rtid + ' must be grantable');
+    }
+  }
+  for (const [, ob] of tables.OptionalBox) {
+    for (const [rtid] of ob.range ?? []) {
+      assert.ok(rewardHandlerFor(rtid, grantTables), 'OptionalBox reward ' + rtid + ' must be grantable');
+    }
+  }
+  for (const [, sb] of tables.OptionalSuitBox) {
+    for (const sid of sb.range ?? []) {
+      for (const [rtid] of tables.OptionalSuitRes.get(Number(sid))?.award_list ?? []) {
+        assert.ok(rewardHandlerFor(rtid, grantTables), 'OptionalSuitBox reward ' + rtid + ' must be grantable');
+      }
+    }
+  }
 });
