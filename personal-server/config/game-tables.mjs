@@ -252,6 +252,15 @@ export function readGameTables() {
       Group: 'LineFirstRechargeGroup',
       Choose: 'LineFirstRechargeChoose',
       LineFirstRecharge: 'LineFirstRecharge'
+    }),
+    ...pick(readGeneratedTables(table('VipTable.data.lua.json'), [
+      'City', 'CityBuild', 'CityPhase', 'Vip', 'Param'
+    ]), {
+      City: 'VipCity',
+      CityBuild: 'VipCityBuild',
+      CityPhase: 'VipCityPhase',
+      Vip: 'VipLevel',
+      Param: 'VipParam'
     })
   };
   cached = { ...tables, ...buildFantasyChipIndexes(tables.Chip, tables.FantasyEquip, tables.Item) };

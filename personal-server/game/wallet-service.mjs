@@ -841,7 +841,17 @@ export function createWalletService({
       // login state on top.
       let modules = new Map(model.state.modules.value);
       const login = codec.unpack('res_recharge_login',rawBinary(modules.get(19)));
+      const previousTotalAmount = Number(login.total_amount ?? 0);
       if (Number(product.pay_type) === 0) recordRecharge(login, product_id, product.price, purchasedAt);
+      const vipRechargePoints = Number(product.pay_type) === 0
+        ? Math.floor(Number(login.total_amount ?? 0) / 100) - Math.floor(previousTotalAmount / 100)
+        : 0;
+      if (vipRechargePoints > 0) {
+        model.state.modules.value = [...modules];
+        const vipPointsGranted = grantResources(model, [[1001900, vipRechargePoints]], tables, { codec });
+        modules = new Map(model.state.modules.value);
+        res.changes.push(...vipPointsGranted.changes);
+      }
       const giftRecord = product.can_buy_times > 0 ? codec.pack('pb_buy_gift_record', { recharge_tid: product_id, buy_time: purchasedAt }) : null;
       if (giftRecord) addBuyGiftRecord(login, product_id, purchasedAt);
       const extraRetList = [

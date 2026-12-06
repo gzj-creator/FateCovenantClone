@@ -1091,7 +1091,11 @@ export function createLocalGame({
     rechargeBonus,lineFirstRecharge,rechargeExtraAward,firstWeekGoal,minigameActivity:minigameAct,now:() => Math.floor(clock() / 1000)
   }):undefined;
   const welfare=createWelfareService({store,codec,tables,wallet,calendar,now:clock,logger});
-  const benefitCommerce=createBenefitCommerceService({store,codec,tables,now:clock,logger});
+  const benefitCommerce=createBenefitCommerceService({store,codec,tables,calendar,now:clock,logger});
+  const vipCityScoreRepair=store.hasRoles()
+    ? store.transaction(model=>benefitCommerce.repairVipCityRechargePoints({model}))
+    : { changed: false, granted: 0 };
+  if(vipCityScoreRepair.changed) logger({event:'vip_city_recharge_points_repaired',granted:vipCityScoreRepair.granted,expectedTotal:vipCityScoreRepair.expectedTotal,ownedAfter:vipCityScoreRepair.ownedAfter});
   const actShop=createActShopService({store,codec,tables,actShopTables:readActShopTables(),calendar,now:clock,logger});
   const tasks=createTaskService({store,codec,tables,logger});
   const everyTasks=createEveryTaskService({store,codec,tables,now:clock,logger});

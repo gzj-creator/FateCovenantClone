@@ -1,6 +1,7 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
-import { grantResources } from './resources.mjs';
+import { consumeResources, grantResources } from './resources.mjs';
+import { rechargeServerDayNumber } from './recharge-rules.mjs';
 import { gameDayIndex } from './time.mjs';
 import { setBit } from './bit-block.mjs';
 import { createDiamondFundService } from './diamond-fund-service.mjs';
@@ -14,10 +15,13 @@ import { fashionMaxLevel, hasFashionLevelConfig } from './fashion-login.mjs';
 export const PERMANENT_CARD_MODULE_ID = 62;
 export const FASHION_MODULE_ID = 110;
 export const PRINCESS_MODULE_ID = 126;
+export const VIP_CITY_MODULE_ID = 25001;
+export const VIP_RECHARGE_SCORE_ITEM = 1001900;
 export const BENEFIT_COMMANDS = Object.freeze({
   FASHION_ACTIVATE: 82602,
   FASHION_WEAR: 82603,
   FASHION_LEVEL_UP: 82604,
+  VIP_CITY_REBUILD: 82701,
   PERMANENT_CARD_AWARD: 87301,
   PRINCESS_AWARD_SUPPLEMENT: 84602,
   STEADY_FUND_AWARD: 93201,
@@ -89,7 +93,7 @@ const REFUSAL_FAMILIES = [
   { card: 'PAY-NOTIFYGIFT', types: [76201], reason: '平台推送礼包数据由 GMC 下发，本服没有对应配置与推送通道' },
   { card: 'PAY-REDENVELOPE', types: [77001, 77002, 77003], reason: 'RedEnvelopeTable 未导出：red_envelope.db/net protobuf 已导出 pb_red_envelope 与复数响应，但红包池、掉落奖励、发送者维度和权威领取位仍无证据' },
   { card: 'PAY-VIPGIFT', types: [77101], reason: '公主赠送礼包由平台推送，配置表未导出', },
-  { card: 'PAY-VIPCITY', types: [82701], reason: 'VipCityTable 未导出：VIP 城市建筑与重建消耗配置无证据' },
+  // 82701 由 BENEFIT_COMMANDS.VIP_CITY_REBUILD 接管（VipTable.City/CityBuild 已导出）。
   { card: 'PAY-RECOVERY', types: [87401], reason: 'RecoveryTable 未导出：追回资源清单与免费额度配置无证据' },
   { card: 'PAY-PRINCESS', types: [84603], reason: '跨期刷新补领的能量来源与刷新周期未取得证据；84601/84602 已真实结算' },
   { card: 'PAY-WEEKENDBONUS', types: [87501, 87502], reason: 'WeekendBonusTable 的 Func/Shop/Const/WeekendBonus/ProgressAward 与模块 145 登录数据已导出并装载；87501/87502 的请求 tid 到 WeekendBonus/Func.skip_func 映射、today/total play_count 的权威记录来源及 reward_bin 写回仍未取得客户端 Lua 或运行样本证据' },
@@ -128,7 +132,7 @@ const REFUSAL_FAMILIES = [
 
 const REFUSALS = new Map(REFUSAL_FAMILIES.flatMap(family => family.types.map(type => [type, family])));
 
-export function createBenefitCommerceService({ store, codec, tables, now = Date.now, logger = () => {} }) {
+export function createBenefitCommerceService({ store, codec, tables, calendar, now = Date.now, logger = () => {} }) {
   const log = event => { try { logger(event); } catch {} };
 
   function assertNoArgument(value, label) {
@@ -352,6 +356,158 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
     };
   }
 
+  function readVipCityData(modules) {
+    const entry = modules.get(VIP_CITY_MODULE_ID);
+    const bytes = entry ? rawBinary(entry) : Buffer.alloc(0);
+    const data = bytes.length ? codec.unpack('pb_vip_city_data', bytes) : { city_list: [] };
+    data.city_list = Array.isArray(data.city_list) ? data.city_list : [];
+    return data;
+  }
+
+  function vipCityAwardsOf(build) {
+    const awards = [];
+    for (const pair of Array.isArray(build.award) ? build.award : []) {
+      const tid = Number(pair?.[0]), count = Number(pair?.[1]);
+      if (Number.isSafeInteger(tid) && tid > 0 && Number.isSafeInteger(count) && count > 0) {
+        awards.push([tid, count]);
+      }
+    }
+    const special = build.special_award;
+    if (Array.isArray(special) && special.length === 2 && !Array.isArray(special[0])) {
+      const tid = Number(special[0]), count = Number(special[1]);
+      if (Number.isSafeInteger(tid) && tid > 0 && Number.isSafeInteger(count) && count > 0) {
+        awards.push([tid, count]);
+      }
+    }
+    return awards;
+  }
+
+  function lastHundredAccAmount() {
+    let maxAmount = 0;
+    for (const row of tables?.HundredAccGroup?.values?.() ?? []) {
+      const amount = Number(row?.amount ?? 0);
+      if (Number.isSafeInteger(amount) && amount > maxAmount) maxAmount = amount;
+    }
+    return maxAmount;
+  }
+
+  function vipCityRebuild(input) {
+    const raw = Array.isArray(input) ? input[0] : (input?.value ?? input);
+    const buildTid = Number(raw);
+    if (!Number.isSafeInteger(buildTid) || buildTid <= 0) {
+      throw new GameError(1, 'Invalid VIP city build id');
+    }
+    const build = tables?.VipCityBuild?.get?.(buildTid);
+    if (!build || Number(build.city_index) <= 0 || (Array.isArray(build.hundred_acc) && build.hundred_acc.length > 0)) {
+      throw new GameError(5, 'VIP city build configuration is missing');
+    }
+    const cityIndex = Number(build.city_index);
+    const city = tables?.VipCity?.get?.(cityIndex);
+    if (!city) throw new GameError(5, 'VIP city configuration is missing');
+    const buildIndex = buildTid % 1000;
+    if (!Number.isSafeInteger(buildIndex) || buildIndex <= 0) {
+      throw new GameError(5, 'VIP city build index is invalid');
+    }
+    const costItem = Number(build.cost_item);
+    const costNum = Number(build.cost);
+    if (!Number.isSafeInteger(costItem) || costItem <= 0 || !Number.isSafeInteger(costNum) || costNum <= 0) {
+      throw new GameError(5, 'VIP city build cost configuration is invalid');
+    }
+    const awards = vipCityAwardsOf(build);
+    const atSeconds = Math.floor(Number(now()) / 1000);
+    const result = store.transaction((model, db) => {
+      const roleLevel = Number(model.role?.level ?? 0);
+      if (roleLevel < Number(city.unlock_lv ?? 0)) {
+        throw new GameError(309, 'Role level does not meet VIP city unlock requirement');
+      }
+      const openDayReq = Number(city.server_open_day ?? 0);
+      const serverOpenedAt = Number(calendar?.serverOpenedAt ?? store?.serverOpenedAt ?? 0);
+      if (openDayReq > 0 && serverOpenedAt > 0) {
+        const serverDay = rechargeServerDayNumber(serverOpenedAt, atSeconds);
+        if (serverDay < openDayReq) {
+          throw new GameError(309, 'VIP city is not open yet');
+        }
+      }
+      const modules = new Map(model.state.modules.value);
+      const cityData = readVipCityData(modules);
+      const existing = cityData.city_list.find(row => Number(row.tid) === cityIndex);
+      const currentIndex = Number(existing?.build_index ?? 0);
+      if (buildIndex <= currentIndex) {
+        throw new GameError(310, 'VIP city build already completed');
+      }
+      const claimKey = String(buildTid);
+      const claimed = db.prepare(
+        'SELECT 1 FROM reward_claims WHERE role_id=? AND claim_type=? AND claim_key=?'
+      ).get(model.state.roleId, 'vip_city_rebuild', claimKey);
+      if (claimed) throw new GameError(310, 'VIP city build already completed');
+
+      const conditionBuild = Number(build.condition_build ?? 0);
+      if (conditionBuild > 0) {
+        const requiredIndex = conditionBuild % 1000;
+        if (currentIndex !== requiredIndex) {
+          throw new GameError(309, 'Previous VIP city build must be completed first');
+        }
+      } else if (cityIndex === 1) {
+        const rechargeEntry = modules.get(19);
+        const rechargeLogin = rechargeEntry ? codec.unpack('res_recharge_login', rawBinary(rechargeEntry)) : {};
+        const totalAmount = Number(rechargeLogin.total_amount ?? 0);
+        const requiredAmount = lastHundredAccAmount();
+        if (requiredAmount > 0 && totalAmount < requiredAmount) {
+          throw new GameError(309, 'Hundred-acc cumulative recharge requirement is not met');
+        }
+      }
+
+      const spent = consumeResources(model, [[costItem, costNum]], 301, { codec, now });
+      const granted = awards.length ? grantResources(model, awards, tables, { codec }) : { changes: [] };
+      const updatedModules = new Map(model.state.modules.value);
+      if (existing) existing.build_index = buildIndex;
+      else cityData.city_list.push({ tid: cityIndex, build_index: buildIndex });
+      updatedModules.set(VIP_CITY_MODULE_ID, serializedBinary(codec.pack('pb_vip_city_data', cityData)));
+      model.state.modules.value = [...updatedModules];
+      db.prepare('INSERT INTO reward_claims VALUES (?,?,?,?)').run(
+        model.state.roleId, 'vip_city_rebuild', claimKey, new Date(atSeconds * 1000).toISOString()
+      );
+      return {
+        buildTid,
+        cityIndex,
+        buildIndex,
+        res: { changes: [...spent.changes, ...granted.changes], is_overflow: false }
+      };
+    });
+    log({
+      event: 'vip_city_rebuilt',
+      buildTid: result.buildTid,
+      cityIndex: result.cityIndex,
+      buildIndex: result.buildIndex,
+      changes: result.res.changes.length
+    });
+    return { value: result, data: codec.pack('pb_res_to_client', result.res) };
+  }
+
+  function repairVipCityRechargePoints({ model }) {
+    const modules = new Map(model.state.modules.value);
+    const rechargeEntry = modules.get(19);
+    if (!rechargeEntry) return { changed: false, granted: 0 };
+    const rechargeLogin = codec.unpack('res_recharge_login', rawBinary(rechargeEntry));
+    const expectedTotal = Math.floor(Number(rechargeLogin.total_amount ?? 0) / 100);
+    if (!Number.isSafeInteger(expectedTotal) || expectedTotal <= 0) return { changed: false, granted: 0 };
+    const cityData = readVipCityData(modules);
+    const city1 = cityData.city_list.find(row => Number(row.tid) === 1);
+    const builtIndex = Number(city1?.build_index ?? 0);
+    let spentPoints = 0;
+    for (let idx = 1; idx <= builtIndex; idx++) {
+      const build = tables?.VipCityBuild?.get?.(1000 + idx);
+      if (build && Number(build.cost_item) === VIP_RECHARGE_SCORE_ITEM) {
+        spentPoints += Number(build.cost ?? 0);
+      }
+    }
+    const owned = Number(model.resources.get(String(VIP_RECHARGE_SCORE_ITEM))?.num ?? 0);
+    const missing = expectedTotal - (owned + spentPoints);
+    if (!Number.isSafeInteger(missing) || missing <= 0) return { changed: false, granted: 0 };
+    const granted = grantResources(model, [[VIP_RECHARGE_SCORE_ITEM, missing]], tables, { codec });
+    return { changed: true, granted: missing, expectedTotal, ownedAfter: owned + missing, changes: granted.changes };
+  }
+
   function requestSchema(type) {
     return BENEFIT_PROTOBUF_REQUESTS[Number(type)] ?? null;
   }
@@ -360,6 +516,7 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
     if (Number(type) === BENEFIT_COMMANDS.FASHION_ACTIVATE) return fashionActivate(input);
     if (Number(type) === BENEFIT_COMMANDS.FASHION_WEAR) return fashionWear(input);
     if (Number(type) === BENEFIT_COMMANDS.FASHION_LEVEL_UP) return fashionLevelUp(input);
+    if (Number(type) === BENEFIT_COMMANDS.VIP_CITY_REBUILD) return vipCityRebuild(input);
     if (Number(type) === BENEFIT_COMMANDS.PERMANENT_CARD_AWARD) return permanentCardAward(input);
     if (Number(type) === BENEFIT_COMMANDS.PRINCESS_AWARD_SUPPLEMENT) return princessAwardSupplement(input);
     if (Number(type) === BENEFIT_COMMANDS.STEADY_FUND_AWARD) return diamondFundAward('steady', input);
@@ -378,6 +535,7 @@ export function createBenefitCommerceService({ store, codec, tables, now = Date.
     supports: type => REFUSALS.has(Number(type)) || Object.values(BENEFIT_COMMANDS).includes(Number(type)),
     execute,
     requestSchema,
+    repairVipCityRechargePoints,
     refusals: REFUSALS,
     commands: BENEFIT_COMMANDS
   };

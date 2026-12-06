@@ -674,23 +674,29 @@ export function consumeResources(model, costs, insufficientCode = 301, options =
       }
       change.new_bin = missionEnergyBin(codec, item);
       if (amount > 0n && model?.state?.modules?.value) {
-        try {
-          const recorded = addActivityVitality({
-            model,
-            codec,
-            gameTables: options.tables ?? gameTablesCached(),
-            statistic: { slot: 62, ids: ['1'] },
-            amount: Number(amount),
-            seconds: now
-          });
-          if (recorded) {
-            emitModelEvent(model, 'countStat.updated', {
-              statTid: 62,
-              expandIds: [1],
-              data: recorded.data
+        const gameTables = options.tables ?? gameTablesCached();
+        for (const stat of [
+          { slot: 62, id: '1', expandId: 1 },
+          { slot: 40, id: '10001290000', expandId: 10001290000 }
+        ]) {
+          try {
+            const recorded = addActivityVitality({
+              model,
+              codec,
+              gameTables,
+              statistic: { slot: stat.slot, ids: [stat.id] },
+              amount: Number(amount),
+              seconds: now
             });
-          }
-        } catch {}
+            if (recorded) {
+              emitModelEvent(model, 'countStat.updated', {
+                statTid: stat.slot,
+                expandIds: [stat.expandId],
+                data: recorded.data
+              });
+            }
+          } catch {}
+        }
       }
     }
     changes.push(change);
