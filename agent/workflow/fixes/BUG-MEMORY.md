@@ -85,6 +85,7 @@
 
 - LuaJIT `KSTR` 的常量索引读 16 位 D，回归覆盖索引 290 和 `TSETV`。FunOpen 门禁要从实际发包原型追到常量及断言，再验证未通关拒绝、通关后激活与重登。星火 `82601` 使用 `1022` 和通关 `30204` 条件。 [P2](destiny-activation-20261129.md)
 - 含 `FunOpenTable.Show` 新老服切分（`ServerOpenTime`）的功能（如 `1105 TID_RED_CLIFF` 勇闯名人堂入口）严禁用 `aliasOf` 覆盖真实 `MethodScript` 字节码；否则客户端判定已达标（无失败提示）而服务端拒绝 `7000`，导致入口点击完全无反应。命令门禁 `command-gate-rules.json` 须对齐实际入口 `FunJumpTable.fun_open`（`91101–91111` 对齐 `1105`），且依赖登录模块（如模块 `161`）须随登录与写操作同步写回。 [FH1](fame-hall-entrance-click-20261206.md)
+- 限时冲榜 `sprint-service.mjs` 必须覆盖全部 `SprintRankTask` 的 `progress_fun`（含 `469` `HundredDrawActMgr.GetCumulativeDrawTimes` 与 `428–468` 英雄/专武/魔灵/精灵星级品质，基础品质 `30/40/50/60/70`）；招募冲榜 `rank_id=269` 无 `rank_score_item`，须按 `OpenServerSprintTable.SprintUseItemAddScore` 权重聚合模块 21 抽数与 `hundred_draw_act_state`（`835802` 为 `×8`）同步写入 `rank_id=269`。 [SR1](sprint-tasks-and-recruit-rank-20261206.md)
 - 限购、活动限购、日折扣状态检查放在余额检查之前，否则余额不足 301 会盖住限购 307，客户端收到错误提示。[purchase-limit-error.md](purchase-limit-error.md)
 - 妖灵祝福（`Recharge.type=129`，`630041/630042`）必须接入 `wallet-service` 限购校验（剩余天数 `> base_add` 拒 `307` 且优先于 `301`）、写入 `base_vip_expire_day`/`high_vip_expire_day` 并经 `16005` `flag=115`（`TID_HANDLE_SPIRIT_COURTYARD_RECHARGE`）推送 `pb_spirit_courtyard_role`；`105101`（`OnesRewardMgr` 模块 `554`）参数为 `OnesRewardTable.OnesReward.tid`（非 `ActFrame` ID），登录与回包 `get_list` 均为 `BitBlock` 字节。[SC1](spirit-bless-ones-reward-20261206.md)
 - 明确区分用户输入错误、已达上限和服务端缺口；不要把不同原因都返回同一个 code 5。

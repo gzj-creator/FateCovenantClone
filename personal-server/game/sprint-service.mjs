@@ -2,8 +2,110 @@ import { E, binary, encodeEtf, decodeEtf, rawBinary, serializedBinary } from '..
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { gameDayIndex } from './time.mjs';
+import { readHeroTables } from '../config/hero-tables.mjs';
 const dayIndex = now => gameDayIndex(now);
 const ROLE_STATISTICS_TYPE = 0;
+
+const HERO_STAR_FUN_QUALITY = new Map([[428, 30], [430, 40], [432, 50], [434, 60]]);
+const HERO_QUALITY_FUN_QUALITY = new Map([[429, 30], [431, 40], [433, 50]]);
+const PET_STAR_FUN_QUALITY = new Map([[438, 30], [439, 40], [440, 50], [444, 60], [467, 70]]);
+const PET_QUALITY_FUN_QUALITY = new Map([[441, 30], [442, 40], [443, 50]]);
+const ELVES_STAR_FUN_QUALITY = new Map([[445, 30], [446, 40], [447, 50], [451, 60], [468, 70]]);
+const ELVES_QUALITY_FUN_QUALITY = new Map([[448, 30], [449, 40], [450, 50]]);
+
+let cachedHeroTables = null;
+function heroBaseQuality(tid, fallback, tables) {
+  const fromGame = tables?.Hero?.get?.(Number(tid))?.quality;
+  if (fromGame != null) return Number(fromGame);
+  cachedHeroTables ??= readHeroTables();
+  const fromHero = cachedHeroTables?.Hero?.get?.(Number(tid))?.quality;
+  return fromHero != null ? Number(fromHero) : Number(fallback ?? 0);
+}
+
+function itemBaseQuality(tid, fallback, tables) {
+  const fromItem = tables?.Item?.get?.(Number(tid))?.quality;
+  return fromItem != null ? Number(fromItem) : Number(fallback ?? 0);
+}
+
+function readModuleList(model, moduleId, schema, field, codec) {
+  try {
+    const mod = new Map(model.state.modules.value).get(moduleId);
+    if (!mod) return [];
+    const bytes = Array.isArray(mod.value) && mod.value.length ? rawBinary(mod.value[0]) : rawBinary(mod);
+    if (!bytes.length) return [];
+    const decoded = codec.unpack(schema, bytes);
+    return Array.isArray(decoded?.[field]) ? decoded[field] : [];
+  } catch {
+    return [];
+  }
+}
+
+function hundredDrawCumulativeTimes(db, roleId, actId) {
+  if (!db) return 0;
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hundred_draw_act_state'").get()) return 0;
+    const row = actId > 0
+      ? db.prepare('SELECT cumulative_draw_times FROM hundred_draw_act_state WHERE role_id=? AND act_id=?').get(roleId, actId)
+      : db.prepare('SELECT SUM(CAST(cumulative_draw_times AS INTEGER)) AS cumulative_draw_times FROM hundred_draw_act_state WHERE role_id=?').get(roleId);
+    const total = Number(row?.cumulative_draw_times ?? 0);
+    return Number.isSafeInteger(total) && total > 0 ? total : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function sprintFunctionProgress(model, db, task, cfg, currentDay, codec, tables) {
+  const fun = Number(task.progress_fun ?? 0);
+  const param = Number(cfg.task_param ?? 0);
+  if (fun === 12) return Number(model.role.level ?? 1);
+  if (fun === 469) return hundredDrawCumulativeTimes(db, model.state.roleId, param);
+  if ([452, 453, 454, 455].includes(fun)) {
+    const hunter = fun < 454;
+    const data = new Map(model.state.modules.value).get(hunter ? 121 : 150);
+    const login = codec.unpack(hunter ? 'pb_hunter_arena_login' : 'pb_tournament_login', rawBinary(data));
+    const base = hunter ? login.hunter_arena : login.tournament?.base;
+    const rank = [452, 454].includes(fun);
+    const record = base?.[rank ? 'best_rank' : 'best_stage']?.find(x => x.day_index === currentDay);
+    return record ? Number(record.best_value) : rank ? 9999 : 0;
+  }
+  if (HERO_STAR_FUN_QUALITY.has(fun)) {
+    const targetQ = HERO_STAR_FUN_QUALITY.get(fun);
+    return (model.heroInfo?.hero_list ?? []).filter(h =>
+      heroBaseQuality(h.tid, h.quality, tables) === targetQ && Number(h.star ?? 0) >= param
+    ).length;
+  }
+  if (HERO_QUALITY_FUN_QUALITY.has(fun)) {
+    const targetQ = HERO_QUALITY_FUN_QUALITY.get(fun);
+    return (model.heroInfo?.hero_list ?? []).filter(h =>
+      heroBaseQuality(h.tid, h.quality, tables) === targetQ && Number(h.quality ?? 0) >= param
+    ).length;
+  }
+  if (fun === 435) {
+    const equips = readModuleList(model, 514, 'pb_fantasy_equip_login', 'equips', codec);
+    return equips.filter(e => Number(e.star ?? 0) >= param).length;
+  }
+  if (PET_STAR_FUN_QUALITY.has(fun)) {
+    const targetQ = PET_STAR_FUN_QUALITY.get(fun);
+    const pets = readModuleList(model, 158, 'pb_pet_develop_data', 'pets', codec);
+    return pets.filter(p => itemBaseQuality(p.tid, p.quality, tables) === targetQ && Number(p.star ?? 0) >= param).length;
+  }
+  if (PET_QUALITY_FUN_QUALITY.has(fun)) {
+    const targetQ = PET_QUALITY_FUN_QUALITY.get(fun);
+    const pets = readModuleList(model, 158, 'pb_pet_develop_data', 'pets', codec);
+    return pets.filter(p => itemBaseQuality(p.tid, p.quality, tables) === targetQ && Number(p.quality ?? 0) >= param).length;
+  }
+  if (ELVES_STAR_FUN_QUALITY.has(fun)) {
+    const targetQ = ELVES_STAR_FUN_QUALITY.get(fun);
+    const elves = readModuleList(model, 538, 'pb_elves_develop', 'elves', codec);
+    return elves.filter(e => itemBaseQuality(e.tid, e.quality, tables) === targetQ && Number(e.star ?? 0) >= param).length;
+  }
+  if (ELVES_QUALITY_FUN_QUALITY.has(fun)) {
+    const targetQ = ELVES_QUALITY_FUN_QUALITY.get(fun);
+    const elves = readModuleList(model, 538, 'pb_elves_develop', 'elves', codec);
+    return elves.filter(e => itemBaseQuality(e.tid, e.quality, tables) === targetQ && Number(e.quality ?? 0) >= param).length;
+  }
+  throw new GameError(5, 'Task progress needs an additional gameplay handler');
+}
 
 function statisticProgress(model, taskConfig, statExpand, resetType, currentDay, codec, tables) {
   if (!taskConfig || !Array.isArray(taskConfig.stat_expand)) throw new GameError(5, 'Sprint statistics are not configured');
@@ -76,23 +178,15 @@ export function createSprintService({ store, codec, tables, calendar, now = Date
         let progress;
         if(task.progress_type===2){
           progress=statisticProgress(model,task,cfg.stat_expand,cfg.reset_type,currentDay,codec,tables);
-        }else if(task.progress_fun===12)progress=model.role.level;
-        else if([452,453,454,455].includes(task.progress_fun)){
-          const hunter=task.progress_fun<454;
-          const data=new Map(model.state.modules.value).get(hunter?121:150);
-          const login=codec.unpack(hunter?'pb_hunter_arena_login':'pb_tournament_login',rawBinary(data));
-          const base=hunter?login.hunter_arena:login.tournament?.base;
-          const rank=[452,454].includes(task.progress_fun);
-          const record=base?.[rank?'best_rank':'best_stage']?.find(x=>x.day_index===currentDay);
-          // Match the client no-rank sentinel only after its explicit default is known.
-          progress=record?Number(record.best_value):rank?9999:0;
-        }else throw new GameError(5,'Task progress needs an additional gameplay handler');
+        }else{
+          progress=sprintFunctionProgress(model,db,task,cfg,currentDay,codec,tables);
+        }
         if(!Number.isFinite(progress)||(task.reverse?progress>cfg.task_count:progress<cfg.task_count))throw new GameError(311,'Task progress is insufficient');
         awards.push(...cfg.award);
         if(cfg.rank_score>0)awards.push([cfg.rank_score_item,cfg.rank_score]);
         db.prepare('INSERT INTO activity_claims VALUES (?,?,?,?,?)').run(model.state.roleId,request.act_id,cfg.tid,period,new Date(now()).toISOString());
       }
-      const res=grantResources(model,awards,tables),value={task_data:row,res};
+      const res=grantResources(model,awards,tables,{codec}),value={task_data:row,res};
       const updatedModules=new Map(model.state.modules.value);updatedModules.set(92,moduleBytes);model.state.modules.value=[...updatedModules];
       return {value,data:codec.pack('pb_sprint_rank_task_receive_rsp',value)};
     });

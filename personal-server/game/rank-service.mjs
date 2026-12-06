@@ -180,7 +180,7 @@ function configFor(tables, rankId) {
     config,
     type,
     reverse: Boolean(type?.is_reverse_rank),
-    minValue: BigInt(Math.max(0, Number(type?.min_rank_value ?? 0))),
+    minValue: BigInt(Math.max(0, Number(type?.min_rank_value ?? 0), Number(config?.min_valid_score ?? 0))),
     showCount,
     maxRank: rawMaxRank > 0 ? Math.min(1000000, rawMaxRank) : Math.max(showCount, 5000)
   };
@@ -298,22 +298,65 @@ function addMinigameScore(scores, rankTables, rankId, rawScore, { allowZero = fa
   if (prev === undefined || value > prev) scores.set(id, value);
 }
 
-function totalRecruitCount(model, codec, gameTables) {
+// OpenServerSprintTable.SprintUseItemAddScore (type=53, act=180015, rank_type=269):
+// 2002 (stat 1, normal draw) = +1, 3002 (stat 2, elite draw) = +2,
+// 808002 (stat 226, artifact/destiny draw) = +4, 174302 (stat 230, SP draw) = +8,
+// 817002 (stat 233, demigod draw) = +10, 835802 (hundred_draw_act_state) = +8.
+const RECRUIT_STAT_SPRINT_WEIGHTS = new Map([
+  ['1', 1],
+  ['2', 2],
+  ['226', 4],
+  ['230', 8],
+  ['233', 10]
+]);
+const HUNDRED_DRAW_SPRINT_WEIGHT = 8;
+const SPRINT_RECRUIT_RANK_ID = 269;
+
+function hundredDrawTotal(db, roleId) {
+  if (!db) return 0;
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hundred_draw_act_state'").get()) return 0;
+    const row = db.prepare('SELECT SUM(CAST(cumulative_draw_times AS INTEGER)) AS total FROM hundred_draw_act_state WHERE role_id=?').get(roleId);
+    const total = Number(row?.total ?? 0);
+    return Number.isSafeInteger(total) && total > 0 ? total : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function recruitStatRows(model, codec, gameTables) {
   try {
     const roleStats = [...(gameTables?.CountStatistics?.values?.() ?? [])]
       .filter(row => !row.custom_login && Number(row.type) === 0);
     const slot = roleStats.findIndex(row => Number(row.tid) === 1) + 1;
-    if (slot <= 0) return 0;
+    if (slot <= 0) return [];
     const mod = new Map(model.state.modules.value).get(21);
     const payload = mod?.value?.[slot];
-    if (payload == null) return 0;
+    if (payload == null) return [];
     const data = codec.unpack('pb_count_statics_data', rawBinary(payload));
-    let total = 0;
-    for (const row of data.list ?? []) total += Math.max(0, Number(row?.total ?? 0));
-    return total;
+    return Array.isArray(data.list) ? data.list : [];
   } catch {
-    return 0;
+    return [];
   }
+}
+
+function totalRecruitCount(model, db, codec, gameTables) {
+  let total = 0;
+  for (const row of recruitStatRows(model, codec, gameTables)) {
+    total += Math.max(0, Number(row?.total ?? 0));
+  }
+  return total + hundredDrawTotal(db, model.state.roleId);
+}
+
+function recruitSprintScore(model, db, codec, gameTables) {
+  let score = 0;
+  for (const row of recruitStatRows(model, codec, gameTables)) {
+    const count = Math.max(0, Number(row?.total ?? 0));
+    const weight = RECRUIT_STAT_SPRINT_WEIGHTS.get(String(row?.id ?? '')) ?? 1;
+    score += count * weight;
+  }
+  score += hundredDrawTotal(db, model.state.roleId) * HUNDRED_DRAW_SPRINT_WEIGHT;
+  return score;
 }
 
 function hunterArenaScore(db, roleId) {
@@ -681,9 +724,13 @@ export function createRankService({
         if (tables?.configs?.has?.(id)) scores.set(id, BigInt(pvpScore));
       }
     }
-    const recruitTotal = totalRecruitCount(model, codec, gameTables);
+    const recruitTotal = totalRecruitCount(model, db, codec, gameTables);
     if (Number.isSafeInteger(recruitTotal) && recruitTotal > 0 && tables?.configs?.has?.(23)) {
       scores.set(23, BigInt(recruitTotal));
+    }
+    const sprintRecruit = recruitSprintScore(model, db, codec, gameTables);
+    if (Number.isSafeInteger(sprintRecruit) && sprintRecruit > 0 && tables?.configs?.has?.(SPRINT_RECRUIT_RANK_ID)) {
+      scores.set(SPRINT_RECRUIT_RANK_ID, BigInt(sprintRecruit));
     }
     const huntScore = treasureHuntScore(db, model.state.roleId);
     if (Number.isSafeInteger(huntScore) && huntScore > 0 && tables?.configs?.has?.(RANK_IDS.TREASURE_HUNT)) {
