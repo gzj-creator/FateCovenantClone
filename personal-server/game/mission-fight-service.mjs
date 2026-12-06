@@ -532,6 +532,21 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       }
     }
   }
+  if (Number.isFinite(config.defenderTotalHp) && config.defenderTotalHp > 0 && rawDefenders.length > 0) {
+    const targetTotal = Math.max(rawDefenders.length, Math.floor(config.defenderTotalHp));
+    const baseSum = rawDefenders.reduce((sum, unit) => sum + Math.max(1, Number(unit.max_hp ?? 1)), 0);
+    let allocated = 0;
+    for (let i = 0; i < rawDefenders.length; i += 1) {
+      const unit = rawDefenders[i];
+      const share = i === rawDefenders.length - 1
+        ? Math.max(1, targetTotal - allocated)
+        : Math.max(1, Math.floor((Math.max(1, Number(unit.max_hp ?? 1)) / baseSum) * targetTotal));
+      unit.max_hp = share;
+      unit.hp = share;
+      unit.final_hp = share;
+      allocated += share;
+    }
+  }
   const defenders = rawDefenders;
   const fightTid = Number(config.mission.fight ?? 0);
   const seed = battleSeed(mission.missionId, fightTid, model.state.roleId);
@@ -732,7 +747,7 @@ function combinedChanges(...groups) {
 
 export const MISSION_FIGHT_COMMAND_TYPES = Object.freeze([201, 202, 203, 204, 207, 213, 503, 506]);
 
-export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, peakTowerBattle = null, onSettlementCommitted = null, combatSnapshot }) {
+export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, peakTowerBattle = null, pitLordBattle = null, onSettlementCommitted = null, combatSnapshot }) {
   const log = event => { try { logger(event); } catch {} };
   let pending = null, lastReport = null, lastSettlement = null, fightIds = 0;
 
@@ -862,7 +877,17 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     // stream the scene stalls on a nil FightStepScheduler, so refuse until report playback exists.
     if (!playbackEnabled) throw new GameError(5, 'Mission fight playback is not implemented yet');
     const combat = combatSnapshot?.();
+    if (pitLordBattle && pitLordBattle.matches(request)) {
+      if (peakTowerBattle) peakTowerBattle.exit();
+      if (eliteBattle) eliteBattle.exit();
+      const pit = pitLordBattle.start(request, combat);
+      pending = null;
+      lastSettlement = null;
+      lastReport = pit.report ?? null;
+      return { value: pit.value, data: pit.data };
+    }
     if (peakTowerBattle && peakTowerBattle.matches(request)) {
+      if (pitLordBattle) pitLordBattle.exit();
       if (eliteBattle) eliteBattle.exit();
       const applyTower = tower => {
         pending = null;
@@ -877,6 +902,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     // own module owns progress, stamina and rewards, so hand the request over
     // before the journey payload is decoded.
     if (eliteBattle && eliteBattle.matches(request)) {
+      if (pitLordBattle) pitLordBattle.exit();
       if (peakTowerBattle) peakTowerBattle.exit();
       const elite = eliteBattle.start(request, combat);
       pending = null;
@@ -975,6 +1001,14 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
   }
 
   function settlement(bytes) {
+    if (pitLordBattle && pitLordBattle.hasPending()) return pitLordBattle.settlement(bytes);
+    if (pitLordBattle && !pending && !peakTowerBattle?.hasPending?.() && !eliteBattle?.hasPending?.() && bytes?.length) {
+      try {
+        if (Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0) === 99 && pitLordBattle.hasLastSettlement()) {
+          return pitLordBattle.settlement(bytes);
+        }
+      } catch {}
+    }
     if (peakTowerBattle && peakTowerBattle.hasPending()) return peakTowerBattle.settlement(bytes);
     if (peakTowerBattle && !pending && !eliteBattle?.hasPending?.() && bytes?.length) {
       try {
@@ -1022,6 +1056,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     let request;
     try { request = codec.unpack('pb_fight_exit', bytes); } catch {}
     const isForce = Boolean(request?.is_force);
+    if (pitLordBattle) pitLordBattle.exit();
     if (peakTowerBattle) peakTowerBattle.exit();
     if (eliteBattle) eliteBattle.exit();
     // OnLeave sends a forced exit even when Fight.exit disables the exit

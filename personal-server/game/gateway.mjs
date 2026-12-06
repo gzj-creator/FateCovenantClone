@@ -169,6 +169,7 @@ import { createDestinyService } from './destiny-service.mjs';
 import { createEliteMissionService } from './elite-mission-service.mjs';
 import { createEliteMissionBattle } from './elite-mission-battle.mjs';
 import { createPeakTowerBattle } from './peak-tower-battle.mjs';
+import { createPitLordBattle } from './pit-lord-battle.mjs';
 import { createPeakTowerService, PEAK_TOWER_MODULE } from './peak-tower-service.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
 import { createSwapArenaService } from './swap-arena-service.mjs';
@@ -198,7 +199,7 @@ import { createGeneralDungeonService } from './general-dungeon-service.mjs';
 import { readGeneralDungeonTables } from '../config/general-dungeon-tables.mjs';
 import { createFameHallService } from './fame-hall-service.mjs';
 import { createWorldBossService } from './world-boss-service.mjs';
-import { createPitLordService } from './pit-lord-service.mjs';
+import { createPitLordService, PIT_LORD_MODULE_ID } from './pit-lord-service.mjs';
 import { createRedCliffService } from './red-cliff-service.mjs';
 import { readRedCliffTables } from '../config/dungeon-activity-tables.mjs';
 import { createTowerDefenseService } from './tower-defense-service.mjs';
@@ -985,7 +986,7 @@ export function createLocalGame({
   // recovered from FameHallCmd.lua; the boss groups keep their own SQLite state.
   const fameHall = createFameHallService({ store, codec, gameTables: tables, artifact, now: clock, logger });
   const worldBoss = createWorldBossService({ store, codec, gameTables: tables, now: clock, logger });
-  const pitLord = createPitLordService({ store, codec, gameTables: tables, now: clock, logger });
+  const pitLord = createPitLordService({ store, codec, gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, now: clock, logger });
   // RedCliffCmd 55001-55004. ETF requests; state and claim bits live in the
   // shared dungeon activity tables so a restart keeps progress.
   const redCliff = createRedCliffService({ store, codec, tables: readRedCliffTables(), gameTables: tables, logger, now: clock, random });
@@ -1349,6 +1350,7 @@ export function createLocalGame({
     modules.set(121, binary(hunterArena.loginPayload()));
     modules.set(546, binary(bonusDraw.loginPayload(loginSeconds)));
     modules.set(553, binary(minigameAct.spiritLoginPayload(state.roleId)));
+    modules.set(PIT_LORD_MODULE_ID, binary(pitLord.loginPayload(state.roleId)));
     modules.set(554, binary(actReward.onesRewardLoginPayload(state.roleId)));
     modules.set(560, binary(minigameAct.homelandLoginPayload(state.roleId)));
     modules.set(561, binary(minigameAct.homelandAlbumLoginPayload(state.roleId)));
@@ -1860,6 +1862,7 @@ export function createLocalGame({
       combatSnapshot,
       eliteBattle: createEliteMissionBattle({ store, codec, logger: log, now: clock, enemyProvider: eliteEnemies }),
       peakTowerBattle: createPeakTowerBattle({ store, codec, peakTower, logger: log, now: clock }),
+      pitLordBattle: createPitLordBattle({ store, codec, pitLord, logger: log, now: clock }),
       // BATTLE-REPORT: every committed journey win becomes the pass record that
       // ReportCmd 211 lists. pass_tid is the FightTable row the battle reported
       // (pb_fight_report.tid) and id is the cleared mission id.

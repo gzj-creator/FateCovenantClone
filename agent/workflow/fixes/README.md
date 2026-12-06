@@ -10,6 +10,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 
 | 编号 | 故障 | 本文档 | 本轮结论 |
 |---|---|---|---|
+| PL1 | 深渊首领（`PitLord`）点击开始挑战报配置出错（`201` 缺分流/表资产与全链路接线核查） | [pit-lord-battle-and-wiring-20261206.md](pit-lord-battle-and-wiring-20261206.md) | 提取 32 场 `PitLordFightTable`（`9500001..9500032`）、新增 `pit-lord-battle.mjs`（`type=99` `201/207` + `pb_pit_lord_fight_rsp`）、NPC 技能加载器兼容全 `type=2` 首领、补齐登录模块 `530` 四首领进度/进度奖/`gameDayIndex`/`free_award` 时间戳与真实 `RankTable` `113/114/171/172/228` 榜单同步；定向 28/28 + 战斗技能 526/526 + `check:command-dispatch` 通过，合入 `main` 并部署命运一服，待 APK 真机验收 |
 | RK3 | 蜜雪儿蛋糕小店累计积分 5631+ 未上榜与梦中小屋/同类动态复合榜同步（`2000 [439]` / `[[416, day]]` / `[[402, 1085008, 1]]`） | [activity-leaderboard-rules-20261206.md](activity-leaderboard-rules-20261206.md) | `collectMinigameScores` 改按 `act_key` 前缀路由并兼容相对开服 `day`、`collectExplorationActScores` 同步 `homeland_act` 幸福值至 `402/392`、全量 `authoritativeScores` 仅对 42 个无碰撞 `TypeConfig`-only 榜号镜像 `Config.type` 且复合 `periodKey` 回退 `default`；29/29 通过并部署命运一服，待 APK 真机验收 |
 | W1 | 余额充值联调 | [wallet-balance.md](wallet-balance.md) | 代码无需改动；组件/临时集成已覆盖，缺用户真实购买与视觉确认 |
 | VC1 / EN2 | 累充宝藏 11 级 `0/2000` 无法领奖（`82701`）与今日消耗体力任务不累计（槽 `40`） | [vip-city-and-stamina-stat-20261206.md](vip-city-and-stamina-stat-20261206.md) | 导出 `VipTable`、接入 `1001900` 发放与幂等回填及 `82701` 重建；`consumeResources` 补写槽 `40/10001290000` 并推 `2000`；50/50 测试通过并上线一服（`29622` 已回填），待 APK 真机验收 |

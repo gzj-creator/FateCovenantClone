@@ -35,17 +35,18 @@ function sourcedNormal(id, compatibility) {
   };
 }
 
-export function selectFightActionIds(abilityIds) {
+export function selectFightActionIds(abilityIds, { allowActiveFallback = false } = {}) {
   const types = readFightAbilityTypes();
-  const abilityId = abilityIds.find(id => types.get(id)?.type === 1);
   const activeAbilityId = abilityIds.find(id => types.get(id)?.type === 2 && !isTianjiAbility(id)) ?? null;
+  const abilityId = abilityIds.find(id => types.get(id)?.type === 1)
+    ?? (allowActiveFallback ? activeAbilityId : null);
   const tianjiAbilityId = abilityIds.find(isTianjiAbility) ?? null;
   if (!abilityId) fail(5, 'Battle normal action configuration missing');
   return { abilityId, activeAbilityId, tianjiAbilityId };
 }
 
 export function buildNpcSkillLoadout(abilityIds) {
-  const actions = selectFightActionIds(abilityIds);
+  const actions = selectFightActionIds(abilityIds, { allowActiveFallback: true });
   const normal = sourcedNormal(actions.abilityId);
   return { ...actions, skills: normal?.implementation.tianjiGain === 0 ? [normal] : [] };
 }

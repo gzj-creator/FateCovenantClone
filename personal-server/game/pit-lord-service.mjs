@@ -2,6 +2,10 @@ import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readPitLordTables } from '../config/pit-lord-tables.mjs';
+import { gameDayIndex } from './time.mjs';
+
+export const PIT_LORD_MODULE_ID = 530;
+export const PIT_LORD_BOARD_RANK_IDS = Object.freeze([113, 114, 171, 172, 228]);
 
 // PitLordCmd.lua routes all four commands through EncodeErl, so every request
 // is an empty ETF argument list. Ranking state reuses the BATTLE-RANK SQLite
@@ -67,14 +71,51 @@ function ensureTables(db) {
   `);
 }
 
-function readState(db, roleId) {
+function initialLordsByTid(tables) {
+  const byLord = new Map();
+  for (const row of tables.levels.values()) {
+    const lordId = Number(row.lord);
+    const tid = Number(row.tid);
+    const current = byLord.get(lordId);
+    if (!current || tid < current.level_id) {
+      byLord.set(lordId, { level_id: tid, level_max_award: 0, max_damage: '0' });
+    }
+  }
+  return Object.fromEntries([...byLord.entries()].sort((a, b) => a[0] - b[0]).map(([id, entry]) => [String(id), entry]));
+}
+
+function normalizeState(raw, tables) {
+  const defaults = initialLordsByTid(tables);
+  const lords = {};
+  const existingLords = raw?.lords && typeof raw.lords === 'object' ? raw.lords : {};
+  for (const [lordKey, def] of Object.entries(defaults)) {
+    const saved = existingLords[lordKey];
+    const savedLevelId = Number(saved?.level_id ?? def.level_id);
+    const validLevel = tables.levels.has(savedLevelId) ? savedLevelId : def.level_id;
+    lords[lordKey] = {
+      level_id: validLevel,
+      level_max_award: Math.max(0, Number(saved?.level_max_award ?? 0)),
+      max_damage: String(saved?.max_damage ?? '0')
+    };
+  }
+  return {
+    settles: raw?.settles && typeof raw.settles === 'object' ? raw.settles : {},
+    freeAwardDay: Number(raw?.freeAwardDay ?? 0),
+    freeAwardAt: Number(raw?.freeAwardAt ?? 0),
+    lastFightDayIndex: Number(raw?.lastFightDayIndex ?? raw?.lastFightDay ?? 0),
+    lastSettleDay: Number(raw?.lastSettleDay ?? 0),
+    lords
+  };
+}
+
+function readState(db, roleId, tables) {
   const row = db.prepare('SELECT state_json FROM pit_lord_state WHERE role_id=?').get(roleId);
-  if (!row) return { settles: {}, freeAwardDay: 0 };
+  if (!row) return normalizeState(null, tables);
   const parsed = JSON.parse(row.state_json);
   if (!parsed || typeof parsed !== 'object' || !parsed.settles || typeof parsed.settles !== 'object') {
     fail(CODE_STATE, 'PitLord state is corrupt');
   }
-  return parsed;
+  return normalizeState(parsed, tables);
 }
 
 function writeState(db, roleId, state, nowMs) {
@@ -209,7 +250,7 @@ export function createPitLordService({
     const result = grantResources(model, awards, resourceTables(), { codec });
     db.prepare("INSERT INTO reward_claims(role_id,claim_type,claim_key,created_at) VALUES(?,'pit_lord_rank_award',?,?)")
       .run(model.state.roleId, claimKey, iso(now()));
-    const state = readState(db, model.state.roleId);
+    const state = readState(db, model.state.roleId, tables);
     state.settles[String(day)] = { rank, group, award: true, reissue };
     state.lastSettleDay = day;
     writeState(db, model.state.roleId, state, now());
@@ -218,18 +259,176 @@ export function createPitLordService({
   }
 
   function statePb(day, db, roleId) {
-    const state = readState(db, roleId);
+    const state = readState(db, roleId, tables);
     const settle = state.settles[String(day)];
-    const lords = [...tables.levels.values()].slice(0, 4).map(row => ({
-      level_id: Number(row.tid), level_max_award: 0, max_damage: String(0)
-    }));
+    const lords = Object.keys(state.lords)
+      .map(Number)
+      .sort((a, b) => a - b)
+      .map(lordId => {
+        const entry = state.lords[String(lordId)];
+        return {
+          level_id: Number(entry.level_id),
+          level_max_award: Number(entry.level_max_award ?? 0),
+          max_damage: String(entry.max_damage ?? '0')
+        };
+      });
+    const nowSec = Math.floor(now() / 1000);
+    const freeAwardAt = Number(state.freeAwardAt ?? 0);
+    const freeAwardValue = freeAwardAt > 0
+      ? freeAwardAt
+      : (Number(state.freeAwardDay) === dayIndex() ? nowSec : 0);
+    const settleList = settle
+      ? [{ day_index: String(day), rank: Number(settle.rank ?? 0), award: Boolean(settle.award) }]
+      : [];
     return {
       lords,
-      settle_award: [{ day_index: String(settle ? day : 0), rank: Number(settle?.rank ?? 0), award: Boolean(settle?.award) }],
+      settle_award: settleList,
       cross_settle_award: [],
-      last_fight_day_index: String(state.lastFightDay ?? 0),
-      free_award: String(state.freeAwardDay === day ? 1 : 0)
+      last_fight_day_index: String(state.lastFightDayIndex ?? 0),
+      free_award: String(freeAwardValue)
     };
+  }
+
+  function loginPayload(roleId) {
+    return store.inspect(db => {
+      ensureTables(db);
+      return codec.pack('pb_pit_lord_sys', statePb(latestSettledDay(), db, roleId));
+    });
+  }
+
+  function stateFor(roleId) {
+    return store.inspect(db => {
+      ensureTables(db);
+      return readState(db, roleId, tables);
+    });
+  }
+
+  function nextLevelForLord(lordId, currentLevelId) {
+    const levels = [...tables.levels.values()]
+      .filter(row => Number(row.lord) === Number(lordId))
+      .sort((a, b) => Number(a.tid) - Number(b.tid));
+    const idx = levels.findIndex(row => Number(row.tid) === Number(currentLevelId));
+    if (idx >= 0 && idx + 1 < levels.length) return Number(levels[idx + 1].tid);
+    return null;
+  }
+
+  function progressAwardsForLevel(levelId) {
+    return [...tables.progressAwards.values()]
+      .filter(row => Number(row.level) === Number(levelId))
+      .sort((a, b) => Number(a.tid) - Number(b.tid));
+  }
+
+  function upsertBoardRanks(db, roleId, serverId, damageBigInt, nowSec) {
+    const scopeKey = `server:${serverId}`;
+    const periodKey = 'persistent';
+    const selectStmt = db.prepare(`SELECT value FROM rank_entries
+      WHERE rank_id=? AND scope_key=? AND period_key=? AND participant_id=?`);
+    const upsertStmt = db.prepare(`INSERT INTO rank_entries
+      (rank_id,scope_key,period_key,participant_id,server_id,value,extra,updated_at)
+      VALUES(?,?,?,?,?,?,?,?)
+      ON CONFLICT(rank_id,scope_key,period_key,participant_id) DO UPDATE SET
+        value=excluded.value,updated_at=excluded.updated_at`);
+    for (const rankId of PIT_LORD_BOARD_RANK_IDS) {
+      const existing = selectStmt.get(rankId, scopeKey, periodKey, String(roleId));
+      const prev = existing ? BigInt(existing.value) : 0n;
+      const best = damageBigInt > prev ? damageBigInt : prev;
+      upsertStmt.run(rankId, scopeKey, periodKey, String(roleId), serverId, best.toString(), Buffer.alloc(0), nowSec);
+    }
+    const rows = db.prepare(`SELECT participant_id FROM rank_entries
+      WHERE rank_id=? AND scope_key=? AND period_key=?
+      ORDER BY CAST(value AS INTEGER) DESC, participant_id ASC`)
+      .all(PIT_LORD_BOARD_RANK_IDS[0], scopeKey, periodKey);
+    const idx = rows.findIndex(row => String(row.participant_id) === String(roleId));
+    return idx >= 0 ? idx + 1 : 0;
+  }
+
+  function recordFightResult({ levelId, turnDamage }) {
+    const level = tables.levels.get(Number(levelId));
+    if (!level) fail(CODE_STATE, `PitLord level configuration is missing (${levelId})`);
+    const damageBig = BigInt(Math.max(0, Math.floor(Number(turnDamage ?? 0))));
+    return store.transaction((model, db) => {
+      ensureTables(db);
+      const roleId = model.state.roleId;
+      const serverId = Number(model.state.serverId ?? 1);
+      const nowMs = now();
+      const nowSec = Math.floor(nowMs / 1000);
+      const todayGameDay = gameDayIndex(nowSec);
+      const openDay = dayIndex(nowMs);
+      const state = readState(db, roleId, tables);
+      const lordKey = String(level.lord);
+      const lordState = state.lords[lordKey] ?? { level_id: Number(level.tid), level_max_award: 0, max_damage: '0' };
+
+      if (Number(level.tid) > Number(lordState.level_id)) {
+        fail(CODE_STATE, `PitLord level is not unlocked (current ${lordState.level_id}, requested ${level.tid})`);
+      }
+
+      const newlyClaimedTids = [];
+      const rewardPairs = [];
+      let maxAwardTid = Number(lordState.level_max_award ?? 0);
+      for (const row of progressAwardsForLevel(level.tid)) {
+        const tid = Number(row.tid);
+        const threshold = BigInt(Math.max(0, Number(row.damage_value ?? 0)));
+        if (tid > maxAwardTid && damageBig >= threshold) {
+          newlyClaimedTids.push(tid);
+          maxAwardTid = tid;
+          for (const pair of pairs(row.award, `PitLord progress award ${tid}`)) {
+            rewardPairs.push(pair);
+          }
+        }
+      }
+
+      const granted = rewardPairs.length
+        ? grantResources(model, rewardPairs, resourceTables(), { codec })
+        : { changes: [] };
+
+      const prevMaxDamage = BigInt(lordState.max_damage ?? '0');
+      const nextMaxDamage = damageBig > prevMaxDamage ? damageBig : prevMaxDamage;
+      lordState.level_max_award = maxAwardTid;
+      lordState.max_damage = nextMaxDamage.toString();
+
+      const maxHpBig = BigInt(Math.max(0, Number(level.max_hp ?? 0)));
+      if (!level.is_endless && maxHpBig > 0n && damageBig >= maxHpBig && Number(level.tid) === Number(lordState.level_id)) {
+        const nextTid = nextLevelForLord(level.lord, level.tid);
+        if (nextTid) lordState.level_id = nextTid;
+      }
+
+      state.lords[lordKey] = lordState;
+      state.lastFightDayIndex = todayGameDay;
+      writeState(db, roleId, state, nowMs);
+
+      if (damageBig > 0n) {
+        const scope = `pit-lord:${openDay}`, period = `day:${openDay}`;
+        const existing = db.prepare(`SELECT value FROM rank_entries
+          WHERE rank_id=? AND scope_key=? AND period_key=? AND participant_id=?`)
+          .get(PIT_LORD_RANK_ID, scope, period, String(roleId));
+        const prevDaily = existing ? BigInt(existing.value) : 0n;
+        const bestDaily = damageBig > prevDaily ? damageBig : prevDaily;
+        db.prepare(`INSERT INTO rank_entries
+          (rank_id,scope_key,period_key,participant_id,server_id,value,extra,updated_at)
+          VALUES(?,?,?,?,?,?,?,?)
+          ON CONFLICT(rank_id,scope_key,period_key,participant_id) DO UPDATE SET
+            value=excluded.value,updated_at=excluded.updated_at`)
+          .run(PIT_LORD_RANK_ID, scope, period, String(roleId), serverId, bestDaily.toString(), Buffer.alloc(0), nowSec);
+      }
+      const rank = damageBig > 0n ? upsertBoardRanks(db, roleId, serverId, nextMaxDamage, nowSec) : 0;
+      const lordSys = statePb(latestSettledDay(), db, roleId);
+      const value = {
+        lord: lordSys,
+        award_progress_tid: newlyClaimedTids,
+        rank,
+        res: { changes: granted.changes, is_overflow: false },
+        turn_damage: damageBig.toString()
+      };
+      log({
+        event: 'pit_lord_fight_recorded',
+        levelId: Number(level.tid),
+        nextLevelId: lordState.level_id,
+        turnDamage: damageBig.toString(),
+        awardProgressTids: newlyClaimedTids,
+        rank
+      });
+      return { value, data: codec.pack('pb_pit_lord_fight_rsp', value) };
+    });
   }
 
   function rankAward(input, reissue = false) {
@@ -245,13 +444,20 @@ export function createPitLordService({
   function freeAward() {
     return store.transaction((model, db) => {
       ensureTables(db);
-      const day = dayIndex(), state = readState(db, model.state.roleId);
-      if (Number(state.freeAwardDay) === day) fail(CODE_STATE, 'PitLord free award was already received');
+      const nowMs = now();
+      const nowSec = Math.floor(nowMs / 1000);
+      const day = dayIndex(nowMs);
+      const todayGameDay = gameDayIndex(nowSec);
+      const state = readState(db, model.state.roleId, tables);
+      const alreadyClaimedToday = (Number(state.freeAwardAt) > 0 && gameDayIndex(Number(state.freeAwardAt)) === todayGameDay)
+        || Number(state.freeAwardDay) === day;
+      if (alreadyClaimedToday) fail(CODE_STATE, 'PitLord free award was already received');
       const awards = pairs(constant.free_award, 'PitLord free reward');
       if (!awards.length) fail(CODE_STATE, 'PitLord free reward configuration is missing');
       const result = grantResources(model, awards, resourceTables(), { codec });
       state.freeAwardDay = day;
-      writeState(db, model.state.roleId, state, now());
+      state.freeAwardAt = nowSec;
+      writeState(db, model.state.roleId, state, nowMs);
       log({ event: 'pit_lord_free_award_committed', day, awards });
       return { value: { changes: result.changes }, data: codec.pack('pb_res_to_client', { changes: result.changes, is_overflow: false }) };
     });
@@ -270,7 +476,8 @@ export function createPitLordService({
   }
 
   return {
-    supports, execute, recordDamage, snapshot, historyRankList,
-    dayIndex, rankGroup, tables
+    moduleId: PIT_LORD_MODULE_ID,
+    supports, execute, recordDamage, recordFightResult, loginPayload, stateFor,
+    snapshot, historyRankList, dayIndex, rankGroup, tables
   };
 }
