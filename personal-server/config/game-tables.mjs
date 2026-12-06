@@ -216,6 +216,9 @@ export function readGameTables() {
       HandbookShow: 'SkinHandbookShow', Increase: 'SkinIncrease',
       Show: 'SkinShow', AttrParam: 'SkinAttrParam', Attr: 'SkinAttr', Skin: 'Skin'
     }),
+    ...pick(readGeneratedTables(table('FashionTable.data.lua.json'), ['Fashion', 'Lv', 'Show']), {
+      Fashion: 'Fashion', FashionLv: 'FashionLv', FashionShow: 'FashionShow'
+    }),
     ...pick(readGeneratedTables(table('PlayerDataTable.data.lua.json'), ['Type', 'Block', 'Func']), {
       Type: 'PlayerDataType', Block: 'PlayerDataBlock', Func: 'PlayerDataFunc'
     }),
