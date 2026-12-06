@@ -335,18 +335,51 @@ export function createMissionExtraService({
     return { tid: String(tid), new_num: next.toString(), diff_num: String(delta) };
   }
 
-  // 505 mission_energy_exchange: consume one source item and grant the
-  // configured stamina amount, subject to EnergyConst.limit and EnergyConst.max.
+  async function parseEnergyExchangePayload(bytes) {
+    const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes ?? []);
+    if (!buffer.length) throw new GameError(1, 'Invalid energy exchange payload');
+    let decoded;
+    try {
+      decoded = await decodeEtf(buffer);
+    } catch {
+      throw new GameError(1, 'Invalid energy exchange payload');
+    }
+    const raw = decoded?.value ?? decoded;
+    if (Array.isArray(raw)) {
+      if (raw.length === 1) {
+        const tid = Number(raw[0]);
+        if (!Number.isSafeInteger(tid) || tid <= 0) throw new GameError(1, 'Invalid energy exchange payload');
+        return { tid, count: 1 };
+      }
+      if (raw.length === 2) {
+        const tid = Number(raw[0]);
+        const count = Number(raw[1]);
+        if (!Number.isSafeInteger(tid) || tid <= 0 || !Number.isSafeInteger(count) || count <= 0) {
+          throw new GameError(1, 'Invalid energy exchange payload');
+        }
+        return { tid, count };
+      }
+      throw new GameError(1, 'Invalid energy exchange payload');
+    }
+    const tid = Number(raw);
+    if (!Number.isSafeInteger(tid) || tid <= 0) throw new GameError(1, 'Invalid energy exchange payload');
+    return { tid, count: 1 };
+  }
+
+  // 505 mission_energy_exchange: client EnergyBuyForm sends ETF [energyTid, count]
+  // (e.g. [100012900, 2]). Consume `count` source items (e.g. bread 122702) and
+  // grant `rate * count` stamina, capped by EnergyConst.max (3000) per
+  // EnergyRes.GetEnergyMaxUseNum.
   async function exchangeEnergy(bytes) {
-    const tid = await optionalEtfInteger(bytes, 'Invalid energy exchange payload');
-    if (tid === null) throw new GameError(1, 'Invalid energy exchange payload');
+    const { tid, count } = await parseEnergyExchangePayload(bytes);
     const entry = energyEntry(tid);
     if (!entry) throw new GameError(5, 'Energy exchange configuration is missing');
     const energyTid = positive(entry.tid, 'Energy exchange configuration is invalid');
     const src = positive(entry.src, 'Energy exchange source is not configured');
     const rate = positive(entry.rate, 'Energy exchange rate is not configured');
-    const limit = nonNegative(entry.limit, 'Energy exchange limit is not configured');
     const maximum = nonNegative(entry.max, 'Energy exchange maximum is not configured');
+    const totalGain = rate * count;
+    if (!Number.isSafeInteger(totalGain) || totalGain <= 0) throw new GameError(1, 'Invalid energy exchange payload');
     const clock = Number(now());
     const dayKey = localDayKey(clock), updatedAt = new Date(clock).toISOString();
 
@@ -356,20 +389,19 @@ export function createMissionExtraService({
         .get(model.state.roleId, dayKey, energyTid);
       const exchangeNum = Number(row?.exchange_num ?? 0), energyNum = Number(row?.energy_num ?? 0);
       if (!Number.isSafeInteger(exchangeNum) || !Number.isSafeInteger(energyNum)) throw new GameError(5, 'Energy exchange record is invalid');
-      if (limit > 0 && energyNum + rate > limit) throw new GameError(5, 'Energy exchange daily limit reached');
       const current = staminaBalance(model, energyTid);
-      if (maximum > 0 && current + BigInt(rate) > BigInt(maximum)) throw new GameError(5, 'Energy is already at its maximum');
-      const spent = consumeResources(model, [[src, 1]]);
-      const gained = applyStamina(model, energyTid, rate);
+      if (maximum > 0 && current + BigInt(totalGain) > BigInt(maximum)) throw new GameError(5, 'Energy is already at its maximum');
+      const spent = consumeResources(model, [[src, count]]);
+      const gained = applyStamina(model, energyTid, totalGain);
       if (row) {
         db.prepare('UPDATE ' + ENERGY_EXCHANGE_TABLE + ' SET exchange_num=?,energy_num=?,updated_at=? WHERE role_id=? AND day_key=? AND energy_tid=?')
-          .run(exchangeNum + 1, energyNum + rate, updatedAt, model.state.roleId, dayKey, energyTid);
+          .run(exchangeNum + count, energyNum + totalGain, updatedAt, model.state.roleId, dayKey, energyTid);
       } else {
         db.prepare('INSERT INTO ' + ENERGY_EXCHANGE_TABLE + ' VALUES (?,?,?,?,?,?)')
-          .run(model.state.roleId, dayKey, energyTid, 1, rate, updatedAt);
+          .run(model.state.roleId, dayKey, energyTid, count, totalGain, updatedAt);
       }
       const value = { changes: mergeChanges(spent.changes, [gained]), is_overflow: false };
-      log({ event: 'mission_energy_exchanged', energyTid, src, rate, exchangeNum: exchangeNum + 1, dayKey });
+      log({ event: 'mission_energy_exchanged', energyTid, src, count, rate, totalGain, exchangeNum: exchangeNum + count, dayKey });
       return { value, data: codec.pack('pb_res_to_client', value) };
     });
   }

@@ -117,55 +117,49 @@ test('504 SQLite failure inside the transaction leaves no claim row and no rewar
   assert.equal(amount(env.store, 122702), 0n);
 });
 
-test('505 energy exchange consumes one source item and respects the stamina cap and daily limit', async t => {
+test('505 energy exchange supports [tid, count] batch bread use and respects EnergyConst.max', async t => {
   const env = setup(t);
-  setResource(env.store, 122702, 5);
+  setResource(env.store, 122702, 50);
   setResource(env.store, 100012900, 100);
   const first = codec.unpack('pb_res_to_client', (await env.service.execute(505, await encodeEtf([100012900]))).data);
   assert.deepEqual(first.changes.map(change => [change.tid, change.diff_num]), [['122702', '-1'], ['100012900', '50']]);
   assert.equal(amount(env.store, 100012900), 150n);
-  assert.equal(amount(env.store, 122702), 4n);
+  assert.equal(amount(env.store, 122702), 49n);
+
+  // Real client EnergyBuyForm sends [energyTid, count] (e.g. [100012900, 2]).
+  const batch = codec.unpack('pb_res_to_client', (await env.service.execute(505, await encodeEtf([100012900, 2]))).data);
+  assert.deepEqual(batch.changes.map(change => [change.tid, change.diff_num]), [['122702', '-2'], ['100012900', '100']]);
+  assert.equal(amount(env.store, 100012900), 250n);
+  assert.equal(amount(env.store, 122702), 47n);
 
   // The source item tid resolves the same EnergyConst row.
   await env.service.execute(505, await encodeEtf([122702]));
-  assert.equal(amount(env.store, 100012900), 200n);
+  assert.equal(amount(env.store, 100012900), 300n);
 
-  // EnergyConst.max caps the stamina balance.
-  setResource(env.store, 100012900, 2990);
-  await assert.rejects(async () => env.service.execute(505, await encodeEtf([100012900])), error => error.code === 5);
-  assert.equal(amount(env.store, 100012900), 2990n);
+  // Large batch (> 800 stamina) succeeds up to EnergyConst.max (3000) without bogus daily cap.
+  const largeBatch = codec.unpack('pb_res_to_client', (await env.service.execute(505, await encodeEtf([100012900, 20]))).data);
+  assert.deepEqual(largeBatch.changes.map(change => [change.tid, change.diff_num]), [['122702', '-20'], ['100012900', '1000']]);
+  assert.equal(amount(env.store, 100012900), 1300n);
+  assert.equal(amount(env.store, 122702), 26n);
 
-  // Missing source items surface as an insufficient-resource error.
+  // EnergyConst.max (3000) caps the stamina balance.
+  setResource(env.store, 100012900, 2950);
+  await assert.rejects(async () => env.service.execute(505, await encodeEtf([100012900, 2])), error => error.code === 5);
+  assert.equal(amount(env.store, 100012900), 2950n);
+
+  // Invalid counts and missing source items fail cleanly.
   setResource(env.store, 100012900, 0);
-  setResource(env.store, 122702, 0);
-  await assert.rejects(async () => env.service.execute(505, await encodeEtf([100012900])), error => error.code === 301);
+  setResource(env.store, 122702, 1);
+  await assert.rejects(async () => env.service.execute(505, await encodeEtf([100012900, 2])), error => error.code === 301);
+  await assert.rejects(async () => env.service.execute(505, await encodeEtf([100012900, 0])), error => error.code === 1);
+  await assert.rejects(async () => env.service.execute(505, await encodeEtf([100012900, -1])), error => error.code === 1);
   await assert.rejects(async () => env.service.execute(505, Buffer.alloc(0)), error => error.code === 1);
-  await assert.rejects(async () => env.service.execute(505, await encodeEtf([999999999])), error => error.code === 5);
-
-  // EnergyConst.limit 800 caps the day at sixteen exchanges of rate 50. The two
-  // earlier exchanges already spent 100 of that daily cap.
-  setResource(env.store, 122702, 40);
-  let exchanges = 0;
-  for (let index = 0; index < 20; index++) {
-    try {
-      await env.service.execute(505, await encodeEtf([100012900]));
-      exchanges++;
-    } catch (error) {
-      assert.equal(error.code, 5);
-      break;
-    }
-  }
-  assert.equal(exchanges, 14);
-  assert.equal(amount(env.store, 100012900), 700n);
-  assert.equal(amount(env.store, 122702), 26n);
-  await assert.rejects(async () => env.service.execute(505, await encodeEtf([100012900])), error => error.code === 5);
-  assert.equal(amount(env.store, 122702), 26n);
+  await assert.rejects(async () => env.service.execute(505, await encodeEtf([999999999, 1])), error => error.code === 5);
 
   env.reopen();
-  await assert.rejects(async () => env.service.execute(505, await encodeEtf([100012900])), error => error.code === 5);
-  env.setClock(DAY2_NOON);
-  await env.service.execute(505, await encodeEtf([100012900]));
-  assert.equal(amount(env.store, 100012900), 750n);
+  await env.service.execute(505, await encodeEtf([100012900, 1]));
+  assert.equal(amount(env.store, 100012900), 50n);
+  assert.equal(amount(env.store, 122702), 0n);
 });
 
 test('505 exchange rolls back the item cost when the stamina grant is rejected', async t => {
