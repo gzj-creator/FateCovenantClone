@@ -89,7 +89,10 @@ export function readGameTables() {
       Quality: 'FishingQuality'
     }),
     // Welfare activities expose their configuration through these generated tables.
-    Activity: readGeneratedTables(table('ActivityTable.data.lua.json'), ['Activity']).Activity,
+    ...pick(readGeneratedTables(table('ActivityTable.data.lua.json'), ['Activity', 'Func']), {
+      Activity: 'Activity',
+      Func: 'ActivityFunc'
+    }),
     // CMS type 1 is the questionnaire channel. The row supplies the protobuf
     // schema used by the client; individual valid-time windows live in SQLite.
     Cms: readGeneratedTables(table('CmsTable.data.lua.json'), ['Cms']).Cms,

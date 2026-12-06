@@ -95,6 +95,7 @@
 - 新服历史配置的 `refer_day=1` 代表该版本的候选窗口。正式服按已确认的活动版本和配套 ID 选择，同一规则应用于模块 92、183、直接领奖/购买与持久实例。相同显示名的独立玩法或商店各按原窗口。前 90 天的同名重叠审计须通过。[activity-opening-versions-20261128.md](activity-opening-versions-20261128.md)
 - 通用任务与英雄签到的运营场次取 `ActFrameType.func_open`。覆盖、领取和结束都按期号，验证正常功能位、跨期重启、上一期表单提交及 `3304` 异步推送。[GM1](gm-operations-state-20261129.md)
 - 常规场次同样沿 `ActFrameAct.type → ActFrameType.func_open` 查角色门槛。用正式排期回归模块 3/92/183、`53002/53006`、直接操作命令和跨过等级门槛后的在线状态。区服当前窗口不因单个角色被锁而关闭。[A4](new-account-activity-popups-20261129.md)
+- 传统 `ActivityTable.Activity`（无 `config.type`）的功能门禁必须经 `ActivityTable.Func[config.func].func_open` 解析（如 `Func[17]` 全员 UR `17001 → FunOpen 1035`、`Func[18]` 公主历练 `18003 → 1250`），严禁回退使用原始 `config.func`（如 `17`）去查模块 3 位图，否则会把已解锁活动误塞入 `act_pause_list` 导致客户端跳过 `LoginParse` 打开完全空白；同时 `GrowthRoad` 依赖模块 `21` 槽 `2`（`CountStatistics TID 2` 的 9 个英雄养成键）与 `progress_type=1`（`1111..1113` 委托 `currentTaskProgress`），须在登录读态前单调回填并在 `601/614/639/640/heroDevelop` 后推送 `type: 2000`，里程碑 `cutting_time` 对齐 `serverOpenedAt`。[GR1](growth-road-pause-and-hero-stats-20261206.md)
 - `110501` 的 `Award.day` 用活动业务日差计算，选非 05:00 开场并跨越奖励配置日的 05:00 验证解锁。[GM1](gm-operations-state-20261129.md)
 - 2026-11-18 已由 `main@4e6f8ad` 部署并通过新进程、五端口、管理页、SQLite 和客户端启动检查；第 4 天登录隐藏 1085、第 8 天入口阶段和 `11502` 每日登录领奖仍须真机确认。[D1](dream-house-schedule-login-20261118.md)
 - ActFrame 的非空 `stage/stage_duration_day/stage_end_time` 必须按原 `GetStageTime` 的数组顺序和阶段 ID 比较生成窗口，并让登录 `stage_time_list`、持久实例和 scheduler 共用同一结果；不完整数组 fail closed。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)

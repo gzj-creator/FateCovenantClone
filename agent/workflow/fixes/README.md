@@ -10,6 +10,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 
 | 编号 | 故障 | 本文档 | 本轮结论 |
 |---|---|---|---|
+| GR1 | 命运蜕变/全员非凡（`GrowthRoad 17001`）打开空白且任务进度不累计（`Func[17].func_open=1035` 被误判暂停、缺 `CountStatistics TID 2` 与 `1111..1113`） | [growth-road-pause-and-hero-stats-20261206.md](growth-road-pause-and-hero-stats-20261206.md) | `game-tables` 导出 `ActivityFunc`、`activity-runtime` 改按 `ActivityFunc.func_open` 校验传统活动门禁使 `17001`（及 `18003/20001/25xxx/180015`）不再误入 `act_pause_list`；`growth-road-service` 补齐 `CountStatistics TID 2` 9 键登录回填与 `601/614/639/640/641/666` 实时 `2000` 推送、接通 `progress_type=1`（`1111..1113`）并按 `serverOpenedAt` 对齐 `cutting_time`；定向 41/41 及相关网关回归通过，合入 `main` 后部署一服，待 APK 真机验收 |
 | RK3 / RK4 | 蜜雪儿蛋糕小店/梦中小屋榜未上榜及真机显示 `[战区4]名字最多6个字` 占位符（`2000` `rank_to_client`） | [activity-leaderboard-rules-20261206.md](activity-leaderboard-rules-20261206.md) | 修复 `collectMinigameScores`/`collectExplorationActScores` 与无碰撞 `TypeConfig` 镜像；`boardValue` 改用 `rank_info`（非 `pb_rank_obj`）编码 `rank_list`、`rankInfoExtra` 仅透传 `0x83` ETF（避免 `DecodeErl` 崩溃）并修复 `playerExtra` 昵称双重编码；50/50 通过并部署命运一服，待 APK 真机验收 |
 | W1 | 余额充值联调 | [wallet-balance.md](wallet-balance.md) | 代码无需改动；组件/临时集成已覆盖，缺用户真实购买与视觉确认 |
 | VC1 / EN2 | 累充宝藏 11 级 `0/2000` 无法领奖（`82701`）与今日消耗体力任务不累计（槽 `40`） | [vip-city-and-stamina-stat-20261206.md](vip-city-and-stamina-stat-20261206.md) | 导出 `VipTable`、接入 `1001900` 发放与幂等回填及 `82701` 重建；`consumeResources` 补写槽 `40/10001290000` 并推 `2000`；50/50 测试通过并上线一服（`29622` 已回填），待 APK 真机验收 |
