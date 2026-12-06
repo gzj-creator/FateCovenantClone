@@ -170,6 +170,7 @@ import { createEliteMissionService } from './elite-mission-service.mjs';
 import { createEliteMissionBattle } from './elite-mission-battle.mjs';
 import { createPeakTowerBattle } from './peak-tower-battle.mjs';
 import { createPitLordBattle } from './pit-lord-battle.mjs';
+import { createSoulTrialBattle } from './soul-trial-battle.mjs';
 import { createPeakTowerService, PEAK_TOWER_MODULE } from './peak-tower-service.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
 import { createSwapArenaService } from './swap-arena-service.mjs';
@@ -204,7 +205,7 @@ import { createRedCliffService } from './red-cliff-service.mjs';
 import { readRedCliffTables } from '../config/dungeon-activity-tables.mjs';
 import { createTowerDefenseService } from './tower-defense-service.mjs';
 import { readTowerDefenseTables } from '../config/dungeon-activity-tables.mjs';
-import { createSoulTrialService } from './soul-trial-service.mjs';
+import { createSoulTrialService, SOUL_TRIAL_MODULE_ID } from './soul-trial-service.mjs';
 import { createScarletTrialService } from './scarlet-trial-service.mjs';
 import { readSoulTrialTables, readScarletTrialTables } from '../config/dungeon-activity-tables.mjs';
 import { createCampTowerService } from './camp-tower-service.mjs';
@@ -1354,6 +1355,7 @@ export function createLocalGame({
     modules.set(546, binary(bonusDraw.loginPayload(loginSeconds)));
     modules.set(553, binary(minigameAct.spiritLoginPayload(state.roleId)));
     modules.set(PIT_LORD_MODULE_ID, binary(pitLord.loginPayload(state.roleId)));
+    modules.set(SOUL_TRIAL_MODULE_ID, soulTrial.loginPayloads(state.roleId).map(entry => binary(entry)));
     modules.set(554, binary(actReward.onesRewardLoginPayload(state.roleId)));
     modules.set(560, binary(minigameAct.homelandLoginPayload(state.roleId)));
     modules.set(561, binary(minigameAct.homelandAlbumLoginPayload(state.roleId)));
@@ -1866,6 +1868,7 @@ export function createLocalGame({
       eliteBattle: createEliteMissionBattle({ store, codec, logger: log, now: clock, enemyProvider: eliteEnemies }),
       peakTowerBattle: createPeakTowerBattle({ store, codec, peakTower, logger: log, now: clock }),
       pitLordBattle: createPitLordBattle({ store, codec, pitLord, logger: log, now: clock }),
+      soulTrialBattle: createSoulTrialBattle({ store, codec, soulTrial, logger: log, now: clock }),
       // BATTLE-REPORT: every committed journey win becomes the pass record that
       // ReportCmd 211 lists. pass_tid is the FightTable row the battle reported
       // (pb_fight_report.tid) and id is the cleared mission id.
