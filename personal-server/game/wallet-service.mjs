@@ -646,6 +646,14 @@ export function createWalletService({
       standardPermits.assertPurchaseAvailable({ modules: new Map(store.state().modules.value), product });
       return;
     }
+    if (minigameActivity?.supportsSpiritBlessProduct?.(product)) {
+      minigameActivity.assertSpiritBlessPurchaseAvailable({
+        roleId: store.state().roleId,
+        product,
+        at: Math.floor(now() / 1000)
+      });
+      return;
+    }
     if (!(product.can_buy_times > 0)) return;
     if (product.type === DAILY_DISCOUNT_RECHARGE) {
       const state = store.state(), at = now();
@@ -744,6 +752,10 @@ export function createWalletService({
         monthlyCards.assertPurchaseAvailable({ modules: limitModules, product, at: purchasedAt });
       } else if (standardPermits.supports(product)) {
         standardPermits.assertPurchaseAvailable({ modules: limitModules, product });
+      } else if (minigameActivity?.supportsSpiritBlessProduct?.(product)) {
+        minigameActivity.assertSpiritBlessPurchaseAvailable({
+          db, roleId: model.state.roleId, product, at: purchasedAt
+        });
       }
       const linePurchase = lineFirstRecharge?.supportsProduct(product)
         ? lineFirstRecharge.assertPurchaseAvailable({ modules: limitModules, role: model.state, product, at: purchasedAt, db })
@@ -817,6 +829,9 @@ export function createWalletService({
       const monthlyCardPurchase = monthlyCards.supports(product)
         ? monthlyCards.purchase({ model, product, at: purchasedAt })
         : null;
+      const spiritBlessPurchase = minigameActivity?.supportsSpiritBlessProduct?.(product)
+        ? minigameActivity.purchaseSpiritBless({ db, roleId: model.state.roleId, product, at: purchasedAt })
+        : null;
       const permit = product.type === 130
         ? permits.purchase({ model, product })
         : (standardPermits.supports(product) ? standardPermits.purchase({ model, product }) : null);
@@ -832,6 +847,7 @@ export function createWalletService({
       const extraRetList = [
         ...(diamondFundPurchase?.extraRetList ?? []),
         ...(monthlyCardPurchase?.extraRetList ?? []),
+        ...(spiritBlessPurchase?.extraRetList ?? []),
         ...(permanentCardPurchase?.extraRetList ?? []),
         ...(permit?.extraRetList ?? [])
       ];

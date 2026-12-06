@@ -6,6 +6,7 @@ import { consumeResources, grantResources } from './resources.mjs';
 import { currentTaskProgress } from './task-service.mjs';
 import { setBit } from './bit-block.mjs';
 import { INT64_MAX, int64 } from './develop-support.mjs';
+import { rechargeHandleForType } from './recharge-rules.mjs';
 
 // G2 exploration / mini-game block. Commands keep authoritative state in
 // SQLite, spend and grant through resources.mjs, and answer with the response
@@ -693,6 +694,13 @@ export function createMinigameActService({
 
   // ---- PLAY-SPIRITCOURTYARD (105001-105016) ------------------------------
   const SPIRIT_KEY = 'spirit:1';
+  const SPIRIT_BLESS_RECHARGE_TYPE = 129;
+  const SPIRIT_BLESS_HANDLE_FLAG = rechargeHandleForType(tables, SPIRIT_BLESS_RECHARGE_TYPE) ?? 115;
+  const spiritVipByRecharge = new Map();
+  for (const row of t.spirit.Vip.rows) {
+    const rechargeId = Number(row.base_recharge ?? 0);
+    if (rechargeId > 0) spiritVipByRecharge.set(rechargeId, row);
+  }
   const spiritCropByConsume = new Map();
   for (const row of t.spirit.Crop.rows) {
     const consume = Number(row.consume ?? 0);
@@ -893,17 +901,82 @@ export function createMinigameActService({
     }
     throw new GameError(5, 'Spirit courtyard crop is not configured: ' + treeTid);
   }
-  function spiritCollectOutput(output, ticks) {
+  function isSpiritNormalBlessActive(state, at) {
+    return Number(state?.base_vip_expire_day ?? 0) > beijingDay(at);
+  }
+  function isSpiritHighBlessActive(state, at) {
+    return Number(state?.high_vip_expire_day ?? 0) > beijingDay(at);
+  }
+  function spiritCropDuration(output, crop, state, at) {
+    let duration = Math.max(1, Number(output?.total_duration ?? 3600));
+    if (Number(crop?.type) === 2 && isSpiritHighBlessActive(state, at)) {
+      const delRate = Number(t.spirit.Vip.byTid.get(2)?.del_high_land_time ?? 0);
+      if (delRate > 0) {
+        duration = Math.max(1, Math.floor((duration * (10000 - delRate)) / 10000));
+      }
+    }
+    return duration;
+  }
+  function supportsSpiritBlessProduct(product) {
+    return Number(product?.type) === SPIRIT_BLESS_RECHARGE_TYPE
+      && spiritVipByRecharge.has(Number(product?.tid));
+  }
+  function resolveSpiritBlessContext({ db, roleId, product, at }) {
+    if (!supportsSpiritBlessProduct(product)) {
+      throw new GameError(5, 'Unsupported spirit courtyard blessing product');
+    }
+    const vipRow = spiritVipByRecharge.get(Number(product.tid));
+    const field = Number(vipRow.tid) === 1 ? 'base_vip_expire_day' : 'high_vip_expire_day';
+    const baseAdd = Math.max(1, Number(vipRow.base_add ?? 30));
+    const targetRoleId = Number(roleId ?? store.state().roleId);
+    const atSeconds = Number(at ?? currentSeconds());
+    const state = spiritState({ db, roleId: targetRoleId, at: atSeconds });
+    const today = beijingDay(atSeconds);
+    const currentExpire = Number(state[field] ?? 0);
+    const remainDay = currentExpire > today ? currentExpire - today : 0;
+    return { vipRow, field, baseAdd, roleId: targetRoleId, at: atSeconds, state, today, currentExpire, remainDay };
+  }
+  function assertSpiritBlessPurchaseAvailable({ db, roleId, product, at }) {
+    const check = activeDb => {
+      const info = resolveSpiritBlessContext({ db: activeDb, roleId, product, at });
+      // SpiritCourtyardBlessForm._ReqActiveVip blocks once remaining days
+      // exceed base_add (remainDay >= base_add + 1, i.e. > 30 days).
+      if (info.remainDay > info.baseAdd) {
+        throw new GameError(307, 'Spirit courtyard blessing duration limit reached');
+      }
+      return info;
+    };
+    return db ? check(db) : store.inspect(check);
+  }
+  function purchaseSpiritBless({ db, roleId, product, at }) {
+    const info = assertSpiritBlessPurchaseAvailable({ db, roleId, product, at });
+    const startDay = info.currentExpire > info.today ? info.currentExpire : info.today;
+    info.state[info.field] = startDay + info.baseAdd;
+    saveSpiritState(db, info.roleId, info.state, info.at);
+    return {
+      vipTid: Number(info.vipRow.tid),
+      expireDay: info.state[info.field],
+      extraRetList: [{
+        flag: SPIRIT_BLESS_HANDLE_FLAG,
+        data: codec.pack('pb_spirit_courtyard_role', spiritRole(info.state))
+      }]
+    };
+  }
+  function spiritCollectOutput(output, ticks, { normalBless = false } = {}) {
     const awards = [];
     const fruitPool = (output.random_award ?? [])
       .map(id => t.spirit.CropOutFruitLib.byTid.get(Number(id)))
       .filter(Boolean);
     const randomNum = Math.max(0, Number(output.random_award_num ?? 0));
+    const baseTotals = new Map();
     for (let tick = 0; tick < ticks; tick += 1) {
       for (const [libTid, count] of output.award ?? []) {
         const lib = requireRow(t.spirit.CropOutputLib, libTid, 'Spirit courtyard crop output');
         for (let index = 0; index < Number(count); index += 1) {
-          awards.push(...awardsOf(lib.award, 'Spirit courtyard crop reward'));
+          for (const [awardTid, awardNum] of awardsOf(lib.award, 'Spirit courtyard crop reward')) {
+            awards.push([awardTid, awardNum]);
+            baseTotals.set(awardTid, (baseTotals.get(awardTid) ?? 0) + Number(awardNum));
+          }
         }
       }
       if (fruitPool.length && randomNum > 0) {
@@ -912,6 +985,15 @@ export function createMinigameActService({
           if (Number(picked.type) > 0 && Number(picked.num) > 0) {
             awards.push([Number(picked.type), Number(picked.num)]);
           }
+        }
+      }
+    }
+    if (normalBless) {
+      const addRate = Number(t.spirit.Vip.byTid.get(1)?.add_base_land ?? 0);
+      if (addRate > 0) {
+        for (const [awardTid, totalNum] of baseTotals) {
+          const bonus = Math.ceil((totalNum * addRate) / 10000);
+          if (bonus > 0) awards.push([awardTid, bonus]);
         }
       }
     }
@@ -930,7 +1012,7 @@ export function createMinigameActService({
       const elapsed = Math.min(rawElapsed, totalDuration);
       const ticks = Math.floor(elapsed / interval);
       if (ticks <= 0 && !fixPairs.length) return [];
-      const awards = [...fixPairs, ...spiritCollectOutput(output, ticks)];
+      const awards = [...fixPairs, ...spiritCollectOutput(output, ticks, { normalBless: isSpiritNormalBlessActive(state, at) })];
       land.update_time = rawElapsed >= totalDuration ? at : (Number(land.update_time ?? at) + ticks * interval);
       land.mature_time = land.update_time + totalDuration;
       land.fix_award_list = [];
@@ -962,13 +1044,13 @@ export function createMinigameActService({
         if (Number(landCfg.type) !== Number(crop.type)) throw new GameError(311, 'Spirit courtyard crop does not match land type');
         if (Number(output.intimacy_level ?? 0) > Number(state.intimacy_lv)) throw new GameError(311, 'Spirit courtyard intimacy level is not reached');
         if (Number(crop.consume ?? 0) > 0) consumeCosts.push([Number(crop.consume), 1]);
-        updates.push({ land, output });
+        updates.push({ land, output, crop });
       }
       const spent = consumeCosts.length ? spend(ctx, consumeCosts, 'Spirit courtyard') : { changes: [] };
-      for (const { land, output } of updates) {
+      for (const { land, output, crop } of updates) {
         land.crop_tid = Number(output.tid);
         land.update_time = ctx.at;
-        land.mature_time = ctx.at + Number(output.total_duration ?? 3600);
+        land.mature_time = ctx.at + spiritCropDuration(output, crop, state, ctx.at);
         land.fix_award_list = [];
       }
       saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
@@ -1020,6 +1102,12 @@ export function createMinigameActService({
       for (const row of targets) {
         if (Number(state.intimacy_lv) < Number(row.intimacy_level ?? 0)) {
           throw new GameError(311, 'Spirit courtyard intimacy level is not reached');
+        }
+        if (row.need_normal_bless && !isSpiritNormalBlessActive(state, ctx.at)) {
+          throw new GameError(311, 'Spirit courtyard normal blessing is required');
+        }
+        if (row.need_high_bless && !isSpiritHighBlessActive(state, ctx.at)) {
+          throw new GameError(311, 'Spirit courtyard high blessing is required');
         }
         if (Number(row.cost ?? 0) > 0 && Number(row.cost_num ?? 0) > 0) {
           costs.push([Number(row.cost), Number(row.cost_num)]);
@@ -1189,15 +1277,15 @@ export function createMinigameActService({
         if (Number(landCfg.type) !== Number(crop.type)) throw new GameError(311, 'Spirit courtyard crop does not match land type');
         if (Number(output.intimacy_level ?? 0) > Number(state.intimacy_lv)) throw new GameError(311, 'Spirit courtyard intimacy level is not reached');
         if (Number(crop.consume ?? 0) > 0) consumeCosts.push([Number(crop.consume), 1]);
-        plan.push({ land, output });
+        plan.push({ land, output, crop });
       }
       const spent = consumeCosts.length ? spend(ctx, consumeCosts, 'Spirit courtyard') : { changes: [] };
       const harvested = [];
-      for (const { land, output } of plan) {
+      for (const { land, output, crop } of plan) {
         if (Number(land.crop_tid)) harvested.push(...spiritHarvestLand(land, state, ctx.at));
         land.crop_tid = Number(output.tid);
         land.update_time = ctx.at;
-        land.mature_time = ctx.at + Number(output.total_duration ?? 3600);
+        land.mature_time = ctx.at + spiritCropDuration(output, crop, state, ctx.at);
         land.fix_award_list = [];
       }
       const granted = harvested.length ? grant(ctx, harvested, 'Spirit courtyard') : { changes: [] };
@@ -1265,7 +1353,11 @@ export function createMinigameActService({
         if (progress < Number(row.target_count ?? 0)) {
           throw new GameError(311, 'Spirit courtyard intimacy task is not reached');
         }
-        addedExp += Number(row.add_value ?? 0);
+        const baseValue = Number(row.add_value ?? 0);
+        const intimacyBonusRate = isSpiritHighBlessActive(state, ctx.at)
+          ? Number(t.spirit.Vip.byTid.get(2)?.add_intimacy ?? 0)
+          : 0;
+        addedExp += baseValue + Math.floor((baseValue * intimacyBonusRate) / 10000);
         state.task_claims.push(Number(row.tid));
       }
       state.intimacy = Number(state.intimacy ?? 0) + addedExp;
@@ -3598,6 +3690,9 @@ export function createMinigameActService({
     commandCard: type => commands.get(Number(type))?.card ?? null,
     isSourcePointReward,
     grantSourcePointRewards,
+    supportsSpiritBlessProduct,
+    assertSpiritBlessPurchaseAvailable,
+    purchaseSpiritBless,
     decode,
     execute,
     synchronizeLogin,

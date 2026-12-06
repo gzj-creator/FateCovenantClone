@@ -64,6 +64,7 @@
 
 - LuaJIT `KSTR` 的常量索引读 16 位 D，回归覆盖索引 290 和 `TSETV`。FunOpen 门禁要从实际发包原型追到常量及断言，再验证未通关拒绝、通关后激活与重登。星火 `82601` 使用 `1022` 和通关 `30204` 条件。 [P2](destiny-activation-20261129.md)
 - 限购、活动限购、日折扣状态检查放在余额检查之前，否则余额不足 301 会盖住限购 307，客户端收到错误提示。[purchase-limit-error.md](purchase-limit-error.md)
+- 妖灵祝福（`Recharge.type=129`，`630041/630042`）必须接入 `wallet-service` 限购校验（剩余天数 `> base_add` 拒 `307` 且优先于 `301`）、写入 `base_vip_expire_day`/`high_vip_expire_day` 并经 `16005` `flag=115`（`TID_HANDLE_SPIRIT_COURTYARD_RECHARGE`）推送 `pb_spirit_courtyard_role`；`105101`（`OnesRewardMgr` 模块 `554`）参数为 `OnesRewardTable.OnesReward.tid`（非 `ActFrame` ID），登录与回包 `get_list` 均为 `BitBlock` 字节。[SC1](spirit-bless-ones-reward-20261206.md)
 - 明确区分用户输入错误、已达上限和服务端缺口；不要把不同原因都返回同一个 code 5。
 
 ### 4. 活动读取与生命周期

@@ -3,6 +3,7 @@ import { activityWindow } from './activity-calendar.mjs';
 import { consumeResources, grantResources, isGrantableResource } from './resources.mjs';
 import { GameError } from './hero-progression.mjs';
 import { wrapEtfBinary } from './etf-binary.mjs';
+import { setBit } from './bit-block.mjs';
 import { gameDayIndex } from './time.mjs';
 
 // Festivals, sign-in boards, limited-target events and the co-op activities with
@@ -607,17 +608,35 @@ export function createActRewardService({
     });
   });
 
-  // 105101 req_get_ones_reward claims the one-off payout of OnesRewardTable.
+  // 105101 req_get_ones_reward claims a permanent one-off payout from
+  // OnesRewardTable.OnesReward (module 554 OnesRewardMgr). The ETF request
+  // carries OnesReward.tid (e.g. 1 = TID_SPIRIT_COURTYARD), not an ActFrame id,
+  // and pb_get_ones_reward_rsp.get_list is a BitBlock byte mask indexed by tid.
+  const ONES_REWARD_ACT = { actId: 554, version: 0 };
+  const ONES_REWARD_PERIOD = 'permanent';
+  function onesRewardBitmask(db, roleId) {
+    let bits = Buffer.alloc(0);
+    for (const id of claimedIds(db, roleId, ONES_REWARD_ACT, ONES_REWARD_PERIOD)) {
+      if (Number.isSafeInteger(id) && id >= 0) bits = setBit(bits, id);
+    }
+    return bits;
+  }
+  function onesRewardLoginPayload(roleId) {
+    return store.inspect(db => onesRewardBitmask(db, Number(roleId ?? store.state().roleId)));
+  }
   handlers.set(105101, etf => {
-    const act = resolve(idList(etf)[0] ?? etf);
-    const row = [...actTables.onesReward.OnesReward].map(([, value]) => value)[0];
-    if (!row) throw new GameError(5, 'Ones reward is not configured');
+    const tid = Number(idList(etf)[0] ?? etf);
+    const row = Number.isSafeInteger(tid) && tid > 0
+      ? actTables.onesReward.OnesReward.get(tid)
+      : null;
+    if (!row) throw new GameError(1, `Unknown ones reward: ${tid}`);
     const roleId = store.state().roleId;
     return store.transaction((model, db) => {
-      claimKey(db, roleId, act, Number(row.tid));
+      claimKey(db, roleId, ONES_REWARD_ACT, Number(row.tid), ONES_REWARD_PERIOD);
       const res = grant(model, awardPairs(row.award, 'Ones reward'));
-      log({ event: 'ones_reward_committed', actId: act.actId });
-      const value = { get_list: packUint32List(claimedIds(db, roleId, act, periodOf(act))), res };
+      const getList = onesRewardBitmask(db, roleId);
+      log({ event: 'ones_reward_committed', tid: Number(row.tid) });
+      const value = { get_list: getList, res };
       return { value, data: codec.pack('pb_get_ones_reward_rsp', value) };
     });
   });
@@ -1317,7 +1336,7 @@ export function createActRewardService({
     });
   }
 
-  return { supports, execute, handlers, stateTable: STATE_TABLE, schedulingTemplates, scheduledHeroSignLogin };
+  return { supports, execute, handlers, stateTable: STATE_TABLE, schedulingTemplates, scheduledHeroSignLogin, onesRewardLoginPayload };
 }
 
 // Commands whose request body is an Erlang term rather than protobuf.

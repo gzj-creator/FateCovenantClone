@@ -1335,6 +1335,7 @@ export function createLocalGame({
     modules.set(121, binary(hunterArena.loginPayload()));
     modules.set(546, binary(bonusDraw.loginPayload(loginSeconds)));
     modules.set(553, binary(minigameAct.spiritLoginPayload(state.roleId)));
+    modules.set(554, binary(actReward.onesRewardLoginPayload(state.roleId)));
     modules.set(560, binary(minigameAct.homelandLoginPayload(state.roleId)));
     modules.set(561, binary(minigameAct.homelandAlbumLoginPayload(state.roleId)));
     let existingHookBytes = null;
