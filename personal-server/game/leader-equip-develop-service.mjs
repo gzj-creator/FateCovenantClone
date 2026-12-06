@@ -2,6 +2,8 @@ import { GameError } from './hero-progression.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { fail, int64, integer, numeric, resourceChange, uint64 } from './develop-support.mjs';
 import { readLeaderEquipTables } from '../config/hero-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { grantResources } from './resources.mjs';
 
 // LeaderEquipCmd 98402-98407. 98401 (wear) stays in leader-equip-service; these
 // commands act on the same login module 175 payload (pb_leader_equips_data) so
@@ -33,7 +35,42 @@ function writeState(model, codec, state) {
   model.state.modules.value = [...state.modules];
 }
 
-export function createLeaderEquipDevelopService({ store, codec, tables = readLeaderEquipTables() }) {
+function dissolveUidList(input) {
+  let raw = input;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && Array.isArray(raw.value)) raw = raw.value;
+  if (Array.isArray(raw) && raw.length === 1 && Array.isArray(raw[0])) raw = raw[0];
+  const entries = Array.isArray(raw) ? raw : [raw];
+  if (!entries.length) fail(1, 'Invalid leader equipment uid');
+  const seen = new Set();
+  const uids = [];
+  for (const entry of entries) {
+    const value = int64(entry, 'leader equipment uid', { min: 1n });
+    if (seen.has(value)) fail(1, 'Duplicate leader equipment uid');
+    seen.add(value);
+    uids.push(value);
+  }
+  return uids;
+}
+
+function dissolveReturnCount(equip, tables, resourceTables) {
+  const tid = Number(equip?.tid ?? 0);
+  const cfg = tables?.LeaderEquip?.get(tid);
+  if (!cfg) return 0;
+  const grade = Number(cfg.grade ?? 0);
+  const quality = Number(resourceTables?.Item?.get(tid)?.quality ?? 0);
+  const star = numeric(equip.star);
+  const intensifyLevel = numeric(equip.intensify_info?.intensify_level ?? equip.intensify_info?.level);
+  const starDismiss = Number(tables?.Star?.get(grade * 100000 + quality * 1000 + star)?.dismiss_num ?? 0);
+  const intensifyDismiss = Number(tables?.Intensify?.get(tid * 1000 + intensifyLevel)?.dismiss_num ?? 0);
+  return Math.max(0, starDismiss) + Math.max(0, intensifyDismiss);
+}
+
+export function createLeaderEquipDevelopService({
+  store,
+  codec,
+  tables = readLeaderEquipTables(),
+  resourceTables = readGameTables()
+}) {
   function execute(type, input) {
     return store.transaction(model => {
       const state = readState(model, codec);
@@ -78,17 +115,35 @@ export function createLeaderEquipDevelopService({ store, codec, tables = readLea
       }
 
       if (command === LEADER_EQUIP_DEVELOP_COMMANDS.dissolve) {
-        const target = uid();
-        const index = state.data.equip_list.findIndex(entry =>
-          int64(entry.uid, 'leader equipment uid', { min: 1n }) === target);
-        if (index < 0) fail(5, 'Leader equipment is not in the bag');
-        state.data.equip_list.splice(index, 1);
-        for (const slot of state.data.slots) {
-          if (slot.equip && int64(slot.equip.uid, 'leader equipment uid', { min: 1n }) === target) slot.equip = null;
+        const targets = dissolveUidList(input);
+        const targetSet = new Set(targets);
+        const removed = [];
+        for (const target of targets) {
+          const equip = state.data.equip_list.find(entry =>
+            int64(entry.uid, 'leader equipment uid', { min: 1n }) === target);
+          if (!equip) fail(5, 'Leader equipment is not in the bag');
+          removed.push(equip);
         }
+        state.data.equip_list = state.data.equip_list.filter(entry =>
+          !targetSet.has(int64(entry.uid, 'leader equipment uid', { min: 1n })));
+        for (const slot of state.data.slots) {
+          if (slot.equip && targetSet.has(int64(slot.equip.uid, 'leader equipment uid', { min: 1n }))) {
+            slot.equip = null;
+          }
+        }
+        const disItem = Number(tables?.DismissConst?.get(1)?.dis_item ?? 514002);
+        const totalReturn = removed.reduce((sum, equip) => sum + dissolveReturnCount(equip, tables, resourceTables), 0);
+        const granted = totalReturn > 0 && resourceTables
+          ? grantResources(model, [[disItem, totalReturn]], resourceTables, { codec })
+          : { changes: [] };
         writeState(model, codec, state);
-        const body = resourceChange([]);
-        return { schema: 'pb_res_to_client', value: body, data: codec.pack('pb_res_to_client', body), valueForLog: { uid: target, awards: 'unrecovered' } };
+        const body = resourceChange(granted.changes);
+        return {
+          schema: 'pb_res_to_client',
+          value: body,
+          data: codec.pack('pb_res_to_client', body),
+          valueForLog: { uids: targets.map(String), count: targets.length, disItem, totalReturn }
+        };
       }
 
       if (command === LEADER_EQUIP_DEVELOP_COMMANDS.intensify) {
