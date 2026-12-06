@@ -49,7 +49,7 @@ import { createMessageService } from './message-service.mjs';
 import { createArtifactService } from './artifact-service.mjs';
 import { createChatService } from './chat-service.mjs';
 import { readRankAchieveTables } from '../config/rank-achieve-tables.mjs';
-import { createFeatureService } from './feature-service.mjs';
+import { createFeatureService, openFeatureIds } from './feature-service.mjs';
 import { createFeatureOverrideStore } from './feature-overrides.mjs';
 import { loadFunOpenRules } from './feature-rules.mjs';
 import { createCommandRegistry, loadCommandCatalog, loadCommandGateRules } from './command-registry.mjs';
@@ -1254,6 +1254,9 @@ export function createLocalGame({
     store.transaction((model, db) => {
       features.reconcileModel(model);
       lineFirstRecharge.synchronizeModel(model, db);
+      const funOpenRaw = new Map(model.state.modules.value).get(3);
+      const openIds = funOpenRaw ? openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(funOpenRaw))) : new Set();
+      fameHall.synchronizeModel(model, db, { ensureInitialized: openIds.has(1105) || openIds.has(1218) });
     });
     const state = store.state();
     const storedModules = new Map(state.modules.value);

@@ -3757,7 +3757,7 @@
       "name": "req_fame_hall_enter_difficult",
       "module": "FameHallCmd",
       "requires": [
-        1218
+        1105
       ],
       "evidence": {
         "scope": "same_file_unique",
@@ -3780,7 +3780,8 @@
               1218
             ]
           }
-        ]
+        ],
+        "overrideSource": "EntranceTable[360] -> FunJumpTable[172].fun_open = 1105 (TID_RED_CLIFF)"
       }
     },
     {
@@ -3788,7 +3789,7 @@
       "name": "req_fame_hall_choose_drop",
       "module": "FameHallCmd",
       "requires": [
-        1218
+        1105
       ],
       "evidence": {
         "scope": "same_file_unique",
@@ -3822,7 +3823,8 @@
               1218
             ]
           }
-        ]
+        ],
+        "overrideSource": "EntranceTable[360] -> FunJumpTable[172].fun_open = 1105 (TID_RED_CLIFF)"
       }
     },
     {
@@ -3830,7 +3832,7 @@
       "name": "req_fame_hall_stage_award",
       "module": "FameHallCmd",
       "requires": [
-        1218
+        1105
       ],
       "evidence": {
         "scope": "same_file_unique",
@@ -3853,7 +3855,8 @@
               1218
             ]
           }
-        ]
+        ],
+        "overrideSource": "EntranceTable[360] -> FunJumpTable[172].fun_open = 1105 (TID_RED_CLIFF)"
       }
     },
     {
@@ -3861,7 +3864,7 @@
       "name": "req_fame_hall_edit_artifact",
       "module": "FameHallCmd",
       "requires": [
-        1218
+        1105
       ],
       "evidence": {
         "scope": "same_file_unique",
@@ -3884,7 +3887,8 @@
               1218
             ]
           }
-        ]
+        ],
+        "overrideSource": "EntranceTable[360] -> FunJumpTable[172].fun_open = 1105 (TID_RED_CLIFF)"
       }
     },
     {
@@ -3892,7 +3896,7 @@
       "name": "req_fame_hall_reset",
       "module": "FameHallCmd",
       "requires": [
-        1218
+        1105
       ],
       "evidence": {
         "scope": "same_file_unique",
@@ -3915,7 +3919,8 @@
               1218
             ]
           }
-        ]
+        ],
+        "overrideSource": "EntranceTable[360] -> FunJumpTable[172].fun_open = 1105 (TID_RED_CLIFF)"
       }
     },
     {
@@ -3923,7 +3928,7 @@
       "name": "req_fame_hall_terminate",
       "module": "FameHallCmd",
       "requires": [
-        1218
+        1105
       ],
       "evidence": {
         "scope": "same_file_unique",
@@ -3946,7 +3951,8 @@
               1218
             ]
           }
-        ]
+        ],
+        "overrideSource": "EntranceTable[360] -> FunJumpTable[172].fun_open = 1105 (TID_RED_CLIFF)"
       }
     },
     {
@@ -3954,7 +3960,7 @@
       "name": "req_fame_hall_sweep",
       "module": "FameHallCmd",
       "requires": [
-        1218
+        1105
       ],
       "evidence": {
         "scope": "same_file_unique",
@@ -3977,7 +3983,8 @@
               1218
             ]
           }
-        ]
+        ],
+        "overrideSource": "EntranceTable[360] -> FunJumpTable[172].fun_open = 1105 (TID_RED_CLIFF)"
       }
     },
     {
@@ -3985,7 +3992,7 @@
       "name": "req_fame_hall_data",
       "module": "FameHallCmd",
       "requires": [
-        1218
+        1105
       ],
       "evidence": {
         "scope": "same_file_unique",
@@ -4008,7 +4015,8 @@
               1218
             ]
           }
-        ]
+        ],
+        "overrideSource": "EntranceTable[360] -> FunJumpTable[172].fun_open = 1105 (TID_RED_CLIFF)"
       }
     },
     {
@@ -4016,7 +4024,7 @@
       "name": "req_fame_hall_reissue_stage_award",
       "module": "FameHallCmd",
       "requires": [
-        1218
+        1105
       ],
       "evidence": {
         "scope": "same_file_unique",
@@ -4039,7 +4047,8 @@
               1218
             ]
           }
-        ]
+        ],
+        "overrideSource": "EntranceTable[360] -> FunJumpTable[172].fun_open = 1105 (TID_RED_CLIFF)"
       }
     },
     {

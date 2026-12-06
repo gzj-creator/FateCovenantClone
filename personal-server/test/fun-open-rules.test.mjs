@@ -21,7 +21,7 @@ test('the exported FunOpen table covers all client rows with source hashes', () 
     evidenceGap: 338,
     uniqueAsserts: 271,
     mappedAsserts: 271,
-    readyAsserts: 95,
+    readyAsserts: 96,
     dynamicArgs: {
       1: 'GetRoleLv',
       2: 'GetPassedSection',
@@ -56,9 +56,22 @@ test('bytecode-proven row conditions retain their exact comparator and threshold
   assert.deepEqual(byId.get(1573).conditions, [
     { type: 'mission', operator: '>=', args: { missionId: 30203 } }
   ]);
-  assert.equal(byId.get(1105).aliasOf, 1218);
   assert.equal(byId.get(1105).status, 'ready');
-  assert.deepEqual(byId.get(1105).conditions, byId.get(1218).conditions);
+  assert.deepEqual(byId.get(1105).asserts, [955132601105]);
+  assert.deepEqual(byId.get(1105).conditions, [{
+    type: 'any',
+    conditions: [
+      { type: 'all', conditions: [
+        { type: 'server_day', operator: '>=', args: { day: 2 } },
+        { type: 'role_level', operator: '>=', args: { level: 34 } },
+        { type: 'server_open_time', operator: '<=', args: { openTime: 1763326799 } }
+      ] },
+      { type: 'all', conditions: [
+        { type: 'server_day', operator: '>=', args: { day: 4 } },
+        { type: 'server_open_time', operator: '>=', args: { openTime: 1763326800 } }
+      ] }
+    ]
+  }]);
   assert.deepEqual(byId.get(1413).conditions, [
     { type: 'mission', operator: '>=', args: { missionId: 30203 } }
   ]);

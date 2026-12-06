@@ -1,6 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
-import { rawBinary } from '../protocol/game-codec.mjs';
+import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readFameHallTables } from '../config/fame-hall-tables.mjs';
 
@@ -22,6 +22,7 @@ const SUPPORTED = [CMD_ENTER, CMD_CHOOSE_DROP, CMD_STAGE_AWARD, CMD_EDIT_ARTIFAC
 const CODE_INVALID = 1;
 const CODE_STATE = 5;
 const ARTIFACT_MODULE_ID = 50;
+const FAME_HALL_MODULE_ID = 161;
 
 function fail(code, message) { throw new GameError(code, message); }
 
@@ -114,6 +115,21 @@ export function createFameHallService({
     };
   }
 
+  function syncModule(model, state) {
+    const modules = new Map(model.state.modules.value);
+    modules.set(FAME_HALL_MODULE_ID, serializedBinary(codec.pack('pb_fame_hall_role', rolePb(state))));
+    model.state.modules.value = [...modules];
+  }
+
+  function synchronizeModel(model, db, { ensureInitialized = false } = {}) {
+    ensureTables(db);
+    const row = db.prepare('SELECT state_json FROM fame_hall_state WHERE role_id=?').get(model.state.roleId);
+    if (!row && !ensureInitialized) return false;
+    const state = row ? readState(db, model.state.roleId) : emptyState();
+    syncModule(model, state);
+    return true;
+  }
+
   function data() {
     return store.transaction((model, db) => {
       ensureTables(db);
@@ -129,6 +145,7 @@ export function createFameHallService({
       const state = readState(db, model.state.roleId);
       state.clientShow = true;
       writeState(db, model.state.roleId, state, now());
+      syncModule(model, state);
       log({ event: 'fame_hall_client_show_tagged' });
       return { value: { clientShow: true }, data: null, noReply: true };
     });
@@ -153,6 +170,7 @@ export function createFameHallService({
       if (!dropType) fail(CODE_STATE, 'Fame hall drop configuration is missing');
       state.pendingDrop = { type: Number(dropType.tid), options: [], source: 'configuration-pending' };
       writeState(db, model.state.roleId, state, now());
+      syncModule(model, state);
       const role = rolePb(state);
       const value = { fame_hall_data: role, pass_settle_res: { changes: [], is_overflow: false } };
       log({ event: 'fame_hall_difficulty_entered', difficult });
@@ -175,6 +193,7 @@ export function createFameHallService({
       state.dropStage += 1;
       state.pendingDrop = null;
       writeState(db, model.state.roleId, state, now());
+      syncModule(model, state);
       const role = rolePb(state);
       const value = {
         heroes: role.heroes, artifacts: role.artifacts, badge_list: role.badge_list,
@@ -192,6 +211,7 @@ export function createFameHallService({
       if (!state.pendingDrop) fail(CODE_STATE, 'Fame hall has no pending drop');
       state.pendingDrop = null;
       writeState(db, model.state.roleId, state, now());
+      syncModule(model, state);
       const value = rolePb(state);
       log({ event: 'fame_hall_drop_skipped' });
       return { value: { skipped: true }, data: codec.pack('pb_fame_hall_role', value) };
@@ -205,6 +225,7 @@ export function createFameHallService({
       state.active = false;
       state.pendingDrop = null;
       writeState(db, model.state.roleId, state, now());
+      syncModule(model, state);
       const value = rolePb(state);
       log({ event: 'fame_hall_terminated' });
       return { value: { terminated: true }, data: codec.pack('pb_fame_hall_role', value) };
@@ -261,6 +282,7 @@ export function createFameHallService({
       const state = readState(db, model.state.roleId);
       state.teamArtifacts[String(teamIndex)] = artifactId;
       writeState(db, model.state.roleId, state, now());
+      syncModule(model, state);
       const value = { team_index: teamIndex, lineup_artifact: [String(artifactId)] };
       log({ event: 'fame_hall_artifact_edited', artifactId, teamIndex });
       return { value, data: codec.pack('pb_fame_hall_line_artifact', value) };
@@ -278,6 +300,7 @@ export function createFameHallService({
       state.active = false;
       state.pendingDrop = null;
       writeState(db, model.state.roleId, state, now());
+      syncModule(model, state);
       const role = rolePb(state), value = { res: { changes: [], is_overflow: false }, fame_hall: role };
       log({ event: 'fame_hall_reset', resetTimes: state.resetTimes });
       return { value: { resetTimes: state.resetTimes }, data: codec.pack('pb_fame_hall_reset_rsp', value) };
@@ -301,6 +324,7 @@ export function createFameHallService({
         .run(model.state.roleId, claimKey, new Date(now()).toISOString());
       state.lastSweepTime = Math.floor(now() / 1000);
       writeState(db, model.state.roleId, state, now());
+      syncModule(model, state);
       const value = { res: { changes: result.changes, is_overflow: false }, last_sweep_time: String(state.lastSweepTime) };
       log({ event: 'fame_hall_sweep_committed', day, awards });
       return { value: { lastSweepTime: state.lastSweepTime }, data: codec.pack('pb_fame_hall_sweep_rsp', value) };
@@ -326,5 +350,5 @@ export function createFameHallService({
     }
   }
 
-  return { supports, execute, tables };
+  return { supports, execute, synchronizeModel, tables };
 }

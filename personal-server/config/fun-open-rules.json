@@ -25,7 +25,7 @@
     "evidenceGap": 338,
     "uniqueAsserts": 271,
     "mappedAsserts": 271,
-    "readyAsserts": 95,
+    "readyAsserts": 96,
     "dynamicArgs": {
       "1": "GetRoleLv",
       "2": "GetPassedSection",
@@ -1611,8 +1611,94 @@
         "CALL",
         "RET1"
       ],
-      "status": "evidence_gap",
-      "reason": "expression_not_supported"
+      "status": "ready",
+      "condition": {
+        "type": "any",
+        "conditions": [
+          {
+            "type": "all",
+            "conditions": [
+              {
+                "type": "server_day",
+                "operator": ">=",
+                "args": {
+                  "day": 2
+                }
+              },
+              {
+                "type": "role_level",
+                "operator": ">=",
+                "args": {
+                  "level": 34
+                }
+              },
+              {
+                "type": "server_open_time",
+                "operator": "<=",
+                "args": {
+                  "openTime": 1763326799
+                }
+              }
+            ]
+          },
+          {
+            "type": "all",
+            "conditions": [
+              {
+                "type": "server_day",
+                "operator": ">=",
+                "args": {
+                  "day": 4
+                }
+              },
+              {
+                "type": "server_open_time",
+                "operator": ">=",
+                "args": {
+                  "openTime": 1763326800
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "comparisons": [
+        {
+          "methodId": 3,
+          "comparator": "EGreaterThan",
+          "dynamicArg": 4,
+          "getter": "GetServerOpenDay",
+          "threshold": 2
+        },
+        {
+          "methodId": 3,
+          "comparator": "EGreaterThan",
+          "dynamicArg": 1,
+          "getter": "GetRoleLv",
+          "threshold": 34
+        },
+        {
+          "methodId": 8,
+          "comparator": "ELessThan",
+          "dynamicArg": 356,
+          "getter": "GetServerOpenTime",
+          "threshold": 1763326799
+        },
+        {
+          "methodId": 3,
+          "comparator": "EGreaterThan",
+          "dynamicArg": 4,
+          "getter": "GetServerOpenDay",
+          "threshold": 4
+        },
+        {
+          "methodId": 3,
+          "comparator": "EGreaterThan",
+          "dynamicArg": 356,
+          "getter": "GetServerOpenTime",
+          "threshold": 1763326800
+        }
+      ]
     },
     {
       "scriptId": 955132601109,
@@ -10300,28 +10386,59 @@
       "sysSwitch": 135,
       "funName": 60850,
       "status": "ready",
-      "aliasOf": 1218,
       "conditions": [
         {
-          "type": "role_level",
-          "operator": ">=",
-          "args": {
-            "level": 32
-          }
-        },
-        {
-          "type": "server_day",
-          "operator": ">=",
-          "args": {
-            "day": 2
-          }
+          "type": "any",
+          "conditions": [
+            {
+              "type": "all",
+              "conditions": [
+                {
+                  "type": "server_day",
+                  "operator": ">=",
+                  "args": {
+                    "day": 2
+                  }
+                },
+                {
+                  "type": "role_level",
+                  "operator": ">=",
+                  "args": {
+                    "level": 34
+                  }
+                },
+                {
+                  "type": "server_open_time",
+                  "operator": "<=",
+                  "args": {
+                    "openTime": 1763326799
+                  }
+                }
+              ]
+            },
+            {
+              "type": "all",
+              "conditions": [
+                {
+                  "type": "server_day",
+                  "operator": ">=",
+                  "args": {
+                    "day": 4
+                  }
+                },
+                {
+                  "type": "server_open_time",
+                  "operator": ">=",
+                  "args": {
+                    "openTime": 1763326800
+                  }
+                }
+              ]
+            }
+          ]
         }
       ],
       "asserts": [
-        955132601037,
-        983580210601
-      ],
-      "sourceAsserts": [
         955132601105
       ]
     },
