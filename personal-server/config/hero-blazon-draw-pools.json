@@ -1,0 +1,1529 @@
+{
+  "source": {
+    "bundle": "64_lua_general.bundle",
+    "asset": "HelpTable.data.lua",
+    "sha256": "87C6AE4E0DF274DE4103C681F7927A412655623AD4728A261C77C3D1CFB0F10C"
+  },
+  "pools": {
+    "1": {
+      "drawType": 1,
+      "probabilityDetail": 11711,
+      "totalProbability": 10000,
+      "itemCount": 53,
+      "orangeCount": 21,
+      "items": [
+        {
+          "tid": 3700101,
+          "res": 31000102,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700102,
+          "res": 31000202,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700103,
+          "res": 31000302,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700104,
+          "res": 31000402,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700105,
+          "res": 31000502,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700106,
+          "res": 32000102,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700107,
+          "res": 32000202,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700108,
+          "res": 32000302,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700109,
+          "res": 32000402,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700110,
+          "res": 32000502,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700111,
+          "res": 33000102,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700112,
+          "res": 33000202,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700113,
+          "res": 33000302,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700114,
+          "res": 33000402,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700115,
+          "res": 33000502,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700116,
+          "res": 34000102,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700117,
+          "res": 34000202,
+          "num": 1,
+          "probability": 24,
+          "quality": 50
+        },
+        {
+          "tid": 3700118,
+          "res": 34000302,
+          "num": 1,
+          "probability": 23,
+          "quality": 50
+        },
+        {
+          "tid": 3700119,
+          "res": 34000402,
+          "num": 1,
+          "probability": 23,
+          "quality": 50
+        },
+        {
+          "tid": 3700120,
+          "res": 34000502,
+          "num": 1,
+          "probability": 23,
+          "quality": 50
+        },
+        {
+          "tid": 3700121,
+          "res": 34000602,
+          "num": 1,
+          "probability": 23,
+          "quality": 50
+        },
+        {
+          "tid": 3700122,
+          "res": 21000102,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700123,
+          "res": 21000202,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700124,
+          "res": 21000302,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700125,
+          "res": 21000402,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700126,
+          "res": 21000502,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700127,
+          "res": 21000602,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700128,
+          "res": 22000102,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700129,
+          "res": 22000202,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700130,
+          "res": 22000302,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700131,
+          "res": 22000402,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700132,
+          "res": 22000502,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700133,
+          "res": 22000602,
+          "num": 1,
+          "probability": 195,
+          "quality": 40
+        },
+        {
+          "tid": 3700134,
+          "res": 23000102,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700135,
+          "res": 23000202,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700136,
+          "res": 23000302,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700137,
+          "res": 23000402,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700138,
+          "res": 23000502,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700139,
+          "res": 24000102,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700140,
+          "res": 24000202,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700141,
+          "res": 24000302,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700142,
+          "res": 24000402,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700143,
+          "res": 24000502,
+          "num": 1,
+          "probability": 196,
+          "quality": 40
+        },
+        {
+          "tid": 3700144,
+          "res": 11000102,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        },
+        {
+          "tid": 3700145,
+          "res": 11000202,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        },
+        {
+          "tid": 3700146,
+          "res": 12000102,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        },
+        {
+          "tid": 3700147,
+          "res": 12000202,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        },
+        {
+          "tid": 3700148,
+          "res": 13000102,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        },
+        {
+          "tid": 3700149,
+          "res": 13000202,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        },
+        {
+          "tid": 3700150,
+          "res": 13000302,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        },
+        {
+          "tid": 3700151,
+          "res": 14000102,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        },
+        {
+          "tid": 3700152,
+          "res": 14000202,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        },
+        {
+          "tid": 3700153,
+          "res": 14000302,
+          "num": 1,
+          "probability": 520,
+          "quality": 30
+        }
+      ]
+    },
+    "2": {
+      "drawType": 2,
+      "probabilityDetail": 11712,
+      "totalProbability": 10000,
+      "itemCount": 53,
+      "orangeCount": 21,
+      "items": [
+        {
+          "tid": 3700201,
+          "res": 31000102,
+          "num": 1,
+          "probability": 47,
+          "quality": 50
+        },
+        {
+          "tid": 3700202,
+          "res": 31000202,
+          "num": 1,
+          "probability": 47,
+          "quality": 50
+        },
+        {
+          "tid": 3700203,
+          "res": 31000302,
+          "num": 1,
+          "probability": 47,
+          "quality": 50
+        },
+        {
+          "tid": 3700204,
+          "res": 31000402,
+          "num": 1,
+          "probability": 47,
+          "quality": 50
+        },
+        {
+          "tid": 3700205,
+          "res": 31000502,
+          "num": 1,
+          "probability": 47,
+          "quality": 50
+        },
+        {
+          "tid": 3700206,
+          "res": 32000102,
+          "num": 1,
+          "probability": 47,
+          "quality": 50
+        },
+        {
+          "tid": 3700207,
+          "res": 32000202,
+          "num": 1,
+          "probability": 47,
+          "quality": 50
+        },
+        {
+          "tid": 3700208,
+          "res": 32000302,
+          "num": 1,
+          "probability": 47,
+          "quality": 50
+        },
+        {
+          "tid": 3700209,
+          "res": 32000402,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700210,
+          "res": 32000502,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700211,
+          "res": 33000102,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700212,
+          "res": 33000202,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700213,
+          "res": 33000302,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700214,
+          "res": 33000402,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700215,
+          "res": 33000502,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700216,
+          "res": 34000102,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700217,
+          "res": 34000202,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700218,
+          "res": 34000302,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700219,
+          "res": 34000402,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700220,
+          "res": 34000502,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700221,
+          "res": 34000602,
+          "num": 1,
+          "probability": 48,
+          "quality": 50
+        },
+        {
+          "tid": 3700222,
+          "res": 21000102,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700223,
+          "res": 21000202,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700224,
+          "res": 21000302,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700225,
+          "res": 21000402,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700226,
+          "res": 21000502,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700227,
+          "res": 21000602,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700228,
+          "res": 22000102,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700229,
+          "res": 22000202,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700230,
+          "res": 22000302,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700231,
+          "res": 22000402,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700232,
+          "res": 22000502,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700233,
+          "res": 22000602,
+          "num": 1,
+          "probability": 205,
+          "quality": 40
+        },
+        {
+          "tid": 3700234,
+          "res": 23000102,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700235,
+          "res": 23000202,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700236,
+          "res": 23000302,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700237,
+          "res": 23000402,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700238,
+          "res": 23000502,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700239,
+          "res": 24000102,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700240,
+          "res": 24000202,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700241,
+          "res": 24000302,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700242,
+          "res": 24000402,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700243,
+          "res": 24000502,
+          "num": 1,
+          "probability": 204,
+          "quality": 40
+        },
+        {
+          "tid": 3700244,
+          "res": 11000102,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        },
+        {
+          "tid": 3700245,
+          "res": 11000202,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        },
+        {
+          "tid": 3700246,
+          "res": 12000102,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        },
+        {
+          "tid": 3700247,
+          "res": 12000202,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        },
+        {
+          "tid": 3700248,
+          "res": 13000102,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        },
+        {
+          "tid": 3700249,
+          "res": 13000202,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        },
+        {
+          "tid": 3700250,
+          "res": 13000302,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        },
+        {
+          "tid": 3700251,
+          "res": 14000102,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        },
+        {
+          "tid": 3700252,
+          "res": 14000202,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        },
+        {
+          "tid": 3700253,
+          "res": 14000302,
+          "num": 1,
+          "probability": 450,
+          "quality": 30
+        }
+      ]
+    },
+    "3": {
+      "drawType": 3,
+      "probabilityDetail": 11713,
+      "totalProbability": 10000,
+      "itemCount": 53,
+      "orangeCount": 21,
+      "items": [
+        {
+          "tid": 3700301,
+          "res": 31000102,
+          "num": 1,
+          "probability": 72,
+          "quality": 50
+        },
+        {
+          "tid": 3700302,
+          "res": 31000202,
+          "num": 1,
+          "probability": 72,
+          "quality": 50
+        },
+        {
+          "tid": 3700303,
+          "res": 31000302,
+          "num": 1,
+          "probability": 72,
+          "quality": 50
+        },
+        {
+          "tid": 3700304,
+          "res": 31000402,
+          "num": 1,
+          "probability": 72,
+          "quality": 50
+        },
+        {
+          "tid": 3700305,
+          "res": 31000502,
+          "num": 1,
+          "probability": 72,
+          "quality": 50
+        },
+        {
+          "tid": 3700306,
+          "res": 32000102,
+          "num": 1,
+          "probability": 72,
+          "quality": 50
+        },
+        {
+          "tid": 3700307,
+          "res": 32000202,
+          "num": 1,
+          "probability": 72,
+          "quality": 50
+        },
+        {
+          "tid": 3700308,
+          "res": 32000302,
+          "num": 1,
+          "probability": 72,
+          "quality": 50
+        },
+        {
+          "tid": 3700309,
+          "res": 32000402,
+          "num": 1,
+          "probability": 72,
+          "quality": 50
+        },
+        {
+          "tid": 3700310,
+          "res": 32000502,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700311,
+          "res": 33000102,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700312,
+          "res": 33000202,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700313,
+          "res": 33000302,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700314,
+          "res": 33000402,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700315,
+          "res": 33000502,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700316,
+          "res": 34000102,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700317,
+          "res": 34000202,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700318,
+          "res": 34000302,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700319,
+          "res": 34000402,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700320,
+          "res": 34000502,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700321,
+          "res": 34000602,
+          "num": 1,
+          "probability": 71,
+          "quality": 50
+        },
+        {
+          "tid": 3700322,
+          "res": 21000102,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700323,
+          "res": 21000202,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700324,
+          "res": 21000302,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700325,
+          "res": 21000402,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700326,
+          "res": 21000502,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700327,
+          "res": 21000602,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700328,
+          "res": 22000102,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700329,
+          "res": 22000202,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700330,
+          "res": 22000302,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700331,
+          "res": 22000402,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700332,
+          "res": 22000502,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700333,
+          "res": 22000602,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700334,
+          "res": 23000102,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700335,
+          "res": 23000202,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700336,
+          "res": 23000302,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700337,
+          "res": 23000402,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700338,
+          "res": 23000502,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700339,
+          "res": 24000102,
+          "num": 1,
+          "probability": 218,
+          "quality": 40
+        },
+        {
+          "tid": 3700340,
+          "res": 24000202,
+          "num": 1,
+          "probability": 219,
+          "quality": 40
+        },
+        {
+          "tid": 3700341,
+          "res": 24000302,
+          "num": 1,
+          "probability": 219,
+          "quality": 40
+        },
+        {
+          "tid": 3700342,
+          "res": 24000402,
+          "num": 1,
+          "probability": 219,
+          "quality": 40
+        },
+        {
+          "tid": 3700343,
+          "res": 24000502,
+          "num": 1,
+          "probability": 219,
+          "quality": 40
+        },
+        {
+          "tid": 3700344,
+          "res": 11000102,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        },
+        {
+          "tid": 3700345,
+          "res": 11000202,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        },
+        {
+          "tid": 3700346,
+          "res": 12000102,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        },
+        {
+          "tid": 3700347,
+          "res": 12000202,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        },
+        {
+          "tid": 3700348,
+          "res": 13000102,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        },
+        {
+          "tid": 3700349,
+          "res": 13000202,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        },
+        {
+          "tid": 3700350,
+          "res": 13000302,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        },
+        {
+          "tid": 3700351,
+          "res": 14000102,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        },
+        {
+          "tid": 3700352,
+          "res": 14000202,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        },
+        {
+          "tid": 3700353,
+          "res": 14000302,
+          "num": 1,
+          "probability": 370,
+          "quality": 30
+        }
+      ]
+    },
+    "4": {
+      "drawType": 4,
+      "probabilityDetail": 11714,
+      "totalProbability": 10000,
+      "itemCount": 53,
+      "orangeCount": 21,
+      "items": [
+        {
+          "tid": 3700401,
+          "res": 31000102,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700402,
+          "res": 31000202,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700403,
+          "res": 31000302,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700404,
+          "res": 31000402,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700405,
+          "res": 31000502,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700406,
+          "res": 32000102,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700407,
+          "res": 32000202,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700408,
+          "res": 32000302,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700409,
+          "res": 32000402,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700410,
+          "res": 32000502,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700411,
+          "res": 33000102,
+          "num": 1,
+          "probability": 190,
+          "quality": 50
+        },
+        {
+          "tid": 3700412,
+          "res": 33000202,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700413,
+          "res": 33000302,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700414,
+          "res": 33000402,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700415,
+          "res": 33000502,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700416,
+          "res": 34000102,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700417,
+          "res": 34000202,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700418,
+          "res": 34000302,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700419,
+          "res": 34000402,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700420,
+          "res": 34000502,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700421,
+          "res": 34000602,
+          "num": 1,
+          "probability": 191,
+          "quality": 50
+        },
+        {
+          "tid": 3700422,
+          "res": 21000102,
+          "num": 1,
+          "probability": 228,
+          "quality": 40
+        },
+        {
+          "tid": 3700423,
+          "res": 21000202,
+          "num": 1,
+          "probability": 228,
+          "quality": 40
+        },
+        {
+          "tid": 3700424,
+          "res": 21000302,
+          "num": 1,
+          "probability": 228,
+          "quality": 40
+        },
+        {
+          "tid": 3700425,
+          "res": 21000402,
+          "num": 1,
+          "probability": 228,
+          "quality": 40
+        },
+        {
+          "tid": 3700426,
+          "res": 21000502,
+          "num": 1,
+          "probability": 228,
+          "quality": 40
+        },
+        {
+          "tid": 3700427,
+          "res": 21000602,
+          "num": 1,
+          "probability": 228,
+          "quality": 40
+        },
+        {
+          "tid": 3700428,
+          "res": 22000102,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700429,
+          "res": 22000202,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700430,
+          "res": 22000302,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700431,
+          "res": 22000402,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700432,
+          "res": 22000502,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700433,
+          "res": 22000602,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700434,
+          "res": 23000102,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700435,
+          "res": 23000202,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700436,
+          "res": 23000302,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700437,
+          "res": 23000402,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700438,
+          "res": 23000502,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700439,
+          "res": 24000102,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700440,
+          "res": 24000202,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700441,
+          "res": 24000302,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700442,
+          "res": 24000402,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700443,
+          "res": 24000502,
+          "num": 1,
+          "probability": 227,
+          "quality": 40
+        },
+        {
+          "tid": 3700444,
+          "res": 11000102,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        },
+        {
+          "tid": 3700445,
+          "res": 11000202,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        },
+        {
+          "tid": 3700446,
+          "res": 12000102,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        },
+        {
+          "tid": 3700447,
+          "res": 12000202,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        },
+        {
+          "tid": 3700448,
+          "res": 13000102,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        },
+        {
+          "tid": 3700449,
+          "res": 13000202,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        },
+        {
+          "tid": 3700450,
+          "res": 13000302,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        },
+        {
+          "tid": 3700451,
+          "res": 14000102,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        },
+        {
+          "tid": 3700452,
+          "res": 14000202,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        },
+        {
+          "tid": 3700453,
+          "res": 14000302,
+          "num": 1,
+          "probability": 100,
+          "quality": 30
+        }
+      ]
+    }
+  }
+}

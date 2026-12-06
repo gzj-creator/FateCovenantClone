@@ -74,11 +74,18 @@ export function createHeroBlazonService({ store, codec, tables = readHeroBlazonT
       if (!Array.isArray(state[field])) fail(CODE_STATE, `Hero blazon ${field} is invalid`);
     }
     const skills = new Set();
+    const skillBySource = new Map();
     for (const rawTid of state.skill_list) {
       const tid = stateInteger(rawTid, 'hero blazon skill tid', { min: 1 });
       if (!tables.skillForTid(tid)) fail(CODE_STATE, `Hero blazon skill ${tid} is not configured`);
       if (skills.has(tid)) fail(CODE_STATE, `Hero blazon skill ${tid} is duplicated`);
       skills.add(tid);
+      const source = tables.skillSource(tid);
+      const star = tables.skillStar(tid);
+      const prev = skillBySource.get(source);
+      if (prev === undefined || star > tables.skillStar(prev)) {
+        skillBySource.set(source, tid);
+      }
     }
     const bonds = [];
     for (const chapter of state.bond_list) {
@@ -94,7 +101,7 @@ export function createHeroBlazonService({ store, codec, tables = readHeroBlazonT
     let chartValues;
     try { chartValues = tables.chartValuesFromBonds(bonds); }
     catch (error) { fail(CODE_STATE, error.message); }
-    return { state, skills, bonds, chartValues };
+    return { state, skills, skillBySource, bonds, chartValues };
   }
 
   function writeState(model, state) {
@@ -119,9 +126,14 @@ export function createHeroBlazonService({ store, codec, tables = readHeroBlazonT
       const current = readState(model);
       if (current.skills.has(skillTid)) fail(CODE_STATE, 'Hero blazon skill is already active');
       if (star === 0) {
-        fail(CODE_STATE, 'R1-HEROBLAZON-SKILL-BASE: base skill activation consumer is not recovered');
+        fail(CODE_STATE, 'R1-HEROBLAZON-SKILL-BASE: star 0 is the unactivated placeholder row');
       }
-      if (star > 0 && !current.skills.has(skillTid - 1)) {
+      const currentSourceTid = current.skillBySource.get(source) ?? null;
+      const currentStar = currentSourceTid ? tables.skillStar(currentSourceTid) : 0;
+      if (star <= currentStar) {
+        fail(CODE_STATE, 'Hero blazon skill is already active');
+      }
+      if (star > 1 && currentStar !== star - 1) {
         fail(CODE_STATE, `Hero blazon skill ${skillTid} requires the previous star ${skillTid - 1}`);
       }
       const chartValue = current.chartValues.get(Number(row.blazon_campus)) ?? 0;
@@ -132,7 +144,9 @@ export function createHeroBlazonService({ store, codec, tables = readHeroBlazonT
 
       const costs = Number(costCount) > 0 ? [[Number(costItem), Number(costCount)]] : [];
       const consumed = costs.length ? consumeResources(model, costs) : { changes: [] };
-      const skills = [...current.state.skill_list].map(Number);
+      const skills = [...current.state.skill_list]
+        .map(Number)
+        .filter(tid => tables.skillSource(tid) !== source || tables.skillStar(tid) === 0);
       skills.push(skillTid);
       skills.sort((left, right) => left - right);
       current.state.skill_list = skills;
@@ -196,6 +210,10 @@ export function createHeroBlazonService({ store, codec, tables = readHeroBlazonT
       current.state.bond_list = [...chapters]
         .sort(([left], [right]) => left - right)
         .map(([chapter_id, bond_list]) => ({ chapter_id, bond_list }));
+      const allBonds = current.state.bond_list.flatMap(entry => entry.bond_list.map(Number));
+      const updatedChartValues = tables.chartValuesFromBonds(allBonds);
+      const totalChart = [...updatedChartValues.values()].reduce((sum, val) => sum + Number(val), 0);
+      current.state.max_chart = String(Math.max(Number(current.state.max_chart ?? 0) || 0, totalChart));
 
       // The bond success callback calls UpdateAllTalentData(update_talent_list).
       // An empty list resets allocations, so this response must preserve the

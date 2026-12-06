@@ -261,6 +261,7 @@
 - 兔兔助手高级版“开始处理”先发 `88901 req_assistant_set_func`（无自定义失败回调），服务端须按 `AssistantTable.Func` 持久化到模块 `151` `pb_assistant_data` 并返回 `pb_assistant_setting_back`，不能再由 `benefit-commerce-service` 统一拒 5。`pb_count_flush` 字段为 `flush_time`/`count`，须通过同日限次与跨日重置 TCP 回归核对。[RA1](rabbit-assistant-config-error-20261206.md)
 - `RankTable.Config` 到 `RankTable.TypeConfig` 的外键是 `config.type` 而非 `rankId`，且 `max_rank=0` 表示无上限不能截断为 1；冲榜积分道具（`SprintRankTask.rank_score_item`）、小游戏活动积分（`minigame_act_state`，含烘焙小屋 `439-442` 及日榜跨 05:00 清零）与已落地的进度榜须由 `rank-service` 权威同步，世界 Boss `91803` 不得硬编码 `self_rank=0`。[RK1](activity-leaderboard-rules-20261206.md)
 - 星魂圣殿（`SoulTrial`，模块 `141` 双槽 `[pb_soul_trial_role, pb_soul_trial_poker]`）走 `201/207`（`type=71`，`req` 为 ETF 整数 `trialTid` 如 `40001`，`fight_tid` 为 `1710001..1741000`，`stm_data` 为 `pb_soul_trial_fight_rsp`）；须全量提取 `SoulTrialFightTable`（4000 场 `Fight`/`Team`）并在 `soul-trial-service` 独立持久化 4 阵营 `pass_tid` 与按 05:00 业务日恢复的 `left_times`（翻牌日切不得覆盖战斗进度）。[ST1](soul-trial-battle-and-module141-20261206.md)
+- 星魂宝匣（`92201`，模块 `525` `pb_hero_blazon_draw`）客户端已剥离 `DrawTable.Group[3201..3204]`，须使用 `HelpTable.ProbabilityPreviewType[11711..11714]` 的 53 项精确概率池并同步模块 `525`；星魂技能（`88955`，模块 `152`）的 `tid` 缩放为 `100`（`source * 100 + star`，`0..10` 星，0 星为未激活占位行），必须允许从空 `skill_list` 直接激活 1 星并连续升至 10 星，严禁用 `10` 做缩放或要求前置 `star=0` 占位行。[HBZ1](hero-blazon-scroll-and-chest-20261206.md)
 
 ### 13. 请求延迟与热路径
 

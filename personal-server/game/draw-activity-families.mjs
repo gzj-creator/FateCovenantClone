@@ -1,7 +1,27 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { setBit } from './bit-block.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { activityRows } from '../config/draw-activities-tables.mjs';
+
+const HERO_BLAZON_DRAW_MODULE_ID = 525;
+const HERO_BLAZON_ORANGE_QUALITY = 50;
+const HERO_BLAZON_QUICK_BUY = Object.freeze({
+  397002: Object.freeze({ currency_type: 101500, price: 300, day_buy_limit: 10 }),
+  398002: Object.freeze({ currency_type: 401500, price: 350, day_buy_limit: 20 })
+});
+const HERO_BLAZON_POOLS_PATH = fileURLToPath(new URL('../config/hero-blazon-draw-pools.json', import.meta.url));
+let heroBlazonPoolsCache = null;
+function readHeroBlazonDrawPools() {
+  if (!heroBlazonPoolsCache) {
+    heroBlazonPoolsCache = JSON.parse(fs.readFileSync(HERO_BLAZON_POOLS_PATH, 'utf8'));
+  }
+  return heroBlazonPoolsCache;
+}
+function businessDayOf(atSeconds) {
+  return Math.floor((Number(atSeconds) + 3 * 3600) / 86400);
+}
 
 const C = Object.freeze({
   magicChooseHero: 60002, magicAchieveAward: 60003, magicHeroStarAward: 60004,
@@ -50,7 +70,7 @@ function addCounterMap(state, key, id, delta = 1) {
 }
 
 export function createDrawFamilies(engine) {
-  const { fail, intOf, tx, tables, codec, markClaimed, claimed, drawFromLib, weightedPick, etfNumber, etfArray, activityTables } = engine;
+  const { fail, intOf, tx, tables, codec, decode, recordLog, markClaimed, claimed, drawFromLib, weightedPick, etfNumber, etfArray, activityTables } = engine;
   const handlers = new Map(), modules = new Map();
   const add = (module, types, handler) => {
     for (const type of types) { handlers.set(Number(type), handler); modules.set(Number(type), module); }
@@ -463,8 +483,156 @@ export function createDrawFamilies(engine) {
     });
   });
 
-  add('hero_blazon', [C.heroBlazonDraw], () => {
-    fail(5, 'HeroBlazonDraw libs 3201-3204 resolve to empty DrawTable groups');
+  // HeroBlazonDraw (92201, Star Soul Chest): uses HeroBlazonDrawTable[1..4]
+  // metadata combined with the exact 53-item HelpTable.ProbabilityPreviewType
+  // [11711..11714] weights, persists pb_hero_blazon_draw into module 525, and
+  // enforces daily draw limits, positive_guarantee (orange quality=50), and
+  // ShopTable.ItemQuickBuy replacement when is_open_replace is requested.
+  add('hero_blazon', [C.heroBlazonDraw], request => {
+    const body = decode('pb_hero_blazon_draw_req', request.bytes);
+    const drawType = intOf(body?.draw_type, 'hero blazon draw type');
+    const times = intOf(body?.times, 'hero blazon draw times');
+    const isOpenReplace = Boolean(body?.is_open_replace);
+
+    const activity = activityTables('HeroBlazonDrawTable');
+    const constCfg = activityRows(activity, 'Const').get(1);
+    const config = activityRows(activity, 'HeroBlazonDraw').get(drawType);
+    if (!config) fail(1, 'HeroBlazonDraw pool is not configured');
+
+    const oneDraw = Math.max(1, Number(constCfg?.one_draw ?? 1));
+    const manyDraw = Math.max(oneDraw, Number(constCfg?.many_draw ?? 5));
+    const maxTimes = config.can_more_draw ? manyDraw : oneDraw;
+    if (times < 1 || times > maxTimes) fail(1, 'HeroBlazonDraw times is out of range');
+
+    const pool = readHeroBlazonDrawPools()?.pools?.[String(drawType)];
+    if (!pool || !Array.isArray(pool.items) || !pool.items.length) {
+      fail(5, `HeroBlazonDraw pool ${drawType} has no configured items`);
+    }
+    const orangeItems = pool.items.filter(item => Number(item.quality) === HERO_BLAZON_ORANGE_QUALITY);
+    const consumeList = pairs(config.consume_list);
+    if (!consumeList.length) fail(5, `HeroBlazonDraw pool ${drawType} has no consume_list`);
+    const [keyItem, perKeyCount] = consumeList[0];
+
+    return tx('hero_blazon', 1, ({ model, db, roleId, state, at }) => {
+      const modules = new Map(model.state.modules.value);
+      const rawMod = modules.get(HERO_BLAZON_DRAW_MODULE_ID);
+      const bytes = rawMod && !Array.isArray(rawMod.value) && rawMod.value?.type === 'Buffer' ? rawBinary(rawMod) : Buffer.alloc(0);
+      let drawState;
+      if (bytes.length) {
+        try { drawState = codec.unpack('pb_hero_blazon_draw', bytes); }
+        catch { fail(5, 'HeroBlazonDraw login module 525 is malformed'); }
+      } else {
+        drawState = { last_draw_time: '0', draw_group_list: [] };
+      }
+      const lastDrawTime = Number(drawState.last_draw_time ?? 0) || 0;
+      const groupList = Array.isArray(drawState.draw_group_list)
+        ? drawState.draw_group_list.map(row => ({
+          draw_type: Number(row.draw_type),
+          daily_draw_times: Number(row.daily_draw_times ?? 0) || 0,
+          daily_replace_times: Number(row.daily_replace_times ?? 0) || 0,
+          guarantee: {
+            open_count: Number(row.guarantee?.open_count ?? 0) || 0,
+            without_guarantee_count: Number(row.guarantee?.without_guarantee_count ?? 0) || 0,
+            counter_guarantee_count: Number(row.guarantee?.counter_guarantee_count ?? 0) || 0,
+            total_open_count: String(row.guarantee?.total_open_count ?? '0')
+          }
+        }))
+        : [];
+
+      if (lastDrawTime > 0 && businessDayOf(lastDrawTime) !== businessDayOf(at)) {
+        for (const row of groupList) {
+          row.daily_draw_times = 0;
+          row.daily_replace_times = 0;
+        }
+      }
+
+      let group = groupList.find(row => row.draw_type === drawType);
+      if (!group) {
+        group = {
+          draw_type: drawType,
+          daily_draw_times: 0,
+          daily_replace_times: 0,
+          guarantee: {
+            open_count: 0,
+            without_guarantee_count: 0,
+            counter_guarantee_count: 0,
+            total_open_count: '0'
+          }
+        };
+        groupList.push(group);
+        groupList.sort((left, right) => left.draw_type - right.draw_type);
+      }
+
+      const maxDailyDraw = Math.max(0, Number(config.max_daily_draw ?? 0));
+      if (maxDailyDraw > 0 && group.daily_draw_times + times > maxDailyDraw) {
+        fail(307, 'HeroBlazonDraw daily draw limit reached');
+      }
+
+      const totalKeyNeed = perKeyCount * times;
+      const ownedKeys = Math.max(0, Number(model.resources.get(String(keyItem))?.num ?? 0) || 0);
+      const costs = [];
+      let replacedTimes = 0;
+      if (ownedKeys >= totalKeyNeed) {
+        costs.push([keyItem, totalKeyNeed]);
+      } else if (isOpenReplace && Number(config.replace_way ?? 0) > 0) {
+        const replaceWay = Number(config.replace_way);
+        const quickBuy = tables.ItemQuickBuy?.get(replaceWay) ?? HERO_BLAZON_QUICK_BUY[replaceWay];
+        if (!quickBuy) fail(301, 'HeroBlazonDraw replacement currency is not configured');
+        const shortageKeys = totalKeyNeed - ownedKeys;
+        replacedTimes = Math.ceil(shortageKeys / perKeyCount);
+        const dayBuyLimit = Math.max(0, Number(quickBuy.day_buy_limit ?? 0));
+        if (dayBuyLimit > 0 && group.daily_replace_times + replacedTimes > dayBuyLimit) {
+          fail(307, 'HeroBlazonDraw daily replace limit reached');
+        }
+        const unitPrice = Number(Array.isArray(quickBuy.price) ? quickBuy.price[0] : quickBuy.price);
+        if (!Number.isSafeInteger(unitPrice) || unitPrice <= 0) {
+          fail(5, 'HeroBlazonDraw replacement price is invalid');
+        }
+        if (ownedKeys > 0) costs.push([keyItem, ownedKeys]);
+        costs.push([Number(quickBuy.currency_type), unitPrice * replacedTimes]);
+      } else {
+        fail(301, 'Insufficient HeroBlazonDraw key');
+      }
+
+      const spent = consumeResources(model, costs, 301);
+      const positiveGuarantee = Math.max(0, Number(config.positive_guarantee ?? 0));
+      const awards = [];
+      for (let index = 0; index < times; index++) {
+        group.guarantee.open_count += 1;
+        group.guarantee.total_open_count = (BigInt(group.guarantee.total_open_count || '0') + 1n).toString();
+        const forceOrange = positiveGuarantee > 0
+          && orangeItems.length > 0
+          && (group.guarantee.without_guarantee_count + 1) >= positiveGuarantee;
+        const picked = weightedPick(forceOrange ? orangeItems : pool.items, item => item.probability);
+        if (Number(picked.quality) === HERO_BLAZON_ORANGE_QUALITY) {
+          group.guarantee.without_guarantee_count = 0;
+        } else {
+          group.guarantee.without_guarantee_count += 1;
+        }
+        awards.push([Number(picked.res), Math.max(1, Number(picked.num) || 1)]);
+      }
+
+      group.daily_draw_times += times;
+      group.daily_replace_times += replacedTimes;
+
+      const granted = grantResources(model, awards, tables, { codec });
+      const allChanges = [...spent.changes, ...granted.changes];
+
+      const nextDrawState = { last_draw_time: String(at), draw_group_list: groupList };
+      modules.set(HERO_BLAZON_DRAW_MODULE_ID, serializedBinary(codec.pack('pb_hero_blazon_draw', nextDrawState)));
+      model.state.modules.value = [...modules];
+
+      addCounterMap(state, 'draw_times', drawType, times);
+      state.counters.last_draw_time = at;
+      recordLog(db, roleId, 'hero_blazon', 1, 'draw', { drawType, times, replacedTimes, awards }, at);
+
+      return packed(
+        codec,
+        'pb_hero_blazon_draw_rsp',
+        { blazon_draw_group: group, res_change: res(allChanges) },
+        { drawType, times, replacedTimes, awards, changes: allChanges.length }
+      );
+    });
   });
 
   // Lottery activity uses LotteryAct.Lib directly. Its weight is authoritative;
