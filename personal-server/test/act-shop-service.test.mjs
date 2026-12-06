@@ -9,6 +9,7 @@ import { createGameCodec, decodeEtf, serializedBinary } from '../protocol/game-c
 import { readGameTables } from '../config/game-tables.mjs';
 import { readActShopTables } from '../config/act-shop-tables.mjs';
 import { createActShopService } from '../game/act-shop-service.mjs';
+import { grantResources } from '../game/resources.mjs';
 import { wrapEtfBinary } from '../game/etf-binary.mjs';
 import { createLocalGame } from '../local-game.mjs';
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
@@ -199,10 +200,10 @@ async function connect(t, instance) {
   }));
   const decoded = await decodeEtf(Buffer.from(login.data, 'base64'));
   assert.equal(decoded[0], 1);
-  return { request, modules: new Map(decoded[2].value) };
+  return { request, modules: new Map(decoded[2].value), socket };
 }
 
-test('gateway routes 104801 before benefit-commerce and keeps 104802/104803 fail-closed', async t => {
+test('gateway routes 104801/104802/104803 to actShop before benefit-commerce', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-act-shop-gateway-'));
   const events = [];
   const instance = game(directory, event => events.push(event));
@@ -223,11 +224,128 @@ test('gateway routes 104801 before benefit-commerce and keeps 104802/104803 fail
   assert.ok(events.some(event => event.event === 'act_shop_committed' && event.type === 104801));
 
   const buy = await request(104802, codec.pack('pb_act_buy_goods_req', { act_tid: 182007, goods_tid: 102, count: 1 }));
-  assert.equal(buy.err.err, 5);
+  assert.equal(buy.err.err, 1);
   const claim = await request(104803, codec.pack('pb_act_shop_level_rewards_req', { act_tid: 182007, shop_level_tid: 1 }));
-  assert.equal(claim.err.err, 5);
-  assert.equal(events.filter(event => event.event === 'benefit_command_refused' && [104802, 104803].includes(event.type)).length, 2);
+  assert.equal(claim.err.err, 1);
+  assert.equal(events.filter(event => event.event === 'act_shop_rejected' && [104802, 104803].includes(event.type)).length, 2);
 
   const malformed = await request(104801, Buffer.from([0xff]));
   assert.equal(malformed.err.err, 1);
+});
+
+test('Yeli exchange shop 182811 avoids hidden 20001/182810 leak in module 183 and completes 104802 purchase across relogin', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-yeli-act-shop-'));
+  const events = [];
+  const serverOpenedAt = 1795852476;
+  const nowSeconds = 1796521232; // server day 9 (2026-12-06T01:40:32Z)
+  const instance = createLocalGame({
+    databasePath: path.join(directory, 'game.sqlite'),
+    statePath: path.join(directory, 'absent.json'),
+    capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
+    serverOpenedAt,
+    activityWindowAnchor: 1792789200,
+    activityReferenceOpenedAt: 1790784000,
+    activityWindowPolicy: 'absolute',
+    activityMode: 'schedule',
+    now: () => nowSeconds * 1000,
+    logger: event => events.push(event),
+    verifySession: (uid, code) => uid === 'local-user' && code === 'test-session'
+  });
+  let active = instance;
+  t.after(async () => { await active?.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+
+  // Seed role with enough Yeli exchange currency (836802) for goods 801001 (price 16000, limit 1)
+  instance.store.transaction(model => {
+    grantResources(model, [[836802, 16000]], instance.tables, { codec });
+  });
+
+  const first = await connect(t, instance);
+  const entry183 = first.modules.get(183);
+  assert.ok(entry183, 'module 183 must be present');
+  const values183 = entry183.value?.value ?? entry183.value;
+  const player183 = codec.unpack('pb_act_role_login', Buffer.from(values183[0].value));
+  const server183 = codec.unpack('pb_act_server_data', Buffer.from(values183[1].value));
+  const playerIds = new Set(player183.data_list.map(row => Number(row.act_stage?.act_id)));
+  const serverIds = new Set(server183.act_stage_list.map(row => Number(row.act_id)));
+
+  // 1102002 and its real Yeli exchange shop 182811 must be present;
+  // legacy 20001 must NOT leak unscheduled 182810 (same version=801) into module 183.
+  assert.equal(playerIds.has(1102002), true);
+  assert.equal(playerIds.has(182811), true);
+  assert.equal(serverIds.has(182811), true);
+  assert.equal(playerIds.has(182810), false, 'legacy 20001 must not shadow running 182811 with 182810 in module 183 player list');
+  assert.equal(serverIds.has(182810), false, 'legacy 20001 must not shadow running 182811 with 182810 in module 183 server list');
+
+  // Unscheduled 182810 stays rejected with 309.
+  const closedBuy = await first.request(104802, codec.pack('pb_act_buy_goods_req', {
+    act_tid: 182810, goods_tid: 801001, count: 1
+  }));
+  assert.equal(closedBuy.err?.err, 309);
+
+  // Real Yeli exchange shop 182811 succeeds.
+  const buy = await first.request(104802, codec.pack('pb_act_buy_goods_req', {
+    act_tid: 182811, goods_tid: 801001, count: 1
+  }));
+  assert.equal(buy.err, undefined);
+  const buyRsp = codec.unpack('pb_act_buy_goods_rsp', Buffer.from(buy.data, 'base64'));
+  assert.equal(Number(buyRsp.shop_info.act_tid), 182811);
+  assert.deepEqual(
+    buyRsp.shop_info.goods_list.map(row => ({ id: Number(row.goods_id), tid: Number(row.goods_tid), count: Number(row.count), times: Number(row.times) })),
+    [{ id: 801001, tid: 4371200, count: 80, times: 1 }]
+  );
+  assert.equal(buyRsp.res.changes.find(c => Number(c.tid) === 836802)?.diff_num, '-16000');
+  assert.equal(buyRsp.res.changes.find(c => Number(c.tid) === 4371200)?.diff_num, '80');
+
+  // Limit check (307) runs before insufficient currency check (301).
+  const overLimit = await first.request(104802, codec.pack('pb_act_buy_goods_req', {
+    act_tid: 182811, goods_tid: 801001, count: 1
+  }));
+  assert.equal(overLimit.err?.err, 307);
+
+  // Insufficient currency for another item returns 301.
+  const noCurrency = await first.request(104802, codec.pack('pb_act_buy_goods_req', {
+    act_tid: 182811, goods_tid: 801002, count: 1
+  }));
+  assert.equal(noCurrency.err?.err, 301);
+
+  // Reopen database and relogin: preserves purchased times in both module 92 and module 183 and still excludes 182810.
+  first.socket.destroy();
+  active = null;
+  await instance.close();
+  const reopened = createLocalGame({
+    databasePath: path.join(directory, 'game.sqlite'),
+    statePath: path.join(directory, 'absent.json'),
+    capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
+    serverOpenedAt,
+    activityWindowAnchor: 1792789200,
+    activityReferenceOpenedAt: 1790784000,
+    activityWindowPolicy: 'absolute',
+    activityMode: 'schedule',
+    now: () => nowSeconds * 1000,
+    logger: event => events.push(event),
+    verifySession: (uid, code) => uid === 'local-user' && code === 'test-session'
+  });
+  active = reopened;
+  const relogin = await connect(t, reopened);
+  const mod92 = relogin.modules.get(92);
+  const actLogin92 = codec.unpack('pb_act_login', Buffer.from(mod92?.value?.data ?? mod92?.value ?? []));
+  const row92 = actLogin92.act_list.find(entry => Number(entry.state_data?.act_id) === 182811);
+  assert.ok(row92);
+  const raw92 = Buffer.from(row92.module_login_data, 'base64');
+  assert.equal(raw92[0], 0x83);
+  assert.equal(raw92[1], 0x6d);
+  const shop92 = codec.unpack('pb_act_shop_db_info', raw92.subarray(6, 6 + raw92.readUInt32BE(2)));
+  assert.equal(Number(shop92.goods_list.find(g => Number(g.goods_id) === 801001)?.times), 1);
+
+  const relogin183 = relogin.modules.get(183);
+  const reloginValues183 = relogin183.value?.value ?? relogin183.value;
+  const reloginPlayer183 = codec.unpack('pb_act_role_login', Buffer.from(reloginValues183[0].value));
+  assert.equal(reloginPlayer183.data_list.some(row => Number(row.act_stage?.act_id) === 182810), false);
+  const row183 = reloginPlayer183.data_list.find(row => Number(row.act_stage?.act_id) === 182811);
+  assert.ok(row183?.module_login_data);
+  const raw183 = Buffer.from(row183.module_login_data, 'base64');
+  assert.equal(raw183[0], 0x83);
+  assert.equal(raw183[1], 0x6d);
+  const shop183 = codec.unpack('pb_act_shop_db_info', raw183.subarray(6, 6 + raw183.readUInt32BE(2)));
+  assert.equal(Number(shop183.goods_list.find(g => Number(g.goods_id) === 801001)?.times), 1);
 });

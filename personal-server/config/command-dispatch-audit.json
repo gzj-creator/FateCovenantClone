@@ -3,7 +3,7 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "E86C6393A72031DDCF42436CD012ED4621BEE6A4EC36993E3CEBC119EBF4EBE3"
+      "sha256": "6EC2A6B656BB6C22B3D796AF08E3C0F06CD2EE44F7892ADFE5EE1CF45E68D7BC"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",
@@ -17,12 +17,12 @@
   "method": "runtime supports() snapshot + ordered top-level gateway type conditions + static C2S metadata",
   "summary": {
     "total": 1407,
-    "serviceRoute": 1383,
+    "serviceRoute": 1381,
     "gatewayRoute": 18,
-    "multiOwner": 6,
+    "multiOwner": 8,
     "unrouted": 0,
     "requestEncodingMismatch": 186,
-    "requestEncodingUnverified": 932,
+    "requestEncodingUnverified": 934,
     "responseRuntimeUnverified": 1407,
     "responseSchemaMissing": 223
   },
@@ -29155,21 +29155,27 @@
       "module": "ActShopCmd",
       "task": "PAY-ACTSHOP",
       "access": "write",
-      "status": "service_route",
-      "reachableOwner": "benefitCommerce",
+      "status": "multi_owner",
+      "reachableOwner": "actShop",
       "owners": [
+        "actShop",
         "benefitCommerce"
       ],
-      "shadowedOwners": [],
+      "shadowedOwners": [
+        "benefitCommerce"
+      ],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_act_buy_goods_req",
-      "runtimeRequestEncoding": "protobuf",
+      "runtimeRequestEncoding": "conditional",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_act_buy_goods_rsp",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
-      "evidenceGaps": []
+      "evidenceGaps": [
+        "request_encoding_unverified",
+        "shadowed_owner"
+      ]
     },
     {
       "type": 104803,
@@ -29177,21 +29183,27 @@
       "module": "ActShopCmd",
       "task": "PAY-ACTSHOP",
       "access": "write",
-      "status": "service_route",
-      "reachableOwner": "benefitCommerce",
+      "status": "multi_owner",
+      "reachableOwner": "actShop",
       "owners": [
+        "actShop",
         "benefitCommerce"
       ],
-      "shadowedOwners": [],
+      "shadowedOwners": [
+        "benefitCommerce"
+      ],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_act_shop_level_rewards_req",
-      "runtimeRequestEncoding": "protobuf",
+      "runtimeRequestEncoding": "conditional",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_act_shop_level_rewards_rsp",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
-      "evidenceGaps": []
+      "evidenceGaps": [
+        "request_encoding_unverified",
+        "shadowed_owner"
+      ]
     },
     {
       "type": 104901,
