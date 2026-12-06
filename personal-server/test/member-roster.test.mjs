@@ -182,6 +182,11 @@ test('new roles start guildless and the legacy Local Covenant fixture migrates o
   assert.equal(Number(empty.guildId ?? 0), 0);
   assert.equal(empty.guild, undefined);
   assert.deepEqual(empty.guild_applies, []);
+  const emptyRaw = rawBinary(new Map(emptyGame.store.state().modules.value).get(24));
+  assert.ok(emptyRaw.length > 0, 'module 24 login payload must be non-empty even when guildless');
+  const emptySundry = codec.unpack('pb_guild_sundry_role', Buffer.from(empty.sundry, 'base64'));
+  assert.ok(Number(emptySundry.day_refresh_stamp ?? 0) > 0, 'module 24 sundry must hydrate day_refresh_stamp');
+  assert.equal(Number(emptySundry.can_create_stamp ?? 0), 0);
 
   const legacyFactory = makeGameFactory('fc-guild-legacy-');
   let legacyGame = legacyFactory.makeGame();

@@ -1,6 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
-import { grantResources } from './resources.mjs';
+import { consumeResources, grantResources } from './resources.mjs';
 import { serverDayNumber } from './activity-calendar.mjs';
 
 // GuildCmd 21001-21031, GuildDataCmd 171 and GuildActiveCmd 85501-85505.
@@ -74,6 +74,11 @@ const JOB = Object.freeze({ PRESIDENT: 1, OFFICER: 2, MEMBER: 6 });
 const CODE_INVALID = 1;
 const CODE_UNAVAILABLE = 5;
 const CODE_DUPLICATE = 310;
+const CODE_INSUFFICIENT_RESOURCE = 301;
+// Recovered from GuildTable.data.lua.bin Param[1]:
+// create_cost_item = 101500 (diamond), create_cost_item_count = 800.
+const CREATE_COST_ITEM = 101500;
+const CREATE_COST_ITEM_COUNT = 800;
 
 // Local policies. Every number here is a placeholder until GuildTable rows can
 // be extracted; none of them is a recovered server rule.
@@ -395,10 +400,17 @@ export function createGuildSocietyService({
     const notice = noticeText(input?.notice);
     const badge = Math.max(0, Number(input?.badge ?? 0) || 0);
     if (db.prepare('SELECT 1 AS id FROM guild_directory WHERE name=?').get(name)) fail(CODE_DUPLICATE, 'Guild name already exists');
+    const res = consumeResources(
+      model,
+      [[CREATE_COST_ITEM, CREATE_COST_ITEM_COUNT]],
+      CODE_INSUFFICIENT_RESOURCE,
+      { codec, now }
+    );
     const maximum = Number(db.prepare('SELECT COALESCE(MAX(guild_id),900000) AS id FROM guild_directory WHERE guild_id>=900000').get().id);
     const guildId = String(maximum + 1);
     const day = today();
-    const timestamp = String(nowSeconds());
+    const nowSec = nowSeconds();
+    const timestamp = String(nowSec);
     const guild = {
       id: guildId,
       level: 1,
@@ -418,6 +430,14 @@ export function createGuildSocietyService({
       last_act_count: 0,
       refresh_day: day
     };
+    const existingSundry = sub(login, 'sundry', 'pb_guild_sundry_role', {});
+    const sundry = {
+      day_refresh_stamp: String(Number(existingSundry.day_refresh_stamp ?? 0) > 0 ? existingSundry.day_refresh_stamp : Math.max(1, nowSec)),
+      recruit_times: String(existingSundry.recruit_times ?? 0),
+      read_transfer_stamp: String(existingSundry.read_transfer_stamp ?? 0),
+      can_create_stamp: String(existingSundry.can_create_stamp ?? 0),
+      read_notice_notice_stamp: String(existingSundry.read_notice_notice_stamp ?? 0)
+    };
     db.prepare(`INSERT INTO guild_directory
       (guild_id,name,badge,level,active,audit_type,level_limit,power_limit,leader_role_id,member_count,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -425,11 +445,13 @@ export function createGuildSocietyService({
     login.guildId = guildId;
     login.guild = guild;
     login.guild_applies = [];
+    setSub(login, 'sundry', 'pb_guild_sundry_role', sundry);
+    setSub(login, 'guild_active', 'pb_guild_day_active', { day: String(day), active: 0 });
     appendLog(db, guildId, 'create', { role: actor });
     writeLogin(model, modules, login);
     return {
-      data: codec.pack('pb_guild_create_back', { guild, func_data: Buffer.alloc(0) }),
-      value: { guildId, name, memberCount: 1 }
+      data: codec.pack('pb_guild_create_back', { guild, func_data: Buffer.alloc(0), res, sundry }),
+      value: { guildId, name, memberCount: 1, costDiamond: CREATE_COST_ITEM_COUNT }
     };
   }
 

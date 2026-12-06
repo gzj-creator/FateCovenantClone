@@ -7,6 +7,8 @@ import net from 'node:net';
 import { once } from 'node:events';
 import { createGameCodec, decodeEtf, encodeEtf, rawBinary } from '../protocol/game-codec.mjs';
 import { createLocalGame } from '../local-game.mjs';
+import { grantResources } from '../game/resources.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
 import { HANDSHAKE_FIXED_IV, LOCAL_AES_PROFILE, localAesBeforeFinal } from '../game-handshake.mjs';
 
@@ -114,4 +116,78 @@ test('guild society and community commands dispatch over the temporary handshake
 
   const fetchJoin = await etfRequest(83108, 10, []);
   assert.equal(fetchJoin.err, undefined);
+});
+
+test('guildless login hydrates module 24 sundry and 21001 creates a guild over temporary TCP', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-guild-create-tcp-'));
+  const game = createLocalGame({
+    databasePath: path.join(directory, 'game.sqlite'),
+    statePath: path.join(directory, 'absent.json'),
+    capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
+    seedInitialGuild: false,
+    verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
+    serverOpenedAt: OPENED_AT,
+    now: () => NOW
+  });
+  let socket;
+  t.after(async () => { socket?.destroy(); await game.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+
+  const tables = readGameTables();
+  game.store.transaction(model => {
+    const existing = Number(model.resources.get('101500')?.num ?? 0);
+    if (2000 > existing) grantResources(model, [[101500, 2000 - existing]], tables, { codec });
+  });
+
+  const address = await game.listen(0);
+  socket = net.connect(address.port, '127.0.0.1');
+  const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 }), queue = [], waiters = [];
+  socket.on('data', chunk => {
+    for (const data of decoder.push(chunk)) {
+      if (waiters.length) waiters.shift()(data); else queue.push(data);
+    }
+  });
+  const next = () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Gateway response timeout')), 5000);
+    waiters.push(data => { clearTimeout(timer); resolve(data); });
+  });
+  const send = payload => socket.write(encodeGameFrame(payload));
+  await once(socket, 'connect');
+  send(Buffer.from('verify'));
+  const challenge = parseServerChallenge(await next()), key = 'ClientKey1234567';
+  send(Buffer.concat([
+    Buffer.from(key),
+    localAesBeforeFinal(challenge.clientVerify, key, HANDSHAKE_FIXED_IV, { profile: LOCAL_AES_PROFILE }),
+    challenge.rawFlags,
+    Buffer.from('1.55.090365')
+  ]));
+  const request = async (type, seq, data) => {
+    send(codec.pack('pb_c2s', { type, seq, data }));
+    return codec.unpack('pb_s2c', await next());
+  };
+
+  const login = await request(909103, 1, codec.pack('login', {
+    server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
+  }));
+  assert.equal(login.err, undefined);
+  const decodedLogin = await decodeEtf(Buffer.from(login.data, 'base64'));
+  const mod24Entry = decodedLogin[2].value.find(([id]) => Number(id) === 24);
+  assert.ok(mod24Entry, 'login must include module 24');
+  const mod24Bytes = Buffer.from(mod24Entry[1]?.value ?? mod24Entry[1]);
+  assert.ok(mod24Bytes.length > 0, 'module 24 must be non-empty when guildless');
+  const guildLogin = codec.unpack('pb_res_guild_login', mod24Bytes);
+  assert.equal(Number(guildLogin.guildId ?? 0), 0);
+  const sundry = codec.unpack('pb_guild_sundry_role', Buffer.from(guildLogin.sundry, 'base64'));
+  assert.ok(Number(sundry.day_refresh_stamp ?? 0) > 0);
+  assert.equal(Number(sundry.can_create_stamp ?? 0), 0);
+
+  const created = await request(21001, 2, codec.pack('pb_req_create_guild', {
+    name: '星辰社', badge: 2, notice: '欢迎加入'
+  }));
+  assert.equal(created.err, undefined);
+  const back = codec.unpack('pb_guild_create_back', Buffer.from(created.data, 'base64'));
+  assert.equal(back.guild.name, '星辰社');
+  assert.equal(Number(back.guild.badge), 2);
+  assert.equal(back.res.changes.find(c => String(c.tid) === '101500')?.diff_num, '-800');
+  assert.equal(back.res.changes.find(c => String(c.tid) === '101500')?.new_num, '1200');
+  assert.ok(Number(back.sundry?.day_refresh_stamp ?? 0) > 0);
 });

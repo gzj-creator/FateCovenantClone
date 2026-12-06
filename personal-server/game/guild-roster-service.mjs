@@ -23,8 +23,50 @@ function optionalGuildId(value) {
   return idText(value, 'guild id');
 }
 
-function emptyLogin() {
-  return { guildId: '0', last_leave_time: 0, guild_applies: [] };
+function nonEmptyBytes(value) {
+  if (!value) return false;
+  if (Buffer.isBuffer(value)) return value.length > 0;
+  if (typeof value === 'string') return Buffer.from(value, 'base64').length > 0;
+  return false;
+}
+
+function hydrateLoginSubfields(login, codec, nowSec) {
+  const stamp = Math.max(1, Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000)));
+  const day = Math.max(1, Math.floor((stamp + 8 * 3600 - 5 * 3600) / 86400));
+  const next = { ...login };
+  // GuildMgr.ReqCreateGuild indexes guildData.sundry.can_create_stamp directly
+  // on line 1 (PROTO 14). If module 24 packs to 0 bytes or omits sundry, the
+  // client leaves guildData.sundry nil and clicking Create Guild silently fails
+  // inside the WordsUtil callback before sending 21001.
+  let sundry = null;
+  if (nonEmptyBytes(next.sundry)) {
+    try {
+      const raw = Buffer.isBuffer(next.sundry) ? next.sundry : Buffer.from(String(next.sundry), 'base64');
+      sundry = codec.unpack('pb_guild_sundry_role', raw);
+    } catch {
+      sundry = null;
+    }
+  }
+  if (!sundry || Number(sundry.day_refresh_stamp ?? 0) <= 0) {
+    next.sundry = codec.pack('pb_guild_sundry_role', {
+      day_refresh_stamp: String(stamp),
+      recruit_times: String(sundry?.recruit_times ?? 0),
+      read_transfer_stamp: String(sundry?.read_transfer_stamp ?? 0),
+      can_create_stamp: String(sundry?.can_create_stamp ?? 0),
+      read_notice_notice_stamp: String(sundry?.read_notice_notice_stamp ?? 0)
+    });
+  }
+  if (!nonEmptyBytes(next.guild_active)) {
+    next.guild_active = codec.pack('pb_guild_day_active', { day: String(day), active: 0 });
+  }
+  if (!nonEmptyBytes(next.guild_box_receive)) {
+    next.guild_box_receive = codec.pack('pb_guild_box', { day: String(day) });
+  }
+  return next;
+}
+
+function emptyLogin(codec, nowSec) {
+  return hydrateLoginSubfields({ guildId: '0', last_leave_time: 0, guild_applies: [] }, codec, nowSec);
 }
 
 function seedLogin(model) {
@@ -166,13 +208,13 @@ export function createGuildRosterService({
     return store.transaction((model, db) => {
       const module = moduleFrom(model);
       if (isUninitialized(module, codec)) {
-        writeModule(model, codec, seedLocalGuild ? seedLogin(model) : emptyLogin());
+        writeModule(model, codec, seedLocalGuild ? hydrateLoginSubfields(seedLogin(model), codec, nowSeconds()) : emptyLogin(codec, nowSeconds()));
         return true;
       }
       if (seedLocalGuild) return false;
       const login = readLogin(model, codec);
       if (!isLegacyLocalGuildLogin(login, model) || hasGuildDirectoryRecord(db, login.guildId)) return false;
-      writeModule(model, codec, emptyLogin());
+      writeModule(model, codec, emptyLogin(codec, nowSeconds()));
       log({ event: 'guild_roster_legacy_fixture_removed', guildId: String(login.guildId) });
       return true;
     });
@@ -180,7 +222,7 @@ export function createGuildRosterService({
 
   function loginPayload() {
     const state = store.state();
-    const login = readLogin(state, codec);
+    const login = hydrateLoginSubfields(readLogin(state, codec), codec, nowSeconds());
     return codec.pack('pb_res_guild_login', login);
   }
 

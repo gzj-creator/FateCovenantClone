@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createGameCodec, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { createGuildSocietyService, GUILD_SOCIETY_COMMANDS as C } from '../game/guild-society-service.mjs';
+import { grantResources } from '../game/resources.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 
@@ -37,6 +38,17 @@ function mutateLogin(store, fn) {
 function setup(t, options = {}) {
   const fixture = createGameFixture(t, codec, { prefix: 'fc-guild-society-', serverOpenedAt });
   writeLogin(fixture.store, { guildId: '0', last_leave_time: 0, guild_applies: [] });
+  if (options.diamonds !== false) {
+    const diamonds = options.diamonds ?? 1600;
+    fixture.store.transaction(model => {
+      const existing = Number(model.resources.get('101500')?.num ?? 0);
+      if (diamonds > existing) {
+        grantResources(model, [[101500, diamonds - existing]], tables, { codec });
+      } else if (model.resources.has('101500')) {
+        model.resources.get('101500').num = String(diamonds);
+      }
+    });
+  }
   let now = options.now ?? fixedNow;
   let service = createGuildSocietyService({
     store: fixture.store,
@@ -77,12 +89,20 @@ function seedDirectory(store, guildId, name, extra = {}) {
     extra.level_limit ?? 1, extra.power_limit ?? 0, extra.leader_role_id ?? 200002, extra.member_count ?? 4, '2026-01-01', '2026-01-01'));
 }
 
-test('21001 create seeds module 24, the directory row and the guild log', t => {
-  const harness = setup(t);
+test('21001 create deducts 800 diamonds, returns res/sundry, and seeds module 24, directory and log', t => {
+  const harness = setup(t, { diamonds: 1000 });
   seedDirectory(harness.store, 900002, 'Rival');
   const created = harness.service.execute(C.create, { name: 'Test Guild', badge: 3, notice: 'hello' });
   assert.equal(created.value.name, 'Test Guild');
   assert.equal(created.value.memberCount, 1);
+  assert.equal(created.value.costDiamond, 800);
+  const back = codec.unpack('pb_guild_create_back', created.data);
+  assert.equal(back.guild.name, 'Test Guild');
+  assert.equal(Number(back.sundry?.day_refresh_stamp ?? 0) > 0, true);
+  assert.equal(Number(back.sundry?.can_create_stamp ?? 0), 0);
+  const diamondChange = (back.res?.changes ?? []).find(c => String(c.tid) === '101500');
+  assert.equal(diamondChange?.diff_num, '-800');
+  assert.equal(diamondChange?.new_num, '200');
   const guildId = created.value.guildId;
   const login = readLogin(harness.store);
   assert.equal(login.guildId, guildId);
@@ -95,6 +115,13 @@ test('21001 create seeds module 24, the directory row and the guild log', t => {
 
   // A second create is rejected as a duplicate, and names are unique.
   assert.throws(() => harness.service.execute(C.create, { name: 'Second' }), error => error.code === 310);
+});
+
+test('21001 rejects creation when diamonds are below 800 and leaves guild state empty', t => {
+  const harness = setup(t, { diamonds: 799 });
+  assert.throws(() => harness.service.execute(C.create, { name: 'Poor Guild', badge: 1, notice: '' }), error => error.code === 301);
+  assert.equal(readLogin(harness.store).guildId, '0');
+  assert.equal(Number(harness.store.inspect(db => db.prepare('SELECT COUNT(*) AS c FROM guild_directory').get().c)), 0);
 });
 
 test('21001 rejects names already taken by another guild', t => {
