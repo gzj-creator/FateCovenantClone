@@ -194,12 +194,45 @@ test('37074 fly-up consumes the configured cost once and rejects a star limit ab
   rejected(() => low.service.execute(ARTIFACT_COMMANDS.flyUp, 300610), 5);
 });
 
-test('37062/37072/37073/37075 fail closed with explicit unavailable errors', t => {
+test('37062/37072/37075 fail closed with explicit unavailable errors', t => {
   const env = setup(t);
   owned(env.store, 200110);
-  for (const type of [ARTIFACT_COMMANDS.quality, ARTIFACT_COMMANDS.inject, ARTIFACT_COMMANDS.handbookLevelUp, ARTIFACT_COMMANDS.changeSkin]) {
-    rejected(() => env.service.execute(type, type === ARTIFACT_COMMANDS.handbookLevelUp ? { tid: 200110, times: 1 } : 200110), 5);
+  for (const type of [ARTIFACT_COMMANDS.quality, ARTIFACT_COMMANDS.inject, ARTIFACT_COMMANDS.changeSkin]) {
+    rejected(() => env.service.execute(type, 200110), 5);
   }
+});
+
+test('37073 activates artifact handbook, advances along HandbookAddition.next, gates star/quality, and persists', t => {
+  const env = setup(t);
+  owned(env.store, 200110);
+  // Initial activation for quality-40 artifact (init_star=0) lands on node 4000.
+  const first = env.service.execute(ARTIFACT_COMMANDS.handbookLevelUp, { tid: 200110, times: 1 });
+  const firstRsp = codec.unpack('pb_artifact_handbook_level_up_rsp', first.data);
+  assert.deepEqual(firstRsp.handbook, { key: '200110', value: '4000' });
+
+  // Advancing to 4001 before reaching 1 star is rejected.
+  rejected(() => env.service.execute(ARTIFACT_COMMANDS.handbookLevelUp, { tid: 200110, times: 1 }), 5);
+
+  // Raise artifact 200110 to 1 star, then advance handbook to 4001.
+  addResource(env.store, CHIP_LOW, 100);
+  env.service.execute(ARTIFACT_COMMANDS.synthesis, { tid: 200110, times: 6 });
+  const second = env.service.execute(ARTIFACT_COMMANDS.handbookLevelUp, { tid: 200110, times: 1 });
+  const secondRsp = codec.unpack('pb_artifact_handbook_level_up_rsp', second.data);
+  assert.deepEqual(secondRsp.handbook, { key: '200110', value: '4001' });
+
+  // UR artifact (quality 60, init_star=5) activates at 6005.
+  owned(env.store, 400110);
+  const ur = env.service.execute(ARTIFACT_COMMANDS.handbookLevelUp, { tid: 400110, times: 1 });
+  assert.deepEqual(codec.unpack('pb_artifact_handbook_level_up_rsp', ur.data).handbook, { key: '400110', value: '6005' });
+
+  // Unowned artifact is rejected.
+  rejected(() => env.service.execute(ARTIFACT_COMMANDS.handbookLevelUp, { tid: 300110, times: 1 }), 5);
+
+  // Persists across SQLite reopen.
+  env.reopen();
+  const info = readInfo(env.store);
+  assert.equal(info.handbook_list.find(row => Number(row.key) === 200110)?.value, '4001');
+  assert.equal(info.handbook_list.find(row => Number(row.key) === 400110)?.value, '6005');
 });
 
 test('artifact state survives a SQLite reopen and login normalisation is idempotent', t => {

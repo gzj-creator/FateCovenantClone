@@ -184,15 +184,21 @@ export function createHeroLegendService({
     });
   }
 
-  function handleBless([tidInput, slotInput] = []) {
+  function handleBless([tidInput, targetInput] = []) {
     const tid = positiveInteger(tidInput, 'hero legend book tid');
-    const slot = positiveInteger(slotInput, 'hero legend blessing slot');
+    const target = positiveInteger(targetInput, 'hero legend blessing target');
     const config = tables.bookForHeroTid(tid);
     if (!config) fail(CODE_STATE, `Hero legend book ${tid} is not configured`);
+    // HeroLegendBlessHeroNode._OnClickBless sends [heroTid, blessHeroTid] where
+    // blessHeroTid = HeroLegendTable.Book(heroTid).bless_hero[slot]. Keep slot
+    // 1..N lookup as a compatibility fallback for callers that pass slot index.
+    const heroIndex = (config.bless_hero ?? []).findIndex(id => Number(id) === target);
+    const slot = heroIndex >= 0 ? heroIndex + 1 : target;
     const open = tables.blessOpenForSlot(slot);
-    if (!open) fail(CODE_STATE, `Hero legend blessing slot ${slot} is not configured`);
-    const blessHeroTid = tables.blessHeroForSlot(config, slot);
+    if (!open) fail(CODE_STATE, `Hero legend blessing slot ${target} is not configured`);
+    const blessHeroTid = heroIndex >= 0 ? target : tables.blessHeroForSlot(config, slot);
     if (!blessHeroTid) fail(CODE_STATE, `Hero legend book ${tid} blessing slot ${slot} is not configured`);
+    if (!heroTables.Hero.has(Number(blessHeroTid))) fail(CODE_STATE, 'Blessing hero configuration is missing');
 
     return store.transaction(model => {
       const { modules, state } = readState(model);
@@ -202,7 +208,9 @@ export function createHeroLegendService({
         fail(CODE_STATE, `Hero legend blessing slot ${slot} requires ${open.need_star} stars`);
       }
       if (active.bless_hero_list.includes(blessHeroTid)) fail(CODE_STATE, 'Hero legend blessing is already active');
-      ownedHero(model, blessHeroTid, 'Blessing hero');
+      // HeroLegendBookUtil.IsCanBless only checks active.star >= need_star and
+      // not already unlocked; owning the blessing hero is not required to unlock
+      // the slot (its star bonus applies dynamically once owned).
       active.bless_hero_list.push(blessHeroTid);
       writeState(model, modules, state);
       const value = activeResponse(active);
