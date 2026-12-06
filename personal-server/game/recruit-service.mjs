@@ -11,8 +11,10 @@ import {
   choosePoolHero,
   completedDrawCounts,
   isPoolUnlocked,
+  isWishQualityUnlocked,
   isWishUnlocked,
-  pickQuality
+  pickQuality,
+  unlockedNormalWishCells
 } from './recruit-pool-rules.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { INT64_MAX } from './develop-support.mjs';
@@ -197,6 +199,21 @@ function module10(model) {
   const module = modules.get(10);
   if (!module || !Array.isArray(module.value)) fail(5, 'Hero module is missing');
   return { modules, module };
+}
+
+function serverOpenTimeOf(model) {
+  const modules = new Map(model.state.modules.value);
+  const module1 = modules.get(1);
+  const list = Array.isArray(module1) ? module1 : Array.isArray(module1?.value) ? module1.value : null;
+  return nonNegativeInteger(list?.[4]);
+}
+
+function totalRechargeAmount(model, codec) {
+  const modules = new Map(model.state.modules.value);
+  const module19 = modules.get(19);
+  const bytes = module19 ? rawBinary(module19) : Buffer.alloc(0);
+  if (!bytes.length) return 0;
+  return nonNegativeInteger(codec.unpack('res_recharge_login', bytes).total_amount);
 }
 
 export function createRecruitService({
@@ -785,7 +802,7 @@ export function createRecruitService({
     const quality = forcedHero?.quality ?? pickQuality(pool.rule, progress, guaranteed, random);
     let wishHero = false;
     let candidates = null;
-    if (!forcedHero && isWishUnlocked(pool.rule, progress) && (quality === 50 || quality === 60)) {
+    if (!forcedHero && isWishUnlocked(pool.rule, progress, state) && (quality === 50 || quality === 60)) {
       candidates = [];
       for (const field of pool.rule.wish.fields) {
         for (const item of state[field] ?? []) {
@@ -796,7 +813,7 @@ export function createRecruitService({
           // are part of the same server-side target set and retain their own
           // list in the recruit response.
           const hero = pool.wishByTid.get(Number(item.tid));
-          if (!hero || hero.quality !== quality) continue;
+          if (!hero || hero.quality !== quality || !isWishQualityUnlocked(pool.rule, hero.quality, progress)) continue;
           candidates.push({ ...hero, weight: Number(item.weight) > 0 ? Number(item.weight) : 1 });
         }
       }
@@ -1143,11 +1160,17 @@ export function createRecruitService({
     const info = state.byLib.get(lib);
     refreshDailyState(info, lib, seconds);
     const progress = completedDrawCounts(state.byLib);
-    if (!isWishUnlocked(pool.rule, progress)) fail(305, 'Wish list is not unlocked');
+    if (!isWishUnlocked(pool.rule, progress, info)) fail(305, 'Wish list is not unlocked');
     const qualityLimits = pool.rule.wish.fieldMaxByQuality?.[field] ?? pool.rule.wish.maxByQuality;
     if (!Array.isArray(qualityLimits) || qualityLimits.length === 0) {
       fail(5, 'Wish slot configuration is missing');
     }
+    const normalCells = lib === 1 && !extra
+      ? unlockedNormalWishCells(progress, {
+        totalRechargeCents: totalRechargeAmount(model, codec),
+        serverOpenTime: serverOpenTimeOf(model)
+      })
+      : null;
     const previous = new Map((info[field] ?? []).map(item => [Number(item.tid), item]));
     const otherField = extra ? 'wish_hero_list' : 'extra_wish_list';
     const occupiedTids = new Set((info[otherField] ?? []).map(item => Number(item.tid)));
@@ -1160,6 +1183,9 @@ export function createRecruitService({
     if (requested.length > qualityLimits.reduce((sum, [, limit]) => sum + Number(limit), 0)) {
       fail(5, 'Too many wish heroes');
     }
+    if (normalCells && requested.length > normalCells.count) {
+      fail(305, 'Wish slot is not unlocked');
+    }
     for (const item of requested) {
       const index = integer(n(item.index), 0, 9999, 'Invalid wish slot');
       const tid = integer(n(item.hero_tid), 1, 999999999, 'Invalid wish hero');
@@ -1169,6 +1195,12 @@ export function createRecruitService({
       }
       if (!hero || !qualityLimits.some(([quality]) => Number(quality) === hero.quality)) {
         fail(5, 'Wish hero is not eligible for this draw library');
+      }
+      if (!isWishQualityUnlocked(pool.rule, hero.quality, progress)) {
+        fail(305, 'Wish slot is not unlocked');
+      }
+      if (normalCells && index >= 1 && index <= 3 && !normalCells[index]) {
+        fail(305, 'Wish slot is not unlocked');
       }
       const count = (qualityCounts.get(hero.quality) ?? 0) + 1;
       const max = Number(qualityLimits.find(([quality]) => Number(quality) === hero.quality)?.[1] ?? 0);

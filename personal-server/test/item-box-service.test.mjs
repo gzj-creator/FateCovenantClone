@@ -237,15 +237,17 @@ test('1581200 shard box rolls stripped SSR hero pool with batch_use_num=60, 1120
   addBox(env, 1931200, 1); // PetEquip (15:PetEquip)
   addBox(env, 2331200, 1); // Designated_Box with 3700:ItemBase
 
-  // 1581200 requires a positive multiple of batch_use_num (60).
+  // 1581200 requires at least batch_use_num (60).
   assert.throws(() => env.service.open([{ tid: 1581200, num: 1 }]), error => error.code === 1);
   assert.throws(() => env.service.open([{ tid: 1581200, num: 59 }]), error => error.code === 1);
 
-  // Opening 60 of 1581200 consumes 60 shards, leaves 10, and rolls 1 SSR hero from stripped group 101.
-  const shardOpen = env.service.open([{ tid: 1581200, num: 60 }]);
+  // Client one-key open (BagpackOneKeyUtils.JudgeRandomBox) sends raw held num=70;
+  // server must consume floor(70/60)*60 = 60 shards, leave 10 intact, and roll 1 SSR hero.
+  const shardOpen = env.service.open([{ tid: 1581200, num: 70 }]);
   assert.equal(env.store.read().resources.get('1581200').num, '10');
   const shardConsumed = shardOpen.value.changes.find(c => c.tid === '1581200');
   assert.equal(shardConsumed.diff_num, '-60');
+  assert.equal(shardConsumed.new_num, '10');
   assert.ok(shardOpen.value.changes.length >= 2, '1581200 must grant a hero or duplicate chip');
 
   // Optional hero box 11200 grants the chosen hero.

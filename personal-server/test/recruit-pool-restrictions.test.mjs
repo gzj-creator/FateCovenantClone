@@ -66,11 +66,17 @@ test('wish catalogs retain every client-listed candidate without changing random
     assert.equal(adventure.wishByTid.has(tid), true);
   }
   assert.deepEqual(adventure.rule.wish.fieldMaxByQuality, {
-    wish_hero_list: [[50, 2]],
+    wish_hero_list: [[50, 3]],
     extra_wish_list: [[50, 1]]
   });
+  assert.equal(adventure.rule.wish.unlockScope, 'adventure');
+  assert.equal(adventure.rule.wish.minCompletedDraws, 100);
 
   const elite = catalog.get(2);
+  assert.equal(elite.rule.wish.unlockScope, 'adventure');
+  assert.equal(elite.rule.wish.minCompletedDraws, 30);
+  assert.equal(elite.rule.wish.allowExistingPoolProgress, true);
+  assert.deepEqual(elite.rule.wish.qualityUnlock, { 60: { scope: 'elite', minCompletedDraws: 100 } });
   assert.equal(elite.byTid.has(2030601), false);
   assert.equal(elite.wishByTid.has(2030601), true);
   assert.equal(elite.wishByTid.has(2040201), true);
@@ -97,4 +103,13 @@ test('a pool that excludes a hero group fails closed when the group data is abse
     () => buildRecruitPoolCatalog(heroTables()),
     /Recruitment exclusion group is missing or empty: newHeroExclusive/
   );
+});
+
+test('recruit pool quality weights match shipped DrawTable.LibWeight 101/102/103/110 rates', () => {
+  const restrictions = readRecruitHeroExclusionGroups();
+  const catalog = buildRecruitPoolCatalog(readHeroTables(), { excludedHeroGroups: restrictions.groups });
+  assert.deepEqual(catalog.get(1).rule.qualityWeights, [[30, 4720], [40, 5000], [50, 205]]);
+  assert.deepEqual(catalog.get(2).rule.qualityWeights, [[30, 4600], [40, 5000], [50, 400]]);
+  assert.deepEqual(catalog.get(3).rule.qualityWeights, [[30, 4800], [40, 5000], [50, 200]]);
+  assert.deepEqual(catalog.get(10).rule.qualityWeights, [[30, 5600], [40, 4000], [50, 350], [60, 50]]);
 });
