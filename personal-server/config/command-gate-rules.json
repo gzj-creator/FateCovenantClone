@@ -18,11 +18,11 @@
     "funOpenFiles": 454,
     "parseErrors": 11,
     "commandsWithSends": 431,
-    "commandsWithRule": 185,
+    "commandsWithRule": 180,
     "directRules": 14,
-    "fileRules": 171,
+    "fileRules": 166,
     "accessOverrides": 0,
-    "commandGaps": 246
+    "commandGaps": 251
   },
   "rules": [
     {

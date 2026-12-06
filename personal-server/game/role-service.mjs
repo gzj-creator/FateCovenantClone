@@ -2,6 +2,13 @@ import { GameError } from './hero-progression.mjs';
 import { grantResources, consumeResources } from './resources.mjs';
 import { buildLineupAttrInfo } from './attribute-service.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
+import {
+  DEFAULT_FIGURE_FRAME,
+  DEFAULT_FIGURE_HEAD,
+  FIGURE_FAMILY_OFFSETS,
+  figureStableBit,
+  sanitizeFigureSimple
+} from './figure-utils.mjs';
 import { createTutorialSkipService } from './tutorial-skip-service.mjs';
 import { E, binary, encodeEtf, rawBinary } from '../protocol/game-codec.mjs';
 
@@ -80,6 +87,18 @@ export function termBinary(value) {
   return null;
 }
 
+function termBool(value) {
+  const unwrapped = termValue(value);
+  if (typeof unwrapped === 'boolean') return unwrapped;
+  if (typeof unwrapped === 'number') return unwrapped !== 0;
+  if (typeof unwrapped === 'string') {
+    const normalized = unwrapped.trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1') return true;
+    if (normalized === 'false' || normalized === '0') return false;
+  }
+  return false;
+}
+
 export function properList(value) {
   if (value && typeof value === 'object' && !Buffer.isBuffer(value) && 'value' in value) {
     if (value.improper !== false || !Array.isArray(value.value)) return null;
@@ -137,16 +156,7 @@ function setRoleName(role, name) { role.nick_name = Buffer.from(name, 'utf8'); }
 
 function ensureFigure(role) {
   if (!role.figure_simple_info || typeof role.figure_simple_info !== 'object') role.figure_simple_info = {};
-  const figure = role.figure_simple_info;
-  if (!figure.head_info) figure.head_info = { tid: '0', expire_time: '0', is_red: false, level: 0 };
-  if (!figure.frame_info) figure.frame_info = { tid: '0', expire_time: '0', is_red: false, level: 0 };
-  if (!figure.title_info) figure.title_info = { tid: '0', expire_time: '0', is_red: false, level: 0 };
-  if (!figure.new_chat_bubble) figure.new_chat_bubble = { tid: '0', expire_time: '0', is_red: false, level: 0 };
-  if (figure.sex === undefined) figure.sex = 1;
-  if (figure.set_sex_times === undefined) figure.set_sex_times = 0;
-  if (figure.rank === undefined) figure.rank = 0;
-  if (figure.style_id === undefined) figure.style_id = '0';
-  return figure;
+  return sanitizeFigureSimple(role.figure_simple_info, { ensureDefaults: true });
 }
 
 export function validateRoleName(name, config = null) {
@@ -230,13 +240,38 @@ export function createRoleService(options) {
   }
 
   function stableOffset(kind) {
-    return kind === 'head' ? 1000 : kind === 'frame' ? 2000 : kind === 'bubble' ? 4000 : 3000;
+    return FIGURE_FAMILY_OFFSETS[kind] ?? 3000;
   }
 
   function stableBit(kind, tid) {
+    return figureStableBit(kind, tid);
+  }
+
+  function limitListField(kind) {
+    return kind === 'head' ? 'limit_head_list'
+      : kind === 'frame' ? 'limit_frame_list'
+        : kind === 'title' ? 'limit_title_list'
+          : 'limit_bubble_list';
+  }
+
+  function inferFigureKind(tid) {
     const id = Number(tid);
-    if (!Number.isSafeInteger(id) || id < 8) return -1;
-    return Math.floor((id - 8) / 100) - stableOffset(kind);
+    if (tables?.FigureHead?.has?.(id)) return 'head';
+    if (tables?.FigureFrame?.has?.(id)) return 'frame';
+    if (tables?.FigureTitle?.has?.(id)) return 'title';
+    if (tables?.FigureChatBubble?.has?.(id)) return 'bubble';
+    return null;
+  }
+
+  function figureKindFromType(figureType) {
+    switch (Number(figureType)) {
+      case 1: return 'head';
+      case 2: return 'frame';
+      case 3: return 'title';
+      case 4:
+      case 5: return 'bubble';
+      default: return null;
+    }
   }
 
   function stableBytes(role, kind) {
@@ -254,42 +289,71 @@ export function createRoleService(options) {
   }
 
   function ownedFigure(db, roleId, role, kind, tid, model = null) {
-    const row = figureRow(kind, tid);
+    const id = Number(tid);
+    const row = figureRow(kind, id);
     if (!row) return null;
-    const stable = stableEntries(role, kind).find(entry => Number(entry.tid) === Number(tid));
+    if (kind === 'head') {
+      const defaultHead = Number(role?.figure_simple_info?.default_head ?? 0) || DEFAULT_FIGURE_HEAD;
+      if (id === defaultHead || id === DEFAULT_FIGURE_HEAD) {
+        return { tid: String(id), expire_time: '0', is_red: false, level: 0 };
+      }
+    }
+    if (kind === 'frame' && id === DEFAULT_FIGURE_FRAME) {
+      return { tid: String(id), expire_time: '0', is_red: false, level: 0 };
+    }
+    const stable = stableEntries(role, kind).find(entry => Number(entry.tid) === id);
     if (stable) return stable;
-    const stored = db.prepare('SELECT * FROM role_figure_items WHERE role_id=? AND kind=? AND tid=?').get(roleId, kind, Number(tid));
-    if (stored) return { tid: String(tid), expire_time: String(stored.expire_time), is_red: stored.red === 1, level: 0 };
-    const limitField = kind === 'head' ? 'limit_head_list'
-      : kind === 'frame' ? 'limit_frame_list'
-        : kind === 'title' ? 'limit_title_list'
-          : 'limit_bubble_list';
-    const limitEntry = (role?.figure_have_info?.[limitField] ?? []).find(entry => Number(entry?.tid) === Number(tid));
-    if (limitEntry) return { tid: String(tid), expire_time: String(limitEntry.expire_time ?? '0'), is_red: Boolean(limitEntry.is_red), level: Number(limitEntry.level ?? 0) };
+    const nowSec = currentSeconds();
+    const limitRows = Array.isArray(role?.figure_have_info?.[limitListField(kind)])
+      ? role.figure_have_info[limitListField(kind)]
+      : [];
+    const limited = limitRows.find(entry => {
+      if (Number(entry?.tid) !== id) return false;
+      const expireTime = Number(entry?.expire_time ?? 0);
+      return expireTime === 0 || expireTime > nowSec;
+    });
+    if (limited) {
+      return {
+        tid: String(id),
+        expire_time: String(limited.expire_time ?? '0'),
+        is_red: Boolean(limited.is_red),
+        level: Number(limited.level ?? 0)
+      };
+    }
+    const stored = db.prepare('SELECT * FROM role_figure_items WHERE role_id=? AND kind=? AND tid=?').get(roleId, kind, id);
+    if (stored) {
+      const expireTime = Number(stored.expire_time ?? 0);
+      if (expireTime === 0 || expireTime > nowSec) {
+        return { tid: String(id), expire_time: String(stored.expire_time), is_red: stored.red === 1, level: 0 };
+      }
+    }
     const simpleField = kind === 'head' ? 'head_info'
       : kind === 'frame' ? 'frame_info'
         : kind === 'title' ? 'title_info'
-          : 'chat_bubble';
-    if (Number(role?.figure_simple_info?.[simpleField]?.tid ?? 0) === Number(tid)) {
-      return { tid: String(tid), expire_time: '0', is_red: false, level: 0 };
-    }
-    if (kind === 'frame' && Number(tid) === 200108) {
-      return { tid: '200108', expire_time: '0', is_red: false, level: 0 };
+          : 'new_chat_bubble';
+    if (Number(role?.figure_simple_info?.[simpleField]?.tid ?? 0) === id) {
+      return { tid: String(id), expire_time: '0', is_red: false, level: 0 };
     }
     if (kind === 'head') {
       const needLevel = Number(row.need_level ?? 0);
-      if (needLevel <= Number(role.level ?? 1)) return { tid: String(tid), expire_time: '0', is_red: false, level: 0 };
+      if (needLevel > 0 && needLevel <= Number(role.level ?? 1)) {
+        return { tid: String(id), expire_time: '0', is_red: false, level: 0 };
+      }
       const styleTid = Number(row.style ?? 0);
       if (styleTid > 0 && model?.heroInfo?.hero_list?.some(hero => Number(hero.tid) === styleTid)) {
-        return { tid: String(tid), expire_time: '0', is_red: false, level: 0 };
+        return { tid: String(id), expire_time: '0', is_red: false, level: 0 };
       }
       const mod110 = model?.state?.modules?.value ? new Map(model.state.modules.value).get(110) : null;
-      if (mod110) {
+      if (mod110 && styleTid > 0) {
         try {
           const slot = Array.isArray(mod110.value) ? mod110.value[0] : mod110;
           const fashion = codec.unpack('pb_fashion_data', rawBinary(slot));
-          if ((fashion.info_list ?? []).length > 0) {
-            return { tid: String(tid), expire_time: '0', is_red: false, level: 0 };
+          const ownedIds = new Set((fashion.info_list ?? []).map(entry => Number(entry?.id ?? 0)).filter(n => n > 0));
+          for (const fashionId of ownedIds) {
+            const cfg = tables?.Fashion?.get?.(fashionId);
+            if (cfg && (Number(cfg.male_style) === styleTid || Number(cfg.female_style) === styleTid || Number(cfg.advance_style) === styleTid)) {
+              return { tid: String(id), expire_time: '0', is_red: false, level: 0 };
+            }
           }
         } catch {}
       }
@@ -299,15 +363,7 @@ export function createRoleService(options) {
 
   function figureItems(db, roleId, role, kind) {
     const rows = new Map();
-    if (kind === 'head') {
-      for (const [tid, row] of figureTable('head') ?? []) {
-        if (Number(row.need_level ?? 0) <= Number(role.level ?? 1)) {
-          rows.set(Number(tid), { tid: String(tid), expire_time: '0', is_red: row.not_red !== true, level: 0 });
-        }
-      }
-    } else {
-      for (const row of stableEntries(role, kind)) rows.set(Number(row.tid), row);
-    }
+    for (const row of stableEntries(role, kind)) rows.set(Number(row.tid), row);
     for (const stored of db.prepare('SELECT * FROM role_figure_items WHERE role_id=? AND kind=? ORDER BY tid').all(roleId, kind)) {
       rows.set(Number(stored.tid), { tid: String(stored.tid), expire_time: String(stored.expire_time), is_red: stored.red === 1, level: 0 });
     }
@@ -484,25 +540,72 @@ export function createRoleService(options) {
   }
 
   function setFigure(input) {
+    // Client RoleFigureMgr.ReqSetFigure sends ETF list [figureType, tid, isUnload]:
+    //   figureType: 1=HEAD, 2=FRAME, 3=TITLE, 4/5=CHAT_BUBBLE
+    // Also support legacy FG1 multi-slot [headTid, frameTid, ...] and single [tid] calls.
+    const list = termArray(input);
+    const first = list?.length ? termInt(list[0]) : null;
+    const second = list && list.length >= 2 ? termInt(list[1]) : null;
+    if (list && list.length >= 2 && first !== null && first >= 1 && first <= 5 && second !== null && second >= 0) {
+      const kind = figureKindFromType(first);
+      const tid = second;
+      const isUnload = list.length >= 3 ? termBool(list[2]) : false;
+      const unload = isUnload || tid === 0;
+      return store.transaction((model, db) => {
+        const figure = ensureFigure(model.role);
+        const roleId = model.state.roleId;
+        if (unload) {
+          if (kind === 'head') {
+            const fallbackHead = Number(figure.default_head ?? 0) || DEFAULT_FIGURE_HEAD;
+            figure.head_info = { tid: String(fallbackHead), expire_time: '0', is_red: false, level: 0 };
+          } else if (kind === 'frame') {
+            figure.frame_info = { tid: String(DEFAULT_FIGURE_FRAME), expire_time: '0', is_red: false, level: 0 };
+          } else if (kind === 'title') {
+            delete figure.title_info;
+          } else if (kind === 'bubble') {
+            delete figure.new_chat_bubble;
+            figure.chat_bubble = '0';
+          }
+        } else {
+          const entry = ownedFigure(db, roleId, model.role, kind, tid, model);
+          if (!entry) throw new GameError(420, 'Figure is not owned');
+          if (kind === 'head') figure.head_info = entry;
+          else if (kind === 'frame') figure.frame_info = entry;
+          else if (kind === 'title') figure.title_info = entry;
+          else if (kind === 'bubble') {
+            figure.new_chat_bubble = entry;
+            figure.chat_bubble = String(tid);
+          }
+        }
+        sanitizeFigureSimple(figure, { ensureDefaults: true });
+        return { value: { kind, tid, unload }, data: codec.pack('pb_figure_simple_info', figure) };
+      });
+    }
+
     const targets = figureTargetsFromInput(input);
     if (!targets.length || targets.some(tid => tid < 0)) throw new GameError(1, 'Invalid figure tid');
     return store.transaction((model, db) => {
       const figure = ensureFigure(model.role);
       if (targets.length === 1 && targets[0] === 0) {
-        figure.head_info = { tid: '0', expire_time: '0', is_red: false, level: 0 };
-        return { value: { tid: 0 }, data: codec.pack('pb_figure_simple_info', figure) };
+        const fallbackHead = Number(figure.default_head ?? 0) || DEFAULT_FIGURE_HEAD;
+        figure.head_info = { tid: String(fallbackHead), expire_time: '0', is_red: false, level: 0 };
+        sanitizeFigureSimple(figure, { ensureDefaults: true });
+        return { value: { tid: 0, unload: true }, data: codec.pack('pb_figure_simple_info', figure) };
       }
       let lastKind = 'head';
       for (const tid of targets) {
-        const kind = figureKindForTid(tid);
+        const kind = inferFigureKind(tid) ?? figureKindForTid(tid);
         const entry = ownedFigure(db, model.state.roleId, model.role, kind, tid, model);
         if (!entry) throw new GameError(420, 'Figure is not owned');
         if (kind === 'frame') figure.frame_info = entry;
         else if (kind === 'title') figure.title_info = entry;
-        else if (kind === 'bubble') figure.chat_bubble = entry;
-        else figure.head_info = entry;
+        else if (kind === 'bubble') {
+          figure.new_chat_bubble = entry;
+          figure.chat_bubble = String(tid);
+        } else figure.head_info = entry;
         lastKind = kind;
       }
+      sanitizeFigureSimple(figure, { ensureDefaults: true });
       return { value: { tid: targets.at(-1), tids: targets, kind: lastKind }, data: codec.pack('pb_figure_simple_info', figure) };
     });
   }
@@ -543,10 +646,23 @@ export function createRoleService(options) {
     return { value: { name, exists, available: !exists }, etfTerm: !exists };
   }
 
-  function refreshFigureRed() {
+  function refreshFigureRed(input) {
+    const requestedTypes = intList(input);
     return store.transaction((model, db) => {
       const roleId = model.state.roleId;
       db.prepare('UPDATE role_figure_items SET red=0 WHERE role_id=?').run(roleId);
+      model.role.figure_have_info ??= {};
+      const redFields = requestedTypes.length
+        ? requestedTypes.map(type => (
+          type === 1 ? 'stable_head_red'
+            : type === 2 ? 'stable_frame_red'
+              : type === 3 ? 'stable_title_red'
+                : type === 4 ? 'stable_style_red'
+                  : type === 5 ? 'stable_bubble_red'
+                    : null
+        )).filter(Boolean)
+        : ['stable_head_red', 'stable_frame_red', 'stable_title_red', 'stable_style_red', 'stable_bubble_red'];
+      for (const field of redFields) model.role.figure_have_info[field] = '';
       return { value: { roleId }, data: codec.pack('pb_figure_have_info', haveInfo(db, roleId, model.role)) };
     });
   }
@@ -716,13 +832,17 @@ export function createRoleService(options) {
     if (tid === null || tid < 0) throw new GameError(1, 'Invalid chat bubble tid');
     return store.transaction((model, db) => {
       const figure = ensureFigure(model.role);
-      const entry = tid === 0
-        ? { tid: '0', expire_time: '0', is_red: false, level: 0 }
-        : ownedFigure(db, model.state.roleId, model.role, 'bubble', tid);
-      if (!entry) throw new GameError(420, 'Chat bubble is not owned');
-      figure.new_chat_bubble = entry;
-      figure.chat_bubble = String(tid);
-      return { value: { tid }, data: null };
+      if (tid === 0) {
+        delete figure.new_chat_bubble;
+        figure.chat_bubble = '0';
+      } else {
+        const entry = ownedFigure(db, model.state.roleId, model.role, 'bubble', tid);
+        if (!entry) throw new GameError(420, 'Chat bubble is not owned');
+        figure.new_chat_bubble = entry;
+        figure.chat_bubble = String(tid);
+      }
+      sanitizeFigureSimple(figure, { ensureDefaults: true });
+      return { value: { tid }, etfTerm: tid };
     });
   }
 
@@ -1014,7 +1134,7 @@ export function createRoleService(options) {
       case 1305: return activeTitle(context.etf);
       case 1306: return roleTitleAttr();
       case 1307: return checkSameName(context.etf);
-      case 1308: return refreshFigureRed();
+      case 1308: return refreshFigureRed(context.etf);
       case 1309: return setFigureSex(context.etf);
       case 1310: return setFigureStyle(context.etf);
       case 1311: return setRoleNameSex(context.etf);

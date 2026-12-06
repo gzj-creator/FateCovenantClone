@@ -119,6 +119,7 @@ test('shipped command gate evidence is valid and excludes generic false positive
   for (const type of [151, 201, 202, 503, 666, 1304, 1308, 1309, 1310, 1315, 21023]) assert.equal(ruleTypes.has(type), false);
   assert.deepEqual(rules.find(rule => rule.type === 661).requires, [1321]);
   assert.deepEqual(rules.find(rule => rule.type === 1312).requires, [1051]);
+  assert.deepEqual(rules.find(rule => rule.type === 1313).requires, [1051]);
   assert.deepEqual(rules.find(rule => rule.type === 16001).requires, [1590]);
   assert.deepEqual(rules.find(rule => rule.type === 82601).requires, [1022]);
 });
