@@ -123,7 +123,7 @@ test('a per-target damage ceiling caps the extra true damage at the described at
   const battle = simulateBattle({
     attackers: [fighter(101, {
       attack: 100, initialTianji: 3, activeAbilityId: 2504030123,
-      skills: [castableDeity('2504030123')], behavior: 'striker'
+      skills: [castableDeity('2504030123'), catalogSkill('4504030162')], behavior: 'striker'
     })],
     defenders: [fighter(201, { maxHp: 1000000, attack: 10, defense: 0, speed: 90, skills: [] })],
     seed: 8, maxRounds: 1

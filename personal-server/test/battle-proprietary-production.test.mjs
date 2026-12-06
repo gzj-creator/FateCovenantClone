@@ -23,10 +23,11 @@ const LINEUP = [
 ];
 const SETTLEMENT = codec.pack('pb_fight_settlement_request', { fight_type: 1 });
 const SCHEMAS = {
-  101: 'pb_fat_action_before', 102: 'pb_fat_action_after', 104: 'pb_fat_battle_over',
-  105: 'pb_fat_fighter_die', 106: 'pb_fat_harm', 107: 'pb_fat_round_ready',
-  109: 'pb_fat_shield', 112: 'pb_fat_round_over', 114: 'pb_fat_fighter_relive',
-  116: 'pb_fat_attr_sync'
+  101: 'pb_fat_action_before', 102: 'pb_fat_action_after', 103: 'pb_fat_buff_change',
+  104: 'pb_fat_battle_over', 105: 'pb_fat_fighter_die', 106: 'pb_fat_harm',
+  107: 'pb_fat_round_ready', 109: 'pb_fat_shield', 112: 'pb_fat_round_over',
+  114: 'pb_fat_fighter_relive', 116: 'pb_fat_attr_sync', 118: 'pb_fat_cf_hp',
+  119: 'pb_fat_second_shield'
 };
 
 function fightRequest(mission) {
@@ -54,8 +55,11 @@ function assertRepeatAction(report) {
   assert.equal(actions[0].proto, 107);
   const ownActions = actions.filter(action => action.proto === 101
     && Number(action.value.src_id) === Number(hero.id));
-  assert.equal(ownActions[0].value.type, 1, 'the first action of this hero is its normal attack');
-  assert.equal(ownActions[1].value.type, 1, 'the repeat keeps the action type');
+  // At star 10 paired with Rebecca (2010201), Evan's 【左膀】 grants +600 opening energy,
+  // allowing an opening ordinary ultimate (type 2), which 双重攻击 repeats identically.
+  assert.ok(ownActions[0].value.type === 1 || ownActions[0].value.type === 2,
+    'the first action of this hero is its normal or ordinary ultimate');
+  assert.equal(ownActions[1].value.type, ownActions[0].value.type, 'the repeat keeps the action type');
   assert.notEqual(Number(ownActions[0].value.id), Number(ownActions[1].value.id),
     'the repeat is encoded as a distinct action');
   const indexOfFirst = actions.indexOf(ownActions[0]);

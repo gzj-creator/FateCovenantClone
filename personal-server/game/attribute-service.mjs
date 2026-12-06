@@ -206,13 +206,11 @@ function finalStat(flat, rate, key, rateKey, min, fallback) {
   return Math.max(min, Math.floor(scaled));
 }
 
-// Local compatibility only: no shipped row maps profession to base speed, so the
-// previous mission heuristic is preserved verbatim here to keep battle pacing
-// stable until a speed source is recovered.
-export function compatibilitySpeed(heroConfig) {
-  const profession = Number(heroConfig?.profession ?? 0);
-  const base = profession === 3 ? 112 : profession === 4 ? 104 : profession === 2 ? 98 : profession === 5 ? 92 : 88;
-  return base + (Number(heroConfig?.index ?? 0) % 7);
+// Base speed is uniform across all professions and hero indices: normal combat
+// alternates 1->6 by formation slot, and only explicit speed/priority buffs or
+// debuffs (e.g. 千千结【先发制人】, 绮梦·蜜雪儿 行动优先级-1) reorder units.
+export function compatibilitySpeed() {
+  return 100;
 }
 
 export function statsFromFightAttrs(fightAttrs, { speed = 0 } = {}) {

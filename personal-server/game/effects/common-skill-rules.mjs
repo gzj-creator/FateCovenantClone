@@ -17,6 +17,7 @@ const SCOPED_PASSIVES = new Map([
   ['120000017', { statType: 'damage-bonus', statScope: 'target-below-half' }],
   ['120000018', { statType: 'damage-bonus', statScope: 'enemy-knight' }],
   ['120000020', { statType: 'crit-rate', statScope: 'target-above-half' }],
+  ['120000026', { statType: 'damage-bonus', statScope: 'enemy-back' }],
   ['120000031', { statType: 'damage-reduction', statScope: 'active-gain' }],
   ['120000033', { statType: 'damage-bonus', statScope: 'enemy-front' }],
   ['120000035', { statType: 'damage-bonus', statScope: 'living-teammates', magnitude: 0.03 }],

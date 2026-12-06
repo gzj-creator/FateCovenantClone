@@ -28,11 +28,20 @@ function eventsOf(battle, kind, predicate = () => true) {
 }
 
 test('魔能领域 opens after the 天极技 cast, heals the allies and raises their attack', () => {
+  const normalTianji = {
+    id: '1104010101',
+    type: 'Normal',
+    implementation: {
+      tianjiGain: 1,
+      effects: [{ target: { targetType: 'single' }, effect: { type: 'damage', damageType: 'magical', multiplier: 1.1 } }],
+    },
+  };
   const battle = simulateBattle({
     attackers: [
       fighter(101, {
         role: 1040101, loc: 2, maxHp: 5000, attack: 100, speed: 150,
-        initialTianji: 3, activeAbilityId: 2104010123, skills: [catalogSkill('2104010123')]
+        initialTianji: 2, abilityId: 1104010101, activeAbilityId: 2104010123,
+        skills: [normalTianji, catalogSkill('2104010123')]
       }),
       fighter(102, { loc: 1, maxHp: 1000, attack: 10, speed: 10 })
     ],

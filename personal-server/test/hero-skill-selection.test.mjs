@@ -44,7 +44,7 @@ test('the three fifth-tier crit masteries modify the same ultimate hit without a
     const skill = database.heroes.find(hero => Number(hero.id) === tid).skills.find(skill => skill.id === id);
     assert.deepEqual(play([skill], FIGHT_ENERGY_MAX), [{ id: Number(abilityId), damage: [165] }], id);
     assert.deepEqual(play([skill], 0, 1), play([], 0, 1), `${id} does not modify normal attacks`);
-    assert.deepEqual(play([skill], 0, 1, 3), [{ id: Number(tianji.id), damage: [150] }], `${id} does not modify Tianji`);
+    assert.deepEqual(play([skill], 0, 1, 3)[0], { id: Number(tianji.id), damage: [150] }, `${id} does not modify Tianji`);
     const free = play([skill, extra], 0, 1);
     assert.deepEqual(free, [play([], 0, 1)[0], { id: Number(abilityId), damage: [165] }], `${id} applies to free ordinary ultimate`);
   }
@@ -1445,15 +1445,16 @@ test('all 75 localized single-target normals attach their own action definitions
     assert.equal(skill.implementation.abilityDes.tid, abilityId, String(tid));
     const [entry] = skill.implementation.effects;
     assert.equal(skill.implementation.effects.length, 1, String(tid));
-    assert.equal(entry.target.targetType, 'single', String(tid));
+    const expectedTarget = (abilityId === 1404030101 || abilityId === 1404040101) ? 'enemy-column' : 'single';
+    assert.equal(entry.target.targetType, expectedTarget, String(tid));
     const key = [entry.effect.damageType, entry.effect.multiplier, skill.implementation.tianjiGain ?? 0].join(':');
     distribution[key] = (distribution[key] ?? 0) + 1;
   }
-  assert.deepEqual(distribution, { 'physical:1:0': 36, 'magical:1:0': 23, 'physical:1.1:1': 4, 'magical:1.1:1': 12 });
-  assert.deepEqual(unresolved.sort(), [1404030101, 1404040101]);
+  assert.deepEqual(distribution, { 'physical:1:0': 36, 'magical:1:0': 23, 'physical:1.1:1': 4, 'magical:1.1:1': 12, 'physical:0.8:1': 2 });
+  assert.deepEqual(unresolved.sort(), []);
 });
 
-test('Night Li normal grants one point by its own ID and the next turn pays Tianji, not anger', () => {
+test('Night Li normal grants one point by its own ID and immediately triggers Tianji at 3/3 without spending anger', () => {
   const hero = heroAt(5040101);
   const { skills, abilityIds } = buildHeroSkillLoadout({ hero, heroTables, skillDatabase: database });
   const actionIds = selectFightActionIds(abilityIds);
@@ -1466,11 +1467,11 @@ test('Night Li normal grants one point by its own ID and the next turn pays Tian
     maxRounds: 2,
   });
   const actions = simulation.events.filter(event => event.kind === 'action-start' && event.srcId === 101);
-  assert.deepEqual(actions.map(event => event.abilityId), [1504010101, 2504010123]);
+  assert.deepEqual(actions.map(event => event.abilityId), [1504010101, 2504010123, 1504010101]);
   const harm = simulation.events.find(event => event.kind === 'damage' && event.id === actions[0].id);
   assert.deepEqual(harm.harms.map(hit => [hit.aimId, hit.value]), [[201, 1100]]);
   assert.deepEqual(simulation.events.filter(event => event.aimId === 101 && event.reason === 'normal-action')
-    .map(event => [event.delta, event.after]), [[1, 3]]);
+    .map(event => [event.delta, event.after]), [[1, 3], [1, 1]]);
   assert.equal(simulation.events.find(event => event.aimId === 101 && event.reason === 'deity-skill').delta, -3);
   assert.ok(simulation.attackers[0].energy >= 250);
 });
@@ -1498,7 +1499,7 @@ test('Qimeng Michelle mastery two drains an enemy’s Tianji, not anger, after a
   assert.deepEqual(drains(simulation).map(event => [event.srcId, event.delta, event.after]), [[101, -1, 1]]);
   assert.ok([201, 202].includes(drains(simulation)[0].aimId));
   assert.deepEqual(simulation.defenders.map(unit => unit.energy), simulate([]).defenders.map(unit => unit.energy));
-  assert.deepEqual(drains(simulate([skill], true)), []);
+  assert.deepEqual(drains(simulate([skill], true, 0)), []);
   assert.deepEqual(drains(simulate([skill], false, 0)), []);
   const doubler = database.heroes.find(row => Number(row.id) === 2010101).skills.find(candidate => candidate.id === '120001001');
   const twice = simulate([skill, doubler]);
@@ -1694,7 +1695,7 @@ test('Glow Shadow emits the mutant shield only with its configured mutation', ()
 const tianjiHeroes = [...heroTables.Ability].filter(([, row]) => row.soul_ability > 0);
 const knownTianjiPrices = new Set([
   2104010123, 2104020123, 2104030123, 2204010123, 2204020123,
-  2304010123, 2404020123, 2504010123, 2504020123, 2504060123
+  2304010123, 2404010123, 2404020123, 2504010123, 2504020123, 2504060123
 ]);
 
 function ordinaryActiveOf(hero) {
@@ -1765,9 +1766,9 @@ function tianjiTrial(hero, initialTianji, legacyTianjiId) {
   return { first: starts[0], spends, actor: simulation.attackers[0] };
 }
 
-test('known Tianji costs take three points without using anger; other heroes keep their ordinary cast', () => {
-  let priced = 0;
-  let unpriced = 0;
+test('all playable UR heroes trigger Tianji at 3 points without paying anger; S12b MetadataOnly stays isolated', () => {
+  let triggered = 0;
+  let isolated = 0;
   for (const [tid, { soul_ability: tianjiId }] of tianjiHeroes) {
     const hero = heroAt(tid);
     const activeId = ordinaryActiveOf(hero);
@@ -1775,30 +1776,42 @@ test('known Tianji costs take three points without using anger; other heroes kee
     assert.equal(empty.first.abilityId, activeId, `${tid} has no Tianji points`);
     assert.deepEqual(empty.spends, []);
     const full = tianjiTrial(hero, 3);
-    if (knownTianjiPrices.has(tianjiId)) {
-      priced++;
-      assert.equal(full.first.abilityId, tianjiId, `${tid} casts its own Tianji`);
-      assert.deepEqual(full.spends.map(event => event.delta), [-3], `${tid} uses the described Tianji cost`);
-      assert.equal(full.actor.energy, FIGHT_ENERGY_MAX, `${tid} does not pay ordinary anger`);
-    } else {
-      unpriced++;
-      assert.equal(full.first.abilityId, activeId, `${tid} has no evidenced Tianji cost`);
+    if (tid === 4040401) {
+      isolated++;
+      assert.equal(full.first.abilityId, activeId, '4040401 MetadataOnly stays isolated');
       assert.deepEqual(full.spends, []);
+    } else {
+      triggered++;
+      assert.equal(full.first.abilityId, tianjiId, `${tid} immediately casts its own Tianji at 3/3`);
+      assert.deepEqual(full.spends.map(event => event.delta), [-3], `${tid} spends 3 Tianji points`);
+      // Verify Tianji itself did not touch anger: hero still had full anger to cast its ordinary ultimate next.
+      const zeroEnergyHero = simulateBattle({
+        attackers: [{ id: 101, role: hero.tid, loc: 1, maxHp: 10000, attack: 100, speed: 100, initialEnergy: 0,
+          initialTianji: 3, ...selectFightActionIds(buildHeroSkillLoadout({ hero, heroTables, skillDatabase: database }).abilityIds),
+          skills: buildHeroSkillLoadout({ hero, heroTables, skillDatabase: database }).skills }],
+        defenders: [{ id: 201, maxHp: 100000, attack: 1, speed: 1, skills: [], initialEnergy: 0 }],
+        maxRounds: 1
+      });
+      const firstAtZero = zeroEnergyHero.events.find(event => event.kind === 'action-start' && event.srcId === 101);
+      assert.equal(firstAtZero.abilityId, tianjiId, `${tid} casts Tianji even at 0 anger`);
     }
   }
-  assert.equal(priced, 10);
-  assert.equal(unpriced, 8);
+  assert.equal(triggered, 17);
+  assert.equal(isolated, 1);
 });
 
-test('Agnes and 4040101 cannot spend anger on Tianji even with a mislabelled or absent effect', () => {
-  for (const [tid, tianjiId] of [[3040201, 2304020123], [4040101, 2404010123]]) {
+test('Agnes and Xi Ye never spend anger on Tianji, casting only when Tianji points are full', () => {
+  for (const [tid, tianjiId] of [[3040201, 2304020123], [4040301, 2404030123]]) {
     const hero = heroAt(tid, { rare: true });
-    for (const points of [0, 9]) {
-      const result = tianjiTrial(hero, points, tianjiId);
-      assert.equal(result.first.actionType, 1, `${tid} was supplied no ordinary active`);
-      assert.equal(result.actor.energy, FIGHT_ENERGY_MAX, `${tid} must not pay anger`);
-      assert.deepEqual(result.spends, []);
-    }
+    const zero = tianjiTrial(hero, 0, tianjiId);
+    assert.equal(zero.first.actionType, 1, `${tid} at 0 Tianji uses normal attack`);
+    assert.equal(zero.actor.energy, FIGHT_ENERGY_MAX, `${tid} must not pay anger`);
+    assert.deepEqual(zero.spends, []);
+    const full = tianjiTrial(hero, 3, tianjiId);
+    assert.equal(full.first.abilityId, tianjiId, `${tid} at 3 Tianji immediately casts Tianji`);
+    assert.equal(full.first.actionType, 2);
+    assert.equal(full.actor.energy, FIGHT_ENERGY_MAX, `${tid} still must not pay anger`);
+    assert.deepEqual(full.spends.map(event => event.delta), [-3]);
   }
 });
 

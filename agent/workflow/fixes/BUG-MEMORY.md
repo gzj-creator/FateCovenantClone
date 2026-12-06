@@ -196,6 +196,10 @@
 - 圣器培养复验必须从模块 50 走到 1316、803、201 和实际战斗属性。养成与羁绊按英雄和团长的原字段归属，主动技按各队已上阵的对象、品质和星级读取。分别校验战报技能列表、释放、资源消耗和伤害作用域，期初技能的回合数验到结束边界。[B13](artifact-combat-20261128.md)
 - 圣器主动技回归要等到团长施放，按同一行动 ID 核对目标、扣血或治疗、气势余额、槽位冷却和动作结束，并与备战结果比较。空槽保留位置，双组分别验收。银夜长弓按消耗档登记冷却，演出档每支箭保留自己的目标，整个行动只发一个 `106`。持续效果走自己的行动窗口，技能 ID 为 0。编队回归从 `208` 保存走 `909103` 模块 9 再进战斗，覆盖装备、空槽和卸下；`209` 显式复制也要核对。 [B17](artifact-active-cast-20261128.md)
 
+- 天极值在原表 `FightTable.Attr[69]` 为“龙魂值”（`TID_FIGHT_ATTR_SOUL = 69`，`up_limit = 3`），客户端 `FightBloodNode:OnAttrChange` 仅靠 `116 pb_fat_attr_sync` 的 `attr_type = 69` 点亮天极豆；超凡生命靠 `118 pb_fat_cf_hp` 刷新。严禁只改内存 `proprietary.tianji` 而不发 `116/69`，回归必须解码实际 `pb_fight_report` 的 `116/69`、`118` 与 `init_attr`。夜璃 `2504010113` 须走 `priority-back-row` 后排选敌（空后排回退前排）并验证涂毒/同命归缚传导 `122`、虚像蛇影闪避 `210` 及专精潜伏退出同步。 [B19](yeli-skills-and-tianji-sync-20261206.md)
+- 全 77 位英雄技能统一维护在 `personal-server/game/effects/heroes/hero-<tid>.mjs`，修改后必须执行 `node tools/sync-hero-skill-modules.mjs` 同步 `heroes/index.mjs` 与 `skill-database.json`，不得散改目录或在 `proprietary-rules.mjs` 重复内联英雄规则；自定义处理器与状态 ID 统一带 `h<tid>-` 前缀；敌方排攻一律用 `priority-enemy-row` / `priority-back-row` 避免空排打空；`proprietaryRulesFor` 已对同技能同 `kind` 的专属与全局规则去重，改动后必跑 `hero-all-77-modules.test.mjs` 与 `hero-skill-source-tables.test.mjs` 核验零冲突、零元数据差异及 S02/S10/S12b 红线。 [B20](all-77-heroes-per-hero-skills-20261206.md)
+- 战斗基础速度严禁按职业或英雄索引区分（`compatibilitySpeed` 统一 100），默认回合顺序必须经 `buildTurnOrder(allUnits, firstTeam)` 在同速层内按阵位 `1→6` 双边交替（PVE 攻方先手、PvP 高战力先手），仅显式速度/优先级状态（如千千结先发制人、绮梦·蜜雪儿行动优先级-1）可改变先后。所有非 `MetadataOnly` 的天极技默认消耗 3 点天极值（S12b `2404040123` 保持隔离），满 3 点后必须由 `flushFullTianji` 在回合初、每次行动后及解控后立即先扣 3 点再施放且不占用正常回合；付费天极技的 `extra` 须为 `false` 以保留领域/回能/返点等 `ACTION_END` 钩子，同时专精 4 充能与普通回合复动须跳过 `actionType === 'tianji'`。回归必跑 `battle-turn-order-and-instant-tianji.test.mjs`。 [B21](turn-order-and-instant-tianji-20261206.md)
+
 ### 10. 数量与协议边界
 
 - 数量按原 protobuf 字段分别限制 int32、uint32、int64；`protobufjs.fromObject` 会截断越界值，编码成功不能代替范围检查。既有值加奖励也必须检查总量；int64 UID 全程用 BigInt/字符串，不能先转 Number。[N1](reward-quantity-boundaries-20261117.md)

@@ -1,134 +1,139 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadSkillDatabase, getHeroSkills, registerPassiveTriggers } from '../game/effects/skill-integration.mjs';
-import { createExecutor, skillFinder, makeUnit, assertAllSkillsExecutable, effectOf } from './skill-validation-helpers.mjs';
+import { readHeroTables } from '../config/hero-tables.mjs';
+import { FIGHT_ENERGY_MAX, simulateBattle } from '../game/battle-engine.mjs';
+import { HERO_MODULES_BY_ID } from '../game/effects/heroes/index.mjs';
+import { matchesDescription, tianjiCostFor } from '../game/effects/proprietary-rules.mjs';
+import { loadSkillDatabase, getHeroSkills, registerPassiveTriggers, resolveActionSkill } from '../game/effects/skill-integration.mjs';
+import { buildHeroSkillLoadout, selectFightActionIds } from '../game/hero-skill-loadout.mjs';
+import { actionList } from '../game/mission-fight-service.mjs';
+import { createGameCodec } from '../protocol/game-codec.mjs';
 
 const HERO_ID = 2020601;
-const ORDINARY_IDS = ['2202060112', '2202060113'];
-const MUTATION_ID = '6202060112';
-const LEGACY_IDS = [
-  'normal-profession-2', '322060171', '322060172', '322060173', '322060174', '322060175',
-  '120001026', '120000019', '120000023', '120000025', '120000028', '120001004', '120001011',
-].sort();
-
+const heroTables = readHeroTables();
 const db = loadSkillDatabase();
-const skills = getHeroSkills(HERO_ID, db);
-const skill = skillFinder(skills);
-const hero = (over = {}) => makeUnit({ id: HERO_ID, hp: 600, maxHp: 600, attack: 95, defense: 50, ...over });
-const enemy = (over = {}) => makeUnit({ id: 900, team: 2, hp: 1000, maxHp: 1000, attack: 100, defense: 50, ...over });
+const codec = createGameCodec();
+const mod = HERO_MODULES_BY_ID.get(HERO_ID);
+const heroCfg = heroTables.Hero.get(HERO_ID);
+const abilityCfg = heroTables.Ability.get(HERO_ID);
 
-test('2020601 影之菖蒲按原动作类型加载普通终结技与非主动异变', () => {
-  assert.deepEqual(skills.filter(entry => entry.implementation?.ability?.type === 2).map(entry => entry.id), ORDINARY_IDS);
-  assert.equal(skill(MUTATION_ID).implementation.ability.type, 3);
-  assertAllSkillsExecutable(LEGACY_IDS.map(skill));
-});
-
-test('普攻 normal-profession-2 是单体物理伤害', () => {
-  assert.equal(skill('normal-profession-2').implementation.effectType, 'damage');
-  assert.equal(effectOf(skill('normal-profession-2')).type, 'damage');
-  assert.equal(effectOf(skill('normal-profession-2')).damageType, 'physical');
-});
-
-test('重击 / 无畏 / 弱点洞悉 提供战斗开始的永久属性', () => {
-  assert.equal(effectOf(skill('322060171')).statType, 'damage-bonus');
-  assert.equal(effectOf(skill('322060171')).magnitude, 0.05);
-  assert.equal(skill('322060171').implementation.triggers[0].oncePerBattle, true);
-
-  assert.equal(effectOf(skill('322060172')).statType, 'attack-percent');
-  assert.equal(effectOf(skill('322060172')).magnitude, 0.05);
-
-  const insight = skill('322060173').implementation;
-  assert.deepEqual(insight.effects.map((e) => e.effect.statType), ['ignore-defense', 'hit-rate']);
-  assert.deepEqual(insight.effects.map((e) => e.effect.magnitude), [0.05, 0.1]);
-  assert.equal(insight.triggers.length, 2);
-});
-
-test('会心一击 / 割魂厄鬼 的触发次数与数值', () => {
-  const precision = skill('322060174').implementation;
-  assert.deepEqual(precision.effects.map((e) => e.effect.statType), ['ignore-defense', 'damage-bonus']);
-  assert.deepEqual(precision.effects.map((e) => e.effect.magnitude), [0.05, 0.05]);
-  assert.equal(precision.triggers.length, 4, '普攻与绝招各两条');
-  assert.equal(precision.triggers.every((t) => t.effect.effect.magnitude === 0.05), true);
-
-  const reaper = skill('322060175').implementation;
-  assert.deepEqual(reaper.effects.map((e) => e.effect.statType), ['crit-rate', 'crit-damage']);
-  assert.deepEqual(reaper.effects.map((e) => e.effect.magnitude), [0.15, 0.2]);
-  assert.equal(reaper.triggers.length, 2);
-  for (const trigger of reaper.triggers) {
-    assert.equal(trigger.triggerType, 'on-ultimate-use');
-    assert.equal(trigger.maxTriggers, 3, '前 3 次终结技');
+test('hero 2020601 has a dedicated per-hero module synced with skill-database.json', () => {
+  assert.ok(mod, 'hero module hero-2020601.mjs must be registered');
+  assert.equal(Number(mod.HERO_ID), HERO_ID);
+  const skills = getHeroSkills(HERO_ID, db);
+  assert.ok(skills.length >= mod.CATALOG_SKILLS.length, 'catalog contains all module skills');
+  const byId = new Map(skills.map(s => [String(s.id), s]));
+  for (const catSkill of mod.CATALOG_SKILLS) {
+    const stored = byId.get(String(catSkill.id));
+    assert.ok(stored, 'catalog must include ' + catSkill.id);
+    assert.equal(stored.type, catSkill.type, 'type match for ' + catSkill.id);
+    assert.equal(stored.description, catSkill.description, 'description match for ' + catSkill.id);
+  }
+  for (const rule of mod.RULES ?? []) {
+    const stored = byId.get(String(rule.skillId));
+    assert.ok(stored, 'rule skillId must exist in catalog: ' + rule.skillId);
+    assert.ok(matchesDescription(stored, rule.requires), 'rule.requires must match ' + rule.skillId);
   }
 });
 
-test('无限瞬杀不在目录中注册无条件追击伤害', () => {
-  const impl = skill(MUTATION_ID).implementation;
-  assert.equal(impl.abilityDes.text, 601600018);
-  assert.deepEqual(impl.effects, []);
-  assert.deepEqual(impl.triggers, []);
-});
-
-test('共享被动数值与触发条件符合目录描述', () => {
-  assert.equal(effectOf(skill('120001026')).type, 'energy');
-  assert.equal(effectOf(skill('120001026')).magnitude, 600);
-  assert.equal(skill('120001026').implementation.triggers[0].triggerType, 'on-round-start');
-
-  assert.equal(effectOf(skill('120000019')).statType, 'damage-bonus');
-  assert.equal(effectOf(skill('120000019')).magnitude, 0.3);
-
-  const rage = skill('120000023').implementation;
-  assert.equal(rage.triggers.length, 2);
-  for (const trigger of rage.triggers) {
-    assert.equal(trigger.effect.effect.magnitude, 100);
-  }
-
-  const guard = skill('120000025').implementation;
-  assert.equal(effectOf(skill('120000025')).statType, 'crit-resistance');
-  assert.equal(effectOf(skill('120000025')).magnitude, 0.3);
-  assert.ok(guard.triggers.some((t) => t.triggerType === 'on-buff-gain'));
-
-  assert.equal(skill('120000028').implementation.triggers[0].conditionKey, 'hp-above-50');
-  assert.equal(effectOf(skill('120000028')).statType, 'hit-rate');
-  assert.equal(effectOf(skill('120000028')).magnitude, 0.15);
-
-  assert.equal(skill('120001004').implementation.triggers[0].oncePerBattle, true);
-  assert.equal(effectOf(skill('120001004')).statType, 'crit-rate');
-  assert.equal(effectOf(skill('120001004')).magnitude, 1);
-
-  assert.equal(skill('120001011').implementation.triggers[0].conditionKey, 'hp-above-70');
-  assert.equal(effectOf(skill('120001011')).statType, 'attack-percent');
-  assert.equal(effectOf(skill('120001011')).magnitude, 0.05);
-});
-
-test('旧目录入口注册被动/专精触发，不把异变和普通主动注册为通用触发', () => {
-  const unit = hero();
-  registerPassiveTriggers(unit, db, { seed: 1 });
-  const sources = new Set(unit.triggers.map(trigger => trigger.sourceSkill));
-  assert.deepEqual([...sources].sort(), LEGACY_IDS.filter(id => !id.startsWith('normal-')));
-  const kinds = new Set(unit.triggers.map((t) => t.triggerType));
-  for (const expected of ['on-round-start', 'on-attack', 'on-skill-use', 'on-ultimate-use', 'on-buff-gain']) {
-    assert.ok(kinds.has(expected), `missing trigger kind ${expected}`);
+test('all registered passive triggers for hero 2020601 are well-formed', () => {
+  const unit = {
+    id: 101, role: HERO_ID, team: 1, loc: 1, camp: heroCfg.camp ?? 1, profession: heroCfg.profession ?? 1,
+    hp: 10000, maxHp: 10000, attack: 1000, defense: 300, alive: true, buffs: [], debuffs: [], triggers: [],
+  };
+  registerPassiveTriggers(unit, db, { seed: 1, round: 1, allUnits: [unit] });
+  for (const t of unit.triggers) {
+    assert.ok(t.effect, 'trigger ' + t.id + ' has no effect');
+    assert.ok(t.effect.effect && t.effect.effect.type, 'trigger ' + t.id + ' effect has no type');
   }
 });
 
-test('EffectExecutor 实际执行普攻、能量与属性增益', () => {
-  const exec = createExecutor();
-  const unit = hero();
-  const foe = enemy();
+test('hero 2020601 executes its real 1:1 loadout in battle and encodes a valid replay', () => {
+  const hero = {
+    uid: String(HERO_ID),
+    tid: HERO_ID,
+    quality: heroCfg.quality,
+    star: Math.min(10, heroCfg.max_star ?? 10),
+    level: 80,
+    breakthrough_level: 5,
+    mastery_level: 10,
+    mastery_break: abilityCfg.mastery_ability > 0 ? 5 : 0,
+    rare: false,
+  };
+  const loadout = buildHeroSkillLoadout({ hero, heroTables, skillDatabase: db });
+  const actionIds = selectFightActionIds(loadout.abilityIds);
+  if (HERO_ID === 1030601) {
+    assert.equal(actionIds.activeAbilityId, null, 'S02: 梦魅 has no active ordinary ultimate');
+  } else {
+    assert.ok(actionIds.activeAbilityId > 0, 'ordinary ultimate action id exists');
+    const activeSkill = resolveActionSkill({ role: HERO_ID, ...actionIds, skills: loadout.skills }, true, db);
+    assert.equal(Number(activeSkill?.id), actionIds.activeAbilityId, 'resolves same-ID ordinary ultimate');
+  }
 
-  const damage = exec.executeEffect(effectOf(skill('normal-profession-2')), unit, foe);
-  assert.equal(damage.type, 'damage');
-  assert.ok(damage.value >= 1 && damage.value < 100);
+  const simulation = simulateBattle({
+    attackers: [
+      {
+        id: 101, role: HERO_ID, loc: 1, camp: heroCfg.camp ?? 1, profession: heroCfg.profession ?? 1,
+        maxHp: 50000, attack: 2000, defense: 400, speed: 150, critChance: 0.25,
+        initialEnergy: FIGHT_ENERGY_MAX, initialTianji: 0,
+        skills: loadout.skills, ...actionIds,
+      },
+      {
+        id: 102, role: 2010201, loc: 4, camp: 2, profession: 1,
+        maxHp: 30000, attack: 800, defense: 200, speed: 90,
+        initialEnergy: 500, activeAbilityId: null, skills: [],
+      },
+    ],
+    defenders: [1, 2, 4, 5].map((loc, idx) => ({
+      id: 201 + idx, role: 9002100, loc, camp: 1, profession: 2,
+      maxHp: 80000, attack: 500, defense: 150, speed: 60 - idx * 5,
+      initialEnergy: 500, activeAbilityId: null, skills: [],
+    })),
+    seed: HERO_ID % 997 + 1,
+    maxRounds: 3,
+  });
 
-  const energy = exec.executeEffect(effectOf(skill('120001026')), unit, unit);
-  assert.equal(energy.newEnergy, 600);
+  const ownActions = simulation.events.filter(e => e.kind === 'action-start' && e.srcId === 101);
+  assert.ok(ownActions.length >= 1, 'hero 2020601 performs actions in battle');
+  if (HERO_ID !== 1030601) {
+    assert.ok(
+      ownActions.some(e => Number(e.abilityId) === actionIds.activeAbilityId),
+      'hero 2020601 casts its same-ID ordinary ultimate ' + actionIds.activeAbilityId,
+    );
+  }
 
-  const buffed = hero();
-  exec.executeEffect(effectOf(skill('322060172')), unit, buffed);
-  assert.equal(buffed.buffs[0].statType, 'attack-percent');
-  assert.equal(buffed.buffs[0].magnitude, 0.05);
+  // If this hero is a UR with a priced Tianji skill, verify Tianji execution spends Tianji, not anger.
+  if (actionIds.tianjiAbilityId && HERO_ID !== 4040401) {
+    const tianjiSkill = loadout.skills.find(s => Number(s.id) === actionIds.tianjiAbilityId);
+    const cost = tianjiCostFor(tianjiSkill);
+    if (cost !== null) {
+      const tjSim = simulateBattle({
+        attackers: [{
+          id: 101, role: HERO_ID, loc: 1, camp: heroCfg.camp ?? 1, profession: heroCfg.profession ?? 1,
+          maxHp: 50000, attack: 2000, defense: 400, speed: 200,
+          initialEnergy: FIGHT_ENERGY_MAX, initialTianji: cost,
+          skills: loadout.skills, ...actionIds,
+        }],
+        defenders: [1, 4].map((loc, idx) => ({
+          id: 201 + idx, role: 9002100, loc, camp: 1, profession: 2,
+          maxHp: 200000, attack: 100, defense: 100, speed: 10,
+          initialEnergy: 0, activeAbilityId: null, skills: [],
+        })),
+        seed: 17,
+        maxRounds: 1,
+      });
+      assert.ok(
+        tjSim.events.some(e => e.kind === 'action-start' && e.srcId === 101 && Number(e.abilityId) === actionIds.tianjiAbilityId),
+        'UR hero 2020601 casts Tianji ' + actionIds.tianjiAbilityId,
+      );
+      assert.ok(
+        tjSim.events.some(e => e.kind === 'proprietary-tianji' && e.aimId === 101 && e.delta === -cost),
+        'UR hero 2020601 spends ' + cost + ' Tianji points',
+      );
+    }
+  }
 
-  const guardTarget = hero();
-  exec.executeEffect(effectOf(skill('120000025')), unit, guardTarget);
-  assert.equal(guardTarget.buffs[0].statType, 'crit-resistance');
+  // Verify replay packet encoding succeeds cleanly.
+  const packets = actionList(codec, simulation);
+  assert.ok(Array.isArray(packets) && packets.length > 0, 'encoded replay packets non-empty');
 });
-

@@ -24,7 +24,7 @@ test('initial Vell has 245 attack rather than the unrelated camp-4 star tier', (
   const result = assemble();
   assert.deepEqual(result.stats, {
     hp: 1530, attack: 245, physicalDefense: 105, magicDefense: 105,
-    critRate: 500, critHarm: 15000, speed: 113
+    critRate: 500, critHarm: 15000, speed: 100
   });
   assert.equal(result.power, 408);
 });
@@ -55,7 +55,7 @@ test('star progress selects one cumulative flat row, without its per-step increm
 test('hero growth divides by 100 and floors before percentage attributes', () => {
   assert.deepEqual(assemble({ level: 2 }).stats, {
     hp: 1908, attack: 301, physicalDefense: 145, magicDefense: 145,
-    critRate: 500, critHarm: 15000, speed: 113
+    critRate: 500, critHarm: 15000, speed: 100
   });
   const tables = {
     ...attributeTables,
