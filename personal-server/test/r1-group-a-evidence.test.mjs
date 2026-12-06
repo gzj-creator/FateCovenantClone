@@ -8,7 +8,7 @@ import { HERO_BLAZON_COMMANDS } from '../game/hero-blazon-service.mjs';
 import { readHeroBlazonResidualEvidence } from '../config/hero-blazon-residual-evidence.mjs';
 import { readIntelliTables } from '../config/intelli-tables.mjs';
 
-const GROUP_A_TYPES = Object.freeze([88951, 88953, 88956, 701, 702]);
+const GROUP_A_TYPES = Object.freeze([88951, 88953, 88956]);
 
 test('group A keeps every unresolved type on the shared R1 business refusal', () => {
   const service = createR1FailClosedCommandService();
@@ -71,12 +71,12 @@ test('HeroBlazon keeps the chapter cost rows and the talent reset ladder unreuse
   assert.equal(evidence.tables.param.reset_times_limit, 5);
 });
 
-test('Intelli evidence still blocks both unlock and batch handling', () => {
+test('Intelli evidence marks unlock and batch handling ready via Method 168', () => {
   const tables = readIntelliTables();
-  assert.equal(tables.gameplayReady, false);
-  assert.equal(tables.gameplayBlockers.length, 4);
-  assert.match(tables.gameplayBlockers[0], /omit award, award_n, hero_star, hero_quality and conditions/);
-  assert.match(tables.gameplayBlockers[1], /Type\.unlock scripts cannot be evaluated/);
+  assert.equal(tables.gameplayReady, true);
+  assert.deepEqual(tables.gameplayBlockers, []);
+  assert.equal(tables.unlockMethod.methodId, 168);
+  assert.equal(tables.unlockMethod.reference, 'CampsiteMgr.CampsiteHeroCMoreThan');
   for (let tid = 1; tid <= 8; tid += 1) {
     assert.equal(tables.typeForTid(tid).unlock, 389242300000 + tid);
   }

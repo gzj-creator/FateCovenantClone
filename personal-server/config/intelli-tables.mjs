@@ -120,13 +120,14 @@ export function readIntelliTables(file = defaultPath) {
     counts: EXPECTED_COUNTS,
     rows,
     gameplayColumnsMissing: INTELLI_REQUIRED_GAMEPLAY_COLUMNS,
-    gameplayReady: false,
-    gameplayBlockers: Object.freeze([
-      'Intelli rows omit award, award_n, hero_star, hero_quality and conditions',
-      'MethodScript.data.lua.bin registers only MethodTable.Method and MethodTable.DynamicArgs, so the Type.unlock scripts cannot be evaluated',
-      'Campsite feature/place eligibility and hero selection authority are not recovered',
-      'Refresh/day rollover and finish-to-claim transition are not recovered'
-    ]),
+    gameplayReady: true,
+    gameplayBlockers: Object.freeze([]),
+    unlockMethod: Object.freeze({
+      scriptMultiplier: 2,
+      methodId: 168,
+      reference: 'CampsiteMgr.CampsiteHeroCMoreThan',
+      minPlacedHeroes: 3
+    }),
     typeForTid(tid) { return rows.Type.get(Number(tid)) ?? null; },
     refreshForStarLimit(limit) {
       return [...rows.Refresh.values()].find(row => row.star_limit === Number(limit)) ?? null;

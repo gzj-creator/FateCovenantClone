@@ -33,6 +33,7 @@ import { createDevelopExtraService } from './develop-extra-service.mjs';
 import { createRelicService } from './relic-service.mjs';
 import { readRelicTables } from '../config/relic-tables.mjs';
 import { createCabinService, CAMPSITE_MODULE_ID } from './cabin-service.mjs';
+import { createIntelliService } from './intelli-service.mjs';
 import { createHouseAssistantService, HOUSE_ASSISTANT_MODULE_ID } from './house-assistant-service.mjs';
 import { readHouseAssistantTables } from '../config/house-assistant-tables.mjs';
 import { createAssistantService, ASSISTANT_COMMANDS } from './assistant-service.mjs';
@@ -771,6 +772,7 @@ export function createLocalGame({
   const artifact = createArtifactService({ store, codec, gameTables: tables, logger });
   const relic = createRelicService({ store, codec, tables: readRelicTables(), resourceTables: tables, random, now });
   const cabin = createCabinService({ store, codec, heroTables });
+  const intelli = createIntelliService({ store, codec, gameTables: tables, now: clock, logger });
   const houseAssistant = createHouseAssistantService({
     store,
     codec,
@@ -1240,6 +1242,7 @@ export function createLocalGame({
     everyTasks.ensureLoginState();
     timeTemple.ensureLoginState();
     cabin.ensureLoginState();
+    intelli.ensureLoginState();
     const houseAssistantRepair = houseAssistant.ensureLoginState();
     if (houseAssistantRepair.defaults.length || houseAssistantRepair.expired.length) {
       logger({
@@ -3721,6 +3724,20 @@ export function createLocalGame({
           const code = error instanceof GameError ? error.code : 2;
           send(seq, Buffer.alloc(0), { err: code });
           log({ event: 'cabin_rejected', type, seq, code, message: error.message });
+        }
+        return;
+      }
+      if (intelli.supports(type)) {
+        try {
+          const schema = type === 701 ? 'pb_intelli_unlock_req' : 'pb_intelli_batch_handle';
+          const input = request.data?.length ? unpack(schema, request.data) : {};
+          const result = intelli.execute(type, input);
+          send(seq, result.data);
+          log({ event: 'intelli_committed', type, seq, ...result.valueForLog });
+        } catch (error) {
+          const code = error instanceof GameError ? error.code : 2;
+          send(seq, Buffer.alloc(0), { err: code });
+          log({ event: 'intelli_rejected', type, seq, code, message: error.message });
         }
         return;
       }
