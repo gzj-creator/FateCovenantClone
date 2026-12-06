@@ -943,9 +943,22 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
         db.exec('COMMIT');
         return { accountId, roleId: Number(raced.role_id), created: false };
       }
-      const nextRoleId = Number(db.prepare('SELECT coalesce(max(role_id),0)+1 AS id FROM roles').get().id);
-      if (!Number.isSafeInteger(nextRoleId) || nextRoleId <= 0) throw new Error('Unable to allocate a role id');
       const state = seed({ freshAccount: true });
+      const serverId = Number(launchProfile?.serverId ?? state.serverId ?? 1);
+      if (!Number.isSafeInteger(serverId) || serverId < 0 || serverId >= 100000) {
+        throw new Error('Unable to allocate a role id: invalid serverId');
+      }
+      // Match client Uid.lua (Uid.Compose(seq, serverId) = seq * 100000 + serverId).
+      // Uid.ExtractServer(uid) throws `invalid uid` for any uid <= 100000, which
+      // breaks NetEasyYiDunUtil / CreateGuildNode / chat / rename on real clients.
+      const maxExisting = Number(db.prepare('SELECT coalesce(max(role_id),0) AS id FROM roles').get().id);
+      let nextSeq = Math.floor(maxExisting / 100000) + 1;
+      let nextRoleId = nextSeq * 100000 + serverId;
+      while (db.prepare('SELECT 1 FROM roles WHERE role_id=?').get(nextRoleId)) {
+        nextSeq += 1;
+        nextRoleId = nextSeq * 100000 + serverId;
+      }
+      if (!Number.isSafeInteger(nextRoleId) || nextRoleId <= 100000) throw new Error('Unable to allocate a role id');
       state.roleId = nextRoleId;
       state.createdAt = Math.floor(clock() / 1000);
       if (launchProfile) Object.assign(state, launchProfile, { roleId: nextRoleId });

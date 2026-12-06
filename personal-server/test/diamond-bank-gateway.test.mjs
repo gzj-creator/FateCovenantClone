@@ -186,7 +186,7 @@ test('scheduled diamond bank waits for role level 20 while free privilege is ope
     assert.equal(stage.login_data ?? '', '');
   };
   const newbie = await relogin();
-  assert.equal(game.store.read(1).role.level, 1);
+  assert.equal(game.store.read(game.store.roleForAccount('local-user')).role.level, 1);
   await assertBankLocked(newbie);
   assert.ok(newbie.access.has(1612));
   assert.equal(newbie.activity.act_pause_list.includes(privilegeId), false);

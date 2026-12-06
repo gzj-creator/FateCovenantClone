@@ -58,3 +58,18 @@
 ## 7. 未验证项与已知边界
 
 - 隔离客户端创建公会前还会调用网易易盾文本审核（`https://as.dun.163.com/v5/text/check`，`LegalTable.WordParam.use_yidun=true`，失败重试 3 次后容错放行）；本修复不修改客户端 APK，真机需重登拉取新的模块 24 后验收。
+
+## 8. 2026-12-06 真机 ADB 复测补充（`UID1`：`Uid.lua:53 invalid uid : 1`）
+
+- **真机日志证据**（设备 `cf103355` `/sdcard/Android/data/com.jzyx.ps/files/LogFiles/Info_2026_12_06- -19_16_15.txt`）：
+  - 点击 `NoGuildBgForm._ctnCreate(创建)` 立即抛出：
+    `LuaException: input\Uid.lua.txt:53: invalid uid : 1`
+    调用链：`CreateGuildNode.lua.txt:183 → WordsUtil.ReqCheckNameLegalWithYiDun → NetEasyYiDunUtil.ReqCheckLegal → RoleBaseMgr.GetServerId → Uid.ExtractServer(1)`。
+- **客户端 `Uid.lua` 证据**（`64_lua_core.bundle/Uid.lua`）：
+  - `RESERVED_SERVER = 100000`；`Uid.Compose(seq, serverId) = seq * 100000 + serverId`；`Uid.ExtractServer(uid)` 对任何 `uid <= 100000` 直接抛 `error("invalid uid : %d")`！
+  - 空服建角逻辑 `game-store.mjs` 原先用 `max(role_id) + 1` 从 `1` 开始分配，导致命运一服线上角色为 `role_id = 1, 2`，所有调用 `Uid.ExtractServer(roleId)` 的客户端入口（创建公会、改名、易盾、聊天、评论等）都会直接崩溃。
+- **修复与迁移**：
+  - `personal-server/storage/game-store.mjs`：`resolveAccount` 改为按 `Uid.Compose(seq, serverId) = nextSeq * 100000 + serverId` 分配新角色 ID（1 服从 `100001, 200001, ...` 起）。
+  - 新增 `personal-server/scripts/migrate-role-uids.mjs`：事务化将存量 `role_id <= 100000` 迁移为 `seq * 100000 + server_id`（`1 → 100001`、`2 → 200001`），遍历全部含 `role_id` 列的表以及 `rank_entries`/`rank_score_reached`/`rank_backups`/`gm_mail_batches`/`roles.metadata_json`，提交前强校验 `PRAGMA foreign_key_check` 为空且 `PRAGMA quick_check = ok`。
+  - 新增测试 `personal-server/test/role-uid-migration.test.mjs`，并更新 `launch-profile.test.mjs`、`diamond-bank-gateway.test.mjs`；20/20 通过。
+

@@ -150,7 +150,7 @@ test('a persistent database refuses a different launch profile before migrations
   });
   const first = createGameStore({ databasePath, seed, codec, serverOpenedAt: OPENED_AT, launchProfile: selected });
   const secondary = first.resolveAccount('secondary-account');
-  assert.equal(secondary.roleId, selected.roleId + 1);
+  assert.equal(secondary.roleId, 200002);
   first.close();
 
   const matching = createGameStore({ databasePath, seed, codec, serverOpenedAt: OPENED_AT, launchProfile: selected });
@@ -208,7 +208,8 @@ test('an empty public realm creates level-one accounts and survives reopening', 
 
   const reopened = createGameStore({ databasePath, seed, codec, serverOpenedAt: OPENED_AT, launchProfile: selected });
   const firstAccount = reopened.resolveAccount('first-account');
-  assert.equal(firstAccount.roleId, 1);
+  assert.equal(firstAccount.roleId, 100003);
+  assert.equal(firstAccount.roleId % 100000, selected.serverId);
   assert.equal(firstAccount.created, true);
   assert.equal(reopened.hasRoles(), true);
   assert.equal(reopened.accountCount(), 1);
@@ -218,9 +219,9 @@ test('an empty public realm creates level-one accounts and survives reopening', 
   reopened.close();
 
   const afterFirstAccount = createGameStore({ databasePath, seed, codec, serverOpenedAt: OPENED_AT, launchProfile: selected });
-  assert.equal(afterFirstAccount.roleForAccount('first-account'), 1);
+  assert.equal(afterFirstAccount.roleForAccount('first-account'), 100003);
   const secondAccount = afterFirstAccount.resolveAccount('second-account');
-  assert.equal(secondAccount.roleId, 2);
+  assert.equal(secondAccount.roleId, 200003);
   assert.equal(secondAccount.created, true);
   assert.notEqual(secondAccount.roleId, afterFirstAccount.roleForAccount('first-account'));
   assert.equal(afterFirstAccount.accountCount(), 2);
