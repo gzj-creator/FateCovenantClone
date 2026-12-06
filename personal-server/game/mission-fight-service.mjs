@@ -14,6 +14,7 @@ import { collectTacticsBaseValues } from './tactics-state.mjs';
 import { applyLineupFetters } from './lineup-fetter.mjs';
 import { ownedHeroesForFetters } from './hero-fetter-rules.mjs';
 import { artifactWearLimit, collectArtifactAttributes, equippedArtifactAbilities } from './artifact-rules.mjs';
+import { collectLeaderEquipAttributes } from './leader-equip-rules.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { decodeBitBlock, encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
 import { missionPosition } from './mission-progress.mjs';
@@ -435,6 +436,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   const ownedHeroes = ownedHeroesForFetters(model.heroInfo.hero_list);
   const globalAttrs = collectTacticsBaseValues({ model, codec, tables: readTacticsTables() });
   const artifacts = collectArtifactAttributes({ model, codec });
+  const leaderEquips = collectLeaderEquipAttributes({ model, codec });
   const attackers = selected.members.map((entry, index) => {
     if (seenLocations.has(entry.loc)) throw new GameError(5, 'Journey lineup location is duplicated');
     if (seenHeroes.has(entry.heroId)) throw new GameError(5, 'Journey lineup hero is duplicated');
@@ -444,7 +446,9 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     if (!hero) throw new GameError(5, 'Journey lineup hero is missing');
     const role = Number(hero.tid), cfg = unitConfig(config.tables, role, 1);
     const assembled = assembleHeroAttributes({
-      hero, heroTables: config.tables.heroes, attributeTables, globalAttrs, ownedHeroes, artifactHeroAttrs: artifacts.heroAttrs
+      hero, heroTables: config.tables.heroes, attributeTables, globalAttrs, ownedHeroes,
+      artifactHeroAttrs: artifacts.heroAttrs,
+      leaderEquipHeroAttrs: leaderEquips.heroAttrs
     });
     const level = assembled.level, quality = assembled.quality, maxHp = assembled.stats.hp;
     const combat = {
@@ -556,7 +560,11 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     skills: unit.skills
   });
   const skills = equippedArtifactAbilities(selected.team, artifacts.owned).slice(0, artifactWearLimit(model, at));
-  const captain = captainFighter(attackers, { teamIndex: selected.teamIndex, skills, attributes: artifacts.captainAttrs, attributeTables });
+  const mergedCaptainAttrs = new Map(artifacts.captainAttrs);
+  for (const [key, value] of leaderEquips.captainAttrs) {
+    mergedCaptainAttrs.set(key, (mergedCaptainAttrs.get(key) ?? 0) + value);
+  }
+  const captain = captainFighter(attackers, { teamIndex: selected.teamIndex, skills, attributes: mergedCaptainAttrs, attributeTables });
   const simulation = simulateBattle({
     attackers: attackers.map(combatUnit), defenders: defenders.map(combatUnit), captains: [captain], seed, heroSkillMultipliers
   });

@@ -100,8 +100,15 @@ export function createLeaderEquipService({ store, codec, tables }) {
           slot.type = entry.type;
           const level = Number(slot.level);
           slot.level = Number.isSafeInteger(level) && level >= 1 ? level : 1;
-          if (slot.equip) added.push(structuredClone(slot.equip));
+          if (slot.equip) {
+            const removedEquip = structuredClone(slot.equip);
+            removedEquip.level = 1;
+            added.push(removedEquip);
+          }
           const equip = structuredClone(entry.equip);
+          const cfg = equipmentConfig(tables, equip);
+          const maxGradeLevel = Number(tables.Grade?.get(Number(cfg.grade ?? 0))?.max_level ?? 0);
+          equip.level = maxGradeLevel > 0 ? Math.min(slot.level, maxGradeLevel) : slot.level;
           slot.equip = equip;
           if (!entry.slot) state.data.slots.push(slot);
           else state.data.slots[state.data.slots.indexOf(entry.slot)] = slot;

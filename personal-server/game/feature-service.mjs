@@ -113,13 +113,16 @@ export function createFeatureService({
   }
 
   // Local test policy: the already visible sprint banners can open their detail UI.
+  // Leader-equipment main feature 1319 (TID_FUN_LEADER_EQUIP) shares sysSwitch 175
+  // and assert 955132601319 with draw 1322; without 1319 open, RoleInfoShowNode
+  // hides _goEquip and the client sees empty/missing Sacred Gear slots even after wear.
   // Leader-equipment draw 1348 must also be open or HeroDrawForm resolves an empty
   // current library and falls back to the ordinary adventure library.
   if (sprintPreview && (!store.empty || store.hasRoles())) {
     const login = codec.unpack('res_fun_open_login', rawBinary(new Map(store.state().modules.value).get(3) ?? Buffer.alloc(0)));
     const current = openFeatureIds(login);
     const forced = overridesFor(store.state().serverId);
-    const ids = [1039, 1322, 1348, 1537].filter(id => !current.has(id) && forced.get(id) !== 'force_close');
+    const ids = [1039, 1319, 1322, 1348, 1537].filter(id => !current.has(id) && forced.get(id) !== 'force_close');
     if (ids.length) commit(ids);
   }
 
@@ -145,6 +148,13 @@ export function createFeatureService({
         .filter(id => current.has(id) && !evaluation.open.has(id) && forced.get(id) !== 'force_open');
       if (evaluation.denied.length) log({ event: 'fun_open_rule_denied', denied: evaluation.denied });
     }
+    // TID_FUN_LEADER_EQUIP (1319) shares sysSwitch=175 and assert 955132601319 with
+    // TID_FUN_LEADER_EQUIP_DRAW (1322). Whenever leader-equip draw (1322/1348) is open
+    // or sprintPreview is active, ensure 1319 is also open unless force-closed so the
+    // client Captain screen displays the 6 worn Sacred Gear slots from module 175.
+    const leaderEquipVisible = (sprintPreview || current.has(1322) || current.has(1348) || add.includes(1322) || add.includes(1348))
+      && forced.get(1319) !== 'force_close';
+    if (leaderEquipVisible && !current.has(1319) && !add.includes(1319)) add.push(1319);
     if (only !== undefined) {
       add = add.filter(funId => funId === only);
       remove = remove.filter(funId => funId === only);

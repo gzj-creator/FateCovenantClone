@@ -58,7 +58,7 @@ export function readHeroMutantSkills() {
 
 export function readLeaderEquipTables(file = defaultLeaderEquipPath) {
   if (file === defaultLeaderEquipPath && defaultLeaderEquipCache) return defaultLeaderEquipCache;
-  const tables = readGeneratedTables(file, ['LeaderEquip', 'Grade']);
+  const tables = readGeneratedTables(file, ['LeaderEquip', 'Grade', 'Type', 'Level', 'StarAttr', 'Intensify']);
   if (file === defaultLeaderEquipPath) defaultLeaderEquipCache = tables;
   return tables;
 }

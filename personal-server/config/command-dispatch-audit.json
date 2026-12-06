@@ -3,7 +3,7 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "F5DB1C27BBAE95FCE90850054FC7EF2FA31A8126B5BE235998110EC1D4E0837F"
+      "sha256": "249C4FFE2159B28F316AE7CF029BBF85A44138F33DF35E0092D4205ACC562478"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",

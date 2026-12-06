@@ -3,6 +3,7 @@ import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { buildHeroSkillLoadout } from './hero-skill-loadout.mjs';
 import { gatherFetterAttributes, ownedHeroesForFetters, teamFetterAttributes } from './hero-fetter-rules.mjs';
 import { artifactModuleBytes, collectArtifactAttributes, equippedArtifactAbilities } from './artifact-rules.mjs';
+import { collectLeaderEquipAttributes, leaderEquipModuleBytes } from './leader-equip-rules.mjs';
 import { STAT_TYPES } from './effects/effect-types.mjs';
 
 // AttrType percentage values use 10000 = 100%. HeroAttrCollect uses a separate
@@ -329,7 +330,7 @@ export function powerFromStats(stats, attributeTables = readAttributeTables()) {
 // Assemble one persisted hero into final fight attributes. Every contribution is
 // recorded in sources so an operator can explain a single number end to end.
 export function assembleHeroAttributes({
-  hero, heroTables, attributeTables = readAttributeTables(), overrides = {}, globalAttrs = {}, ownedHeroes, artifactHeroAttrs
+  hero, heroTables, attributeTables = readAttributeTables(), overrides = {}, globalAttrs = {}, ownedHeroes, artifactHeroAttrs, leaderEquipHeroAttrs
 }) {
   if (!hero) fail(5, 'Hero state missing');
   const tid = Number(hero.tid);
@@ -439,6 +440,7 @@ export function assembleHeroAttributes({
   }
   addExchangedSources(sources, flat, rate, attributeTables, 'global:tactics', globalAttrs);
   addExchangedSources(sources, flat, rate, attributeTables, 'global:artifact', artifactHeroAttrs);
+  addExchangedSources(sources, flat, rate, attributeTables, 'global:leader-equip', leaderEquipHeroAttrs);
 
   const fightAttrs = {
     [FIGHT_ATTR.HP]: finalStat(flat, rate, FIGHT_ATTR.HP, FIGHT_ATTR.HP_RATE, 1, 0),
@@ -530,8 +532,13 @@ export function assembleLineup({
   if (!target) fail(5, 'Lineup state missing');
   const ownedHeroes = ownedHeroesForFetters(model.heroInfo?.hero_list);
   const artifacts = collectArtifactAttributes({ model, codec });
+  const leaderEquips = collectLeaderEquipAttributes({ model, codec });
   const entries = lineupFighters(model, target).map(({ hero, teamId, loc, fetterTid }) => ({
-    ...assembleHeroAttributes({ hero, heroTables, attributeTables, globalAttrs, ownedHeroes, artifactHeroAttrs: artifacts.heroAttrs }),
+    ...assembleHeroAttributes({
+      hero, heroTables, attributeTables, globalAttrs, ownedHeroes,
+      artifactHeroAttrs: artifacts.heroAttrs,
+      leaderEquipHeroAttrs: leaderEquips.heroAttrs
+    }),
     hero, teamId, loc, assistHero: ownedHeroes.get(fetterTid)
   }));
   const totalPower = entries.reduce((sum, entry) => sum + entry.power, 0);
@@ -540,8 +547,12 @@ export function assembleLineup({
   const captainSkills = new Map((target.team_list ?? []).map(team => [
     Number(team.team_id ?? 1), equippedArtifactAbilities(team, artifacts.owned)
   ]));
+  const captainAttrs = new Map(artifacts.captainAttrs);
+  for (const [key, value] of leaderEquips.captainAttrs) {
+    captainAttrs.set(key, (captainAttrs.get(key) ?? 0) + value);
+  }
   return { lineupType: Number(target.type ?? lineupType), entries, totalPower, teamPowers,
-    captainAttrs: artifacts.captainAttrs, captainSkills, notes: ['power-formula:PowerCalculator.CalcAttrPower'] };
+    captainAttrs, captainSkills, notes: ['power-formula:PowerCalculator.CalcAttrPower'] };
 }
 
 // pb_attr_lineup_all_info payload for req_role_attr_info (1316). The raw
@@ -611,6 +622,7 @@ export function lineupAttributeStateKey({ model, lineupType = 1, globalAttrs = {
     roleLevel: Number(model?.role?.level ?? 0),
     lineup,
     artifactState: artifactModuleBytes(model).toString('base64'),
+    leaderEquipState: leaderEquipModuleBytes(model).toString('base64'),
     heroes: lineupFighters(model, lineup).map(entry => heroStateKey(entry.hero)),
     ownedHeroes: [...ownedHeroesForFetters(model.heroInfo?.hero_list)]
       .map(([tid, hero]) => [tid, Number(hero.star ?? 0)])

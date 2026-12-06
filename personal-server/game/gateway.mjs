@@ -22,6 +22,7 @@ import { createLineupService } from './lineup-service.mjs';
 import { createLeaderEquipService } from './leader-equip-service.mjs';
 import { createEquipService } from './equip-service.mjs';
 import { createLeaderEquipDevelopService } from './leader-equip-develop-service.mjs';
+import { LEADER_EQUIP_FEATURE_ID, leaderEquipModuleBytes } from './leader-equip-rules.mjs';
 import { createWarRuneService } from './war-rune-service.mjs';
 import { createMuseumService } from './museum-service.mjs';
 import { createPetService } from './pet-service.mjs';
@@ -755,7 +756,7 @@ export function createLocalGame({
   // module 175 with the wear command; the remaining families keep their state in
   // login modules 158/534/538/539 or in develop_module_state.
   const endgameDevelopServices = [
-    createLeaderEquipDevelopService({ store, codec }),
+    createLeaderEquipDevelopService({ store, codec, tables: leaderEquipTables }),
     createWarRuneService({ store, codec, now: clock, random }),
     createMuseumService({ store, codec, now: clock }),
     createPetService({ store, codec, now: clock }),
@@ -843,6 +844,10 @@ export function createLocalGame({
     rules: loadFunOpenRules(),
     overrides: serverId => featureOverrides.activeFor(serverId),
     extraForOpen(funId, model, db) {
+      if (funId === LEADER_EQUIP_FEATURE_ID) {
+        const bytes = leaderEquipModuleBytes(model);
+        return bytes.length ? [{ flag: funId, data: bytes }] : [];
+      }
       if (funId !== LINE_FIRST_RECHARGE_FEATURE_ID) return [];
       const { info, group } = lineFirstRecharge.synchronizeModel(model, db);
       return group ? [{ flag: funId, data: codec.pack('pb_line_first_recharge', info) }] : [];

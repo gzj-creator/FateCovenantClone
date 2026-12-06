@@ -1,6 +1,7 @@
 import { GameError } from './hero-progression.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { fail, int64, integer, numeric, resourceChange, uint64 } from './develop-support.mjs';
+import { readLeaderEquipTables } from '../config/hero-tables.mjs';
 
 // LeaderEquipCmd 98402-98407. 98401 (wear) stays in leader-equip-service; these
 // commands act on the same login module 175 payload (pb_leader_equips_data) so
@@ -32,7 +33,7 @@ function writeState(model, codec, state) {
   model.state.modules.value = [...state.modules];
 }
 
-export function createLeaderEquipDevelopService({ store, codec }) {
+export function createLeaderEquipDevelopService({ store, codec, tables = readLeaderEquipTables() }) {
   function execute(type, input) {
     return store.transaction(model => {
       const state = readState(model, codec);
@@ -48,6 +49,11 @@ export function createLeaderEquipDevelopService({ store, codec }) {
         const slot = state.data.slots.find(entry => numeric(entry.type) === slotType);
         if (!slot) fail(5, 'Leader-equipment slot does not exist');
         slot.level = numeric(slot.level) + 1;
+        if (slot.equip) {
+          const cfg = tables?.LeaderEquip?.get(Number(slot.equip.tid ?? 0));
+          const maxGradeLevel = Number(tables?.Grade?.get(Number(cfg?.grade ?? 0))?.max_level ?? 0);
+          slot.equip.level = maxGradeLevel > 0 ? Math.min(slot.level, maxGradeLevel) : slot.level;
+        }
         writeState(model, codec, state);
         const body = { slot, res: resourceChange([]) };
         return { schema: 'pb_leader_equip_up_level_back', value: body, data: codec.pack('pb_leader_equip_up_level_back', body), valueForLog: { slotType, level: slot.level } };
@@ -90,10 +96,12 @@ export function createLeaderEquipDevelopService({ store, codec }) {
         const equip = findBag(target) ?? findSlot(target)?.equip;
         if (!equip) fail(5, 'Leader equipment does not exist');
         equip.intensify_info ??= {};
-        equip.intensify_info.level = numeric(equip.intensify_info.level) + 1;
+        const nextIntensify = numeric(equip.intensify_info.intensify_level ?? equip.intensify_info.level) + 1;
+        equip.intensify_info.intensify_level = nextIntensify;
+        equip.intensify_info.level = nextIntensify;
         writeState(model, codec, state);
         const body = { success: true, res: resourceChange([]), equip };
-        return { schema: 'pb_leader_equip_intensify_back', value: body, data: codec.pack('pb_leader_equip_intensify_back', body), valueForLog: { uid: target, level: equip.intensify_info.level } };
+        return { schema: 'pb_leader_equip_intensify_back', value: body, data: codec.pack('pb_leader_equip_intensify_back', body), valueForLog: { uid: target, level: nextIntensify } };
       }
 
       if (command === LEADER_EQUIP_DEVELOP_COMMANDS.recast) {
