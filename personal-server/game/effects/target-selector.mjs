@@ -6,15 +6,52 @@ import { TARGET_TYPES } from './effect-types.mjs';
 import { effectiveAttack } from './effect-executor.mjs';
 
 const isFrontRow = unit => unit.loc >= 1 && unit.loc <= 3;
+const isBackRow = unit => unit.loc >= 4 && unit.loc <= 6;
 const byFormation = (left, right) => left.loc - right.loc || left.id - right.id;
+
+// AbilityBuffDes[199] 【潜伏】: "己方队友存活时，自身无法被冒险者/团长的群体技能选中"
+function isStealthedFromArea(unit, allUnits) {
+  if (!unit?.proprietary?.stealth) return false;
+  return allUnits.some(other => other.alive && other.team === unit.team && other.id !== unit.id);
+}
+
+function filterAreaStealth(candidates, allUnits) {
+  if (!candidates.length) return candidates;
+  const visible = candidates.filter(unit => !isStealthedFromArea(unit, allUnits));
+  return visible.length ? visible : candidates;
+}
 
 function priorityEnemyRow(enemies) {
   const front = enemies.filter(isFrontRow);
   return (front.length ? front : [...enemies]).sort(byFormation);
 }
 
+function priorityBackRow(enemies) {
+  const back = enemies.filter(isBackRow);
+  return (back.length ? back : [...enemies]).sort(byFormation);
+}
+
 export function selectPriorityEnemyRow(actor, allUnits) {
   return priorityEnemyRow(allUnits.filter(unit => unit.team !== actor.team && unit.alive));
+}
+
+export function selectPriorityBackRow(actor, allUnits) {
+  return priorityBackRow(allUnits.filter(unit => unit.team !== actor.team && unit.alive));
+}
+
+export function selectEnemyColumn(actor, allUnits, anchor = null) {
+  const enemies = allUnits.filter(unit => unit.team !== actor.team && unit.alive).sort(byFormation);
+  if (!enemies.length) return [];
+  const columnOf = loc => ((Number(loc) - 1) % 3) + 1; // 1..3
+  let col;
+  if (anchor) {
+    col = columnOf(anchor.loc);
+  } else {
+    const preferred = columnOf(actor.loc);
+    const hasPreferred = enemies.some(unit => columnOf(unit.loc) === preferred);
+    col = hasPreferred ? preferred : columnOf(priorityEnemyRow(enemies)[0].loc);
+  }
+  return enemies.filter(unit => columnOf(unit.loc) === col).sort(byFormation);
 }
 
 export function selectNormalAttackTargets(actor, allUnits) {
@@ -49,10 +86,10 @@ export class TargetSelector {
         return this.selectSingleTarget(actor, allUnits, targetDef);
 
       case TARGET_TYPES.PRIORITY_ENEMY_ROW:
-        return selectPriorityEnemyRow(actor, allUnits);
+        return filterAreaStealth(selectPriorityEnemyRow(actor, allUnits), allUnits);
 
       case TARGET_TYPES.FRONT_ROW:
-        return this.selectFrontRow(actor, allUnits);
+        return filterAreaStealth(this.selectFrontRow(actor, allUnits), allUnits);
 
       case TARGET_TYPES.FRONT_ROW_ALLIES:
         return this.selectFrontRowAllies(actor, allUnits);
@@ -61,7 +98,10 @@ export class TargetSelector {
         return this.selectFrontRowHighestAttack(actor, allUnits);
 
       case TARGET_TYPES.BACK_ROW:
-        return this.selectBackRow(actor, allUnits);
+        return filterAreaStealth(this.selectBackRow(actor, allUnits), allUnits);
+
+      case TARGET_TYPES.PRIORITY_BACK_ROW:
+        return filterAreaStealth(selectPriorityBackRow(actor, allUnits), allUnits);
 
       case TARGET_TYPES.BACK_ROW_ALLIES:
         return this.getAllies(actor, allUnits).filter(unit => unit.loc >= 4 && unit.loc <= 6)
@@ -75,7 +115,7 @@ export class TargetSelector {
       }
 
       case TARGET_TYPES.ALL_ENEMIES:
-        return this.selectAllEnemies(actor, allUnits);
+        return filterAreaStealth(this.selectAllEnemies(actor, allUnits), allUnits);
 
       case TARGET_TYPES.ALL_ALLIES:
         return this.selectAllAllies(actor, allUnits);
@@ -103,16 +143,50 @@ export class TargetSelector {
           .sort((left, right) => effectiveAttack(right) - effectiveAttack(left) || left.loc - right.loc || left.id - right.id)
           .slice(0, 1);
 
+      case TARGET_TYPES.HIGHEST_ATTACK_ALLIES:
+        return this.getAllies(actor, allUnits)
+          .sort((left, right) => effectiveAttack(right) - effectiveAttack(left) || left.loc - right.loc || left.id - right.id)
+          .slice(0, targetDef.count || 1);
+
       case TARGET_TYPES.HIGHEST_ATTACK_ENEMIES:
         return this.getEnemies(actor, allUnits)
           .sort((left, right) => effectiveAttack(right) - effectiveAttack(left) || left.loc - right.loc || left.id - right.id)
           .slice(0, targetDef.count || 1);
+
+      case TARGET_TYPES.LOWEST_HP_ENEMIES:
+        return this.getEnemies(actor, allUnits)
+          .sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp) || a.loc - b.loc || a.id - b.id)
+          .slice(0, targetDef.count || 1);
+
+      case TARGET_TYPES.LOWEST_HP_ALLIES:
+        return this.getAllies(actor, allUnits)
+          .sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp) || a.loc - b.loc || a.id - b.id)
+          .slice(0, targetDef.count || 1);
+
+      case TARGET_TYPES.ENEMY_COLUMN:
+        return filterAreaStealth(selectEnemyColumn(actor, allUnits), allUnits);
+
+      case TARGET_TYPES.LOWEST_HP_ENEMY_COLUMN: {
+        const lowest = this.selectLowestHP(actor, allUnits, true)[0];
+        return lowest ? filterAreaStealth(selectEnemyColumn(actor, allUnits, lowest), allUnits) : [];
+      }
 
       case TARGET_TYPES.RANDOM:
         return this.selectRandomEnemy(actor, allUnits);
 
       case TARGET_TYPES.RANDOM_ALLY:
         return this.selectRandomAlly(actor, allUnits);
+
+      case TARGET_TYPES.RANDOM_ALLIES: {
+        const pool = [...this.getAllies(actor, allUnits)];
+        const picked = [];
+        const count = Math.min(pool.length, targetDef.count || 1);
+        for (let i = 0; i < count; i++) {
+          const idx = Math.floor((this.state?.random ? this.state.random() : Math.random()) * pool.length);
+          picked.push(pool.splice(Math.min(pool.length - 1, Math.max(0, idx)), 1)[0]);
+        }
+        return picked;
+      }
 
       case TARGET_TYPES.RANDOM_COUNT:
         return this.selectRandomCount(actor, allUnits, targetDef.count || 1);

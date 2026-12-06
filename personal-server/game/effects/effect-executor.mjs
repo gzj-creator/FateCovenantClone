@@ -128,6 +128,7 @@ function statScopeFactor(scope, source, target, allUnits) {
     case 'target-above-half': return Number(Boolean(target && target.hp > target.maxHp * 0.5));
     case 'target-below-half': return Number(Boolean(target && target.hp < target.maxHp * 0.5));
     case 'enemy-front': return Number(Boolean(target && target.team !== source.team && target.loc >= 1 && target.loc <= 3));
+    case 'enemy-back': return Number(Boolean(target && target.team !== source.team && target.loc >= 4 && target.loc <= 6));
     case 'enemy-knight': return Number(Boolean(target && target.team !== source.team && target.profession === 4));
     case 'ally-below-half': return Number(Boolean(target && target.team === source.team && target.hp < target.maxHp * 0.5));
     case 'active-gain': return Number(Boolean(source.buffs?.some(buff => buff.type || (buff.statType && buff.durationType !== 'permanent'))));
@@ -188,9 +189,9 @@ export function effectiveMaxHp(unit) {
 
 export function effectiveCritChance(attacker, defender = null, actionType = null, hitBonus = 0) {
   const resistance = defender
-    ? statTotal(defender, STAT_TYPES.ANTI_CRIT, actionType, attacker)
-      + statTotal(defender, STAT_TYPES.CRIT_RESIST, actionType, attacker)
-      + statTotal(defender, STAT_TYPES.CRIT_RESISTANCE, actionType, attacker)
+    ? statTotal(defender, STAT_TYPES.ANTI_CRIT)
+      + statTotal(defender, STAT_TYPES.CRIT_RESIST)
+      + statTotal(defender, STAT_TYPES.CRIT_RESISTANCE)
     : 0;
   const chance = finiteNumber(attacker?.critChance) + statTotal(attacker, STAT_TYPES.CRIT_RATE, actionType, defender)
     + finiteNumber(hitBonus) - resistance;
@@ -198,9 +199,9 @@ export function effectiveCritChance(attacker, defender = null, actionType = null
 }
 
 export function effectiveCritMultiplier(attacker, defender = null, actionType = null) {
-  const reduction = defender ? statTotal(defender, STAT_TYPES.CRIT_DAMAGE_REDUCTION, actionType, attacker) : 0;
+  const reduction = defender ? statTotal(defender, STAT_TYPES.CRIT_DAMAGE_REDUCTION) : 0;
   return Math.max(1, finiteNumber(attacker?.critMultiplier, 1.5)
-    + statTotal(attacker, STAT_TYPES.CRIT_DAMAGE, actionType, defender) - reduction);
+    + statTotal(attacker, STAT_TYPES.CRIT_DAMAGE, actionType) - reduction);
 }
 
 export function effectiveDamageBonus(unit, actionType = null, target = null, allUnits = null) {
@@ -215,12 +216,22 @@ export function effectiveDamageReduction(unit, actionType = null, attacker = nul
 }
 
 export function canGainEnergy(unit) {
-  return !unit?.debuffs?.some(status => status.type === STATUS_TYPES.ATONEMENT_COFFIN);
+  return !unit?.debuffs?.some(status => status.type === STATUS_TYPES.ATONEMENT_COFFIN || status.blockEnergyGain === true);
+}
+
+export function canReceiveHeal(unit) {
+  return !unit?.debuffs?.some(status => status.type === 'heal-block' || status.blockHeal === true);
 }
 
 export function effectiveIgnoreDefense(unit, defender = null, actionType = null, allUnits = null) {
-  const resist = defender ? statTotal(defender, STAT_TYPES.IGNORE_DEFENSE_RESIST, actionType, unit, allUnits) : 0;
-  return Math.max(0, Math.min(1, statTotal(unit, STAT_TYPES.IGNORE_DEFENSE, actionType, defender, allUnits) - resist));
+  let target = defender;
+  let scopedAction = actionType;
+  if (typeof defender === 'string') {
+    scopedAction = defender;
+    target = null;
+  }
+  const resist = target ? statTotal(target, STAT_TYPES.IGNORE_DEFENSE_RESIST, scopedAction, unit, allUnits) : 0;
+  return Math.max(0, Math.min(1, statTotal(unit, STAT_TYPES.IGNORE_DEFENSE, scopedAction, target, allUnits) - resist));
 }
 
 export function effectiveDodgeChance(attacker, defender, actionType = null, allUnits = null) {
@@ -231,16 +242,39 @@ export function effectiveDodgeChance(attacker, defender, actionType = null, allU
   return Math.max(0, Math.min(1, evasion - hitRate));
 }
 
-const CONTROL_STATUS_TYPES = new Set([
-  STATUS_TYPES.FREEZE,
-  STATUS_TYPES.STUN,
-  STATUS_TYPES.SILENCE,
-  STATUS_TYPES.FRIGHTENED,
-]);
-
 export function effectiveEnergyLossResist(unit) {
   if (unit?.proprietary?.immuneEnergyLoss) return 1;
   return Math.max(0, Math.min(1, statTotal(unit, STAT_TYPES.ENERGY_LOSS_RESIST)));
+}
+
+export function effectiveHitRate(unit) {
+  return statTotal(unit, STAT_TYPES.HIT_RATE);
+}
+
+export function effectiveEvasion(unit) {
+  return statTotal(unit, STAT_TYPES.EVASION);
+}
+
+/**
+ * Resolve attack evasion only when the defender has a guaranteed dodge flag or
+ * positive effective evasion, so units without dodge mechanics keep their
+ * exact deterministic RNG sequence unchanged.
+ */
+export function shouldDodgeAttack(actor, target, randomFn) {
+  if (!actor || !target || actor.team === target.team) return false;
+  if (target.proprietary?.guaranteedDodgeReady) {
+    target.proprietary.guaranteedDodgeReady = false;
+    return true;
+  }
+  if (Number(target.proprietary?.guaranteedDodge ?? 0) > 0) {
+    target.proprietary.guaranteedDodge -= 1;
+    return true;
+  }
+  const evasion = effectiveEvasion(target);
+  const blindMiss = actor.debuffs?.reduce((max, s) => Math.max(max, finiteNumber(s.blindMissRate, 0)), 0) || 0;
+  if (!(evasion > 0) && !(blindMiss > 0)) return false;
+  const chance = Math.max(0, Math.min(0.9, evasion + blindMiss - effectiveHitRate(actor)));
+  return chance > 0 && randomFn() < chance;
 }
 
 // Compatibility mitigation shared by fallback attacks and catalog effects.
@@ -418,34 +452,29 @@ export class EffectExecutor {
       }
     }
 
-    const actionType = actionScopedType(this.state);
-    const isTrueDamage = effect.damageType === DAMAGE_TYPES.TRUE
-      || (actionType === 'ultimate' && Boolean(actor?.proprietary?.nextUltimateTrueDamage));
-    const ignoreShield = Boolean(effect.ignoreShield)
-      || (actionType === 'ultimate' && Boolean(actor?.proprietary?.ultimateIgnoresShield));
+    const isTrueDamage = effect.damageType === DAMAGE_TYPES.TRUE;
     const isPercentHp = effect.damageType === 'percent-max-hp' || effect.damageType === 'percent-current-hp';
-    if (!isTrueDamage && !isPercentHp && effect.canDodge !== false && actor.team !== target.team) {
-      const guaranteed = Number(target?.proprietary?.guaranteedDodge ?? 0);
-      if (guaranteed > 0) {
-        target.proprietary.guaranteedDodge = guaranteed - 1;
-        return { type: 'dodge', actor: actor.id, target: target.id, dodged: true, guaranteed: true };
-      }
-      const dodgeChance = effectiveDodgeChance(actor, target, actionType, this.state?.allUnits);
-      if (dodgeChance > 0 && this.random() < dodgeChance) {
-        return { type: 'dodge', actor: actor.id, target: target.id, dodged: true };
-      }
-    }
-    if ((actionType === 'ultimate' || actionType === 'tianji') && actor.team !== target.team
-      && Number(target?.proprietary?.immuneSkillHits) > 0) {
-      target.proprietary.immuneSkillHits -= 1;
+    const actionType = actionScopedType(this.state);
+    if (!isTrueDamage && !isPercentHp && !effect.cannotDodge && actionType !== 'artifact'
+      && shouldDodgeAttack(actor, target, () => this.random())) {
       return {
-        type: 'damage', actor: actor.id, target: target.id, value: 0, hpDamage: 0, absorbed: 0,
-        crit: false, oldHp: target.hp, newHp: target.hp, oldShield: target.shield || 0, newShield: target.shield || 0,
-        damageReduction: 1, immune: true, consumedDurations: [],
+        type: 'dodge',
+        actor: actor.id,
+        target: target.id,
+        value: 0,
+        hpDamage: 0,
+        absorbed: 0,
+        crit: false,
+        dodged: true,
+        oldHp: target.hp,
+        newHp: target.hp,
+        oldShield: Math.max(0, Number(target.shield) || 0),
+        newShield: Math.max(0, Number(target.shield) || 0),
+        prompt: PROMPT.STATUS_DODGE,
       };
     }
     const ignoreDefense = Math.max(0, Math.min(1,
-      finiteNumber(effect.ignoreDefense) + effectiveIgnoreDefense(actor, target, actionType, this.state?.allUnits)
+      finiteNumber(effect.ignoreDefense) + effectiveIgnoreDefense(actor, actionType)
     ));
     baseDamage = mitigateDamageByDefense(baseDamage, actor, target, {
       ignoreDefense,
@@ -469,15 +498,8 @@ export class EffectExecutor {
       * (1 + effectiveDamageBonus(actor, actionType, target, this.state.allUnits) + finiteNumber(effect.finalDamageBonus))
       * critMultiplier
     ));
-    const damageReduction = effectiveDamageReduction(target, actionType, actor, this.state.allUnits);
+    const damageReduction = effectiveDamageReduction(target, actionType);
     finalDamage = Math.max(1, Math.floor(finalDamage * (1 - damageReduction)));
-    if (isTrueDamage) {
-      const trueMult = Number(actor?.proprietary?.trueDamageMultiplier ?? 1);
-      const trueRed = Math.max(0, Math.min(0.9, Number(target?.proprietary?.trueDamageTakenReduction ?? 0)));
-      if (trueMult !== 1 || trueRed > 0) {
-        finalDamage = Math.max(1, Math.floor(finalDamage * trueMult * (1 - trueRed) + 1e-9));
-      }
-    }
     // "单个目标的伤害不超过…" clauses are per-effect ceilings, not a global cap.
     if (effect.damageCap) {
       finalDamage = capDamage(finalDamage, effect.damageCap, {
@@ -486,7 +508,7 @@ export class EffectExecutor {
       });
     }
 
-    const result = this.applyDamage(finalDamage, actor, target, { isCrit, damageReduction, noEnergyOnHit: effect.noEnergyOnHit, ignoreShield });
+    const result = this.applyDamage(finalDamage, actor, target, { isCrit, damageReduction, noEnergyOnHit: effect.noEnergyOnHit });
     if (isTrueDamage && actionType === 'artifact') result.prompt = PROMPT.HARM_REAL;
     return result;
   }
@@ -506,10 +528,14 @@ export class EffectExecutor {
     };
   }
 
-  applyDamage(finalDamage, actor, target, { isCrit = false, damageReduction = 0, statusTick = false, noEnergyOnHit = false, ignoreShield = false } = {}) {
+  applyDamage(finalDamage, actor, target, { isCrit = false, damageReduction = 0, statusTick = false, noEnergyOnHit = false } = {}) {
     const oldHp = target.hp;
     const oldShield = Math.max(0, Number(target.shield) || 0);
-    const applied = absorbDamage(target, finalDamage, { sourceId: actor.id, events: this.state?.events, ignoreShield });
+    const applied = absorbDamage(target, finalDamage, {
+      sourceId: actor.id,
+      events: this.state?.events,
+      actionId: this.state?.currentActionId ?? 0,
+    });
     const absorbed = applied.absorbed + applied.superAbsorbed + applied.summonAbsorbed;
 
     const hpDamage = recordActionDamage(actor, target, oldHp, target.hp, absorbed, this.state);
@@ -522,7 +548,7 @@ export class EffectExecutor {
       type: 'damage',
       actor: actor.id,
       target: target.id,
-      value: finalDamage,
+      value: applied.damage,
       hpDamage,
       absorbed,
       crit: isCrit,
@@ -530,6 +556,8 @@ export class EffectExecutor {
       newHp: target.hp,
       oldShield,
       newShield: target.shield,
+      oldSuperHp: applied.oldSuperHp,
+      newSuperHp: applied.newSuperHp,
       damageReduction,
       consumedDurations,
     };
@@ -560,7 +588,7 @@ export class EffectExecutor {
     const resources = Array.isArray(effect.resources) ? effect.resources : ['energy'];
     const before = { energy: Number(target.energy ?? 0), tianji: tianjiValue(target) };
     let drainedTianji = 0;
-    if (resources.includes('energy')) target.energy = 0;
+    if (resources.includes('energy') && !target.proprietary?.immuneEnergyLoss) target.energy = 0;
     if (resources.includes('tianji')) drainedTianji = drainTianji(target, before.tianji, { reason: 'clear' });
     return {
       type: 'clear-resource',
@@ -578,6 +606,9 @@ export class EffectExecutor {
    */
   executeHeal(effect, actor, target) {
     if (!target.alive) return null;
+    if (!canReceiveHeal(target)) {
+      return { type: 'heal', actor: actor.id, target: target.id, value: 0, actualHeal: 0, oldHp: target.hp, newHp: target.hp };
+    }
 
     // Calculate base heal
     let baseHeal = effect.magnitude || 0;
@@ -786,21 +817,19 @@ export class EffectExecutor {
           oldEnergy + Math.max(0, finiteNumber(effect.magnitude)) * campMultiplier
             * (1 + effectiveEnergyBonus(target)));
         break;
-      case ENERGY_TYPES.LOSS: {
-        const resist = actor && actor.team !== target.team ? effectiveEnergyLossResist(target) : 0;
-        const loss = Math.max(0, Math.floor(finiteNumber(effect.magnitude) * (1 - resist)));
-        newEnergy = Math.max(0, oldEnergy - loss);
+      case ENERGY_TYPES.LOSS:
+        if (!target.proprietary?.immuneEnergyLoss) {
+          newEnergy = Math.max(0, oldEnergy - effect.magnitude);
+        }
         break;
-      }
-      case ENERGY_TYPES.STEAL: {
+      case ENERGY_TYPES.STEAL:
         // Take from target and give to actor
-        const resist = actor && actor.team !== target.team ? effectiveEnergyLossResist(target) : 0;
-        const amount = Math.max(0, Math.floor(finiteNumber(effect.magnitude) * (1 - resist)));
-        const stolen = Math.min(oldEnergy, amount);
-        newEnergy = oldEnergy - stolen;
-        if (canGainEnergy(actor)) actor.energy = Math.min(1000, (actor.energy || 0) + stolen);
+        if (!target.proprietary?.immuneEnergyLoss) {
+          const stolen = Math.min(oldEnergy, effect.magnitude);
+          newEnergy = oldEnergy - stolen;
+          if (canGainEnergy(actor)) actor.energy = Math.min(1000, (actor.energy || 0) + stolen);
+        }
         break;
-      }
       case ENERGY_TYPES.SET:
         newEnergy = effect.magnitude;
         break;
@@ -830,14 +859,10 @@ export class EffectExecutor {
     if (!target.alive) return null;
 
     const isBuff = effect.beneficial ?? this.isStatusBuff(effect.statusType);
-    if (!isBuff && actor.team !== target.team && CONTROL_STATUS_TYPES.has(effect.statusType)) {
-      const prop = target?.proprietary;
-      if (prop?.controlImmuneRound1 && currentRound(this.state) === 1) return null;
-      if (Number(prop?.controlImmuneCharges) > 0) {
-        prop.controlImmuneCharges -= 1;
-        return null;
-      }
-      if (Number(prop?.controlImmuneChance) > 0 && this.random() < Number(prop.controlImmuneChance)) return null;
+    const isControl = ['stun', 'freeze', 'silence', 'frightened', 'atonement-coffin'].includes(effect.statusType);
+    if (!isBuff && isControl && actor.team !== target.team && (target.proprietary?.controlImmunityCharges ?? 0) > 0) {
+      target.proprietary.controlImmunityCharges -= 1;
+      return null;
     }
     if (!isBuff && actor.team !== target.team && effect.resistible !== false) {
       const resistance = Math.min(1,

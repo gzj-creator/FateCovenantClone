@@ -55,6 +55,7 @@ const ACTION_SHIELD = FAT_ACTION.SHIELD;
 const ACTION_ROUND_OVER = FAT_ACTION.ROUND_OVER;
 const ACTION_FIGHTER_RELIVE = FAT_ACTION.FIGHTER_RELIVE;
 const ACTION_FAT_ATTR_SYNC = FAT_ACTION.ATTR_SYNC;
+const ACTION_CF_HP = FAT_ACTION.CF_HP;
 function action(codec, proto, schema, value) {
   return codec.pack('pb_generic', { proto, bin: codec.pack(schema, value) });
 }
@@ -121,6 +122,8 @@ export function actionList(codec, simulation) {
         hp: harm.hp,
         old_shield: harm.oldShield,
         shield: harm.shield,
+        ...(harm.oldCfHp !== undefined ? { old_cf_hp: harm.oldCfHp } : {}),
+        ...(harm.cfHp !== undefined ? { cf_hp: harm.cfHp } : {}),
         ...(harm.parentAimId === undefined ? {} : { parentAimId: harm.parentAimId })
       })));
     } else if (event.kind === 'heal' && Number(event.actualHeal ?? event.value) > 0) {
@@ -142,6 +145,12 @@ export function actionList(codec, simulation) {
         id: event.id,
         aim_id: event.aimId,
         shield: event.shield
+      }));
+    } else if (event.kind === 'proprietary-super-hp') {
+      events.push(action(codec, ACTION_CF_HP, 'pb_fat_cf_hp', {
+        id: event.id ?? 0,
+        aim_id: event.aimId,
+        cf_hp: event.value
       }));
     } else if (event.kind === 'proprietary-shield-destroyed') {
       // A proportional shield removal changes the same client-visible shield
@@ -293,11 +302,13 @@ export function lineupReferenceStats(attackers) {
   };
 }
 
-function initialFightAttributes(initialEnergy) {
-  return [
+function initialFightAttributes(initialEnergy, { tianji = false, initialTianji = 0 } = {}) {
+  const attrs = [
     { type: FIGHT_ATTR.ANGER, value: initialEnergy },
     { type: FIGHT_ATTR.MAX_ANGER, value: FIGHT_ENERGY_MAX }
   ];
+  if (tianji) attrs.push({ type: FIGHT_ATTR.SOUL, value: initialTianji });
+  return attrs;
 }
 
 // FightCaptainRoleInfoNode loads FighterMgr:GetCaptain(LOC_ASSAULT) and indexes
@@ -445,6 +456,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     };
     const skillLoadout = buildHeroSkillLoadout({ hero, heroTables: config.tables.heroes });
     const abilities = skillLoadout.abilityIds;
+    const actionIds = selectFightActionIds(abilities);
     return {
       id: 101 + index, tid: role, role_type: FIGHTER_ROLE_HERO, uid: String(hero.uid), role,
       team: 1, team_index: selected.teamIndex, camp: assembled.camp, loc: entry.loc,
@@ -452,11 +464,13 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       is_mutant: skillLoadout.isMutant,
       hero_diff: String(hero.diff ?? 0),
       enable: true, final_hp: maxHp, style: Number(cfg.hero.style ?? role),
-      ability_list: abilities, init_attr: [...initialFightAttributes(combat.initialEnergy), ...assembled.combatAttrs], water_gun: 0,
+      ability_list: abilities,
+      init_attr: [...initialFightAttributes(combat.initialEnergy, { tianji: actionIds.tianjiAbilityId !== null }), ...assembled.combatAttrs],
+      water_gun: 0,
       profession: combat.profession, attack: combat.attack, defense: combat.defense,
       ...combatCriticalStats(assembled.stats),
       speed: combat.speed, initialEnergy: combat.initialEnergy,
-      ...selectFightActionIds(abilities),
+      ...actionIds,
       skills: skillLoadout.skills, hero, assistHero: ownedHeroes.get(entry.fetterTid), baseModifiers: assembled.baseModifiers,
       power: assembled.power
     };

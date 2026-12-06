@@ -108,7 +108,7 @@ test('ordinary 1040201 never substitutes a metadata fallback or Tianji for its o
   const actions = selectFightActionIds(ordinary.abilityIds);
   assert.ok(!ordinary.catalogSkillIds.includes('6910001063'));
   assert.ok(ordinary.catalogSkillIds.includes('2104020123'));
-  assert.equal(resolveActionSkill({ role: 1040201, ...actions, skills: ordinary.skills }, true, skillDatabase), null);
+  assert.equal(resolveActionSkill({ role: 1040201, ...actions, skills: ordinary.skills }, true, skillDatabase)?.id, '2104020113');
   assert.equal(resolveActionSkill({ role: 1040201, activeAbilityId: 2104020123, skills: ordinary.skills }, true, skillDatabase), null);
 
   const fallback = skillDatabase.heroes.find(row => String(row.id) === '1040201')

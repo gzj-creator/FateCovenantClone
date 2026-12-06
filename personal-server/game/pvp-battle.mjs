@@ -61,17 +61,20 @@ function defenseChannel(stats) {
   return Math.max(0, Math.round((Number(stats.physicalDefense ?? 0) + Number(stats.magicDefense ?? 0)) / 2));
 }
 
-function initialFightAttributes(initialEnergy) {
-  return [
+function initialFightAttributes(initialEnergy, { tianji = false, initialTianji = 0 } = {}) {
+  const attrs = [
     { type: FIGHT_ATTR.ANGER, value: initialEnergy },
     { type: FIGHT_ATTR.MAX_ANGER, value: FIGHT_ENERGY_MAX }
   ];
+  if (tianji) attrs.push({ type: FIGHT_ATTR.SOUL, value: initialTianji });
+  return attrs;
 }
 
 function fightersOf(entries, { team, teamIndex, idBase, heroTables }) {
   return entries.map((entry, index) => {
     const loadout = buildHeroSkillLoadout({ hero: entry.hero, heroTables });
     const abilities = loadout.abilityIds;
+    const actionIds = selectFightActionIds(abilities);
     const maxHp = Math.max(1, Math.round(Number(entry.stats.hp ?? 1)));
     const combat = {
       attack: Math.max(1, Math.round(Number(entry.stats.attack ?? 1))),
@@ -100,7 +103,7 @@ function fightersOf(entries, { team, teamIndex, idBase, heroTables }) {
       final_hp: maxHp,
       style: Number(entry.tid),
       ability_list: abilities,
-      init_attr: [...initialFightAttributes(FIGHT_INITIAL_ENERGY), ...(entry.combatAttrs ?? []).map(attr => ({ ...attr }))],
+      init_attr: [...initialFightAttributes(FIGHT_INITIAL_ENERGY, { tianji: actionIds.tianjiAbilityId !== null }), ...(entry.combatAttrs ?? []).map(attr => ({ ...attr }))],
       water_gun: 0,
       profession: Number(entry.profession ?? 0),
       attack: combat.attack,
@@ -108,7 +111,7 @@ function fightersOf(entries, { team, teamIndex, idBase, heroTables }) {
       speed: combat.speed,
       ...combatCriticalStats(entry.stats),
       initialEnergy: FIGHT_INITIAL_ENERGY,
-      ...selectFightActionIds(abilities),
+      ...actionIds,
       skills: loadout.skills,
       baseModifiers: entry.baseModifiers?.slice(),
       hero: entry.hero,
@@ -156,11 +159,17 @@ export function simulatePvpBattle({ codec, attacker, defender, seedText, heroTab
     ? captainFighter(defenders, { team: 2, skills: defenderSkills, attributes: defender.captainAttrs })
     : null;
   const captains = [attackCaptain, ...(defendCaptain ? [defendCaptain] : [])];
+  const rosterPower = roster => roster.entries.reduce((sum, entry) =>
+    sum + (entry.power ?? powerFromStats(entry.stats)), 0);
+  const atkPower = rosterPower(attacker);
+  const defPower = rosterPower(defender);
+  const firstTeam = atkPower >= defPower ? 1 : 2;
   const simulation = simulateBattle({
     attackers: attackers.map(combatUnit),
     defenders: defenders.map(combatUnit),
     captains,
     seed: battleSeed(seedText),
+    firstTeam,
     heroSkillMultipliers
   });
   const finalHp = new Map([...simulation.attackers, ...simulation.defenders].map(unit => [unit.id, unit.hp]));
@@ -173,10 +182,6 @@ export function simulatePvpBattle({ codec, attacker, defender, seedText, heroTab
       fighter_list: members.map(unit => ({ tid: unit.role, is_mutant: Boolean(unit.is_mutant) }))
     }]
   });
-  const rosterPower = roster => roster.entries.reduce((sum, entry) =>
-    sum + (entry.power ?? powerFromStats(entry.stats)), 0);
-  const atkPower = rosterPower(attacker);
-  const defPower = rosterPower(defender);
   return {
     simulation,
     won: Number(simulation.result) === Number(BATTLE_RESULT.WIN),

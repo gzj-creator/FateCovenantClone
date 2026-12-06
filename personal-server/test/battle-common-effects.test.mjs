@@ -144,8 +144,10 @@ test('2504050123 converts only its actual HP damage to a shield and remains seed
   };
   const battle = simulateBattle(input);
   assert.deepEqual(simulateBattle(input), battle);
-  assert.equal(battle.attackers[0].shield, 200);
-  assert.ok(battle.events.some(event => event.kind === 'shield' && event.aimId === 101 && event.shield === 200));
+  // 2504050123 grants 50% max-HP shield at round start (500,000) plus 100% of
+  // actual HP damage dealt to the two 100-HP defenders (+200, excluding their 50 shields).
+  assert.equal(battle.attackers[0].shield, 500200);
+  assert.ok(battle.events.some(event => event.kind === 'shield' && event.aimId === 101 && event.shield === 500200));
 });
 
 test('next attack damage is consumed once and never leaks into an intervening ultimate', () => {

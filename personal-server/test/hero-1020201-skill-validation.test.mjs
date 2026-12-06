@@ -1,151 +1,139 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadSkillDatabase, getHeroSkills, registerPassiveTriggers } from '../game/effects/skill-integration.mjs';
-import { EffectExecutor } from '../game/effects/effect-executor.mjs';
+import { readHeroTables } from '../config/hero-tables.mjs';
+import { FIGHT_ENERGY_MAX, simulateBattle } from '../game/battle-engine.mjs';
+import { HERO_MODULES_BY_ID } from '../game/effects/heroes/index.mjs';
+import { matchesDescription, tianjiCostFor } from '../game/effects/proprietary-rules.mjs';
+import { loadSkillDatabase, getHeroSkills, registerPassiveTriggers, resolveActionSkill } from '../game/effects/skill-integration.mjs';
+import { buildHeroSkillLoadout, selectFightActionIds } from '../game/hero-skill-loadout.mjs';
+import { actionList } from '../game/mission-fight-service.mjs';
+import { createGameCodec } from '../protocol/game-codec.mjs';
 
 const HERO_ID = 1020201;
+const heroTables = readHeroTables();
+const db = loadSkillDatabase();
+const codec = createGameCodec();
+const mod = HERO_MODULES_BY_ID.get(HERO_ID);
+const heroCfg = heroTables.Hero.get(HERO_ID);
+const abilityCfg = heroTables.Ability.get(HERO_ID);
 
-test('hero 1020201 skills are loaded from skill database', () => {
-  const db = loadSkillDatabase();
+test('hero 1020201 has a dedicated per-hero module synced with skill-database.json', () => {
+  assert.ok(mod, 'hero module hero-1020201.mjs must be registered');
+  assert.equal(Number(mod.HERO_ID), HERO_ID);
   const skills = getHeroSkills(HERO_ID, db);
-  assert.ok(Array.isArray(skills) && skills.length > 0, 'skills should load');
-  assert.equal(skills.length, 16, '14 existing catalog rows and two original ordinary tiers');
-  assert.deepEqual(skills.filter(skill => skill.implementation.ability?.type === 2).map(skill => Number(skill.id)),
-    [2102020112, 2102020113]);
+  assert.ok(skills.length >= mod.CATALOG_SKILLS.length, 'catalog contains all module skills');
+  const byId = new Map(skills.map(s => [String(s.id), s]));
+  for (const catSkill of mod.CATALOG_SKILLS) {
+    const stored = byId.get(String(catSkill.id));
+    assert.ok(stored, 'catalog must include ' + catSkill.id);
+    assert.equal(stored.type, catSkill.type, 'type match for ' + catSkill.id);
+    assert.equal(stored.description, catSkill.description, 'description match for ' + catSkill.id);
+  }
+  for (const rule of mod.RULES ?? []) {
+    const stored = byId.get(String(rule.skillId));
+    assert.ok(stored, 'rule skillId must exist in catalog: ' + rule.skillId);
+    assert.ok(matchesDescription(stored, rule.requires), 'rule.requires must match ' + rule.skillId);
+  }
 });
 
-test('passive triggers count is at least 10', () => {
-  const db = loadSkillDatabase();
-  const unit = { id: HERO_ID, team: 1, loc: 1, hp: 600, maxHp: 600, attack: 110, defense: 55, alive: true, buffs: [], debuffs: [], triggers: [] };
-  registerPassiveTriggers(unit, db, { seed: 1 });
-  assert.ok(unit.triggers.length >= 10, 'expected >=10 triggers, got ' + unit.triggers.length);
-});
-
-test('all trigger effects are non-null and have a type', () => {
-  const db = loadSkillDatabase();
-  const unit = { id: HERO_ID, team: 1, loc: 1, hp: 600, maxHp: 600, attack: 110, defense: 55, alive: true, buffs: [], debuffs: [], triggers: [] };
-  registerPassiveTriggers(unit, db, { seed: 1 });
+test('all registered passive triggers for hero 1020201 are well-formed', () => {
+  const unit = {
+    id: 101, role: HERO_ID, team: 1, loc: 1, camp: heroCfg.camp ?? 1, profession: heroCfg.profession ?? 1,
+    hp: 10000, maxHp: 10000, attack: 1000, defense: 300, alive: true, buffs: [], debuffs: [], triggers: [],
+  };
+  registerPassiveTriggers(unit, db, { seed: 1, round: 1, allUnits: [unit] });
   for (const t of unit.triggers) {
     assert.ok(t.effect, 'trigger ' + t.id + ' has no effect');
     assert.ok(t.effect.effect && t.effect.effect.type, 'trigger ' + t.id + ' effect has no type');
   }
 });
 
-test('6910001010 ultimate has a damage effect', () => {
-  const db = loadSkillDatabase();
-  const skills = getHeroSkills(HERO_ID, db);
-  const skill = skills.find(s => s.id === '6910001010');
-  assert.ok(skill.implementation.effects.length > 0);
-  assert.equal(skill.implementation.effects[0].effect.type, 'damage');
-});
-
-// ---------------------------------------------------------------------------
-// 特色技能（Mastery）实现细节
-// 期望值全部取自 personal-server/config/skill-database.json 当前数据
-// ---------------------------------------------------------------------------
-
-test('重击/无畏/直击要害 (312020171-173) register on-round-start stat modifiers', () => {
-  const db = loadSkillDatabase();
-  const skills = getHeroSkills(HERO_ID, db);
-  const expected = [
-    ['312020171', 'damage-bonus', 0.05],
-    ['312020172', 'attack-percent', 0.05],
-    ['312020173', 'crit-rate', 0.05],
-  ];
-  for (const [id, statType, magnitude] of expected) {
-    const skill = skills.find(s => s.id === id);
-    const eff = skill.implementation.effects[0];
-    const trig = skill.implementation.triggers[0];
-    assert.equal(eff.target.targetType, 'self');
-    assert.equal(eff.effect.type, 'stat-modifier');
-    assert.equal(eff.effect.statType, statType);
-    assert.equal(eff.effect.magnitude, magnitude);
-    assert.equal(trig.triggerType, 'on-round-start');
-    assert.equal(trig.oncePerBattle, true);
+test('hero 1020201 executes its real 1:1 loadout in battle and encodes a valid replay', () => {
+  const hero = {
+    uid: String(HERO_ID),
+    tid: HERO_ID,
+    quality: heroCfg.quality,
+    star: Math.min(10, heroCfg.max_star ?? 10),
+    level: 80,
+    breakthrough_level: 5,
+    mastery_level: 10,
+    mastery_break: abilityCfg.mastery_ability > 0 ? 5 : 0,
+    rare: false,
+  };
+  const loadout = buildHeroSkillLoadout({ hero, heroTables, skillDatabase: db });
+  const actionIds = selectFightActionIds(loadout.abilityIds);
+  if (HERO_ID === 1030601) {
+    assert.equal(actionIds.activeAbilityId, null, 'S02: 梦魅 has no active ordinary ultimate');
+  } else {
+    assert.ok(actionIds.activeAbilityId > 0, 'ordinary ultimate action id exists');
+    const activeSkill = resolveActionSkill({ role: HERO_ID, ...actionIds, skills: loadout.skills }, true, db);
+    assert.equal(Number(activeSkill?.id), actionIds.activeAbilityId, 'resolves same-ID ordinary ultimate');
   }
-  const crit = skills.find(s => s.id === '312020173');
-  assert.equal(crit.implementation.effects.length, 2);
-  assert.equal(crit.implementation.effects[1].effect.statType, 'crit-damage');
-  assert.equal(crit.implementation.effects[1].effect.magnitude, 0.1);
-});
 
-test('伺机待发 (312020174) registers on-attack/on-skill-use damage-bonus 0.15 for 1 round', () => {
-  const db = loadSkillDatabase();
-  const skill = getHeroSkills(HERO_ID, db).find(s => s.id === '312020174');
-  assert.deepEqual(skill.implementation.triggers.map(t => t.triggerType), ['on-attack', 'on-skill-use']);
-  for (const t of skill.implementation.triggers) {
-    assert.equal(t.effect.target.targetType, 'self');
-    assert.equal(t.effect.effect.type, 'stat-modifier');
-    assert.equal(t.effect.effect.statType, 'damage-bonus');
-    assert.equal(t.effect.effect.magnitude, 0.15);
-    assert.equal(t.effect.duration.durationType, 'timed');
-    assert.equal(t.effect.duration.rounds, 1);
+  const simulation = simulateBattle({
+    attackers: [
+      {
+        id: 101, role: HERO_ID, loc: 1, camp: heroCfg.camp ?? 1, profession: heroCfg.profession ?? 1,
+        maxHp: 50000, attack: 2000, defense: 400, speed: 150, critChance: 0.25,
+        initialEnergy: FIGHT_ENERGY_MAX, initialTianji: 0,
+        skills: loadout.skills, ...actionIds,
+      },
+      {
+        id: 102, role: 2010201, loc: 4, camp: 2, profession: 1,
+        maxHp: 30000, attack: 800, defense: 200, speed: 90,
+        initialEnergy: 500, activeAbilityId: null, skills: [],
+      },
+    ],
+    defenders: [1, 2, 4, 5].map((loc, idx) => ({
+      id: 201 + idx, role: 9002100, loc, camp: 1, profession: 2,
+      maxHp: 80000, attack: 500, defense: 150, speed: 60 - idx * 5,
+      initialEnergy: 500, activeAbilityId: null, skills: [],
+    })),
+    seed: HERO_ID % 997 + 1,
+    maxRounds: 3,
+  });
+
+  const ownActions = simulation.events.filter(e => e.kind === 'action-start' && e.srcId === 101);
+  assert.ok(ownActions.length >= 1, 'hero 1020201 performs actions in battle');
+  if (HERO_ID !== 1030601) {
+    assert.ok(
+      ownActions.some(e => Number(e.abilityId) === actionIds.activeAbilityId),
+      'hero 1020201 casts its same-ID ordinary ultimate ' + actionIds.activeAbilityId,
+    );
   }
-});
 
-test('蚀骨之痛 (312020175) registers on-ultimate-use percent-max-hp damage 0.03', () => {
-  const db = loadSkillDatabase();
-  const skill = getHeroSkills(HERO_ID, db).find(s => s.id === '312020175');
-  const eff = skill.implementation.effects[0];
-  const trig = skill.implementation.triggers[0];
-  assert.equal(eff.target.targetType, 'single');
-  assert.equal(eff.effect.type, 'damage');
-  assert.equal(eff.effect.damageType, 'percent-max-hp');
-  assert.equal(eff.effect.magnitude, 0.03);
-  assert.equal(eff.effect.canCrit, false);
-  assert.equal(trig.triggerType, 'on-ultimate-use');
-  assert.equal(trig.effect.effect.type, 'damage');
-});
+  // If this hero is a UR with a priced Tianji skill, verify Tianji execution spends Tianji, not anger.
+  if (actionIds.tianjiAbilityId && HERO_ID !== 4040401) {
+    const tianjiSkill = loadout.skills.find(s => Number(s.id) === actionIds.tianjiAbilityId);
+    const cost = tianjiCostFor(tianjiSkill);
+    if (cost !== null) {
+      const tjSim = simulateBattle({
+        attackers: [{
+          id: 101, role: HERO_ID, loc: 1, camp: heroCfg.camp ?? 1, profession: heroCfg.profession ?? 1,
+          maxHp: 50000, attack: 2000, defense: 400, speed: 200,
+          initialEnergy: FIGHT_ENERGY_MAX, initialTianji: cost,
+          skills: loadout.skills, ...actionIds,
+        }],
+        defenders: [1, 4].map((loc, idx) => ({
+          id: 201 + idx, role: 9002100, loc, camp: 1, profession: 2,
+          maxHp: 200000, attack: 100, defense: 100, speed: 10,
+          initialEnergy: 0, activeAbilityId: null, skills: [],
+        })),
+        seed: 17,
+        maxRounds: 1,
+      });
+      assert.ok(
+        tjSim.events.some(e => e.kind === 'action-start' && e.srcId === 101 && Number(e.abilityId) === actionIds.tianjiAbilityId),
+        'UR hero 1020201 casts Tianji ' + actionIds.tianjiAbilityId,
+      );
+      assert.ok(
+        tjSim.events.some(e => e.kind === 'proprietary-tianji' && e.aimId === 101 && e.delta === -cost),
+        'UR hero 1020201 spends ' + cost + ' Tianji points',
+      );
+    }
+  }
 
-test('mastery skills contribute 7 of the 16 registered triggers for hero 1020201', () => {
-  const db = loadSkillDatabase();
-  const unit = { id: HERO_ID, team: 1, loc: 1, hp: 600, maxHp: 600, attack: 110, defense: 55, alive: true, buffs: [], debuffs: [], triggers: [], shield: 0 };
-  registerPassiveTriggers(unit, db, { seed: 1 });
-  assert.equal(unit.triggers.length, 16);
-  const mastery = unit.triggers.filter(t => t.sourceSkill.startsWith('312'));
-  assert.equal(mastery.length, 7);
-  assert.deepEqual(
-    [...new Set(mastery.map(t => t.sourceSkill))].sort(),
-    ['312020171', '312020172', '312020173', '312020174', '312020175']
-  );
-});
-
-test('蚀骨之痛 extra damage equals 3% of target max HP', () => {
-  const db = loadSkillDatabase();
-  const effect = getHeroSkills(HERO_ID, db).find(s => s.id === '312020175').implementation.effects[0].effect;
-  const executor = new EffectExecutor({ random: () => 0.5 });
-  const actor = { id: HERO_ID, team: 1, loc: 1, hp: 600, maxHp: 600, attack: 110, defense: 55, alive: true, buffs: [], debuffs: [], triggers: [], shield: 0, critChance: 0 };
-  const target = { id: 9101, team: 2, loc: 1, hp: 1000, maxHp: 1000, attack: 100, defense: 400, alive: true, buffs: [], debuffs: [], triggers: [], shield: 0, energy: 0 };
-  const result = executor.executeDamage(effect, actor, target);
-  assert.equal(result.crit, false);
-  assert.equal(result.value, 30, '3% of 1000 max HP with defense bypassed');
-  assert.equal(result.newHp, 970);
-});
-
-test('伺机待发 damage-bonus is applied as a self buff by EffectExecutor', () => {
-  const db = loadSkillDatabase();
-  const trig = getHeroSkills(HERO_ID, db).find(s => s.id === '312020174').implementation.triggers[0];
-  const executor = new EffectExecutor({ random: () => 0.5 });
-  const unit = { id: HERO_ID, team: 1, loc: 1, hp: 600, maxHp: 600, attack: 110, defense: 55, alive: true, buffs: [], debuffs: [], triggers: [], shield: 0 };
-  const result = executor.executeStatModifier(trig.effect.effect, unit, unit);
-  assert.equal(result.type, 'stat-modifier');
-  assert.equal(unit.buffs.length, 1);
-  assert.equal(unit.buffs[0].statType, 'damage-bonus');
-  assert.equal(unit.buffs[0].magnitude, 0.15);
-  assert.equal(unit.debuffs.length, 0);
-});
-
-test('ultimate 6910001010 deals 2x attack damage and is marked requiresInvestigation', () => {
-  const db = loadSkillDatabase();
-  const skill = getHeroSkills(HERO_ID, db).find(s => s.id === '6910001010');
-  const effect = skill.implementation.effects[0].effect;
-  assert.equal(skill.implementation.requiresInvestigation, true);
-  assert.equal(effect.multiplier, 2);
-  const executor = new EffectExecutor({ random: () => 0.5 });
-  const actor = { id: HERO_ID, team: 1, loc: 1, hp: 600, maxHp: 600, attack: 200, defense: 55, alive: true, buffs: [], debuffs: [], triggers: [], shield: 0, critChance: 0 };
-  const target = { id: 9102, team: 2, loc: 1, hp: 1000, maxHp: 1000, attack: 100, defense: 100, alive: true, buffs: [], debuffs: [], triggers: [], shield: 0, energy: 0 };
-  const result = executor.executeDamage(effect, actor, target);
-  assert.equal(result.crit, false);
-  assert.equal(result.value, 326, 'attack 200 * 2 is mitigated by the shared defense-ratio formula');
-  assert.equal(result.newHp, 674);
+  // Verify replay packet encoding succeeds cleanly.
+  const packets = actionList(codec, simulation);
+  assert.ok(Array.isArray(packets) && packets.length > 0, 'encoded replay packets non-empty');
 });

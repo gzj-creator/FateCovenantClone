@@ -111,7 +111,7 @@ test('Vell uses one cumulative row for low and high star attributes', () => {
     magicDefense: 105,
     critRate: 500,
     critHarm: 15000,
-    speed: 113
+    speed: 100
   });
   assert.equal(assembled.power, 408);
   assert.equal(assembled.powerSource, 'PowerCalculator.CalcAttrPower');

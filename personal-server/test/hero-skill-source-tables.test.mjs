@@ -81,7 +81,7 @@ test('source-backed audit joins original rows by ID instead of trusting duplicat
     assert.equal(fallback.abilityDes, null);
     const production = audit.productionSlots;
     assert.equal(production.summary.heroes, 77);
-    assert.equal(production.summary.normal['same-id-definition'], 75);
+    assert.equal(production.summary.normal['same-id-definition'], 77);
     const evan = production.players.find(player => player.tid === 2010101);
     assert.equal(evan.ordinary.status, 'same-id-definition');
     assert.equal(evan.ordinary.original.textId, 601501042);

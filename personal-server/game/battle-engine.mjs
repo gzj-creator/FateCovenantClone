@@ -26,6 +26,7 @@ import {
   recordActionDamage,
   actionScopedType,
   canGainEnergy,
+  shouldDodgeAttack,
 } from './effects/effect-executor.mjs';
 import { STATUS_TYPES, TRIGGER_TYPES } from './effects/effect-types.mjs';
 import { selectNormalAttackTargets, selectPriorityEnemyRow } from './effects/target-selector.mjs';
@@ -43,8 +44,14 @@ import {
   tianjiValue,
 } from './effects/proprietary-state.mjs';
 import { initProprietaryBattle, tianjiCostFor } from './effects/proprietary-rules.mjs';
-import { initAssistFetterBattle } from './effects/assist-fetter-skills.mjs';
 import { isTianjiAbility } from '../config/fight-ability-types.mjs';
+
+let initAssistFetterBattle = null;
+try {
+  ({ initAssistFetterBattle } = await import('./effects/assist-fetter-skills.mjs'));
+} catch {
+  // Optional module present on deployments that enable UR assist fetter combat skills.
+}
 import { createArtifactCombat, runArtifactActions } from './artifact-battle.mjs';
 import { artifactAims, executeArtifactEffects, processSpearWounds } from './effects/artifact-skills.mjs';
 import {
@@ -66,7 +73,10 @@ export const FIGHT_ENERGY_MAX = 1000;
 export const FIGHT_INITIAL_ENERGY = 500;
 export const FIGHT_ENERGY_GAIN = 250;
 export const FIGHT_ENERGY_ON_HIT = 80;
-export const FIGHT_ATTR = Object.freeze({ ANGER: 67, MAX_ANGER: 180 });
+// FightTable.Attr[69] ("龙魂值" / TID_FIGHT_ATTR_SOUL) defines up_limit = 3;
+// FightBloodNode:OnAttrChange lights _vmgSoulPoint sprites 1..val for isSpHero.
+export const FIGHT_TIANJI_MAX = 3;
+export const FIGHT_ATTR = Object.freeze({ ANGER: 67, SOUL: 69, CF_HP: 172, MAX_ANGER: 180 });
 
 const PROFESSION_BEHAVIORS = Object.freeze({
   1: 'guardian',
@@ -168,7 +178,11 @@ function normalizeUnit(unit, skillDatabase) {
     damageDealt: 0,
     healsReceived: 0,
     kills: 0,
-    proprietary: createProprietaryState(unit),
+    proprietary: createProprietaryState(
+      isTianjiAbility(tianjiAbilityId) && unit.tianjiMax === undefined
+        ? { ...unit, tianjiMax: FIGHT_TIANJI_MAX }
+        : unit
+    ),
   };
 }
 
@@ -195,6 +209,34 @@ function byHealthRatio(a, b) {
 
 function living(team) {
   return team.filter(unit => unit.alive);
+}
+
+// Default turn order alternates 1->6 by formation slot starting with firstTeam
+// (team 1 in PVE, higher team power in PvP). Only explicit speed/priority
+// modifiers (e.g. 千千结【先发制人】, 绮梦·蜜雪儿 行动优先级-1) separate units
+// into earlier or later speed tiers.
+export function buildTurnOrder(units, firstTeam = 1) {
+  const candidates = living(units);
+  if (candidates.length <= 1) return candidates;
+  const buckets = new Map();
+  for (const unit of candidates) {
+    const spd = Math.round(effectiveSpeed(unit) * 1000) / 1000;
+    if (!buckets.has(spd)) buckets.set(spd, []);
+    buckets.get(spd).push(unit);
+  }
+  const speeds = [...buckets.keys()].sort((a, b) => b - a);
+  const order = [];
+  for (const spd of speeds) {
+    const group = buckets.get(spd);
+    const primary = group.filter(u => u.team === firstTeam).sort(byLocation);
+    const secondary = group.filter(u => u.team !== firstTeam).sort(byLocation);
+    const maxLen = Math.max(primary.length, secondary.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (i < primary.length) order.push(primary[i]);
+      if (i < secondary.length) order.push(secondary[i]);
+    }
+  }
+  return order;
 }
 
 function enemiesOf(actor, allUnits) {
@@ -228,16 +270,21 @@ function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
   if (!target.alive) return null;
   const behavior = behaviorFor(actor);
   const actionType = actionScopedType(state);
-  if (actor.team !== target.team) {
-    const guaranteed = Number(target?.proprietary?.guaranteedDodge ?? 0);
-    if (guaranteed > 0) {
-      target.proprietary.guaranteedDodge = guaranteed - 1;
-      return { aimId: target.id, srcId: actor.id, dodged: true, guaranteed: true };
-    }
-    const dodgeChance = effectiveDodgeChance(actor, target, actionType, state?.allUnits);
-    if (dodgeChance > 0 && nextRandom(state) < dodgeChance) {
-      return { aimId: target.id, srcId: actor.id, dodged: true };
-    }
+  if (shouldDodgeAttack(actor, target, () => nextRandom(state))) {
+    return {
+      aimId: target.id,
+      srcId: actor.id,
+      value: 0,
+      hpDamage: 0,
+      absorbed: 0,
+      critical: false,
+      dodged: true,
+      oldHp: target.hp,
+      hp: target.hp,
+      oldShield: target.shield,
+      shield: target.shield,
+      prompt: PROMPT.STATUS_DODGE,
+    };
   }
   const variance = 0.92 + nextRandom(state) * 0.16;
   const critChance = effectiveCritChance({
@@ -245,7 +292,7 @@ function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
     critChance: actor.critChance ?? behavior.critChance,
   }, target, actionType);
   const critical = nextRandom(state) < critChance;
-  const ignoreDefense = effectiveIgnoreDefense(actor, target, actionType, state?.allUnits);
+  const ignoreDefense = effectiveIgnoreDefense(actor, actionType);
   const raw = mitigateDamageByDefense(
     effectiveAttack(actor) * multiplier + bonus,
     actor,
@@ -256,11 +303,11 @@ function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
   let damage = Math.max(1, Math.floor(
     raw * variance * (1 + effectiveDamageBonus(actor, actionType, target, state.allUnits)) * critMultiplier
   ));
-  damage = Math.max(1, Math.floor(damage * (1 - effectiveDamageReduction(target, actionType, actor, state.allUnits))));
+  damage = Math.max(1, Math.floor(damage * (1 - effectiveDamageReduction(target, actionType))));
   const oldShield = target.shield;
   // Shield, 超凡生命 and HP are resolved in one shared helper so the effect
   // executor and this fallback path cannot disagree about what a hit does.
-  const applied = absorbDamage(target, damage, { sourceId: actor.id, events: state?.events });
+  const applied = absorbDamage(target, damage, { sourceId: actor.id, events: state?.events, actionId });
   const absorbed = applied.absorbed + applied.superAbsorbed + applied.summonAbsorbed;
   const oldHp = applied.oldHp;
   if (canGainEnergy(target)) {
@@ -274,14 +321,15 @@ function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
   return {
     aimId: target.id,
     srcId: actor.id,
-    value: damage,
+    value: applied.damage,
     hpDamage,
     absorbed,
     critical,
     oldHp,
     hp: target.hp,
     oldShield,
-    shield: target.shield
+    shield: target.shield,
+    ...(applied.oldSuperHp || applied.newSuperHp ? { oldCfHp: applied.oldSuperHp, cfHp: applied.newSuperHp } : {})
   };
 }
 
@@ -358,10 +406,6 @@ function executeAttack(events, actionId, actor, targets, multiplier, state, bonu
     if (!harm) continue;
     if (harm.dodged) {
       events.push({ kind: 'dodge', id: actionId, actor: actor.id, target: target.id, guaranteed: Boolean(harm.guaranteed) });
-      runProprietary(state, PROPRIETARY_HOOKS.DODGE, {
-        actor, target, actionId, actionType: state.actionContext?.actionType ?? null,
-      }, events);
-      continue;
     }
     harmList.push(harm);
   }
@@ -393,6 +437,8 @@ function rawDamageEvent(actionId, result) {
       hp: result.newHp,
       oldShield: result.oldShield,
       shield: result.newShield,
+      ...(result.dodged ? { dodged: true } : {}),
+      ...(result.oldSuperHp || result.newSuperHp ? { oldCfHp: result.oldSuperHp, cfHp: result.newSuperHp } : {}),
       ...(prompt === undefined ? {} : { prompt }),
       ...(isStatusTick ? { isStatusTick } : {}),
       ...(result.parentAimId === undefined ? {} : { parentAimId: result.parentAimId })
@@ -411,12 +457,12 @@ function appendEffectResults(events, actionId, results, actor, state) {
   const buffChanges = [];
 
   for (const result of results) {
-    if (result.type === 'damage') {
+    if (result.type === 'damage' || result.type === 'dodge') {
       const event = rawDamageEvent(actionId, result);
       const harm = event.harms[0];
       events.push(event);
       const target = units.get(result.target);
-      if (target) {
+      if (target && result.type === 'damage') {
         if (harm.hp === 0 && harm.oldHp > 0) {
           actor.kills = (actor.kills || 0) + 1;
           events.push({ kind: 'death', id: actionId, srcId: actor.id, aimId: target.id, count: 1 });
@@ -424,17 +470,6 @@ function appendEffectResults(events, actionId, results, actor, state) {
         }
       }
       damageForTriggers.push(harm);
-    } else if (result.type === 'dodge') {
-      events.push({ ...result, kind: 'dodge', id: actionId });
-      const target = units.get(result.target);
-      if (target) {
-        runProprietary(state, PROPRIETARY_HOOKS.DODGE, {
-          actor: units.get(result.actor) ?? actor,
-          target,
-          actionId,
-          actionType: state.actionContext?.actionType ?? null,
-        }, events);
-      }
     } else if (result.type === 'revive') {
       events.push({ kind: 'revive', id: actionId, aimId: result.target, hp: result.hp });
     } else if (result.type === 'shield') {
@@ -632,11 +667,18 @@ function handleDamageTriggers(events, actionId, actor, harms, state) {
     for (const harm of harms) {
       const target = units.get(harm.aimId);
       if (!target) continue;
+      if (harm.dodged) {
+        const actionType = state.actionContext?.actionType ?? null;
+        runProprietary(state, PROPRIETARY_HOOKS.ON_DODGE, { target, actor, actionId, harm, actionType }, events);
+        runProprietary(state, PROPRIETARY_HOOKS.DODGE, { target, actor, actionId, harm, actionType }, events);
+        continue;
+      }
       if (!harm.isStatusTick) {
         processUnitTriggers(events, target, 'on-being-hit', state, actionId);
         const actionType = state.actionContext?.actionType ?? null;
         runProprietary(state, PROPRIETARY_HOOKS.DAMAGE_TAKEN, { target, actor, actionId, harm, actionType }, events);
-        runProprietary(state, PROPRIETARY_HOOKS.DAMAGE_DEALT, { target, actor, actionId, harm, actionType }, events);
+        runProprietary(state, PROPRIETARY_HOOKS.DAMAGE_DEALT, { target, actor, actionId, harm, actionType }, events,
+          unit => unit.id === actor.id);
       }
       if (harm.oldHp > 0 && harm.hp === 0) {
         processUnitTriggers(events, actor, 'on-kill', state, actionId);
@@ -706,6 +748,46 @@ function resolveTianjiSkill(actor) {
     && skill.category !== 'metadata fallback' && skill.implementation?.category !== 'metadata fallback') ?? null;
 }
 
+function readyTianjiCost(unit) {
+  if (!unit?.alive) return null;
+  if (unitHasStatus(unit, 'stun', 'freeze', 'silence', STATUS_TYPES.ATONEMENT_COFFIN)
+    || unit.debuffs?.some(status => status.preventAction === true)) return null;
+  const deitySkill = resolveTianjiSkill(unit);
+  const cost = tianjiCostFor(deitySkill);
+  if (!deitySkill || cost === null) return null;
+  return tianjiValue(unit) >= cost ? { skill: deitySkill, cost } : null;
+}
+
+// Whenever any UR hero's 天极值 reaches its skill cost (3), they immediately
+// cast their 天极技 without consuming their normal/ultimate turn slot.
+function flushFullTianji(events, allUnits, state) {
+  if (state.flushingTianji) return;
+  state.flushingTianji = true;
+  let casts = 0;
+  try {
+    while (casts < 12) {
+      const hasBothSides = living(allUnits.filter(u => u.team === 1)).length > 0
+        && living(allUnits.filter(u => u.team === 2)).length > 0;
+      if (!hasBothSides) break;
+      const ready = buildTurnOrder(allUnits, state.firstTeam).filter(u => readyTianjiCost(u) !== null);
+      if (!ready.length) break;
+      const actor = ready[0];
+      const info = readyTianjiCost(actor);
+      if (!info) break;
+      casts++;
+      executeExtraAction(events, actor, allUnits, state, {
+        kind: 'tianji',
+        skill: info.skill,
+        tianjiCost: info.cost,
+        reason: 'tianji-full',
+      });
+      drainProprietaryActions(events, state);
+    }
+  } finally {
+    state.flushingTianji = false;
+  }
+}
+
 function prepareActionModifiers(events, actor, state, actionId, ordinaryUltimate) {
   if (ordinaryUltimate) processUnitTriggers(events, actor, 'before-ultimate-use', state, actionId);
   return new Map([...(actor.buffs || []), ...(actor.debuffs || [])]
@@ -738,7 +820,9 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   const abilityId = (tianji ? actor.tianjiAbilityId : useSkill ? actor.activeAbilityId : actor.abilityId) || 1;
   const actionType = useSkill ? 2 : 1;
   const beforeEnergy = new Map(allUnits.map(unit => [unit.id, unit.energy]));
+  const beforeTianji = new Map(allUnits.map(unit => [unit.id, tianjiValue(unit)]));
   const assistIds = combinationAssistIds(actor, allUnits, useSkill && !tianji);
+  const isFreeExtra = !(tianji && Number(request.tianjiCost) > 0);
   state.currentActionId = actionId;
   state.actionOpen = true;
   state.currentAbilityId = abilityId;
@@ -747,12 +831,15 @@ function executeExtraAction(events, actor, allUnits, state, request) {
     actionType: tianji ? 'tianji' : useSkill ? 'ultimate' : 'attack',
     phase: 'action',
     damage: new Map(),
-    extra: true
+    extra: isFreeExtra
   };
   if (typeof request.before === 'function') request.before(actor, state, events);
+  if (tianji && Number(request.tianjiCost) > 0) {
+    spendTianji(actor, Number(request.tianjiCost), { events, reason: 'deity-skill' });
+  }
   const actionModifiers = prepareActionModifiers(events, actor, state, actionId, useSkill && !tianji);
   runProprietary(state, PROPRIETARY_HOOKS.BEFORE_ACTION, {
-    actor, actionId, useSkill, skill: catalogSkill, actionType: state.actionContext.actionType, extra: true,
+    actor, actionId, useSkill, skill: catalogSkill, actionType: state.actionContext.actionType, extra: isFreeExtra,
     resolveTargets: () => preparedSkill ? preparedSkill.collectTargets() : defaultAttackTargets(actor, allUnits, behavior, useSkill)
   }, events);
   if (preparedSkill) {
@@ -771,10 +858,10 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   if (tianji) processUnitTriggers(events, actor, 'on-tianji-use', state, actionId);
   else if (useSkill) processUnitTriggers(events, actor, 'on-ultimate-use', state, actionId);
   runProprietary(state, PROPRIETARY_HOOKS.ACTION_END, {
-    actor, actionId, useSkill, skill: catalogSkill, actionType: state.actionContext.actionType, extra: true
+    actor, actionId, useSkill, skill: catalogSkill, actionType: state.actionContext.actionType, extra: isFreeExtra
   }, events);
   emitAutoRevives(events, actionId, allUnits);
-  emitAngerSync(events, actionId, beforeEnergy, allUnits);
+  emitAngerSync(events, actionId, beforeEnergy, allUnits, beforeTianji);
   events.push({ kind: 'action-end', id: actionId });
   state.actionOpen = false;
   state.actionContext = null;
@@ -829,11 +916,15 @@ function combinationAssistIds(actor, allUnits, useSkill) {
   return partner ? [partner.id] : [];
 }
 
-function emitAngerSync(events, actionId, beforeEnergy, allUnits) {
+function emitAngerSync(events, actionId, beforeEnergy, allUnits, beforeTianji = null) {
   const attrList = [];
   for (const unit of allUnits) {
-    if (!beforeEnergy.has(unit.id) || unit.energy === beforeEnergy.get(unit.id)) continue;
-    attrList.push({ aimId: unit.id, attrType: FIGHT_ATTR.ANGER, attrValue: unit.energy, ignoreTip: true });
+    if (beforeEnergy?.has(unit.id) && unit.energy !== beforeEnergy.get(unit.id)) {
+      attrList.push({ aimId: unit.id, attrType: FIGHT_ATTR.ANGER, attrValue: unit.energy, ignoreTip: true });
+    }
+    if (beforeTianji?.has(unit.id) && tianjiValue(unit) !== beforeTianji.get(unit.id)) {
+      attrList.push({ aimId: unit.id, attrType: FIGHT_ATTR.SOUL, attrValue: tianjiValue(unit), ignoreTip: true });
+    }
   }
   if (attrList.length) events.push({ kind: 'anger-sync', id: actionId, attrList });
 }
@@ -842,18 +933,15 @@ function executeTurn(events, actor, allUnits, state) {
   let actionId = state.nextActionId++;
   const behavior = behaviorFor(actor);
   const silenced = unitHasStatus(actor, 'silence');
-  const deitySkill = resolveTianjiSkill(actor);
-  const deityCost = tianjiCostFor(deitySkill);
-  const deityReady = Boolean(deitySkill) && deityCost !== null && !silenced
-    && tianjiValue(actor) >= deityCost;
-  const useSkill = deityReady || (actor.activeAbilityId !== null && actor.energy >= FIGHT_ENERGY_MAX && !silenced);
-  const actionKind = deityReady ? 'tianji' : useSkill ? 'ultimate' : 'attack';
-  const abilityId = (deityReady ? actor.tianjiAbilityId : useSkill ? actor.activeAbilityId : actor.abilityId) || 1;
+  const useSkill = actor.activeAbilityId !== null && actor.energy >= FIGHT_ENERGY_MAX && !silenced;
+  const actionKind = useSkill ? 'ultimate' : 'attack';
+  const abilityId = (useSkill ? actor.activeAbilityId : actor.abilityId) || 1;
   const actionType = useSkill ? 2 : 1;
-  const assistIds = combinationAssistIds(actor, allUnits, useSkill && !deityReady);
+  const assistIds = combinationAssistIds(actor, allUnits, useSkill);
   const beforeEnergy = new Map(allUnits.map(unit => [unit.id, unit.energy]));
+  const beforeTianji = new Map(allUnits.map(unit => [unit.id, tianjiValue(unit)]));
   const team = allUnits.filter(unit => unit.team === actor.team);
-  const catalogSkill = deityReady ? deitySkill : resolveActionSkill(actor, useSkill, state.skillDatabase);
+  const catalogSkill = resolveActionSkill(actor, useSkill, state.skillDatabase);
   state.currentActionId = actionId;
   state.actionOpen = true;
   state.currentAbilityId = abilityId;
@@ -862,8 +950,8 @@ function executeTurn(events, actor, allUnits, state) {
     actor, actionId, useSkill, actionType: state.actionContext.actionType
   }, events);
   processUnitTriggers(events, actor, 'on-turn-start', state, actionId);
-  const actionModifiers = prepareActionModifiers(events, actor, state, actionId, useSkill && !deityReady);
-  if (useSkill && !deityReady) actor.energy = 0;
+  const actionModifiers = prepareActionModifiers(events, actor, state, actionId, useSkill);
+  if (useSkill) actor.energy = 0;
   state.actionContext.phase = 'action';
   const preparedSkill = catalogSkill ? prepareSkillAction(catalogSkill, actor, allUnits, state) : null;
   // "释放终结技前，额外摧毁敌方全体15%的护盾" style clauses run here, after
@@ -928,33 +1016,30 @@ function executeTurn(events, actor, allUnits, state) {
     executeAttack(events, actionId, actor, targets, behavior.basicMultiplier, state);
   }
 
-  if (deityReady) {
-    spendTianji(actor, deityCost, { events, reason: 'deity-skill' });
-  } else if (!useSkill) {
+  if (!useSkill) {
     if (canGainEnergy(actor)) {
       actor.energy = Math.min(FIGHT_ENERGY_MAX, actor.energy + FIGHT_ENERGY_GAIN * (1 + effectiveEnergyBonus(actor)));
     }
     gainNormalTianji(actor, catalogSkill, events);
   }
   state.actionContext.phase = 'after';
-  // "下一次终结技" modifiers are not consumed by a 天极技.
-  if (!deityReady) consumeTriggerCount(actor, useSkill ? 'ultimate' : 'attack', actionModifiers);
+  consumeTriggerCount(actor, useSkill ? 'ultimate' : 'attack', actionModifiers);
   processUnitTriggers(events, actor, useSkill ? 'on-skill-use' : 'on-attack', state, actionId);
-  if (!deityReady) processFriendlyActionTriggers(events, actor, state, actionId, useSkill);
-  if (deityReady) processUnitTriggers(events, actor, 'on-tianji-use', state, actionId);
-  else if (useSkill) processUnitTriggers(events, actor, 'on-ultimate-use', state, actionId);
+  processFriendlyActionTriggers(events, actor, state, actionId, useSkill);
+  if (useSkill) processUnitTriggers(events, actor, 'on-ultimate-use', state, actionId);
   processUnitTriggers(events, actor, 'on-turn-end', state, actionId);
   runProprietary(state, PROPRIETARY_HOOKS.ACTION_END, {
     actor, actionId, useSkill, skill: catalogSkill, actionType: state.actionContext.actionType
   }, events);
   emitAutoRevives(events, actionId, allUnits);
-  emitAngerSync(events, actionId, beforeEnergy, allUnits);
+  emitAngerSync(events, actionId, beforeEnergy, allUnits, beforeTianji);
   events.push({ kind: 'action-end', id: actionId });
   state.actionOpen = false;
   state.actionContext = null;
   state.currentAbilityId = 0;
-  if (!deityReady) applyArtifactWounds(events, actor, state, true);
+  applyArtifactWounds(events, actor, state, true);
   drainProprietaryActions(events, state);
+  flushFullTianji(events, allUnits, state);
 }
 
 function validateTeams(attackers, defenders) {
@@ -985,6 +1070,7 @@ function executeArtifactAction(events, state, side, slot, commit) {
   }
   const actionId = state.nextActionId++;
   const beforeEnergy = new Map(state.allUnits.map(unit => [unit.id, unit.energy]));
+  const beforeTianji = new Map(state.allUnits.map(unit => [unit.id, tianjiValue(unit)]));
   state.currentActionId = actionId;
   state.actionOpen = true;
   state.currentAbilityId = slot.abilityId;
@@ -998,12 +1084,13 @@ function executeArtifactAction(events, state, side, slot, commit) {
   state.actionContext.targetIds = aims;
   appendEffectResults(events, actionId, results, actor, state);
   emitAutoRevives(events, actionId, state.allUnits);
-  emitAngerSync(events, actionId, beforeEnergy, state.allUnits);
+  emitAngerSync(events, actionId, beforeEnergy, state.allUnits, beforeTianji);
   events.push({ kind: 'action-end', id: actionId });
   state.actionOpen = false;
   state.actionContext = null;
   state.currentAbilityId = 0;
   drainProprietaryActions(events, state);
+  flushFullTianji(events, state.allUnits, state);
 }
 
 function applyArtifactWounds(events, unit, state, afterAction = false) {
@@ -1014,7 +1101,7 @@ function applyArtifactWounds(events, unit, state, afterAction = false) {
     appendStandaloneResults(events, captain, [result], state, 0));
 }
 
-export function simulateBattle({ attackers, defenders, captains = [], seed = 1, maxRounds = 30, heroSkillMultipliers }) {
+export function simulateBattle({ attackers, defenders, captains = [], seed = 1, maxRounds = 30, firstTeam = 1, heroSkillMultipliers }) {
   validateTeams(attackers, defenders);
   if (!Number.isSafeInteger(maxRounds) || maxRounds < 1 || maxRounds > 100) throw new Error('maxRounds is invalid');
   const skillDatabase = loadSkillDatabase();
@@ -1024,6 +1111,7 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
   const events = [];
   const turnState = {
     seed: (Number(seed) >>> 0) || 1,
+    firstTeam: firstTeam === 2 ? 2 : 1,
     nextActionId: 1,
     currentActionId: 0,
     // FightTable.Ability id of the action currently being reported, used as
@@ -1053,7 +1141,15 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
   // matched against the shipped description stay inactive.
   turnState.proprietaryQueue = [];
   for (const unit of allUnits) initProprietaryBattle(unit, turnState, events);
-  for (const unit of allUnits) initAssistFetterBattle(unit, turnState, events);
+  if (typeof initAssistFetterBattle === 'function') {
+    for (const unit of allUnits) initAssistFetterBattle(unit, turnState, events);
+  }
+  // FightBloodNode:Init only reads ANGER; sync any non-zero opening 天极值 (SOUL=69)
+  // via standalone pb_fat_attr_sync (id=0) so the client lights the soul dots.
+  const initialSoulAttrs = allUnits
+    .filter(unit => tianjiValue(unit) > 0)
+    .map(unit => ({ aimId: unit.id, attrType: FIGHT_ATTR.SOUL, attrValue: tianjiValue(unit), ignoreTip: true }));
+  if (initialSoulAttrs.length) events.push({ kind: 'anger-sync', id: 0, attrList: initialSoulAttrs });
   let result = BATTLE_RESULT.DRAW;
   let overRound = 0;
 
@@ -1065,25 +1161,29 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
     turnState.round = round;
     for (const unit of allUnits) resetRoundTriggers(unit);
     for (const unit of allUnits) resetProprietaryRound(unit);
+    const roundStartEnergy = new Map(allUnits.map(unit => [unit.id, unit.energy]));
+    const roundStartTianji = new Map(allUnits.map(unit => [unit.id, tianjiValue(unit)]));
     runProprietary(turnState, PROPRIETARY_HOOKS.ROUND_START, { round }, events);
+    emitAngerSync(events, 0, roundStartEnergy, allUnits, roundStartTianji);
     for (const unit of living(allUnits)) runRoundTrigger(events, unit, 'on-round-start', turnState);
     for (const unit of living(allUnits)) {
       processRoundStartStatusTicks(unit, turnState, (caster, result) =>
         appendStandaloneResults(events, caster, [result], turnState, 0));
     }
     runArtifactActions(events, turnState, executeArtifactAction, 'round-start');
+    flushFullTianji(events, allUnits, turnState);
     if (!living(attackerTeam).length || !living(defenderTeam).length) {
       events.push({ kind: 'round-end', round });
       overRound = round;
       result = !living(defenderTeam).length ? BATTLE_RESULT.WIN : BATTLE_RESULT.LOSS;
       break;
     }
-    const order = living(allUnits).sort((a, b) =>
-      effectiveSpeed(b) - effectiveSpeed(a) || a.id - b.id);
+    const order = buildTurnOrder(allUnits, turnState.firstTeam);
     for (const actor of order) {
       if (!actor.alive) continue;
       if (!living(attackerTeam).length || !living(defenderTeam).length) break;
-      if (unitHasStatus(actor, 'stun', 'freeze', STATUS_TYPES.ATONEMENT_COFFIN)) {
+      if (unitHasStatus(actor, 'stun', 'freeze', STATUS_TYPES.ATONEMENT_COFFIN)
+        || actor.debuffs?.some(status => status.preventAction === true)) {
         events.push({ kind: 'status-skip', round, srcId: actor.id });
         continue;
       }
@@ -1103,10 +1203,14 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
       processBuffTicks(unit, turnState, raw);
       appendStandaloneResults(events, unit, raw, turnState);
     }
+    const roundEndEnergy = new Map(allUnits.map(unit => [unit.id, unit.energy]));
+    const roundEndTianji = new Map(allUnits.map(unit => [unit.id, tianjiValue(unit)]));
     runProprietary(turnState, PROPRIETARY_HOOKS.ROUND_END, { round }, events);
+    emitAngerSync(events, 0, roundEndEnergy, allUnits, roundEndTianji);
     advanceDomains(turnState);
     drainProprietaryActions(events, turnState);
     runArtifactActions(events, turnState, executeArtifactAction, 'round-end');
+    flushFullTianji(events, allUnits, turnState);
     events.push({ kind: 'round-end', round });
     overRound = round;
     if (!living(defenderTeam).length) {

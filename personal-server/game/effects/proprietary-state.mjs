@@ -41,7 +41,8 @@ export const PROPRIETARY_HOOKS = Object.freeze({
   ULTIMATE_USE: 'ultimate-use',
   DAMAGE_DEALT: 'damage-dealt',
   DAMAGE_TAKEN: 'damage-taken',
-  DODGE: 'dodge',
+  ON_DODGE: 'on-dodge',
+  DODGE: 'on-dodge',
   UNIT_DEATH: 'unit-death',
   ACTION_END: 'action-end',
   ROUND_END: 'round-end',
@@ -105,6 +106,7 @@ export function tianjiCap(unit) {
  * an invented number.
  */
 export function gainTianji(unit, amount, { events, reason = null } = {}) {
+  if (unit?.debuffs?.some(status => status.blockTianjiGain === true)) return 0;
   const gain = Math.floor(nonNegative(amount));
   const state = proprietaryOf(unit);
   const before = nonNegative(state.tianji.value);
@@ -144,13 +146,14 @@ export function superHpValue(unit) {
   return nonNegative(proprietaryOf(unit).superHp.value);
 }
 
-export function addSuperHp(unit, amount, { events, reason = null } = {}) {
+export function addSuperHp(unit, amount, { events, reason = null, actionId = 0, singleHitCap = false } = {}) {
   const state = proprietaryOf(unit);
   const added = Math.floor(nonNegative(amount));
   if (!added) return 0;
   state.superHp.value += added;
   state.superHp.max = Math.max(state.superHp.max, state.superHp.value);
-  emit(events, PROPRIETARY_EVENT_KINDS.SUPER_HP, { aimId: unit.id, value: state.superHp.value, delta: added, reason });
+  if (singleHitCap) state.superHp.singleHitCap = true;
+  emit(events, PROPRIETARY_EVENT_KINDS.SUPER_HP, { id: actionId, aimId: unit.id, value: state.superHp.value, delta: added, reason });
   return added;
 }
 
@@ -388,10 +391,15 @@ export function expireTimedShields(unit, round) {
  * A unit protected by an active summon does not lose HP to a hit that would be
  * fatal; the summon records the damage instead (【迪迪】 rule).
  */
-export function absorbDamage(unit, rawDamage, { events = null, sourceId = null, ignoreShield = false } = {}) {
-  const amount = Math.max(0, Math.floor(finite(rawDamage)));
+export function absorbDamage(unit, rawDamage, { events = null, sourceId = null, actionId = 0, ignoreShield = false } = {}) {
+  let amount = Math.max(0, Math.floor(finite(rawDamage)));
   const state = proprietaryOf(unit);
   const oldShield = nonNegative(unit.shield);
+  const oldSuperHp = nonNegative(state.superHp.value);
+  // 超凡奥义: "超凡生命存在期间受到的单次伤害无法超过自身剩余的超凡生命"
+  if (oldSuperHp > 0 && state.superHp.singleHitCap && amount > oldSuperHp) {
+    amount = oldSuperHp;
+  }
   const absorbed = ignoreShield ? 0 : Math.min(oldShield, amount);
   if (absorbed > 0) removeShieldAmount(unit, absorbed);
   let remaining = amount - absorbed;
@@ -402,7 +410,7 @@ export function absorbDamage(unit, rawDamage, { events = null, sourceId = null, 
     state.superHp.value -= superAbsorbed;
     remaining -= superAbsorbed;
     emit(events, PROPRIETARY_EVENT_KINDS.SUPER_HP, {
-      aimId: unit.id, value: state.superHp.value, delta: -superAbsorbed, srcId: sourceId, reason: 'damage'
+      id: actionId, aimId: unit.id, value: state.superHp.value, delta: -superAbsorbed, srcId: sourceId, reason: 'damage'
     });
   }
 
@@ -423,6 +431,11 @@ export function absorbDamage(unit, rawDamage, { events = null, sourceId = null, 
         const result = dismissSummon(unit, summon);
         emit(events, PROPRIETARY_EVENT_KINDS.SUMMON, { aimId: unit.id, summonId: summon.id, left: true, result: result ?? null });
       }
+    } else if (typeof state.fatalGuard === 'function') {
+      const guarded = state.fatalGuard(unit, { damage: remaining, sourceId, events, actionId });
+      if (guarded && guarded.survived) {
+        remaining = Math.max(0, oldHp - Math.max(1, Math.floor(guarded.hp ?? 1)));
+      }
     }
   }
 
@@ -432,7 +445,7 @@ export function absorbDamage(unit, rawDamage, { events = null, sourceId = null, 
   }
   unit.hp = nextHp;
   if (unit.hp === 0) unit.alive = false;
-  return { damage: amount, absorbed, superAbsorbed, summonAbsorbed, oldHp, newHp: unit.hp };
+  return { damage: amount, absorbed, superAbsorbed, summonAbsorbed, oldHp, newHp: unit.hp, oldSuperHp, newSuperHp: state.superHp.value };
 }
 
 /** Clamp damage to a described ceiling (attack or max-HP based). */

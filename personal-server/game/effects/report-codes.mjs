@@ -78,7 +78,9 @@ export const PROMPT = Object.freeze({
   HEAL_SHARE: 109,
   SUCK_BLOOD: 110,
   HARM_POISON: 113,
-  HARM_FIRE: 114
+  HARM_FIRE: 114,
+  HARM_CONDUCTION: 122,
+  STATUS_DODGE: 210
 });
 
 /** pb_buff_obj.change_reason values (proto comment + TID_BUFF_CHANGE_TYPE_*). */

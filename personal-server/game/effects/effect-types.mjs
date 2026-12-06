@@ -106,6 +106,7 @@ export const TARGET_TYPES = Object.freeze({
   FRONT_ROW_ALLIES: 'front-row-allies', // All allies in front row (loc 1-3)
   FRONT_ROW_HIGHEST_ATTACK: 'front-row-highest-attack', // Enemy in front row with highest attack
   BACK_ROW: 'back-row',          // All enemies in back row (loc 4-6)
+  PRIORITY_BACK_ROW: 'priority-back-row', // Enemy back row (loc 4-6), falling back to front row when back row is empty
   BACK_ROW_ALLIES: 'back-row-allies',
   ACTION_ENEMIES: 'action-enemies',
   ALL_ENEMIES: 'all-enemies',
@@ -117,9 +118,15 @@ export const TARGET_TYPES = Object.freeze({
   LOWEST_HP_ALLY: 'lowest-hp-ally',
   HIGHEST_HP_ALLY: 'highest-hp-ally',
   HIGHEST_ATTACK_ALLY: 'highest-attack-ally',
+  HIGHEST_ATTACK_ALLIES: 'highest-attack-allies',
   HIGHEST_ATTACK_ENEMIES: 'highest-attack-enemies',
+  LOWEST_HP_ENEMIES: 'lowest-hp-enemies',
+  LOWEST_HP_ALLIES: 'lowest-hp-allies',
+  ENEMY_COLUMN: 'enemy-column',
+  LOWEST_HP_ENEMY_COLUMN: 'lowest-hp-enemy-column',
   RANDOM: 'random',              // Random enemy
   RANDOM_ALLY: 'random-ally',    // Random ally
+  RANDOM_ALLIES: 'random-allies',
   RANDOM_COUNT: 'random-count',  // N random targets
 });
 

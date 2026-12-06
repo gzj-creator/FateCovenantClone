@@ -162,6 +162,10 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | RK1 | 活动排行榜未上榜、`TypeConfig` 索引错位与世界 Boss `self_rank=0` | [activity-leaderboard-rules-20261206.md](activity-leaderboard-rules-20261206.md) | 修复 `config.type` 外键与 `max_rank=0` 截断，补齐冲榜/小游戏/烘焙小屋/大厅养成/公会红包榜同步与烘焙结算邮件；30/30 通过，已部署一服、APK 待验收 |
 | SC1 | 妖灵祝福购买后不生效且可无限购买、收获作物后 105101 报错 | [spirit-bless-ones-reward-20261206.md](spirit-bless-ones-reward-20261206.md) | 接入 `Recharge.type=129`（`630041/630042`）上限校验、持久到期日、`flag=115` 推送与四项祝福效果；修复 `105101` 按 `OnesReward.tid` 领取及模块 `554` `BitBlock` 同步；90/90 与临时 TCP 通过，已部署一服、APK 待验收 |
 
+| B19 | 夜璃技能未还原且天极角色天极值从未同步给客户端 | [yeli-skills-and-tianji-sync-20261206.md](yeli-skills-and-tianji-sync-20261206.md) | 接入 `FIGHT_ATTR.SOUL=69`（上限 3）`116` 同步与 `118 pb_fat_cf_hp`；还原夜璃后排终结技 `2504010113`、涂毒/同命归缚传导 `122`、噬世之宴与虚像蛇影闪避 `210`、超凡奥义/觉醒/潜伏专精；163/163 含临时 TCP `201` 通过，已随 B20 部署命运一服（PID `57178`），APK 真机待验收 |
+| B20 | 全 77 位英雄按单角色单文件 1:1 还原技能实现 | [all-77-heroes-per-hero-skills-20261206.md](all-77-heroes-per-hero-skills-20261206.md) | 全部 77 位英雄拆为独立 `heroes/hero-<tid>.mjs`（958 技能/678 规则/562 处理器），`proprietary-rules.mjs` 去重并加专属覆盖全局守卫；普攻 77/77、普通终结技 76/77+梦魅 S02、元数据零差异；本地 795/795 及远端 77/77 冒烟通过，已上线命运一服（PID `57178`，保留线上助阵羁绊与爬塔分流），APK 真机待验收 |
+| B21 | 战斗未按 1-6 交替出手且满天极点未立即施放天极技 | [turn-order-and-instant-tianji-20261206.md](turn-order-and-instant-tianji-20261206.md) | `compatibilitySpeed` 统一为 100，`buildTurnOrder` 同速层按 `firstTeam`（PVE 攻方/PvP 高战力方）1→6 交替并保留显式优先级状态；`flushFullTianji` 满 3 点立即先扣后放且不吞正常回合，17 名可用 UR 均默认 3 点（S12b `2404040123` 保持隔离）；860/860 及远端 77/77 冒烟通过，已部署命运一服（PID `107869`），APK 真机待验收 |
+
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 
 ## 2026-10-30 海岛垂钓岛屿解锁
