@@ -452,6 +452,26 @@ function collectCampHeroPowers(model, heroTables, attributeTables, globalAttrsFo
   }
 }
 
+function isSameMinigameDay(state, rowUpdatedAt, currentDay) {
+  const day = Number(state?.day);
+  if (Number.isFinite(day) && day === currentDay) return true;
+  if (Number.isFinite(day) && day >= 10000) return false;
+  const updatedNum = Number(state?.updated ?? 0);
+  if (Number.isFinite(updatedNum) && updatedNum > 1e9) {
+    return gameDayIndex(updatedNum) === currentDay;
+  }
+  if (typeof rowUpdatedAt === 'number' && Number.isFinite(rowUpdatedAt) && rowUpdatedAt > 1e9) {
+    return gameDayIndex(rowUpdatedAt) === currentDay;
+  }
+  if (typeof rowUpdatedAt === 'string' && rowUpdatedAt) {
+    const parsedMs = Date.parse(rowUpdatedAt);
+    if (Number.isFinite(parsedMs) && parsedMs > 1e12) {
+      return gameDayIndex(Math.floor(parsedMs / 1000)) === currentDay;
+    }
+  }
+  return false;
+}
+
 function collectMinigameScores(db, roleId, minigameTables, rankTables, nowMs, scores) {
   if (!minigameTables || !db) return;
   try {
@@ -459,40 +479,49 @@ function collectMinigameScores(db, roleId, minigameTables, rankTables, nowMs, sc
   } catch {
     return;
   }
-  const rows = db.prepare('SELECT kind, data FROM minigame_act_state WHERE role_id=?').all(roleId);
+  const rows = db.prepare('SELECT act_key, kind, data, updated_at FROM minigame_act_state WHERE role_id=?').all(roleId);
   if (!rows.length) return;
   const currentDay = gameDayIndex(Math.floor(Number(nowMs) / 1000));
+  const addWithTypeMirror = (rankId, rawScore, opts) => {
+    addMinigameScore(scores, rankTables, rankId, rawScore, opts);
+    const typeId = Number(rankTables?.configs?.get?.(Number(rankId))?.type ?? 0);
+    if (typeId > 0 && typeId !== Number(rankId)) {
+      addMinigameScore(scores, rankTables, typeId, rawScore, opts);
+    }
+  };
   for (const row of rows) {
     let state;
     try { state = JSON.parse(row.data); } catch { continue; }
     const version = Number(state?.version ?? 0);
-    if (row.kind === 'baking') {
+    const actKey = String(row.act_key ?? '');
+    const family = actKey.includes(':') ? actKey.split(':')[0] : String(row.kind ?? '');
+    if (family === 'baking') {
       const cfg = minigameTables.baking?.Version?.byTid?.get(version) ?? minigameTables.baking?.Version?.rows?.[0];
       if (!cfg) continue;
-      addMinigameScore(scores, rankTables, cfg.score_rank_key, state.score);
-      const daily = Number(state.day) === currentDay ? Number(state.daily_score ?? 0) : 0;
-      addMinigameScore(scores, rankTables, cfg.daily_score_rank_key, daily, { allowZero: true });
-    } else if (row.kind === 'mushroom') {
+      addWithTypeMirror(cfg.score_rank_key, state.score);
+      const daily = isSameMinigameDay(state, row.updated_at, currentDay) ? Number(state.daily_score ?? 0) : 0;
+      addWithTypeMirror(cfg.daily_score_rank_key, daily, { allowZero: true });
+    } else if (family === 'mushroom') {
       const cfg = minigameTables.mushroom?.MushroomMonster?.byTid?.get(version) ?? minigameTables.mushroom?.MushroomMonster?.rows?.[0];
-      if (cfg) addMinigameScore(scores, rankTables, cfg.rank_id, state.max_score);
-    } else if (row.kind === 'gopher') {
+      if (cfg) addWithTypeMirror(cfg.rank_id, state.max_score);
+    } else if (family === 'gopher') {
       const cfg = minigameTables.gopher?.BeatGopherVersion?.byTid?.get(version) ?? minigameTables.gopher?.BeatGopherVersion?.rows?.[0];
-      if (cfg) addMinigameScore(scores, rankTables, cfg.rank, state.score);
-    } else if (row.kind === 'triple_match') {
+      if (cfg) addWithTypeMirror(cfg.rank, state.score);
+    } else if (family === 'triple' || family === 'triple_match') {
       const cfg = minigameTables.tripleMatch?.Act?.byTid?.get(version) ?? minigameTables.tripleMatch?.Act?.rows?.[0];
       if (!cfg) continue;
-      addMinigameScore(scores, rankTables, cfg.rank_tid, state.score);
-      const daily = Number(state.day) === currentDay ? Number(state.daily_score ?? state.score ?? 0) : 0;
-      addMinigameScore(scores, rankTables, cfg.rank_day_tid, daily, { allowZero: true });
-    } else if (row.kind === 'monopoly') {
+      addWithTypeMirror(cfg.rank_tid, state.score);
+      const daily = isSameMinigameDay(state, row.updated_at, currentDay) ? Number(state.daily_score ?? state.score ?? 0) : 0;
+      addWithTypeMirror(cfg.rank_day_tid, daily, { allowZero: true });
+    } else if (family === 'monopoly') {
       const cfg = minigameTables.monopoly?.Ver?.byTid?.get(version) ?? minigameTables.monopoly?.Ver?.rows?.[0];
-      if (cfg) addMinigameScore(scores, rankTables, cfg.role_rank, state.score);
-    } else if (row.kind === 'dream_trial') {
+      if (cfg) addWithTypeMirror(cfg.role_rank, state.score);
+    } else if (family === 'dream' || family === 'dream_trial') {
       const cfg = minigameTables.dreamTrial?.Version?.byTid?.get(version) ?? minigameTables.dreamTrial?.Version?.rows?.[0];
-      if (cfg) addMinigameScore(scores, rankTables, cfg.player_rank, state.score);
-    } else if (row.kind === 'homeland') {
+      if (cfg) addWithTypeMirror(cfg.player_rank, state.score);
+    } else if (family === 'homeland') {
       const cfg = minigameTables.homelandAct?.Version?.byTid?.get(version) ?? minigameTables.homelandAct?.Version?.rows?.[0];
-      if (cfg) addMinigameScore(scores, rankTables, cfg.rank_type, state.score ?? state.lv ?? 0);
+      if (cfg) addWithTypeMirror(cfg.rank_type, state.score ?? state.lv ?? 0);
     }
   }
 }
@@ -737,14 +766,20 @@ export function createRankService({
   }
 
   function currentRows(db, rankId, scopeKey = DEFAULT_SCOPE, periodKey = DEFAULT_PERIOD) {
-    return db.prepare(`SELECT e.participant_id,e.server_id,e.value,e.extra,
+    const query = `SELECT e.participant_id,e.server_id,e.value,e.extra,
         COALESCE(r.first_reached_at,0) AS first_reached_at,
         COALESCE(r.source,'migration-snapshot') AS first_reached_source
       FROM rank_entries e
       LEFT JOIN rank_score_reached r
         ON r.rank_id=e.rank_id AND r.scope_key=e.scope_key AND r.period_key=e.period_key
        AND r.participant_id=e.participant_id AND r.value=e.value
-      WHERE e.rank_id=? AND e.scope_key=? AND e.period_key=?`).all(rankId, scopeKey, periodKey);
+      WHERE e.rank_id=? AND e.scope_key=? AND e.period_key=?`;
+    const rows = db.prepare(query).all(rankId, scopeKey, periodKey);
+    if (rows.length || periodKey === DEFAULT_PERIOD) return rows;
+    // Composite queries (e.g. BakingAct daily rank [416, activityDay] ->
+    // periodKey 'composite:2') fall back to authoritative DEFAULT_PERIOD rows
+    // for the same rank type when no per-composite rows have been written yet.
+    return db.prepare(query).all(rankId, scopeKey, DEFAULT_PERIOD);
   }
 
   function rankSorted(rows, rules) {

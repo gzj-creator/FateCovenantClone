@@ -50,3 +50,36 @@
 - 原版表本身的上榜门槛（`min_rank_value >= 1`、`min_valid_score`、`SprintType.condition_limit`）以及交换竞技场机器人占位仍按原版规则保留，未在单人服强行绕过。
 - 尚未有独立权威数据源的活动榜（如公会红包榜、部分小游戏榜、无专属统计字段的限时活动榜）及活动结束自动结算发奖邮件仍需按具体活动逐项补齐。
 - 尚未部署到实时服或进行 APK 真机验收。
+
+---
+
+## 2026-12-06 复发复盘与修复（RK3：蜜雪儿蛋糕小店累计积分 5631/5632 未上榜）
+
+### 现象与触发
+- 用户反馈：蜜雪儿的蛋糕小店（烘焙小屋 `act_id=1101002`，`version=2`）累计积分已达 5631+，但排行榜第一不是自己。
+- 触发接口：`2000`（`RankMgr.ReqRankData`）总榜请求 `[439]` 与日榜复合请求 `[[416, activityDay]]`。
+
+### 证据路径
+- 线上只读 SQLite（`/data/game/realms/1/data/game.local-only.sqlite`）：
+  - `minigame_act_state` 全表记录（含 `baking:1101002`、`dream:1024001`、`monopoly:1039013`、`triple:1017015`、`homeland:1`）的 `kind` 列均为 `'main'`，活动家族前缀保存在 `act_key`（`<family>:<act_id>`）。
+  - 线上 `role_id=1` 行 `baking:1101002`：`score=5632`、`daily_score=3828`、`day=8`（相对开服天数，非纪元日 `gameDayIndex`）、`updated=1796550791`、`updated_at='2026-12-06T09:53:11.000Z'`；而 `rank_entries` 中 `rank_id IN (416, 439, 440, 441, 442)` 为空。
+- 客户端反编译（`BakingActEnterForm.lua.bin` proto 16/18、`BakingActUtil.lua.bin` proto 11-13、`RankTable.Config`）：
+  - `BakingActTable.Version[2]`：`score_rank_key=439`（`Config[439].type=415`），`daily_score_rank_key=440`（`Config[440].type=416`）。
+  - 总榜发送 `[439]`；日榜发送 `[[416, BakingActUtil.GetActivityDay(1101002)]]`，即 `rankId=416`、`periodKey='composite:<day>'`。
+
+### 复发复盘（为何上一轮未拦住）
+1. 上一轮测试手工 `INSERT` 了 `kind='baking'` 与纪元日 `day=dayNow`，未对齐 `minigame-act-service.mjs` 线上真实写入的 `kind='main'`、`act_key='baking:1101002'` 与相对天数 `day=ctx.day`（如 `8`）。
+2. 上一轮仅测了 `2000 [440]`，未测客户端实际发送的复合日榜 `2000 [[416, day]]`（`Config[440].type = 416` 且 `periodKey = 'composite:<day>'`）。
+
+### 根因与修复
+- `personal-server/game/rank-service.mjs`：
+  1. `collectMinigameScores` 改查 `SELECT act_key, kind, data, updated_at`，优先按 `act_key` 冒号前缀解析家族（兼容 `'baking'`/`'triple'`/`'triple_match'`/`'dream'`/`'dream_trial'`/`'monopoly'`/`'mushroom'`/`'gopher'`/`'homeland'`），避免全表 `kind='main'` 漏同步。
+  2. 新增 `isSameMinigameDay(state, row.updated_at, currentDay)`：同时支持纪元日 `state.day === currentDay` 与 `minigame-act-service.mjs` 写入的相对开服天数（`< 10000` 时按 `state.updated` / `row.updated_at` 折算 UTC+8 05:00 业务日），跨日仍自动清零日榜。
+  3. `addWithTypeMirror` 将每个小游戏榜分数同时镜像写入 `Config.tid` 与 `Config.type`（如 `439→415`、`440→416`）。
+  4. `currentRows` 在复合 `periodKey`（如 `composite:2`）尚无分期专属行时回退读取 `DEFAULT_PERIOD` 权威行。
+- `personal-server/test/rank-service.test.mjs`：新增贴合线上真实行格式（`act_key='baking:1101002'`、`kind='main'`、`day=8`、`updated`/`updated_at`）的回归测试，覆盖总榜 `[439]`、复合日榜 `[[416, 2]]` 及跨业务日自动清零。
+
+### 验证等级
+- **组件测试**：`node --test test/rank-service.test.mjs test/boss-rank-services.test.mjs test/item-rankachieve-service.test.mjs` 28/28 通过（0 失败）。
+- **部署与远端冒烟**：待合入 `origin/main` 并部署命运一服后核验。
+- **APK 真机**：待用户验收。

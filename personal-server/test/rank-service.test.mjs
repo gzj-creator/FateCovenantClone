@@ -364,3 +364,47 @@ test('category 4: baking settlement family snapshots rank_entries and enqueues #
   assert.equal(mails[0].roleId, 100001);
   assert.ok(Array.isArray(mails[0].awards) && mails[0].awards.length > 0);
 });
+
+test('baking minigame_act_state (act_key=baking:1101002, kind=main, relative day) syncs total rank 439 and daily composite [416, day]', t => {
+  let clock = Date.parse('2026-12-06T09:53:11Z'); // 17:53:11 UTC+8
+  const fixture = createGameFixture(t, codec, { prefix: 'fc-rank-baking-main-' });
+  const service = createRankService({ codec, store: fixture.store, tables, now: () => clock });
+  const roleId = fixture.store.state().roleId;
+  fixture.store.inspect(db => {
+    db.exec(`CREATE TABLE IF NOT EXISTS minigame_act_state (
+      role_id INTEGER NOT NULL,
+      act_key TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      data TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY(role_id, act_key)
+    )`);
+    db.prepare('INSERT OR REPLACE INTO minigame_act_state VALUES (?,?,?,?,?)').run(
+      roleId,
+      'baking:1101002',
+      'main',
+      JSON.stringify({ act_id: 1101002, version: 2, score: 5632, daily_score: 3828, day: 8, updated: Math.floor(clock / 1000) }),
+      new Date(clock).toISOString()
+    );
+  });
+
+  const totalBoard = unpack(service, 2000, [439], 'rank_to_client');
+  assert.equal(totalBoard.self_rank, 1);
+  assert.equal(totalBoard.self_value, '5632');
+  assert.equal(totalBoard.rank_list.length, 1);
+
+  // BakingActEnterForm queries daily rank with composite [RankTable.Config[440].type, activityDay] = [416, 2].
+  const dailyBoard = unpack(service, 2000, [[416, 2]], 'rank_to_client');
+  assert.equal(dailyBoard.self_rank, 1);
+  assert.equal(dailyBoard.self_value, '3828');
+  assert.equal(dailyBoard.rank_list.length, 1);
+
+  // Next game day: total board keeps 5632, daily composite [416, 2] clears out.
+  clock += 24 * 60 * 60 * 1000;
+  const nextTotal = unpack(service, 2000, [439], 'rank_to_client');
+  assert.equal(nextTotal.self_rank, 1);
+  assert.equal(nextTotal.self_value, '5632');
+  const nextDaily = unpack(service, 2000, [[416, 2]], 'rank_to_client');
+  assert.equal(Number(nextDaily.self_rank ?? 0), 0);
+  assert.equal((nextDaily.rank_list ?? []).length, 0);
+});
