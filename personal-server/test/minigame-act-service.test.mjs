@@ -563,6 +563,103 @@ test('source point trial uses hero star and mastery progress and records the cla
   const state = JSON.parse(rows.data);
   assert.deepEqual(state.hero_task_claims, [101, 102]);
   assert.ok(state.source_point_list.some(entry => Number(entry.tid) === 100264300));
+  // SP1 assertions: raw Core.BitBlock bytes (no 0x83 ETF wrapper), new_bin in res.changes, module 559 sync.
+  const taskBits = Buffer.from(decoded.hero_tasks, 'base64');
+  assert.notEqual(taskBits[0], 0x83, 'hero_tasks must be raw Core.BitBlock bytes, not ETF-wrapped');
+  assert.ok(taskBits[Math.floor(101 / 8)] & (0x80 >> (101 % 8)), 'bit 101 must be set in raw BitBlock');
+  assert.ok((decoded.res?.changes ?? []).some(c => Number(c.tid) === 100264300 && c.new_bin), '110103 must emit pb_source_point new_bin');
+  const mod559 = new Map(world.store.state().modules.value).get(559);
+  assert.ok(mod559?.value?.[0], 'module 559 must be synced');
+});
+
+test('SP2: 110101 accepts 6-slot positional arrays with 0 empty slots, preserves slots on cross-hero transfer, and 110102 emits remove/add new_bin with 0-safe change_list', async t => {
+  const world = setup(t);
+  seed(world.store, [[1040101, 1], [1040201, 1]]);
+  seedCurrency(world.store, 2, 1);
+  setMiniState(world.store, 'source_point:1', {
+    max_uid: 8,
+    source_point_list: [
+      { tid: 100364300, uid: 1 },
+      { tid: 100024300, uid: 2 },
+      { tid: 100404300, uid: 3 },
+      { tid: 100414300, uid: 4 },
+      { tid: 100314300, uid: 5 },
+      { tid: 100314300, uid: 6 },
+      { tid: 100314300, uid: 7 },
+      { tid: 100314300, uid: 8 }
+    ],
+    hero_task_claims: []
+  });
+
+  // Exact real client OneKeyWear payload shape: ["1", "0", "0", "0", "0", "0"]
+  const oneKeyWear = await world.service.decode(110101, codec.pack('pb_source_point_change_req', {
+    change_list: [{ hero_uid: '1040101', changes: [1, 0, 0, 0, 0, 0] }]
+  }));
+  const wearRsp = codec.unpack('pb_source_point_change_rsp', world.service.execute(110101, oneKeyWear).data);
+  const wornHero = wearRsp.hero_list.find(h => String(h.uid) === '1040101');
+  assert.deepEqual(wornHero.source_point_list, ['1', '0', '0', '0', '0', '0']);
+
+  // Equip second instance into slot 2 -> ["1", "2", "0", "0", "0", "0"], then steal uid 1 onto hero 1040201.
+  // Hero 1040101 must keep uid 2 at slot index 1 (["0", "2", "0", "0", "0", "0"]), NOT shift it to index 0!
+  await world.service.execute(110101, await world.service.decode(110101, codec.pack('pb_source_point_change_req', {
+    change_list: [{ hero_uid: '1040101', changes: [1, 2, 0, 0, 0, 0] }]
+  })));
+  const transferRsp = codec.unpack('pb_source_point_change_rsp', world.service.execute(110101, await world.service.decode(110101, codec.pack('pb_source_point_change_req', {
+    change_list: [{ hero_uid: '1040201', changes: [0, 0, 1, 0, 0, 0] }]
+  }))).data);
+  assert.deepEqual(transferRsp.hero_list.find(h => String(h.uid) === '1040101').source_point_list, ['0', '2', '0', '0', '0', '0']);
+  assert.deepEqual(transferRsp.hero_list.find(h => String(h.uid) === '1040201').source_point_list, ['0', '0', '1', '0', '0', '0']);
+
+  // Reopen SQLite and confirm positional 6-slot source_point_list persists in module 10.
+  world.reopen();
+  assert.deepEqual(world.store.read().heroInfo.hero_list.find(h => String(h.uid) === '1040101').source_point_list, ['0', '2', '0', '0', '0', '0']);
+  assert.deepEqual(world.store.read().heroInfo.hero_list.find(h => String(h.uid) === '1040201').source_point_list, ['0', '0', '1', '0', '0', '0']);
+
+  // OneKeyUnWear sends [0, 0, 0, 0, 0, 0].
+  const unwearRsp = codec.unpack('pb_source_point_change_rsp', world.service.execute(110101, await world.service.decode(110101, codec.pack('pb_source_point_change_req', {
+    change_list: [{ hero_uid: '1040201', changes: [0, 0, 0, 0, 0, 0] }]
+  }))).data);
+  assert.deepEqual(unwearRsp.hero_list.find(h => String(h.uid) === '1040201').source_point_list, ['0', '0', '0', '0', '0', '0']);
+
+  // Validation guards: >6 slots, duplicate non-zero uid, unowned uid, mutually exclusive repel pair (100404300/100414300).
+  assert.throws(() => world.service.execute(110101, {
+    change_list: [{ hero_uid: '1040101', changes: [0, 0, 0, 0, 0, 0, 0] }]
+  }), err => err instanceof GameError && err.code === 1);
+  assert.throws(() => world.service.execute(110101, {
+    change_list: [{ hero_uid: '1040101', changes: [1, 1, 0, 0, 0, 0] }]
+  }), err => err instanceof GameError && err.code === 1);
+  assert.throws(() => world.service.execute(110101, {
+    change_list: [{ hero_uid: '1040101', changes: [999, 0, 0, 0, 0, 0] }]
+  }), err => err instanceof GameError && err.code === 1);
+  assert.throws(() => world.service.execute(110101, {
+    change_list: [{ hero_uid: '1040101', changes: [3, 4, 0, 0, 0, 0] }]
+  }), err => err instanceof GameError && err.code === 1);
+
+  // 110102 combine when hero 1040101 holds ["0", "2", "5", "0", "0", "0"] (has 0 empty slots):
+  // must NOT crash on 0 in sourcePointChangeList/sourcePointRemoveFromHeroes, must keep uid 2 at slot index 1,
+  // and must emit per-instance remove (new_num='0') and add (new_num='1') pb_source_point new_bin changes.
+  setMiniState(world.store, 'source_point:1', {
+    max_uid: 9,
+    source_point_list: [
+      { tid: 100024300, uid: 2 },
+      { tid: 100314300, uid: 5 },
+      { tid: 100314300, uid: 6 },
+      { tid: 100314300, uid: 7 },
+      { tid: 100314300, uid: 8 },
+      { tid: 100314300, uid: 9 }
+    ],
+    hero_task_claims: []
+  });
+  setHero(world.store, 1040101, { source_point_list: ['0', '2', '5', '0', '0', '0'] });
+  const combineRsp = codec.unpack('pb_source_point_combine_rsp', world.service.execute(110102, await world.service.decode(110102, codec.pack('pb_source_point_combine_req', {
+    tid: 100334300, source_point_list: [5, 6, 7, 8, 9]
+  }))).data);
+  assert.deepEqual(combineRsp.change_list, [{ hero_uid: '1040101', changes: ['0', '2', '0', '0', '0', '0'] }]);
+  const spChanges = (combineRsp.res?.changes ?? []).filter(c => c.new_bin);
+  assert.equal(spChanges.filter(c => Number(c.new_num ?? 0) === 0 && c.diff_num === '-1').length, 5, '5 consumed instances removed via new_num=0');
+  const added = spChanges.find(c => Number(c.tid) === 100334300 && c.diff_num === '1');
+  assert.ok(added && Number(added.new_num) === 1);
+  assert.deepEqual(codec.unpack('pb_source_point', Buffer.from(added.new_bin, 'base64')), { tid: '100334300', uid: '10' });
 });
 
 test('login synchronisation writes module 92 payloads for running activities', async t => {

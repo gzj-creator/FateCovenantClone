@@ -2301,34 +2301,72 @@ export function createMinigameActService({
       }
     }
     saveState(db, roleId, SOURCE_POINT_KEY, state, at);
+    syncSourcePointModule(model, state);
     return { changes };
   }
+  const SOURCE_POINT_MODULE = 559;
+  const SOURCE_POINT_SLOT_COUNT = Math.max(1, t.sourcePoint.Slot.rows.length);
   function sourcePointTaskBytes(state) {
-    let bits = Buffer.alloc(0);
+    let bits = Buffer.alloc(1);
     for (const tid of state.hero_task_claims) bits = setBit(bits, Number(tid));
-    // The protobuf field carries an ETF binary and encoding must stay inside
-    // the synchronous command transaction. encodeBitBlock is async.
-    return wrapEtfBinary(bits);
+    // SourcePointMgr.GetHeroTaskAward() passes hero_tasks directly to
+    // Core.BitBlock(bytes), not Codec.DecodeErl, so return raw BitBlock bytes.
+    return bits;
+  }
+  function syncSourcePointModule(model, state) {
+    if (!model?.state?.modules?.value) return;
+    const modules = new Map(model.state.modules.value);
+    const depot = codec.pack('pb_source_point_depot', {
+      max_uid: String(state.max_uid ?? '0'),
+      source_point_list: (state.source_point_list ?? []).map(entry => ({
+        tid: String(entry.tid),
+        uid: String(entry.uid)
+      })),
+      hero_tasks: sourcePointTaskBytes(state)
+    });
+    modules.set(SOURCE_POINT_MODULE, {
+      value: [serializedBinary(depot)],
+      improper: false
+    });
+    model.state.modules.value = [...modules];
   }
   function sourcePointChangeList(heroes) {
     return heroes.map(hero => ({
       hero_uid: String(hero.uid),
       changes: (hero.source_point_list ?? []).map(value =>
-        int64(value, 'source point uid', { min: 1n }))
+        int64(value, 'source point uid', { min: 0n }))
     }));
   }
   function sourcePointRemoveFromHeroes(ctx, ids) {
-    const removed = new Set(ids.map(value => int64(value, 'source point uid', { min: 1n })));
+    const removed = new Set(ids
+      .map(value => int64(value, 'source point uid', { min: 0n }))
+      .filter(uid => uid !== '0'));
+    if (!removed.size) return [];
     const changed = new Set();
     for (const hero of ctx.model.heroInfo?.hero_list ?? []) {
       const current = (hero.source_point_list ?? []).map(value =>
-        int64(value, 'source point uid', { min: 1n }));
-      const next = current.filter(uid => !removed.has(uid));
-      if (next.length === current.length) continue;
-      hero.source_point_list = next;
+        int64(value, 'source point uid', { min: 0n }));
+      let dirty = false;
+      const next = current.map(uid => {
+        if (uid !== '0' && removed.has(uid)) {
+          dirty = true;
+          return '0';
+        }
+        return uid;
+      });
+      if (!dirty) continue;
+      hero.source_point_list = next.every(uid => uid === '0') ? [] : next;
       changed.add(hero);
     }
     return [...changed];
+  }
+  function sourcePointRepels(leftTid, rightTid) {
+    const leftCfg = t.sourcePoint.SourcePoint.byTid.get(Number(leftTid));
+    const rightCfg = t.sourcePoint.SourcePoint.byTid.get(Number(rightTid));
+    const leftRepel = Array.isArray(leftCfg?.repel) ? leftCfg.repel : [];
+    const rightRepel = Array.isArray(rightCfg?.repel) ? rightCfg.repel : [];
+    return leftRepel.some(id => Number(id) === Number(rightTid))
+      || rightRepel.some(id => Number(id) === Number(leftTid));
   }
 
   register(110101, {
@@ -2342,10 +2380,25 @@ export function createMinigameActService({
       for (const entry of changes) {
         const hero = sourcePointHero(ctx, entry.hero_uid);
         if (!hero) throw new GameError(1, 'Source point hero is not owned');
-        const ids = (entry.changes ?? []).map(value => int64(value, 'source point uid', { min: 1n }));
+        // Client SourcePointWearLogic (WearOne/UnWear/OneKeyWear/OneKeyUnWear) sends
+        // fixed-position slot arrays (length <= SlotCount=6) where "0" marks an empty slot.
+        const ids = (entry.changes ?? []).map(value => int64(value, 'source point uid', { min: 0n }));
+        if (ids.length > SOURCE_POINT_SLOT_COUNT) {
+          throw new GameError(1, `Source point slot count exceeds ${SOURCE_POINT_SLOT_COUNT}`);
+        }
+        const heroTids = new Set();
         for (const uid of ids) {
-          if (!sourcePointInstance(state, uid)) throw new GameError(1, 'Source point instance is not owned: ' + uid);
+          if (uid === '0') continue;
+          const instance = sourcePointInstance(state, uid);
+          if (!instance) throw new GameError(1, 'Source point instance is not owned: ' + uid);
           if (seen.has(uid)) throw new GameError(1, 'Source point instance is assigned twice: ' + uid);
+          if (heroTids.has(instance.tid)) throw new GameError(1, 'Duplicate source point tid on hero: ' + instance.tid);
+          for (const existingTid of heroTids) {
+            if (sourcePointRepels(existingTid, instance.tid)) {
+              throw new GameError(1, `Mutually exclusive source points on hero: ${existingTid}/${instance.tid}`);
+            }
+          }
+          heroTids.add(instance.tid);
           seen.add(uid);
         }
         targets.set(String(hero.uid), ids);
@@ -2357,6 +2410,7 @@ export function createMinigameActService({
         changed.add(hero);
       }
       saveState(ctx.db, ctx.roleId, SOURCE_POINT_KEY, state, ctx.at);
+      syncSourcePointModule(ctx.model, state);
       return {
         schema: 'pb_source_point_change_rsp', actKey: SOURCE_POINT_KEY,
         value: {
@@ -2392,12 +2446,29 @@ export function createMinigameActService({
       const spent = spend(ctx, [...costs], 'Source point combine');
       const changed = new Set(sourcePointRemoveFromHeroes(ctx, ids));
       const spendIds = new Set(ids);
+      const spChanges = instances.map(instance => ({
+        tid: String(instance.tid),
+        new_num: '0',
+        diff_num: '-1',
+        new_bin: codec.pack('pb_source_point', { tid: String(instance.tid), uid: String(instance.uid) })
+      }));
       state.source_point_list = state.source_point_list.filter(entry => !spendIds.has(String(entry.uid)));
       sourcePointAdd(state, target.tid, 1);
+      const newCount = state.source_point_list.filter(entry => Number(entry.tid) === Number(target.tid)).length;
+      spChanges.push({
+        tid: String(target.tid),
+        new_num: String(newCount),
+        diff_num: '1',
+        new_bin: codec.pack('pb_source_point', { tid: String(target.tid), uid: String(state.max_uid) })
+      });
       saveState(ctx.db, ctx.roleId, SOURCE_POINT_KEY, state, ctx.at);
+      syncSourcePointModule(ctx.model, state);
       return {
         schema: 'pb_source_point_combine_rsp', actKey: SOURCE_POINT_KEY,
-        value: { res: resOf(spent), change_list: sourcePointChangeList([...changed]) }
+        value: {
+          res: resOf({ changes: [...(spent.changes ?? []), ...spChanges] }),
+          change_list: sourcePointChangeList([...changed])
+        }
       };
     })
   });
@@ -2412,16 +2483,32 @@ export function createMinigameActService({
       if (progress < Number(trial.target_count)) throw new GameError(311, 'Source point trial is not complete');
       const awards = awardsOf(trial.award, 'Source point trial award');
       const normal = [];
+      const spChanges = [];
       for (const [tid, count] of awards) {
-        if (t.sourcePoint.SourcePoint.byTid.has(Number(tid))) sourcePointAdd(state, tid, count);
-        else normal.push([tid, count]);
+        if (t.sourcePoint.SourcePoint.byTid.has(Number(tid))) {
+          let newNum = BigInt(state.source_point_list.filter(entry => Number(entry.tid) === Number(tid)).length);
+          for (let index = 0; index < Number(count); index += 1) {
+            sourcePointAdd(state, tid, 1);
+            newNum += 1n;
+            spChanges.push({
+              tid: String(tid), new_num: newNum.toString(), diff_num: '1',
+              new_bin: codec.pack('pb_source_point', { tid: String(tid), uid: String(state.max_uid) })
+            });
+          }
+        } else {
+          normal.push([tid, count]);
+        }
       }
       const granted = grant(ctx, normal, 'Source point trial');
       state.hero_task_claims.push(Number(trial.tid));
       saveState(ctx.db, ctx.roleId, SOURCE_POINT_KEY, state, ctx.at);
+      syncSourcePointModule(ctx.model, state);
       return {
         schema: 'pb_source_point_task_rsp', actKey: SOURCE_POINT_KEY,
-        value: { res: resOf(granted), hero_tasks: sourcePointTaskBytes(state) }
+        value: {
+          res: resOf({ changes: [...(granted.changes ?? []), ...spChanges] }),
+          hero_tasks: sourcePointTaskBytes(state)
+        }
       };
     })
   });
@@ -3700,6 +3787,10 @@ export function createMinigameActService({
         synced.push(actId);
       }
     }
+    store.transaction((model, db) => {
+      const state = sourcePointState({ db, roleId });
+      syncSourcePointModule(model, state);
+    });
     if (synced.length) log({ event: 'minigame_login_synchronized', actIds: synced });
     return synced;
   }
