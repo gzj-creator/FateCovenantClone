@@ -168,10 +168,12 @@ function addExchangedSources(sources, flat, rate, tables, play, attrs) {
     const sourceRow = tables?.AttrType?.get(sourceAttr);
     if (!sourceRow) fail(5, 'Exchanged attribute mapping missing for ' + sourceAttr);
     const exchange = Array.isArray(sourceRow.exchange) ? sourceRow.exchange : [];
-    if (!exchange.length) fail(5, 'Exchanged attribute target missing for ' + sourceAttr);
+    // Direct AttrType rows (e.g. 13 DAMAGE_BONUS, 11 CRIT, 12 CRIT_HARM, 23 REDUCE) have
+    // exchange: [] and map directly to themselves, matching captainFightAttrs().
+    const targets = exchange.length ? exchange : [sourceAttr];
     const value = Number(rawValue ?? 0);
     if (!Number.isFinite(value) || value === 0) continue;
-    for (const rawTarget of exchange) {
+    for (const rawTarget of targets) {
       const targetAttr = Number(rawTarget);
       const targetRow = tables?.AttrType?.get(targetAttr);
       if (!Number.isSafeInteger(targetAttr) || targetAttr <= 0 || !targetRow) {

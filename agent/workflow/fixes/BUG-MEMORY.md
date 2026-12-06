@@ -153,6 +153,7 @@
 
 - `GetHeroStarAddAttrTid` 的参数为星级、品质、升星小段，索引为 `min(star,5)*10000+quality*100+star_progress`，与阵营无关。低星 `*_sum_add` 是累计平值，高星四维是百分比；基础成长除以 100，百分比才除以 10000。必须从原消费者核对参数和单位，禁止仅凭字段名推断。[vell-basic-attack-attributes-20261116.md](vell-basic-attack-attributes-20261116.md)
 - 属性缓存必须包含 `star_progress` 等全部实际贡献字段。回归固定原数值并覆盖阵营独立、小段升星、成长和高星比例，禁止把错误的当前输出写成正确期望。
+- `attribute-service.mjs` 的 `addExchangedSources` 必须对 `exchange: []` 的直接 `AttrType`（全表 103 条，如圣装附带的 `13` 增伤、`11` 暴击、`12` 暴伤、`23` 减伤）回退映射 `[sourceAttr]`，与 `captainFightAttrs` 一致，严禁因 `exchange` 为空抛 `Exchanged attribute target missing` 阻断 `1312/1313/1316/201`。[AT1](attribute-direct-exchange-fallback-20261206.md)
 - GM 数值发布在事务提交后切换属性表并清除已缓存的阵容结果。回归先命中 `1316` 缓存、开战，再发布并复查同一连接的属性、原战报及结算。技能按效果序号改倍率，同号追加动作须保留自己的倍率。 [GM2](hero-number-publish-20261129.md)
 - 属性到主线/PvP 战斗的每次对象转换都要保留基础暴击、暴伤和阵营；明确的 0 不得被职业默认值覆盖。战报复用完整权威战力，不能只拿四维重算。[B2](combat-numeric-projection-20261117.md)
 - 养成测试必须验证扣料后的属性或技能结果；专精等级逐行累计、专精突破只取当前累计行、突破天赋逐级累计，并按 AttrType.exchange 处理聚合属性。[B3](hero-development-attribute-sources-20261117.md)
@@ -263,6 +264,7 @@
 - `RankTable.Config` 到 `RankTable.TypeConfig` 的外键是 `config.type` 而非 `rankId`，且 `max_rank=0` 表示无上限不能截断为 1；冲榜积分道具（`SprintRankTask.rank_score_item`）、小游戏活动积分（`minigame_act_state`，含烘焙小屋 `439-442` 及日榜跨 05:00 清零）与已落地的进度榜须由 `rank-service` 权威同步，世界 Boss `91803` 不得硬编码 `self_rank=0`。[RK1](activity-leaderboard-rules-20261206.md)
 - 星魂圣殿（`SoulTrial`，模块 `141` 双槽 `[pb_soul_trial_role, pb_soul_trial_poker]`）走 `201/207`（`type=71`，`req` 为 ETF 整数 `trialTid` 如 `40001`，`fight_tid` 为 `1710001..1741000`，`stm_data` 为 `pb_soul_trial_fight_rsp`）；须全量提取 `SoulTrialFightTable`（4000 场 `Fight`/`Team`）并在 `soul-trial-service` 独立持久化 4 阵营 `pass_tid` 与按 05:00 业务日恢复的 `left_times`（翻牌日切不得覆盖战斗进度）。[ST1](soul-trial-battle-and-module141-20261206.md)
 - 星魂宝匣（`92201`，模块 `525` `pb_hero_blazon_draw`）客户端已剥离 `DrawTable.Group[3201..3204]`，须使用 `HelpTable.ProbabilityPreviewType[11711..11714]` 的 53 项精确概率池并同步模块 `525`；星魂技能（`88955`，模块 `152`）的 `tid` 缩放为 `100`（`source * 100 + star`，`0..10` 星，0 星为未激活占位行），必须允许从空 `skill_list` 直接激活 1 星并连续升至 10 星，严禁用 `10` 做缩放或要求前置 `star=0` 占位行。[HBZ1](hero-blazon-scroll-and-chest-20261206.md)
+- 圣装分解（`98404`，`LeaderEquipCmd.req_leader_equip_dissolve`）客户端 `LeaderEquipDissolveForm` 发送的是批量 UID 的 ETF 列表（非单 UID），必须原子校验并删除整批，且按 `LeaderEquipTable.DismissConst[1].dis_item`（`514002`）与 `Star[grade*100000+quality*1000+star].dismiss_num + Intensify[tid*1000+intensify_level].dismiss_num` 真实发奖。[LE2](leader-equip-dissolve-batch-20261206.md)
 
 ### 13. 请求延迟与热路径
 

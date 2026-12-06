@@ -272,3 +272,32 @@ test('1316 and 201/207 use Vell original attributes and owned collection fetters
   assert.equal(settlement.err, undefined);
   assert.ok(codec.unpack('pb_fight_settlement_response', Buffer.from(settlement.data, 'base64')).stm);
 });
+
+test('addExchangedSources accepts direct AttrType rows (e.g. 13 DAMAGE_BONUS) without throwing', () => {
+  const base = assembleHeroAttributes({ hero: hero(), heroTables, attributeTables });
+  const withDirect13 = assembleHeroAttributes({
+    hero: hero(),
+    heroTables,
+    attributeTables,
+    leaderEquipHeroAttrs: new Map([[13, 500], [11, 300], [12, 1000], [23, 250]])
+  });
+  assert.ok(withDirect13.power > base.power, 'direct leader-equip attributes must contribute to power');
+  const dmgBonus = withDirect13.sources.find(s => s.play === 'global:leader-equip' && s.displayAttr === 13);
+  assert.ok(dmgBonus, 'attr 13 (DAMAGE_BONUS) must be recorded in source ledger');
+  assert.equal(dmgBonus.key, FIGHT_ATTR.DAMAGE_BONUS);
+  assert.equal(dmgBonus.value, 500);
+  assert.equal(dmgBonus.kind, 'rate');
+
+  // Every valid AttrType row in AttributeTable (direct or exchanged) must be accepted cleanly
+  for (const [tid] of attributeTables.AttrType) {
+    assert.doesNotThrow(
+      () => assembleHeroAttributes({
+        hero: hero(),
+        heroTables,
+        attributeTables,
+        leaderEquipHeroAttrs: new Map([[tid, 100]])
+      }),
+      `AttrType ${tid} must not throw in addExchangedSources`
+    );
+  }
+});
