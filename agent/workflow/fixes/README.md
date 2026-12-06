@@ -140,6 +140,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | HB1 | 天极/超凡图鉴庇护者解锁与圣器图鉴点亮提示配置出错 | [legend-bless-and-artifact-handbook-20261206.md](legend-bless-and-artifact-handbook-20261206.md) | `89802` 支持客户端 `[bookTid, blessHeroTid]` 且按 `IsCanBless` 仅验星级门槛；实现 `37073` 圣器图鉴点亮/升星与模块 50 持久化；21/21 通过，待部署与 APK 验收 |
 | IB1 | 背包一键开启提示配置出错与全量道具支持审计 | [item-box-full-support-20261206.md](item-box-full-support-20261206.md) | 支持被剥离 `lib_range` 的随机池组与 `batch_use_num` 碎片合卡（含一键开启发原始余数 `70→扣60留10`）、`11200`/`401200` 英雄整卡箱及全部可计数道具族（Designated 63/63、Optional 344/344、Suit 8/8）；13/13 通过，已部署命运一服，APK 待验收 |
 | SC2 | 妖灵庭院作物种植点击显示“已过期” | [spirit-courtyard-free-lands-20261206.md](spirit-courtyard-free-lands-20261206.md) | `spiritState` 按亲密度与普通/高级祝福自动补齐 `cost=0` 免费地块（2/4/8/12/16）而不解锁付费地块，兼容 `CropOutput.tid` 种植；43/43 通过，已部署命运一服，APK 待验收 |
+| R4 | 冒险/精英/友情/限定招募 SSR 概率过高 | [recruit-original-rates-20261206.md](recruit-original-rates-20261206.md) | 按原版 `DrawTable.LibWeight[101/102/103/110]` 还原权重（冒险 2.07%、精英 4%、友情 2%、限定 4%）；38/38 通过，已部署命运一服，APK 待验收 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 

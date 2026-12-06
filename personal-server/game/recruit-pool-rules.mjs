@@ -1,15 +1,18 @@
 export const RECRUIT_RULE_VERSION = 2;
 export const NEW_HERO_EXCLUSIVE_GROUP = 'newHeroExclusive';
 
-// Client DrawTable.LibWeight rows retain their top-level weights, but every
-// referenced DrawTable.Group row is empty in the shipped data. Keep the local
-// compatibility matrix explicit and fail closed instead of falling back to all
-// heroes whenever a pool entry is missing.
+// Client DrawTable.LibWeight rows retain their top-level quality weights:
+// - lib=1 (LibWeight 101): R 4720, SR 5000, SSR 205 (sum 9925; 75 reserved for quality 60)
+// - lib=2 (LibWeight 102): R 4600, SR 5000, SSR 400 (sum 10000)
+// - lib=3 (LibWeight 103): R 4800, SR 5000, SSR 200 (sum 10000)
+// - lib=10 (LibWeight 110): R 5600, SR 4000, SSR+UR 400 (350 + 50, sum 10000)
+// Every referenced DrawTable.Group row is empty in the shipped data, so keep
+// hero eligibility explicit and fail closed instead of falling back to all heroes.
 export const RECRUIT_POOL_RULES = Object.freeze({
   1: Object.freeze({
     lib: 1,
     name: 'adventure',
-    qualityWeights: Object.freeze([[30, 5000], [40, 3000], [50, 1500], [60, 500]]),
+    qualityWeights: Object.freeze([[30, 4720], [40, 5000], [50, 205], [60, 75]]),
     eligibleGetWays: Object.freeze([32, 33, 34]),
     excludedHeroGroups: Object.freeze([NEW_HERO_EXCLUSIVE_GROUP]),
     guaranteeSpecial: 1,
@@ -32,7 +35,7 @@ export const RECRUIT_POOL_RULES = Object.freeze({
   2: Object.freeze({
     lib: 2,
     name: 'elite',
-    qualityWeights: Object.freeze([[30, 3500], [40, 4500], [50, 1850], [60, 150]]),
+    qualityWeights: Object.freeze([[30, 4600], [40, 5000], [50, 400], [60, 50]]),
     eligibleGetWays: Object.freeze([32, 33, 34]),
     excludedHeroGroups: Object.freeze([NEW_HERO_EXCLUSIVE_GROUP]),
     guaranteeSpecial: 2,
@@ -55,7 +58,7 @@ export const RECRUIT_POOL_RULES = Object.freeze({
   3: Object.freeze({
     lib: 3,
     name: 'friendship',
-    qualityWeights: Object.freeze([[30, 6200], [40, 2900], [50, 900]]),
+    qualityWeights: Object.freeze([[30, 4800], [40, 5000], [50, 200]]),
     eligibleGetWays: Object.freeze([32, 33, 34]),
     excludedHeroGroups: Object.freeze([NEW_HERO_EXCLUSIVE_GROUP]),
     guaranteeSpecial: 0,
@@ -67,7 +70,7 @@ export const RECRUIT_POOL_RULES = Object.freeze({
   10: Object.freeze({
     lib: 10,
     name: 'new-hero-limit',
-    qualityWeights: Object.freeze([[30, 3800], [40, 3400], [50, 2500], [60, 300]]),
+    qualityWeights: Object.freeze([[30, 5600], [40, 4000], [50, 350], [60, 50]]),
     eligibleGetWays: Object.freeze([32, 33, 34, 77, 91, 100, 502]),
     excludedHeroGroups: Object.freeze([]),
     guaranteeSpecial: 0,

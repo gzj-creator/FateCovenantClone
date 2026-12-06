@@ -98,3 +98,12 @@ test('a pool that excludes a hero group fails closed when the group data is abse
     /Recruitment exclusion group is missing or empty: newHeroExclusive/
   );
 });
+
+test('recruit pool quality weights match shipped DrawTable.LibWeight 101/102/103/110 rates', () => {
+  const restrictions = readRecruitHeroExclusionGroups();
+  const catalog = buildRecruitPoolCatalog(readHeroTables(), { excludedHeroGroups: restrictions.groups });
+  assert.deepEqual(catalog.get(1).rule.qualityWeights, [[30, 4720], [40, 5000], [50, 205]]);
+  assert.deepEqual(catalog.get(2).rule.qualityWeights, [[30, 4600], [40, 5000], [50, 400]]);
+  assert.deepEqual(catalog.get(3).rule.qualityWeights, [[30, 4800], [40, 5000], [50, 200]]);
+  assert.deepEqual(catalog.get(10).rule.qualityWeights, [[30, 5600], [40, 4000], [50, 350], [60, 50]]);
+});
