@@ -2,28 +2,29 @@ import { GameError } from './hero-progression.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readMissionTables } from '../config/mission-tables.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
-import { reportBattle } from './mission-fight-service.mjs';
+import { readEliteMissionFightTables } from '../config/elite-mission-fight-tables.mjs';
+import { reportBattle, requestedTeamIndices } from './mission-fight-service.mjs';
 import { configuredAwards, ensureTables, readModule, writeModule } from './elite-mission-service.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { energyMaxForRole, refreshEnergyResources } from './energy.mjs';
-import { decodeBitBlock, encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
+import { hasBit, rawBitBlock, readRawBitBlock, setBit } from './bit-block.mjs';
 import { BATTLE_RESULT } from './battle-engine.mjs';
 
-// Elite mission (精英任务) battles. The client opens the normal FightScene for
-// both entries: EliteMissionMgr.AttackMission sends pb_fight_request.req =
-// EncodePB('pb_elite_mission_req', { mission_id = <stage tid> }) and
-// EliteMissionMgr.AttackBoss sends the same schema with { boss_id = <boss tid> }.
-// AttackResult then decodes stm.stm_data as pb_elite_mission_back. The report
-// therefore has to carry a replayable action stream (FightCmd 201) and the 207
-// settlement has to commit the elite progress, its rewards and the answer bytes
-// in one transaction.
+// Elite mission (噩梦之旅 / 精英任务) battles. The client opens the normal
+// FightScene for both entries: EliteMissionMgr.AttackMission sends
+// pb_fight_request.req = EncodePB('pb_elite_mission_req', { mission_id }) and
+// EliteMissionMgr.AttackBoss sends { boss_id }. AttackResult then decodes
+// stm.stm_data as pb_elite_mission_back. Normal battles use STM_TYPE_ASYNC (0)
+// and commit on 207; instant-kill battles use STM_TYPE_SYNC (1) and commit on
+// 201 with report.finish = true.
 const WIN = BATTLE_RESULT.WIN;
+const LOSE = BATTLE_RESULT.LOSE;
+const STM_TYPE_SYNC = 1;
 
-// FightTable.Fight rows for elite stages ship as type 6 and elite bosses as
-// type 114 (EliteMission.fight = 15000101, Boss.fight = 15900001). Both type
-// rows have multi_fight_model = 0, settle_type = 0 and max_round = 15, so they
-// are ordinary single fights. pb_fight_report.type selects FightTable.TypeClient
-// on the client, so the report has to advertise the same id as the fight row.
+// FightTable.Fight rows for elite stages ship as type 6; bosses 1..10 ship as
+// type 114 and bosses 11..90 ship as type 6. Both TypeClient rows use
+// multi_fight_model = 0 (MULTI_FIGHT_ORDER). The report advertises the fight
+// row's exact type id so the client selects the matching TypeClient config.
 const STAGE_REPORT_TYPE = 6;
 const BOSS_REPORT_TYPE = 114;
 const CLEAR_CLAIM_TYPE = 'elite_mission_clear';
@@ -68,6 +69,7 @@ export function createEliteMissionBattle({
   store,
   codec,
   tables = readGameTables(),
+  fightTables = readEliteMissionFightTables(),
   missionTables = readMissionTables(),
   attributeTables = readAttributeTables(),
   now = Date.now,
@@ -84,6 +86,16 @@ export function createEliteMissionBattle({
   const stageConfig = id => eliteTable().get(Number(id));
   const progressIndex = info => Number(stageConfig(info?.mission_id)?.index ?? 0);
   const progressChapter = info => Number(stageConfig(info?.mission_id)?.belong_chapter ?? 0);
+  const chapterLastIndex = chapterId => {
+    let max = 0;
+    for (const row of eliteTable().values()) {
+      if (Number(row.belong_chapter) === Number(chapterId)) {
+        const idx = Number(row.index ?? 0);
+        if (idx > max) max = idx;
+      }
+    }
+    return max;
+  };
 
   // EliteMissionTable.Base row 1 owns the challenge price next to the red-dot
   // and boss-power settings of the same screen: cost_item 100012900 (stamina),
@@ -115,7 +127,12 @@ export function createEliteMissionBattle({
       if (!Number.isSafeInteger(fightTid) || fightTid <= 0) throw new GameError(5, 'Elite boss fight configuration is missing');
       const openChapter = Number(boss.open_chapter ?? 0);
       if (!Number.isSafeInteger(openChapter) || openChapter < 0) throw new GameError(5, 'Elite boss chapter gate is not configured');
-      if (openChapter > progressChapter(info)) throw new GameError(5, 'Elite boss is not open');
+      const curChapter = progressChapter(info);
+      if (openChapter > curChapter) throw new GameError(5, 'Elite boss is not open');
+      if (openChapter > 0 && curChapter === openChapter) {
+        const lastIdx = chapterLastIndex(openChapter);
+        if (lastIdx > 0 && progressIndex(info) < lastIdx) throw new GameError(5, 'Elite boss is not open');
+      }
       return {
         kind: 'boss', row: boss, missionId: target.id, fightTid, reportType: BOSS_REPORT_TYPE,
         awards: configuredAwards(boss, 'Elite boss'), claimType: BOSS_CLAIM_TYPE, claimKey: String(target.id)
@@ -143,28 +160,118 @@ export function createEliteMissionBattle({
     };
   }
 
-  // Evidence gap: the shipped configuration carries no elite enemy team.
-  // FightTable.Fight[<fight>].def_team is null in every shipped row (50,630
-  // rows) and EliteMission has no enemy field, so the npc line-up is server
-  // authoritative data that the client bundle does not contain. The deployment
-  // supplies it through enemyProvider(fightTid, row); without it the fight is
-  // refused instead of inventing a line-up.
-  function resolveEnemies(target) {
-    let enemies = null;
-    try {
-      enemies = enemyProvider ? enemyProvider(target.fightTid, target.row) : null;
-    } catch (error) {
-      if (error instanceof GameError) throw error;
+  // Shipped FightTable shards (Fight 1500..1504/1590, Team 1500..1593, Fighter
+  // 150/159) provide all 4,675 elite stage and boss encounters. An explicit
+  // enemyProvider override is honored first for isolated unit tests; when
+  // neither enemyProvider nor fightTables resolves the fight, refuse cleanly.
+  function resolveEncounter(target) {
+    if (enemyProvider) {
+      let enemies = null;
+      try {
+        enemies = enemyProvider(target.fightTid, target.row);
+      } catch (error) {
+        if (error instanceof GameError) throw error;
+        throw new GameError(5, 'Elite mission enemy configuration is missing');
+      }
+      if (!Array.isArray(enemies) || enemies.length === 0 || enemies.length > 6) {
+        throw new GameError(5, 'Elite mission enemy configuration is missing');
+      }
+      const ids = enemies.map(Number);
+      if (ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+        throw new GameError(5, 'Elite mission enemy configuration is missing');
+      }
+      return { mission: { fight: target.fightTid }, enemies: ids, tables: missionTables, fallback: null };
+    }
+    const fight = fightTables?.Fight instanceof Map ? fightTables.Fight.get(target.fightTid) : null;
+    if (!fight || !Array.isArray(fight.def_team) || !fight.def_team.length) {
       throw new GameError(5, 'Elite mission enemy configuration is missing');
     }
-    if (!Array.isArray(enemies) || enemies.length === 0 || enemies.length > 6) {
-      throw new GameError(5, 'Elite mission enemy configuration is missing');
+    return { mission: { fight: target.fightTid }, fight, fightTables, tables: missionTables };
+  }
+
+  function simulateEncounter(model, resolved, mission, request, fightAttributeTables, encounter, heroSkillMultipliers, at) {
+    const defTeams = Array.isArray(encounter.fight?.def_team) ? encounter.fight.def_team : [];
+    if (defTeams.length <= 1) {
+      const battle = reportBattle(codec, model, mission, request, fightAttributeTables, encounter, heroSkillMultipliers, at);
+      const { simulation, ...battleReport } = battle;
+      return {
+        battleList: [battleReport],
+        finalResult: simulation.result,
+        teamCount: 101,
+        rounds: simulation.overRound,
+        actionCount: battleReport.action_list.length,
+        attackerCount: battleReport.atk_brief_lineup.team_list[0].fighter_list.length,
+        enemyCount: battleReport.def_brief_lineup.team_list[0].fighter_list.length
+      };
     }
-    const ids = enemies.map(Number);
-    if (ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
-      throw new GameError(5, 'Elite mission enemy configuration is missing');
+
+    // MULTI_FIGHT_ORDER (multi_fight_model = 0):
+    // - When attacker team count equals defender team count (2v2, 3v3, 4v4
+    //   chapters and bosses 11..30), pair team i vs wave i and require every
+    //   pair to win (stop on first loss so FightReportKit.GetFailTeamIdx points
+    //   to the failing team).
+    // - When counts differ (e.g. bosses 1..10: 1 player team vs 2 boss waves;
+    //   bosses 31..90: 3 player teams vs 4 boss waves), run a sequential
+    //   gauntlet advancing defIdx on win and atkIdx on loss.
+    const atkTeamIds = requestedTeamIndices(model, request, encounter.fight?.lineup ?? 1);
+    if (!atkTeamIds.length) throw new GameError(5, 'Journey lineup is missing');
+    const atkCount = atkTeamIds.length;
+    const defCount = defTeams.length;
+    const battleList = [];
+    let rounds = 0;
+    let actionCount = 0;
+    let finalResult = LOSE;
+
+    if (atkCount === defCount) {
+      finalResult = WIN;
+      for (let i = 0; i < defCount; i += 1) {
+        const atkTeamIndex = atkTeamIds[i];
+        const defTeamIndex = i + 1;
+        const battle = reportBattle(codec, model, mission, request, fightAttributeTables, {
+          ...encounter,
+          atkTeamIndex,
+          defTeamIndex,
+          seedKey: `${resolved.missionId}:${atkTeamIndex}:${defTeamIndex}`
+        }, heroSkillMultipliers, at);
+        const { simulation, ...battleReport } = battle;
+        battleList.push(battleReport);
+        rounds += simulation.overRound;
+        actionCount += battleReport.action_list.length;
+        if (simulation.result !== WIN) {
+          finalResult = simulation.result;
+          break;
+        }
+      }
+    } else {
+      let ai = 0, di = 0;
+      while (ai < atkCount && di < defCount) {
+        const atkTeamIndex = atkTeamIds[ai];
+        const defTeamIndex = di + 1;
+        const battle = reportBattle(codec, model, mission, request, fightAttributeTables, {
+          ...encounter,
+          atkTeamIndex,
+          defTeamIndex,
+          seedKey: `${resolved.missionId}:${atkTeamIndex}:${defTeamIndex}`
+        }, heroSkillMultipliers, at);
+        const { simulation, ...battleReport } = battle;
+        battleList.push(battleReport);
+        rounds += simulation.overRound;
+        actionCount += battleReport.action_list.length;
+        if (simulation.result === WIN) di += 1;
+        else ai += 1;
+      }
+      finalResult = di === defCount ? WIN : LOSE;
     }
-    return ids;
+
+    return {
+      battleList,
+      finalResult,
+      teamCount: atkCount * 100 + defCount,
+      rounds,
+      actionCount,
+      attackerCount: battleList[0]?.atk_brief_lineup?.team_list?.[0]?.fighter_list?.length ?? 0,
+      enemyCount: battleList[0]?.def_brief_lineup?.team_list?.[0]?.fighter_list?.length ?? 0
+    };
   }
 
   function missionBack(info, resolved, res) {
@@ -198,79 +305,18 @@ export function createEliteMissionBattle({
     }
   }
 
-  function start(request, { attributeTables: fightAttributeTables = attributeTables, heroSkillMultipliers } = {}) {
-    const target = parseRequest(codec, request);
-    if (!target) throw new GameError(1, 'Invalid elite mission fight request');
-    const model = store.read();
-    const { info } = readModule(model, codec);
-    const resolved = resolveTarget(info, target);
-    assertStamina(model);
-    const enemies = resolveEnemies(resolved);
-    const encounter = { mission: { fight: resolved.fightTid }, enemies, tables: missionTables, fallback: null };
-    const mission = { missionId: resolved.missionId, bossTid: resolved.kind === 'boss' ? resolved.missionId : 0 };
-    const battle = reportBattle(codec, model, mission, request, fightAttributeTables, encounter, heroSkillMultipliers, now());
-    const { simulation, ...battleReport } = battle;
-    const report = {
-      id: String(++fightIds),
-      tid: String(resolved.fightTid),
-      type: resolved.reportType,
-      atk_role_id: String(model.state.roleId),
-      def_role_id: '0',
-      battle_list: [battleReport],
-      time: String(Math.floor(now() / 1000)),
-      final_result: simulation.result,
-      // FightMgr requests pb_fight_settlement_request (207) only when the report
-      // is unfinished; progress, stamina and rewards are committed there.
-      finish: false,
-      req: request.req,
-      team_count: 101
-    };
-    const preview = missionBack(info, resolved, { changes: [], is_overflow: false });
-    const stm = { result: simulation.result, stm_data: codec.pack('pb_elite_mission_back', preview), exception: false };
-    pending = { ...resolved, result: simulation.result, committed: false };
-    lastSettlement = null;
-    log({
-      event: 'elite_mission_fight_started',
-      kind: resolved.kind,
-      missionId: resolved.missionId,
-      fightTid: resolved.fightTid,
-      reportType: report.type,
-      previousMissionId: Number(info.mission_id ?? 0),
-      settleType: Number(request.stm_type ?? 0),
-      requestFightTid: Number(request.fight_tid ?? 0),
-      enemyCount: enemies.length,
-      attackerCount: battleReport.atk_brief_lineup.team_list[0].fighter_list.length,
-      actionCount: battleReport.action_list.length,
-      rounds: simulation.overRound,
-      result: simulation.result,
-      committed: false
-    });
-    return {
-      value: { stm, mission: info, isBoss: resolved.kind === 'boss', bossTid: mission.bossTid },
-      data: codec.pack('pb_fight_response', { report, rsp: {}, stm }),
-      report
-    };
-  }
-
   function claimed(db, roleId, claimType, claimKey) {
     return Boolean(db.prepare('SELECT 1 FROM reward_claims WHERE role_id=? AND claim_type=? AND claim_key=?')
       .get(roleId, claimType, claimKey));
   }
 
-  async function settlement() {
-    if (!pending) {
-      if (lastSettlement) return lastSettlement;
-      throw new GameError(1, 'No pending elite mission settlement');
-    }
-    if (pending.committed) return lastSettlement;
+  function commitPending(targetPending) {
     const snapshot = readModule(store.read(), codec);
     const expectedMissionId = String(snapshot.info.mission_id ?? '0');
     const expectedBossBin = bytesOf(snapshot.info.boss_bin);
-    // BitBlock encoding is async, so the boss bitmap is prepared before the
-    // transaction and re-checked against the committed value inside it.
     let nextBossBin = null;
-    if (pending.kind === 'boss' && pending.result === WIN && !hasBit(await decodeBitBlock(expectedBossBin), pending.missionId)) {
-      nextBossBin = await encodeBitBlock(setBit(await decodeBitBlock(expectedBossBin), pending.missionId));
+    if (targetPending.kind === 'boss' && targetPending.result === WIN && !hasBit(readRawBitBlock(expectedBossBin), targetPending.missionId)) {
+      nextBossBin = rawBitBlock(setBit(readRawBitBlock(expectedBossBin), targetPending.missionId));
     }
     const committed = store.transaction((model, db) => {
       ensureTables(db);
@@ -287,45 +333,120 @@ export function createEliteMissionBattle({
       });
       let changes = spent.changes;
       let newlyCleared = false, awarded = false;
-      if (pending.result === WIN) {
-        if (pending.kind === 'boss' && nextBossBin) info.boss_bin = nextBossBin;
-        if (pending.kind === 'stage' && pending.index > progressIndex(info)) {
-          info.mission_id = String(pending.missionId);
+      if (targetPending.result === WIN) {
+        if (targetPending.kind === 'boss' && nextBossBin) info.boss_bin = nextBossBin;
+        if (targetPending.kind === 'stage' && targetPending.index > progressIndex(info)) {
+          info.mission_id = String(targetPending.missionId);
           newlyCleared = true;
         }
-        if (!claimed(db, model.state.roleId, pending.claimType, pending.claimKey)) {
+        if (!claimed(db, model.state.roleId, targetPending.claimType, targetPending.claimKey)) {
           db.prepare('INSERT INTO reward_claims VALUES (?,?,?,?)').run(
-            model.state.roleId, pending.claimType, pending.claimKey,
+            model.state.roleId, targetPending.claimType, targetPending.claimKey,
             new Date(Math.floor(now() / 1000) * 1000).toISOString()
           );
-          const reward = grantResources(model, pending.awards, tables);
+          const reward = grantResources(model, targetPending.awards, tables);
           changes = [...changes, ...reward.changes];
           awarded = true;
         }
       }
       writeModule(model, codec, info);
       const res = { changes, is_overflow: false };
-      const back = missionBack(info, pending, res);
-      const stm = { result: pending.result, stm_data: codec.pack('pb_elite_mission_back', back), exception: false };
+      const back = missionBack(info, targetPending, res);
+      const stm = { result: targetPending.result, stm_data: codec.pack('pb_elite_mission_back', back), exception: false };
       const data = codec.pack('pb_fight_settlement_response', { stm });
       return {
-        value: { stm, mission: info, isBoss: pending.kind === 'boss', newlyCleared, awarded, changes },
+        value: { stm, mission: info, isBoss: targetPending.kind === 'boss', newlyCleared, awarded, changes },
         stm,
         data
       };
     });
-    pending.committed = true;
+    targetPending.committed = true;
     lastSettlement = { value: committed.value, data: committed.data };
     log({
       event: 'elite_mission_fight_committed',
-      kind: pending.kind,
-      missionId: pending.missionId,
-      result: pending.result,
+      kind: targetPending.kind,
+      missionId: targetPending.missionId,
+      result: targetPending.result,
       newlyCleared: committed.value.newlyCleared,
       awarded: committed.value.awarded,
       changes: committed.value.changes.length
     });
     return lastSettlement;
+  }
+
+  function start(request, { attributeTables: fightAttributeTables = attributeTables, heroSkillMultipliers } = {}) {
+    const target = parseRequest(codec, request);
+    if (!target) throw new GameError(1, 'Invalid elite mission fight request');
+    const model = store.read();
+    const { info } = readModule(model, codec);
+    const resolved = resolveTarget(info, target);
+    assertStamina(model);
+    const encounter = resolveEncounter(resolved);
+    const mission = { missionId: resolved.missionId, bossTid: resolved.kind === 'boss' ? resolved.missionId : 0 };
+    const at = now();
+    const outcome = simulateEncounter(model, resolved, mission, request, fightAttributeTables, encounter, heroSkillMultipliers, at);
+    const reportType = Number(encounter.fight?.type ?? resolved.reportType);
+    const settleType = Number(request.stm_type ?? 0);
+    const syncSettlement = settleType === STM_TYPE_SYNC;
+    const report = {
+      id: String(++fightIds),
+      tid: String(resolved.fightTid),
+      type: reportType,
+      atk_role_id: String(model.state.roleId),
+      def_role_id: '0',
+      battle_list: outcome.battleList,
+      time: String(Math.floor(at / 1000)),
+      final_result: outcome.finalResult,
+      // FightMgr requests pb_fight_settlement_request (207) only when the report
+      // is unfinished; STM_TYPE_SYNC (1) settles immediately on 201.
+      finish: syncSettlement,
+      req: request.req,
+      team_count: outcome.teamCount
+    };
+    pending = { ...resolved, result: outcome.finalResult, committed: false };
+    lastSettlement = null;
+    let stm;
+    let responseMission = info;
+    if (syncSettlement) {
+      const settled = commitPending(pending);
+      stm = settled.value.stm;
+      responseMission = settled.value.mission;
+    } else {
+      const preview = missionBack(info, resolved, { changes: [], is_overflow: false });
+      stm = { result: outcome.finalResult, stm_data: codec.pack('pb_elite_mission_back', preview), exception: false };
+    }
+    log({
+      event: 'elite_mission_fight_started',
+      kind: resolved.kind,
+      missionId: resolved.missionId,
+      fightTid: resolved.fightTid,
+      reportType: report.type,
+      previousMissionId: Number(info.mission_id ?? 0),
+      settleType,
+      requestFightTid: Number(request.fight_tid ?? 0),
+      battleCount: outcome.battleList.length,
+      teamCount: outcome.teamCount,
+      enemyCount: outcome.enemyCount,
+      attackerCount: outcome.attackerCount,
+      actionCount: outcome.actionCount,
+      rounds: outcome.rounds,
+      result: outcome.finalResult,
+      committed: syncSettlement
+    });
+    return {
+      value: { stm, mission: responseMission, isBoss: resolved.kind === 'boss', bossTid: mission.bossTid },
+      data: codec.pack('pb_fight_response', { report, rsp: {}, stm }),
+      report
+    };
+  }
+
+  async function settlement() {
+    if (!pending) {
+      if (lastSettlement) return lastSettlement;
+      throw new GameError(1, 'No pending elite mission settlement');
+    }
+    if (pending.committed) return lastSettlement;
+    return commitPending(pending);
   }
 
   function exit() {

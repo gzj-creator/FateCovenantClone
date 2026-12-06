@@ -238,8 +238,35 @@ function battleSeed(missionId, fightTid, roleId) {
   return seed || 1;
 }
 
-function requestedMembers(model, request, lineupType = 1) {
-  const wireTeam = (request.loc ?? []).find(team => (team.loc ?? []).length > 0);
+export function requestedTeamIndices(model, request, lineupType = 1) {
+  const wireTeams = (request?.loc ?? [])
+    .filter(team => (team?.loc ?? []).length > 0)
+    .map((team, index) => {
+      const requestedIndex = Number(team.team_id ?? (index + 1));
+      return Number.isSafeInteger(requestedIndex) && requestedIndex > 0 ? requestedIndex : (index + 1);
+    });
+  if (wireTeams.length) return [...new Set(wireTeams)].sort((a, b) => a - b);
+  const preferred = Number.isSafeInteger(Number(lineupType)) && Number(lineupType) > 0 ? Number(lineupType) : 1;
+  const mainTeams = model.playLineups.find(value => Number(value.type) === 1)?.team_list ?? [];
+  const preferredTeams = preferred === 1
+    ? mainTeams
+    : (model.playLineups.find(value => Number(value.type) === preferred)?.team_list ?? []);
+  const savedTeams = (preferredTeams.length ? preferredTeams : mainTeams)
+    .filter(team => (team?.fighter_list ?? []).length > 0);
+  if (!savedTeams.length) return [];
+  return [...new Set(savedTeams.map((team, index) => {
+    const idx = Number(team.team_id ?? (index + 1));
+    return Number.isSafeInteger(idx) && idx > 0 ? idx : (index + 1);
+  }))].sort((a, b) => a - b);
+}
+
+function requestedMembers(model, request, lineupType = 1, requestedTeamIndex = null) {
+  const nonEmptyWireTeams = (request.loc ?? []).filter(team => (team.loc ?? []).length > 0);
+  const wireTeam = requestedTeamIndex
+    ? (nonEmptyWireTeams.find(team => Number(team.team_id ?? 1) === Number(requestedTeamIndex))
+      ?? nonEmptyWireTeams[Number(requestedTeamIndex) - 1]
+      ?? null)
+    : nonEmptyWireTeams[0];
   const preferred = Number.isSafeInteger(Number(lineupType)) && Number(lineupType) > 0 ? Number(lineupType) : 1;
   const mainTeams = model.playLineups.find(value => Number(value.type) === 1)?.team_list ?? [];
   const preferredTeams = preferred === 1
@@ -247,7 +274,7 @@ function requestedMembers(model, request, lineupType = 1) {
     : (model.playLineups.find(value => Number(value.type) === preferred)?.team_list ?? []);
   const savedTeams = preferredTeams.length ? preferredTeams : mainTeams;
   if (wireTeam) {
-    const requestedIndex = Number(wireTeam.team_id ?? 1);
+    const requestedIndex = Number(wireTeam.team_id ?? requestedTeamIndex ?? 1);
     const teamIndex = Number.isSafeInteger(requestedIndex) && requestedIndex > 0 ? requestedIndex : 1;
     const mainSaved = mainTeams.find(team => Number(team.team_id ?? 1) === teamIndex);
     const saved = savedTeams.find(team => Number(team.team_id ?? 1) === teamIndex) ?? mainSaved;
@@ -266,12 +293,17 @@ function requestedMembers(model, request, lineupType = 1) {
       members: wireTeam.loc.map(entry => ({ heroId: String(entry.hero_id), loc: Number(entry.loc), fetterTid: fetters.get(String(entry.hero_id)) ?? 0 }))
     };
   }
-  const lineup = savedTeams[0];
+  const lineup = requestedTeamIndex
+    ? (savedTeams.find(team => Number(team.team_id ?? 1) === Number(requestedTeamIndex)) ?? savedTeams[Number(requestedTeamIndex) - 1])
+    : savedTeams[0];
   if (!lineup) throw new GameError(5, 'Journey lineup is missing');
-  const mainLineup = mainTeams[0];
+  const teamIndex = Number.isSafeInteger(Number(lineup.team_id)) && Number(lineup.team_id) > 0
+    ? Number(lineup.team_id)
+    : (Number.isSafeInteger(Number(requestedTeamIndex)) && Number(requestedTeamIndex) > 0 ? Number(requestedTeamIndex) : 1);
+  const mainLineup = mainTeams.find(team => Number(team.team_id ?? 1) === teamIndex) ?? mainTeams[0];
   const mainFetters = new Map((mainLineup?.fighter_list ?? []).map(entry => [String(entry.hero_id), Number(entry.fetter_tid ?? 0)]));
   return {
-    teamIndex: 1,
+    teamIndex,
     team: lineup,
     members: (lineup.fighter_list ?? []).map(entry => ({
       heroId: String(entry.hero_id),
@@ -365,11 +397,18 @@ function configuredNpcTeam(config, side, attributeTables) {
     attributeTables
   });
   if (!resolved.resolved) throw new GameError(5, 'Mission team configuration missing: ' + resolved.reason);
-  // Multi-wave inheritance needs its own report sequence. Refuse until that
-  // sequence is implemented rather than silently dropping configured teams.
-  if (resolved.teams.length !== 1) throw new GameError(5, 'Mission multi-team battle is not implemented');
+  // Multi-wave inheritance needs its own report sequence. Refuse unless the
+  // caller explicitly selects a 1-based team slice for a multi-team report.
+  const explicitTeamIndex = side === 'def'
+    ? Number(config.defTeamIndex ?? 0)
+    : Number(config.atkTeamIndex ?? 0);
+  const useExplicitTeam = Number.isSafeInteger(explicitTeamIndex) && explicitTeamIndex > 0;
+  if (!useExplicitTeam && resolved.teams.length !== 1) throw new GameError(5, 'Mission multi-team battle is not implemented');
+  const selectedTeamIndex = useExplicitTeam ? explicitTeamIndex : 1;
+  const resolvedTeam = resolved.teams[selectedTeamIndex - 1];
+  if (!resolvedTeam) throw new GameError(5, 'Mission team configuration missing: team-index-out-of-range');
   const team = side === 'atk' ? 1 : 2;
-  return resolved.teams[0].entries.map((entry, index) => {
+  return resolvedTeam.entries.map((entry, index) => {
     const cfg = unitConfig(config.tables, entry.npcTid, FIGHTER_ROLE_NPC);
     if (!cfg.npc) throw new GameError(5, 'Mission NPC configuration missing');
     const values = entry.values;
@@ -384,7 +423,7 @@ function configuredNpcTeam(config, side, attributeTables) {
     return {
       id: (team === 1 ? 101 : 201) + index,
       tid: entry.fighterTid, role: entry.npcTid, role_type: FIGHTER_ROLE_NPC, uid: '0',
-      team, team_index: 1, camp: Number(cfg.hero.camp ?? 0), loc: entry.loc,
+      team, team_index: selectedTeamIndex, camp: Number(cfg.hero.camp ?? 0), loc: entry.loc,
       star: Number(cfg.hero.star ?? 0), level: entry.level, quality: Number(cfg.hero.quality ?? 1),
       hp: maxHp, max_hp: maxHp, enable: true, final_hp: maxHp,
       style: Number(cfg.hero.style), profession: Number(cfg.hero.profession ?? 0),
@@ -426,7 +465,10 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   // preview even references a missing Fighter row (9110202). Keep the actual
   // requested/persisted heroes until a captured tutorial report proves the
   // fixed-ally contract; do not invent an NPC attack team from preview data.
-  const selected = requestedMembers(model, request, encounter ? (config.fight?.lineup ?? 1) : 1);
+  const selected = requestedMembers(model, request, encounter ? (config.fight?.lineup ?? 1) : 1, config.atkTeamIndex ?? null);
+  const defTeamIndex = Number.isSafeInteger(Number(config.defTeamIndex)) && Number(config.defTeamIndex) > 0
+    ? Number(config.defTeamIndex)
+    : 1;
   if (!selected.members.length || selected.members.length > 6) throw new GameError(5, 'Journey lineup size is invalid');
   if (selected.members.some(entry => !Number.isSafeInteger(entry.loc) || entry.loc < 1 || entry.loc > 7)) {
     throw new GameError(5, 'Journey lineup location is invalid');
@@ -549,7 +591,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   }
   const defenders = rawDefenders;
   const fightTid = Number(config.mission.fight ?? 0);
-  const seed = battleSeed(mission.missionId, fightTid, model.state.roleId);
+  const seed = battleSeed(config.seedKey ?? mission.missionId, fightTid, model.state.roleId);
   applyLineupFetters(attackers, attributeTables);
   applyLineupFetters(defenders, attributeTables);
   const combatUnit = unit => ({
@@ -597,7 +639,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     // selects team_index - 1 and FightScene:SetSceneShowContent indexes
     // scene.location_and_camera with def_team_index directly.
     atk_team_index: selected.teamIndex,
-    def_team_index: 1,
+    def_team_index: defTeamIndex,
     fighter_list: fighters,
     action_list: actionList(codec, simulation),
     over_reason: simulation.result,
@@ -611,7 +653,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       physicalDefense: unit.defense, magicDefense: unit.defense
     }, attributeTables)), 0)),
     atk_brief_lineup: brief(selected.teamIndex, attackers),
-    def_brief_lineup: brief(1, defenders)
+    def_brief_lineup: brief(defTeamIndex, defenders)
   };
 }
 

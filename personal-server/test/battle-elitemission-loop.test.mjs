@@ -37,7 +37,7 @@ const heroes = [
 function eliteRequest(payload, extra = {}) {
   return codec.unpack('pb_fight_request', codec.pack('pb_fight_request', {
     fight_tid: extra.fight_tid ?? 0,
-    stm_type: 1,
+    stm_type: extra.stm_type ?? 0,
     req: codec.pack('pb_elite_mission_req', payload),
     loc: [{ team_id: 1, loc: extra.lineup ?? heroes }]
   }));
@@ -71,6 +71,7 @@ function setup(t, options = {}) {
     const battle = createEliteMissionBattle({
       store, codec: battleCodec, tables, missionTables, attributeTables,
       now: () => FIXED_NOW, logger: event => events.push(event),
+      ...(options.fightTables !== undefined ? { fightTables: options.fightTables } : {}),
       enemyProvider: options.enemyProvider === undefined ? WINNING_ENEMIES : options.enemyProvider
     });
     const fight = createMissionFightService({ store, codec, playbackEnabled: true, now: () => FIXED_NOW, eliteBattle: battle });
@@ -181,8 +182,8 @@ test('elite boss clear sets boss_bin and grants the Boss reward once', async t =
   assert.equal(back.is_boss, true);
   assert.equal(back.boss_tid, '1');
   assert.equal(back.mission_info.mission_id, '105');
-  const bits = await decodeEtf(Buffer.from(back.mission_info.boss_bin, 'base64'));
-  const bitBytes = bits?.value?.data ? Buffer.from(bits.value.data) : Buffer.from(bits?.value ?? bits);
+  const bitBytes = Buffer.from(back.mission_info.boss_bin, 'base64');
+  assert.notEqual(bitBytes[0], 0x83, 'boss_bin must be raw Core.BitBlock bytes');
   assert.equal(bitBytes[0] & 0x40, 0x40, 'boss tid 1 sets BitBlock index 1 (MSB-first)');
   assert.deepEqual(claimsOf(env.store, 'elite_mission_boss'), ['1']);
   // Boss.award row 1 is [[2002,5],[25002,2],[101500,200]].
@@ -212,7 +213,7 @@ test('elite battle rejects unknown, locked, closed and unaffordable challenges',
 });
 
 test('a deployment without elite enemy data gets an explicit configuration error', async t => {
-  const env = setup(t, { enemyProvider: null });
+  const env = setup(t, { enemyProvider: null, fightTables: null });
   assert.throws(() => env.fight.execute(201, codec.pack('pb_fight_request', stage(101))), error => error.code === 5 && /enemy configuration is missing/.test(error.message));
   assert.equal(staminaOf(env.store), 120n);
   assert.equal(eliteModule(env.store).mission_id, '0');
@@ -313,7 +314,7 @@ test('gateway drives the elite 87001 -> 201 -> 207 chain on a temporary port', a
   assert.ok(select.data.length > 0);
 
   const start = await request(201, 3, codec.pack('pb_fight_request', {
-    stm_type: 1, req: codec.pack('pb_elite_mission_req', { mission_id: 101 }), loc: [{ team_id: 1, loc: heroes }]
+    stm_type: 0, req: codec.pack('pb_elite_mission_req', { mission_id: 101 }), loc: [{ team_id: 1, loc: heroes }]
   }));
   assert.equal(start.err, undefined);
   const report = codec.unpack('pb_fight_response', Buffer.from(start.data, 'base64')).report;
@@ -329,7 +330,7 @@ test('gateway drives the elite 87001 -> 201 -> 207 chain on a temporary port', a
   const nextStage = await request(87001, 5, encodeEtf([102]));
   assert.equal(nextStage.err, undefined);
   const second = await request(201, 6, codec.pack('pb_fight_request', {
-    stm_type: 1, req: codec.pack('pb_elite_mission_req', { mission_id: 102 }), loc: [{ team_id: 1, loc: heroes }]
+    stm_type: 0, req: codec.pack('pb_elite_mission_req', { mission_id: 102 }), loc: [{ team_id: 1, loc: heroes }]
   }));
   assert.equal(second.err, undefined);
   const secondReport = codec.unpack('pb_fight_response', Buffer.from(second.data, 'base64')).report;
