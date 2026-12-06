@@ -301,6 +301,16 @@ export function createShopService({
     return db ? run(db) : store.inspect(run);
   }
 
+  function buyBackHistory(shopId, auto, today, db = null) {
+    const historyItemId = Number(auto?.buy_history_item ?? 0);
+    const turns = Number(auto?.buy_history_turn ?? 0);
+    if (!historyItemId || turns <= 0) return [];
+    const minDay = today - turns * DAY_SECONDS;
+    return historyBought(shopId, db)
+      .filter(row => row.shop_item_id === historyItemId && row.day >= minDay && row.day < today)
+      .map(row => ({ buy_count: row.buy_count, day: row.day }));
+  }
+
   function shelfOf(shopId, db = null) {
     const roleId = store.read().state.roleId;
     const run = database => database.prepare(
@@ -443,7 +453,7 @@ export function createShopService({
     const day = dayKey(nowSec);
     const counts = buyCounts(shopId, day, db);
     const limitTotal = [...counts.values()].reduce((sum, value) => sum + value, 0);
-    const history = historyBought(shopId, db).map(row => ({ buy_count: row.buy_count, day: row.day }));
+    const history = buyBackHistory(shopId, auto, day, db);
     return codec.pack('pb_shop_auto_refresh', {
       next_refresh_time: day + DAY_SECONDS,
       limit_bought_count: limitTotal,
@@ -610,9 +620,7 @@ export function createShopService({
     // The buy-back purchase counts against the historical day it restores, so its limit is the
     // limit that applied on that day rather than today's.
     const purchased = purchase([requestRecord], { type: 1206, context: request?.context ?? {}, source: 'history', day });
-    const history = store.inspect(db => historyBought(shopId, db)
-      .filter(entry => entry.shop_item_id === shopItemId)
-      .map(entry => ({ buy_count: entry.buy_count, day: entry.day })));
+    const history = store.inspect(db => buyBackHistory(shopId, auto, today, db));
     const value = { shop_id: shopId, items_history_bought: history, res: { changes: purchased.value.changes, is_overflow: false } };
     log({ event: 'shop_buy_history_committed', shopId, shopItemId, day, unitPrice });
     return { value, data: codec.pack('pb_rev_buy_history_item', value), duplicate: purchased.duplicate };

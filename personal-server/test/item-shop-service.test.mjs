@@ -160,11 +160,21 @@ test('settlement returns each purchased period once and survives reopening', t =
 test('buy-back history goods use the configured day window and record the historical day', t => {
   const env = setup(t);
   setResource(env, DIAMOND, 1000);
+  // Buying today's bread (1201) must NOT leak into pb_shop_auto_refresh.items_history_bought
+  // so clients do not show a fake reissue prompt that 1206 rejects with 309.
+  env.service.execute(1201, { shop_id: 207, shop_item_id: 2070101001, count: 1 }, { connection: 'c1', seq: 10 });
+  const todayInfo = env.service.shopInfo(207);
+  const todayAuto = codec.unpack('pb_shop_auto_refresh', todayInfo.items_groups[0].group_data_bin);
+  assert.deepEqual(todayAuto.items_history_bought, []);
+
   const historical = TODAY - 86400;
   const result = env.service.execute(1206, { shop_id: 207, shop_item_id: 2070101001, count: 1, day: historical }, { connection: 'c1', seq: 1 });
   const decoded = codec.unpack('pb_rev_buy_history_item', result.data);
   assert.equal(decoded.shop_id, 207);
   assert.deepEqual(decoded.items_history_bought.map(entry => [Number(entry.day), Number(entry.buy_count)]), [[historical, 1]]);
+  const afterInfo = env.service.shopInfo(207);
+  const afterAuto = codec.unpack('pb_shop_auto_refresh', afterInfo.items_groups[0].group_data_bin);
+  assert.deepEqual(afterAuto.items_history_bought.map(entry => [Number(entry.day), Number(entry.buy_count)]), [[historical, 1]]);
   assert.throws(() => env.service.execute(1206, { shop_id: 207, shop_item_id: 2070101001, count: 1, day: TODAY }, { connection: 'c1', seq: 2 }), isGameError(309));
   assert.throws(() => env.service.execute(1206, { shop_id: 207, shop_item_id: 2070101001, count: 1, day: TODAY - 20 * 86400 }, { connection: 'c1', seq: 3 }), isGameError(309));
   assert.throws(() => env.service.execute(1206, { shop_id: 204, shop_item_id: 2040101001, count: 1, day: historical }, { connection: 'c1', seq: 4 }), isGameError(5));
