@@ -99,3 +99,28 @@
   - 新增 `collectExplorationActScores()` 读取 `exploration_act_state(module='homeland_act')`，按与 `exploration-act-service.mjs` 一致的 5 项幸福值公式（`task_score + favour_intimacy + albumScore + prosperity + rune_happiness`）同步到 `HomelandActTable.Version[act_id % 1000].rank_type`（`402`/`392`）；常驻家园 `homeland:1` 补读 `prosperity ?? level`。
   - 在 `authoritativeScores()` 末尾及 `addWithTypeMirror` 统一采用无碰撞镜像规则：仅当 `!configs.has(typeId) && typeConfigs.has(typeId)` 时镜像 `Config.type`，覆盖全部 42 个动态复合 `TypeConfig` 榜且杜绝跨榜覆盖。
 - `personal-server/test/rank-service.test.mjs`：新增梦中小屋 `1085008` 复合查询 `[[402, 1085008, 1]]` 与 `SwapArena 53 → [[36, 1]]` 安全镜像测试，**29/29 通过**。
+
+---
+
+## 2026-12-06 真机验收发现与修复（RK4：排行榜显示 `[战区4]名字最多6个字` 占位符）
+
+### 现象与触发
+- 用户真机反馈：打开烘焙小屋等排行榜时，界面显示 Unity 预制体默认占位文本 `[战区4]名字最多6个字`。
+- 触发接口：`2000`（`rank_to_client`）返回后，客户端未发起后续 `161`（`PlayerDataMgr.ReqDataListByType`）请求。
+
+### 证据路径
+- 客户端 `RankCommon.lua.bin`（`ParseRankData`）：
+  1. 对 `rank_to_client.rank_list` 的每项执行 `Codec.DecodePB("rank_info", bytes)`（`rank.net.proto.bin`：`1:id, 2:rank_id, 3:rank(uint32), 4:value(uint64), 5:extra(bytes)`）。
+  2. 若 `not string.isEmptyOrNil(rankInfo.extra)`，则对 `rankInfo.extra` 执行 `Codec.DecodeErl(extra)`（Erlang ETF，首字节 `0x83`）。
+  3. 解析完 `rank_list` 后，再通过 `PlayerDataMgr.ReqDataListByType`（命令 `161`）批量拉取角色昵称、头像、头像框等 `pb_player_info`。
+- 服务端旧代码（`rank-service.mjs`）：
+  1. `boardValue()` 错误使用数据库结构 `pb_rank_obj`（`rank.db.proto.bin`：`1:id, 2:value, 3:extra(bytes)`）打包 `rank_list`，导致字段 3 线型冲突（`bytes` vs `uint32 rank`），客户端 `DecodePB("rank_info")` 直接失败并中断渲染。
+  2. `rowInfo()` 将 `pb_player_info`（首字节 `0x08`）写入 `rank_info.extra`，即使外层解码成功也会在客户端 `DecodeErl` 崩溃。
+  3. `playerExtra()` 对已为 base64 字符串的 `role.nick_name` 直接做 UTF-8 `Buffer.from`，导致库内 `extra` 昵称被双重编码。
+
+### 修复与验证
+- `personal-server/game/rank-service.mjs`：
+  - `boardValue()` 改用 `codec.pack('rank_info', rowInfo(row, rankId, index + 1))` 编码 `rank_to_client.rank_list`。
+  - 新增 `rankInfoExtra(raw)`：仅放行首字节为 `0x83` 的合法 Erlang ETF，否则返回空 `Buffer.alloc(0)`，杜绝 `DecodeErl` 崩溃。
+  - `playerExtra()` 对字符串 `role.nick_name` 按 `base64` 解码还原真实 UTF-8 昵称。
+- `personal-server/test/rank-service.test.mjs`：`objs()` 改按客户端真实契约 `rank_info` 解码，新增 `id`/`rank_id`/`rank`/`value`/`extra` 断言；`rank-service` + `boss-rank-services` + `item-rankachieve-service` + `hero-progression` 共 **50/50 通过**。

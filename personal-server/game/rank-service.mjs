@@ -620,10 +620,15 @@ export function createRankService({
 
   function playerExtra(model) {
     const role = model.role ?? {};
+    const nameBytes = Buffer.isBuffer(role.nick_name)
+      ? role.nick_name
+      : typeof role.nick_name === 'string' && role.nick_name.length > 0
+        ? Buffer.from(role.nick_name, 'base64')
+        : Buffer.from(String(role.name ?? ''), 'utf8');
     return codec.pack('pb_player_info', {
       id: String(model.state.roleId),
       server_id: Number(model.state.serverId ?? 1),
-      name: Buffer.isBuffer(role.nick_name) ? role.nick_name : Buffer.from(String(role.nick_name ?? role.name ?? '')),
+      name: nameBytes,
       level: Number(role.level ?? 1),
       figure_simple_info: role.figure_simple_info ?? {},
       vip: Number(role.vip ?? 0),
@@ -853,8 +858,16 @@ export function createRankService({
       });
   }
 
+  function rankInfoExtra(raw) {
+    if (!raw || raw.length === 0) return Buffer.alloc(0);
+    const buf = Buffer.from(raw);
+    // Client RankCommon.ParseRankData passes non-empty rank_info.extra to Codec.DecodeErl
+    // (Erlang ETF, magic byte 0x83). Raw pb_player_info bytes (0x08...) crash DecodeErl.
+    return buf[0] === 0x83 ? buf : Buffer.alloc(0);
+  }
+
   function rowInfo(row, rankId, rank) {
-    return { id: String(row.participant_id), rank_id: String(rankId), rank, value: String(row.value), extra: Buffer.from(row.extra) };
+    return { id: String(row.participant_id), rank_id: String(rankId), rank, value: String(row.value), extra: rankInfoExtra(row.extra) };
   }
 
   function boardValue(rows, rankId, { limit, selfRoleId, rules }) {
@@ -864,9 +877,7 @@ export function createRankService({
     return {
       rank_id: String(rankId), self_rank: selfIndex >= 0 ? selfIndex + 1 : 0,
       self_value: self ? String(self.value) : '0',
-      rank_list: ordered.map(row => codec.pack('pb_rank_obj', {
-        id: String(row.participant_id), value: String(row.value), extra: Buffer.from(row.extra)
-      })),
+      rank_list: ordered.map((row, index) => codec.pack('rank_info', rowInfo(row, rankId, index + 1))),
       extra: Buffer.alloc(0), bubbles: bubbles(), total: String(all.length)
     };
   }

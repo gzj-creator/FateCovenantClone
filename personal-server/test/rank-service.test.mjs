@@ -23,7 +23,7 @@ function unpack(service, type, input, schema) {
 }
 
 function objs(board) {
-  return board.rank_list.map(bytes => codec.unpack('pb_rank_obj', Buffer.from(bytes, 'base64')));
+  return board.rank_list.map(bytes => codec.unpack('rank_info', Buffer.from(bytes, 'base64')));
 }
 
 test('authoritative mission state produces a persistent real rank and survives reopen', t => {
@@ -392,6 +392,12 @@ test('baking minigame_act_state (act_key=baking:1101002, kind=main, relative day
   assert.equal(totalBoard.self_rank, 1);
   assert.equal(totalBoard.self_value, '5632');
   assert.equal(totalBoard.rank_list.length, 1);
+  const firstEntry = objs(totalBoard)[0];
+  assert.equal(firstEntry.id, String(roleId));
+  assert.equal(firstEntry.rank_id, '439');
+  assert.equal(firstEntry.rank, 1);
+  assert.equal(firstEntry.value, '5632');
+  assert.equal(firstEntry.extra ?? '', '');
 
   // BakingActEnterForm queries daily rank with composite [RankTable.Config[440].type, activityDay] = [416, 2].
   const dailyBoard = unpack(service, 2000, [[416, 2]], 'rank_to_client');

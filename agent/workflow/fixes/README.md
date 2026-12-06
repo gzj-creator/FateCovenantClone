@@ -10,7 +10,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 
 | 编号 | 故障 | 本文档 | 本轮结论 |
 |---|---|---|---|
-| RK3 | 蜜雪儿蛋糕小店累计积分 5631+ 未上榜与梦中小屋/同类动态复合榜同步（`2000 [439]` / `[[416, day]]` / `[[402, 1085008, 1]]`） | [activity-leaderboard-rules-20261206.md](activity-leaderboard-rules-20261206.md) | `collectMinigameScores` 改按 `act_key` 前缀路由并兼容相对开服 `day`、`collectExplorationActScores` 同步 `homeland_act` 幸福值至 `402/392`、全量 `authoritativeScores` 仅对 42 个无碰撞 `TypeConfig`-only 榜号镜像 `Config.type` 且复合 `periodKey` 回退 `default`；29/29 通过并部署命运一服，待 APK 真机验收 |
+| RK3 / RK4 | 蜜雪儿蛋糕小店/梦中小屋榜未上榜及真机显示 `[战区4]名字最多6个字` 占位符（`2000` `rank_to_client`） | [activity-leaderboard-rules-20261206.md](activity-leaderboard-rules-20261206.md) | 修复 `collectMinigameScores`/`collectExplorationActScores` 与无碰撞 `TypeConfig` 镜像；`boardValue` 改用 `rank_info`（非 `pb_rank_obj`）编码 `rank_list`、`rankInfoExtra` 仅透传 `0x83` ETF（避免 `DecodeErl` 崩溃）并修复 `playerExtra` 昵称双重编码；50/50 通过并部署命运一服，待 APK 真机验收 |
 | W1 | 余额充值联调 | [wallet-balance.md](wallet-balance.md) | 代码无需改动；组件/临时集成已覆盖，缺用户真实购买与视觉确认 |
 | VC1 / EN2 | 累充宝藏 11 级 `0/2000` 无法领奖（`82701`）与今日消耗体力任务不累计（槽 `40`） | [vip-city-and-stamina-stat-20261206.md](vip-city-and-stamina-stat-20261206.md) | 导出 `VipTable`、接入 `1001900` 发放与幂等回填及 `82701` 重建；`consumeResources` 补写槽 `40/10001290000` 并推 `2000`；50/50 测试通过并上线一服（`29622` 已回填），待 APK 真机验收 |
 | FG2 | 团长装扮穿戴提示“形象不存在”与领取头像框等个性化物品未同步 | [fashion-figure-sync-20261206.md](fashion-figure-sync-20261206.md) | `grantFigure` 补发 `pb_figure_have_info` `new_bin`；`82602/82603` 及启动修复补写 `FigureHead` 位；`1310` 放行装扮/皮肤/头像形象并修复 `gateway` 静默不回包；43/43 测试通过并上线一服（自动解锁 `113308/108608`） |
