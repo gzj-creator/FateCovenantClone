@@ -377,6 +377,32 @@ export function repairLegacyDuplicateHeroCounts(model, tables, codec = defaultCo
   return { changed: repaired.length > 0, repaired };
 }
 
+const FIGURE_HAVE_BYTES_FIELDS = [
+  'stable_head_info',
+  'stable_frame_info',
+  'stable_title_info',
+  'stable_head_red',
+  'stable_frame_red',
+  'stable_title_red',
+  'stable_style_red',
+  'stable_bubble_info',
+  'stable_bubble_red'
+];
+
+export function packFigureHaveInfo(figureHaveInfo, codec) {
+  const source = figureHaveInfo && typeof figureHaveInfo === 'object' ? figureHaveInfo : {};
+  const payload = { ...source };
+  for (const field of FIGURE_HAVE_BYTES_FIELDS) {
+    const value = source[field];
+    if (typeof value === 'string') payload[field] = value.length ? Buffer.from(value, 'base64') : Buffer.alloc(0);
+    else if (Buffer.isBuffer(value)) payload[field] = value;
+    else if (value instanceof Uint8Array) payload[field] = Buffer.from(value);
+    else if (value && typeof value === 'object' && Array.isArray(value.data)) payload[field] = Buffer.from(value.data);
+    else if (value === undefined || value === null) delete payload[field];
+  }
+  return codec.pack('pb_figure_have_info', payload);
+}
+
 function grantFigure(model, id, amount, handler) {
   model.role.figure_have_info ??= {};
   const figure = model.role.figure_have_info;
@@ -581,7 +607,10 @@ export function grantResources(model, awards, tables, options = {}) {
         for (const extraChange of result.extraChanges) changes.push(extraChange);
         continue;
       }
-      case 'figure': newNum = grantFigure(model, id, amount, handler); break;
+      case 'figure':
+        newNum = grantFigure(model, id, amount, handler);
+        changeExtra = { new_bin: packFigureHaveInfo(model.role.figure_have_info, codec) };
+        break;
       case 'relic': newNum = grantRelic(modules, id, amount, codec); break;
       case 'artifact': {
         const result = grantArtifact(model, modules, id, amount, tables, codec);

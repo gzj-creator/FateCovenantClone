@@ -12,6 +12,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 |---|---|---|---|
 | W1 | 余额充值联调 | [wallet-balance.md](wallet-balance.md) | 代码无需改动；组件/临时集成已覆盖，缺用户真实购买与视觉确认 |
 | VC1 / EN2 | 累充宝藏 11 级 `0/2000` 无法领奖（`82701`）与今日消耗体力任务不累计（槽 `40`） | [vip-city-and-stamina-stat-20261206.md](vip-city-and-stamina-stat-20261206.md) | 导出 `VipTable`、接入 `1001900` 发放与幂等回填及 `82701` 重建；`consumeResources` 补写槽 `40/10001290000` 并推 `2000`；50/50 测试通过并上线一服（`29622` 已回填），待 APK 真机验收 |
+| FG2 | 团长装扮穿戴提示“形象不存在”与领取头像框等个性化物品未同步 | [fashion-figure-sync-20261206.md](fashion-figure-sync-20261206.md) | `grantFigure` 补发 `pb_figure_have_info` `new_bin`；`82602/82603` 及启动修复补写 `FigureHead` 位；`1310` 放行装扮/皮肤/头像形象并修复 `gateway` 静默不回包；43/43 测试通过并上线一服（自动解锁 `113308/108608`） |
 | W9b | 代金券付款被龙晶入口抢先 | [voucher-payment-priority-20261205.md](voucher-payment-priority-20261205.md) | 恢复足额券优先；双 ABI、隔离库 `16004`、签名包差异及真机保数据安装通过，确认框待验 |
 | FT1 | 熔岩之塔遮罩卡住、开始挑战无响应 | [peak-tower-fashion-mask-20261205.md](peak-tower-fashion-mask-20261205.md) | 模块 110 时装投影与 `1112` 标量整数已合入主线并上线一服（完整 201/207 与 9005 见 `PT1`） |
 | G1 | 旅途战斗服务器错误 | [mission-fight.md](mission-fight.md) | 开始/退出/结算服务已就绪；APK 实测确认客户端必须播放战报动作流，回放未实现前 201 明确拒绝，未验收 |

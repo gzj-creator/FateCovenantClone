@@ -565,14 +565,30 @@ export function createRoleService(options) {
     });
   }
 
+  function isConfiguredStyle(style) {
+    if (style === 0 || heroTables?.Hero?.has?.(style) === true || tables?.FigureHead?.get?.(style) != null || tables?.Skin?.get?.(style) != null) {
+      return true;
+    }
+    for (const row of tables?.FigureHead?.values?.() ?? []) {
+      if (Number(row?.style) === style) return true;
+    }
+    for (const row of tables?.Fashion?.values?.() ?? []) {
+      if (
+        Number(row?.male_style) === style
+        || Number(row?.female_style) === style
+        || Number(row?.advance_style) === style
+      ) return true;
+    }
+    return false;
+  }
+
   function setFigureStyle(input) {
     const style = firstInt(input);
     if (style === null || style < 0) throw new GameError(1, 'Invalid figure style');
-    const configured = style === 0 || heroTables?.Hero?.has?.(style) === true || tables?.FigureHead?.get?.(style) != null;
-    if (!configured) throw new GameError(420, 'Figure style is not configured');
+    if (!isConfiguredStyle(style)) throw new GameError(420, 'Figure style is not configured');
     return store.transaction(model => {
       ensureFigure(model.role).style_id = String(style);
-      return { value: { style }, data: null };
+      return { value: { style }, data: Buffer.alloc(0) };
     });
   }
 

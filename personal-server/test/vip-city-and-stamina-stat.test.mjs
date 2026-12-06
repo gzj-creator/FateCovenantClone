@@ -134,6 +134,13 @@ test('VIP city recharge score (1001900) backfill, 82701 rebuild, special_award, 
   instance = createGame(directory, { now: () => now });
   assert.equal(instance.store.transaction(model => Number(model.resources.get('1001900')?.num ?? 0)), 29622);
 
+  // Clear seeded stable_head_info/stable_frame_info so we test real unlocking from scratch
+  instance.store.transaction(model => {
+    model.role.figure_have_info ??= {};
+    model.role.figure_have_info.stable_head_info = '';
+    model.role.figure_have_info.stable_frame_info = '';
+  });
+
   const { request } = await connectClient(t, instance);
 
   // Cannot skip 1001 and rebuild 1002 first
@@ -239,4 +246,77 @@ test('stamina consumption updates CountStatistics slot 40 (10001290000), pushes 
   // Now LinearTask 10002 (今日消耗10点体力) can be claimed!
   const afterReply = await request(9010, await encodeEtf(10002));
   assert.equal(afterReply.err, undefined);
+});
+
+test('captain fashion activation (82602) unlocks FigureHead bit in stable_head_info and 1310 accepts fashion style 400013', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-fashion-style-'));
+  let instance = createGame(directory, { now: () => BASE_MS });
+  t.after(async () => {
+    if (instance) await instance.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  // Clear seeded stable_head_info/stable_frame_info so we test real unlocking from scratch
+  instance.store.transaction(model => {
+    model.role.figure_have_info ??= {};
+    model.role.figure_have_info.stable_head_info = '';
+    model.role.figure_have_info.stable_frame_info = '';
+  });
+
+  const { request } = await connectClient(t, instance);
+
+  // Activate fashion 2 (male_style=400013 -> FigureHead 108608, bit 86)
+  const actReply = await request(82602, await encodeEtf(2));
+  assert.equal(actReply.err, undefined);
+  const actRes = codec.unpack('pb_res_to_client', Buffer.from(actReply.data, 'base64'));
+  const headChange = actRes.changes.find(c => String(c.tid) === '108608');
+  assert.ok(headChange?.new_bin?.length, '82602 must return pb_figure_have_info new_bin for unlocked FigureHead 108608');
+  const headHave = codec.unpack('pb_figure_have_info', Buffer.from(headChange.new_bin, 'base64'));
+  const headBits = Buffer.from(headHave.stable_head_info, 'base64');
+  assert.ok((headBits[10] & (0x80 >> 6)) !== 0, 'live new_bin must have FigureHead 108608 bit 86 set');
+
+  // Wear fashion 2
+  const wearReply = await request(82603, await encodeEtf(2));
+  assert.equal(wearReply.err, undefined);
+
+  // Set captain figure style to 400013 via 1310 (must reply immediately, no 420)
+  const styleReply = await request(1310, await encodeEtf(400013));
+  assert.equal(styleReply.err, undefined);
+
+  // Also test VIP city 1003 (frame 201408) returns pb_figure_have_info new_bin with bit 14 set
+  instance.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const login = codec.unpack('res_recharge_login', rawBinary(modules.get(19)));
+    login.total_amount = 2962200;
+    modules.set(19, serializedBinary(codec.pack('res_recharge_login', login)));
+    model.state.modules.value = [...modules];
+  });
+  await instance.close();
+  instance = createGame(directory, { now: () => BASE_MS });
+  const { request: req2 } = await connectClient(t, instance);
+  assert.equal((await req2(82701, await encodeEtf(1001))).err, undefined);
+  assert.equal((await req2(82701, await encodeEtf(1002))).err, undefined);
+  const rebuild1003 = await req2(82701, await encodeEtf(1003));
+  assert.equal(rebuild1003.err, undefined);
+  const res1003 = codec.unpack('pb_res_to_client', Buffer.from(rebuild1003.data, 'base64'));
+  const frameChange = res1003.changes.find(c => String(c.tid) === '201408');
+  assert.ok(frameChange?.new_bin?.length, 'grantFigure must populate pb_figure_have_info new_bin for 201408');
+  const frameHave = codec.unpack('pb_figure_have_info', Buffer.from(frameChange.new_bin, 'base64'));
+  const frameBits = Buffer.from(frameHave.stable_frame_info, 'base64');
+  assert.ok((frameBits[1] & (0x80 >> 6)) !== 0, 'live new_bin must have FigureFrame 201408 bit 14 set');
+  // And 1304 can immediately equip frame 201408
+  const equipFrame = await req2(1304, await encodeEtf([2, 201408]));
+  assert.equal(equipFrame.err, undefined);
+
+  // Verify stable_head_info bit 86 (108608) and style_id='400013' persist on relogin
+  await instance.close();
+  instance = createGame(directory, { now: () => BASE_MS });
+  const roleAfter = instance.store.transaction(model => ({
+    styleId: model.role?.figure_simple_info?.style_id,
+    stableHead: model.role?.figure_have_info?.stable_head_info
+  }));
+  assert.equal(roleAfter.styleId, '400013');
+  const bits = Buffer.from(roleAfter.stableHead, 'base64');
+  // MSB-first BitBlock check for bit 86: byte 10, mask 0x02 (bit 86 = 10*8 + 6 => 0x80 >> 6 = 0x02)
+  assert.ok((bits[10] & (0x80 >> 6)) !== 0, 'FigureHead 108608 bit 86 must be set in stable_head_info');
 });

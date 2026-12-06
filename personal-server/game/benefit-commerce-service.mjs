@@ -1,9 +1,9 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
-import { consumeResources, grantResources } from './resources.mjs';
+import { consumeResources, grantResources, packFigureHaveInfo } from './resources.mjs';
 import { rechargeServerDayNumber } from './recharge-rules.mjs';
 import { gameDayIndex } from './time.mjs';
-import { setBit } from './bit-block.mjs';
+import { hasBit, setBit } from './bit-block.mjs';
 import { createDiamondFundService } from './diamond-fund-service.mjs';
 import { fashionMaxLevel, hasFashionLevelConfig } from './fashion-login.mjs';
 
@@ -283,6 +283,50 @@ export function createBenefitCommerceService({ store, codec, tables, calendar, n
     model.state.modules.value = [...modules];
   }
 
+  function unlockFashionFigureHeads(model, fashionIds) {
+    if (!model?.role || !tables?.Fashion || !tables?.FigureHead) return [];
+    const styles = new Set();
+    const headTids = new Set();
+    for (const rawId of fashionIds) {
+      const fashion = tables.Fashion.get(Number(rawId));
+      if (!fashion) continue;
+      const activeHead = Number(fashion.active_head ?? 0);
+      if (Number.isSafeInteger(activeHead) && activeHead > 0) headTids.add(activeHead);
+      for (const s of [fashion.male_style, fashion.female_style, fashion.advance_style]) {
+        const n = Number(s ?? 0);
+        if (Number.isSafeInteger(n) && n > 0) styles.add(n);
+      }
+    }
+    for (const [tid, row] of tables.FigureHead) {
+      if (styles.has(Number(row?.style ?? 0))) headTids.add(Number(tid));
+    }
+    if (!headTids.size) return [];
+    model.role.figure_have_info ??= {};
+    const rawBits = model.role.figure_have_info.stable_head_info;
+    let bits = typeof rawBits === 'string' && rawBits.length
+      ? Buffer.from(rawBits, 'base64')
+      : (Buffer.isBuffer(rawBits) ? Buffer.from(rawBits) : Buffer.alloc(0));
+    const unlocked = [];
+    for (const tid of headTids) {
+      const bit = Math.floor((Number(tid) - 8) / 100) - 1000;
+      if (!Number.isSafeInteger(bit) || bit < 0 || hasBit(bits, bit)) continue;
+      bits = setBit(bits, bit);
+      unlocked.push(Number(tid));
+    }
+    if (unlocked.length) {
+      model.role.figure_have_info.stable_head_info = bits.toString('base64');
+    }
+    return unlocked;
+  }
+
+  function repairFashionFigureHeads({ model }) {
+    const { data } = readFashionModule(model);
+    const ids = (data.info_list ?? []).map(row => Number(row?.id)).filter(id => Number.isSafeInteger(id) && id > 0);
+    if (!ids.length) return { changed: false, unlocked: [] };
+    const unlocked = unlockFashionFigureHeads(model, ids);
+    return { changed: unlocked.length > 0, unlocked };
+  }
+
   function fashionActivate(input) {
     const fashionId = fashionIdOf(input, false);
     const result = store.transaction(model => {
@@ -297,7 +341,16 @@ export function createBenefitCommerceService({ store, codec, tables, calendar, n
       data.state = setBit(stateBuf, fashionId).toString('base64');
       if (!Number(data.cur_id)) data.cur_id = fashionId;
       writeFashionModule(model, modules, entry, data);
-      return { fashionId, info, res: { changes: [], is_overflow: false } };
+      const unlockedHeads = unlockFashionFigureHeads(model, [fashionId]);
+      const changes = unlockedHeads.length
+        ? [{
+            tid: String(unlockedHeads[0]),
+            new_num: '1',
+            diff_num: '1',
+            new_bin: packFigureHaveInfo(model.role.figure_have_info, codec)
+          }]
+        : [];
+      return { fashionId, info, unlockedHeads, res: { changes, is_overflow: false } };
     });
     log({ event: 'fashion_activated', fashionId });
     return { value: result, data: codec.pack('pb_res_to_client', result.res) };
@@ -312,6 +365,7 @@ export function createBenefitCommerceService({ store, codec, tables, calendar, n
       }
       data.cur_id = fashionId;
       writeFashionModule(model, modules, entry, data);
+      if (fashionId > 0) unlockFashionFigureHeads(model, [fashionId]);
       return { cur_id: fashionId };
     });
     log({ event: 'fashion_worn', fashionId });
@@ -536,6 +590,7 @@ export function createBenefitCommerceService({ store, codec, tables, calendar, n
     execute,
     requestSchema,
     repairVipCityRechargePoints,
+    repairFashionFigureHeads,
     refusals: REFUSALS,
     commands: BENEFIT_COMMANDS
   };

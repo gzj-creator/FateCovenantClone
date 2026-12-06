@@ -1096,6 +1096,10 @@ export function createLocalGame({
     ? store.transaction(model=>benefitCommerce.repairVipCityRechargePoints({model}))
     : { changed: false, granted: 0 };
   if(vipCityScoreRepair.changed) logger({event:'vip_city_recharge_points_repaired',granted:vipCityScoreRepair.granted,expectedTotal:vipCityScoreRepair.expectedTotal,ownedAfter:vipCityScoreRepair.ownedAfter});
+  const fashionHeadRepair=store.hasRoles()
+    ? store.transaction(model=>benefitCommerce.repairFashionFigureHeads({model}))
+    : { changed: false, unlocked: [] };
+  if(fashionHeadRepair.changed) logger({event:'fashion_figure_heads_repaired',unlocked:fashionHeadRepair.unlocked});
   const actShop=createActShopService({store,codec,tables,actShopTables:readActShopTables(),calendar,now:clock,logger});
   const tasks=createTaskService({store,codec,tables,logger});
   const everyTasks=createEveryTaskService({store,codec,tables,now:clock,logger});
@@ -2213,7 +2217,7 @@ export function createLocalGame({
             setFirstWeekActivityId(result.value.firstWeekActivityId);
           }
           if (result?.etfTerm !== undefined) send(seq, await encodeEtf(result.etfTerm));
-          else if (result?.data) send(seq, result.data);
+          else send(seq, result?.data ?? Buffer.alloc(0));
           log({ event: 'role_support_command_committed', type, seq });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;
