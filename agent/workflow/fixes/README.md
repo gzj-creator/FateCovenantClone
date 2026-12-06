@@ -175,6 +175,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | SC2 | 妖灵庭院作物种植点击显示“已过期” | [spirit-courtyard-free-lands-20261206.md](spirit-courtyard-free-lands-20261206.md) | `spiritState` 按亲密度与普通/高级祝福自动补齐 `cost=0` 免费地块（2/4/8/12/16）而不解锁付费地块，兼容 `CropOutput.tid` 种植；43/43 通过，已部署命运一服，APK 待验收 |
 | R4 | 冒险/精英/友情/限定招募 SSR 概率过高 | [recruit-original-rates-20261206.md](recruit-original-rates-20261206.md) | 按原版 `DrawTable.LibWeight[101/102/103/110]` 还原权重（冒险 2.07%、精英 4%、友情 2%、限定 4%）；38/38 通过，已部署命运一服，APK 待验收 |
 | R5 | 设置自选冒险者完成选择显示“已达上限” | [recruit-wish-unlock-20261206.md](recruit-wish-unlock-20261206.md) | 精英招募 `lib=2` 心愿按 `FunOpen 1243`（`adventure>=30`）随池开放 SSR 槽 1/2、UR 槽 3 独立校 `elite>=100`（`419271000003`）；冒险招募 `lib=1` 改按 `adventure>=100` 与 `NormalDrawWishCell`（`955132601228/306289200002/955132601241`）并允许 `642` 提交全 3 槽；75/75（含临时 TCP）通过，已部署命运一服，APK 待验收 |
+| R6 | 精英招募招募次数领奖进度没有增加 | [recruit-draw-achieve-20261206.md](recruit-draw-achieve-20261206.md) | 修正 `TID_COUNT_DRAW_ACHIEVE` 为 `76`（`75` 为全服招募 `TID_COUNT_SERVER_HERO_DRAW`），模块 21 槽 49 与 `2000` 实时推送均按 `id = String(lib)` 同步并在 `909103` 自动回填存量抽数；`662` 改按 `lib=2` 抽数校验并修复 `Core.BitBlock` 0-based 偏移（`libTid % 1000`）；64/64 组件 + 2/2 临时 TCP 通过，待上线命运一服与 APK 验收 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 

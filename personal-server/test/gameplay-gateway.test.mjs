@@ -416,7 +416,8 @@ test('gateway serves mission fights, box opening and activity reads on a tempora
   assert.equal(achievementStatistics.type, 2000);
   const achievementPush = codec.unpack('pb_count_statics_send_list', Buffer.from(achievementStatistics.data, 'base64'));
   assert.equal(achievementPush.data_list.length, 1);
-  assert.equal(achievementPush.data_list[0].stat_tid, 75);
+  assert.equal(achievementPush.data_list[0].stat_tid, 76);
+  assert.deepEqual(achievementPush.data_list[0].expand_id_list, ['1']);
 
   // Demigod resident recruitment buys a ticket first. The client then emits
   // 601/draw_lib=226 for the actual draw and animation path.
@@ -1275,4 +1276,111 @@ test('gateway accepts 642 elite wish at 41 adventure draws and 3-slot adventure 
     reloginDrawInfo.recruit_list.find(row => Number(row.draw_lib) === 1).wish_hero_list.map(item => item.tid),
     ['1030601', '3030501', '4030601']
   );
+});
+
+test('gateway syncs elite draw achievement stat 76 in module 21 slot 49, pushes live updates on 601, and persists 662 BitBlock claims', { timeout: 30000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-draw-achieve-tcp-'));
+  const openedAt = Date.parse('2026-11-21T05:00:00+08:00') / 1000;
+  const game = createLocalGame({
+    databasePath: path.join(dir, 'game.sqlite'),
+    statePath: path.join(dir, 'absent.json'),
+    capturePath,
+    freshAccount: true,
+    serverOpenedAt: openedAt,
+    now: () => Date.parse('2026-12-06T07:15:00Z'),
+    verifySession: (uid, token) => uid === 'local-user' && token === 'test-session',
+    logger: () => {}
+  });
+  const sockets = [];
+  t.after(async () => {
+    for (const s of sockets) s.destroy();
+    await game.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const address = await game.listen(0);
+
+  const openSession = async () => {
+    const socket = net.connect(address.port, '127.0.0.1');
+    sockets.push(socket);
+    const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 });
+    const queue = [], waiters = [];
+    socket.on('data', chunk => {
+      for (const data of decoder.push(chunk)) {
+        if (waiters.length) waiters.shift()(data);
+        else queue.push(data);
+      }
+    });
+    const next = () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Gateway response timeout')), 12000);
+      waiters.push(data => { clearTimeout(timer); resolve(data); });
+    });
+    const send = payload => socket.write(encodeGameFrame(payload));
+    await once(socket, 'connect');
+    send(Buffer.from('verify'));
+    const parsed = parseServerChallenge(await next()), key = 'ClientKey1234567';
+    send(Buffer.concat([Buffer.from(key), localAesBeforeFinal(parsed.clientVerify, key, HANDSHAKE_FIXED_IV, { profile: LOCAL_AES_PROFILE }), parsed.rawFlags, Buffer.from('1.55.090365')]));
+    const requestWithPushes = async (type, seq, data) => {
+      send(codec.pack('pb_c2s', { type, seq, data }));
+      const pushes = [];
+      let frame;
+      while (true) {
+        frame = codec.unpack('pb_s2c', await next());
+        if (frame.seq === seq) return { frame, pushes };
+        pushes.push(frame);
+      }
+    };
+    const { frame: login } = await requestWithPushes(909103, 1, codec.pack('login', { server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: '' }));
+    return { socket, next, requestWithPushes, loginDecoded: await decodeEtf(Buffer.from(login.data, 'base64')) };
+  };
+
+  // Seed historical counts (lib 1 = 111, lib 2 = 80) before login to verify login backfill of module 21 slot 49.
+  game.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const mod10 = modules.get(10);
+    const drawInfo = codec.unpack('pb_hero_draw_info', Buffer.from(mod10.value[2].value.data));
+    drawInfo.recruit_list.find(row => Number(row.draw_lib) === 1).draw_count = 111;
+    drawInfo.recruit_list.find(row => Number(row.draw_lib) === 2).draw_count = 80;
+    mod10.value[2] = serializedBinary(codec.pack('pb_hero_draw_info', drawInfo));
+    model.state.modules.value = [...modules];
+    grantResources(model, [[3002, 10]], readGameTables());
+  });
+
+  const session1 = await openSession();
+  const readMod21Slot49 = decoded => {
+    const modList = decoded[2].value ?? decoded[2];
+    const mod21 = modList.find(entry => Number(entry[0]) === 21);
+    const slots = mod21[1].value ?? mod21[1];
+    return codec.unpack('pb_count_statics_data', Buffer.from(slots[49].value ?? slots[49]));
+  };
+  const beforeStat76 = readMod21Slot49(session1.loginDecoded);
+  assert.equal(Number(beforeStat76.list.find(row => Number(row.id) === 2).total), 80);
+
+  // Pull 10x on elite (lib 2): verify live 2000 push carries stat_tid=76, expand_id_list=['2'], total=90.
+  const { frame: drawRsp } = await session1.requestWithPushes(601, 10, codec.pack('pb_draw_hero', { draw_lib: 2, point_draw_num: 10 }));
+  assert.equal(drawRsp.err, undefined);
+  const push1 = codec.unpack('pb_s2c', await session1.next());
+  const push2 = codec.unpack('pb_s2c', await session1.next());
+  const statPushes = [push1, push2]
+    .filter(p => p.type === 2000)
+    .flatMap(p => codec.unpack('pb_count_statics_send_list', Buffer.from(p.data, 'base64')).data_list);
+  const achievePush = statPushes.find(item => Number(item.stat_tid) === 76);
+  assert.ok(achievePush);
+  assert.deepEqual(achievePush.expand_id_list, ['2']);
+  assert.equal(Number(achievePush.data.list.find(row => Number(row.id) === 2).total), 90);
+
+  // Claim 2001 (20 draws) and 2002 (40 draws) via 662 and verify Core.BitBlock persistence on relogin.
+  const { frame: claim1 } = await session1.requestWithPushes(662, 11, await encodeEtf([2001]));
+  assert.equal(claim1.err, undefined);
+  const { frame: claim2 } = await session1.requestWithPushes(662, 12, await encodeEtf([2002]));
+  assert.equal(claim2.err, undefined);
+  session1.socket.destroy();
+
+  const session2 = await openSession();
+  const afterStat76 = readMod21Slot49(session2.loginDecoded);
+  assert.equal(Number(afterStat76.list.find(row => Number(row.id) === 2).total), 90);
+  const modList2 = session2.loginDecoded[2].value ?? session2.loginDecoded[2];
+  const mod10Slots2 = (modList2.find(entry => Number(entry[0]) === 10)[1].value ?? modList2.find(entry => Number(entry[0]) === 10)[1]);
+  const drawInfo2 = codec.unpack('pb_hero_draw_info', Buffer.from(mod10Slots2[2].value ?? mod10Slots2[2]));
+  const achieveRow = drawInfo2.achieve_list.find(row => Number(row.tid) === 2);
+  assert.equal(Buffer.from(achieveRow.award_state, 'base64')[0], 0x60);
 });

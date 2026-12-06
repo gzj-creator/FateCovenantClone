@@ -529,53 +529,82 @@ test('draw statistics backfill historical counts and publish both draw and achie
   let statistics = statisticsData(env, 1);
   assert.equal(Number(statistics.list.find(row => Number(row.id) === 1).total), 5);
   assert.equal(Number(statistics.list.find(row => Number(row.id) === 2).total), 61);
+  // TID_COUNT_DRAW_ACHIEVE = 76 is a non-custom E_ROLE statistic (module 21 slot 49),
+  // keyed by draw_lib so DrawAchievementMgr.GetAchievementDrawCount(2) reads id="2".
+  let achieveStats = statisticsData(env, 76);
+  assert.equal(Number(achieveStats.list.find(row => Number(row.id) === 1).total), 5);
+  assert.equal(Number(achieveStats.list.find(row => Number(row.id) === 2).total), 61);
 
   env.seed(2002, 10);
-  const result = env.service.execute(601, { draw_lib: 1, point_draw_num: 2 });
+  env.seed(3002, 10);
+  let result = env.service.execute(601, { draw_lib: 1, point_draw_num: 2 });
   assert.equal(result.pushes.length, 2);
   assert.equal(result.pushes[0].type, 2000);
-  const pushed = (await statisticsPush(result.pushes[0])).data_list[0];
+  let pushed = (await statisticsPush(result.pushes[0])).data_list[0];
   assert.equal(pushed.stat_tid, 1);
   assert.deepEqual(pushed.expand_id_list, ['1']);
   assert.equal(Number(pushed.data.list.find(row => Number(row.id) === 1).total), 7);
-  const achievementPush = (await statisticsPush(result.pushes[1])).data_list[0];
-  assert.equal(achievementPush.stat_tid, 75);
-  assert.equal(achievementPush.data.list.reduce((sum, row) => sum + Number(row.total), 0), 68);
-  assert.equal(Number(statisticsTid75(await customStatistics(env)).list[0].total), 68);
+  let achievementPush = (await statisticsPush(result.pushes[1])).data_list[0];
+  assert.equal(achievementPush.stat_tid, 76);
+  assert.deepEqual(achievementPush.expand_id_list, ['1']);
+  assert.equal(Number(achievementPush.data.list.find(row => Number(row.id) === 1).total), 7);
+  assert.equal(Number(achievementPush.data.list.find(row => Number(row.id) === 2).total), 61);
+
+  // Pulling on elite (lib 2) increments both stat_tid 1 and stat_tid 76 with expand_id_list=['2'].
+  result = env.service.execute(601, { draw_lib: 2, point_draw_num: 10 });
+  assert.equal(result.pushes.length, 2);
+  pushed = (await statisticsPush(result.pushes[0])).data_list[0];
+  assert.equal(pushed.stat_tid, 1);
+  assert.deepEqual(pushed.expand_id_list, ['2']);
+  assert.equal(Number(pushed.data.list.find(row => Number(row.id) === 2).total), 71);
+  achievementPush = (await statisticsPush(result.pushes[1])).data_list[0];
+  assert.equal(achievementPush.stat_tid, 76);
+  assert.deepEqual(achievementPush.expand_id_list, ['2']);
+  assert.equal(Number(achievementPush.data.list.find(row => Number(row.id) === 2).total), 71);
+  assert.equal(Number(statisticsTid75(await customStatistics(env)).list[0].total), 78);
 
   env.reopen();
   statistics = statisticsData(env, 1);
   assert.equal(Number(statistics.list.find(row => Number(row.id) === 1).total), 7);
-  assert.equal(Number(statistics.list.find(row => Number(row.id) === 2).total), 61);
-  assert.equal(Number(statisticsTid75(await customStatistics(env)).list[0].total), 68);
+  assert.equal(Number(statistics.list.find(row => Number(row.id) === 2).total), 71);
+  achieveStats = statisticsData(env, 76);
+  assert.equal(Number(achieveStats.list.find(row => Number(row.id) === 1).total), 7);
+  assert.equal(Number(achieveStats.list.find(row => Number(row.id) === 2).total), 71);
+  assert.equal(Number(statisticsTid75(await customStatistics(env)).list[0].total), 78);
 });
 
-test('draw achievement awards validate progress, persist their bit state and reject duplicate claims', t => {
+test('draw achievement awards validate elite progress, persist Core.BitBlock bits and reject duplicate claims', t => {
   const env = setup(t);
-  setDrawCounts(env, { 1: 20 });
+  // Adventure draws alone do not satisfy DrawAchievementAward[2] (elite recruitment).
+  setDrawCounts(env, { 1: 111, 2: 0 });
+  rejected(() => env.service.execute(662, [2001]), 305);
+
+  setDrawCounts(env, { 1: 111, 2: 20 });
   rejected(() => env.service.execute(662, [2002]), 305);
   let response = codec.unpack('pb_res_to_client', env.service.execute(662, [2001]).data);
   assert.deepEqual(response.changes.map(change => [change.tid, change.diff_num]), [['391002', '400']]);
   let achievement = drawInfo(env).achieve_list.find(row => Number(row.tid) === 2);
-  assert.deepEqual([...Buffer.from(achievement.award_state, 'base64')], [0x80]);
+  // Core.BitBlock is zero-based MSB-first: index 1 (2001 % 1000) sets bit 1 = 0x40.
+  assert.equal(Buffer.from(achievement.award_state, 'base64')[0], 0x40);
 
-  setDrawCounts(env, { 1: 40 });
+  setDrawCounts(env, { 1: 111, 2: 40 });
   response = codec.unpack('pb_res_to_client', env.service.execute(662, [2002]).data);
   assert.deepEqual(response.changes.map(change => [change.tid, change.diff_num]), [['392002', '10']]);
   achievement = drawInfo(env).achieve_list.find(row => Number(row.tid) === 2);
-  assert.deepEqual([...Buffer.from(achievement.award_state, 'base64')], [0xc0]);
+  // Bits 1 and 2 set: 0x40 | 0x20 = 0x60.
+  assert.equal(Buffer.from(achievement.award_state, 'base64')[0], 0x60);
   rejected(() => env.service.execute(662, [2001]), 305);
   rejected(() => env.service.execute(662, [9999]), 5);
 
   env.reopen();
   achievement = drawInfo(env).achieve_list.find(row => Number(row.tid) === 2);
-  assert.deepEqual([...Buffer.from(achievement.award_state, 'base64')], [0xc0]);
+  assert.equal(Buffer.from(achievement.award_state, 'base64')[0], 0x60);
   rejected(() => env.service.execute(662, [2002]), 305);
 });
 
 test('draw achievement encoding failure rolls back reward and claim state', t => {
   const env = setup(t);
-  setDrawCounts(env, { 1: 20 });
+  setDrawCounts(env, { 2: 20 });
   const before = env.store.state();
   const failing = {
     ...codec,

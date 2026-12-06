@@ -1,7 +1,7 @@
 import { encodeEtfBinaryList, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { activityRows, readActivityTables } from '../config/draw-activities-tables.mjs';
 import { readRecruitHeroExclusionGroups } from '../config/recruit-hero-groups.mjs';
-import { setBit } from './bit-block.mjs';
+import { hasBit, setBit } from './bit-block.mjs';
 import { GameError } from './hero-progression.mjs';
 import { gameDay, gameDayIndex } from './time.mjs';
 import {
@@ -28,7 +28,8 @@ const n = value => Number(value ?? 0);
 const DAY_SECONDS = 86400;
 const STATISTICS_MODULE = 21;
 const TID_COUNT_DRAW = 1;
-const TID_COUNT_DRAW_ACHIEVE = 75;
+const TID_COUNT_SERVER_HERO_DRAW = 75;
+const TID_COUNT_DRAW_ACHIEVE = 76;
 const ACHIEVEMENT_AWARD_TID = 2;
 const ACHIEVEMENT_AWARD_INTERVAL = 1000;
 const DEMIGOD_DRAW_NORMAL_TID = 1;
@@ -128,23 +129,15 @@ function achievementAwardIndex(awardLib) {
 function hasAchievementAward(awardState, awardLib) {
   const index = achievementAwardIndex(awardLib);
   if (index < 1) return false;
-  const bytes = Buffer.from(awardState ?? '', 'base64');
-  const byte = Math.floor((index - 1) / 8);
-  return byte < bytes.length && (bytes[byte] & (0x80 >> ((index - 1) % 8))) !== 0;
+  // DrawAchievementMgr.IsAchievementAwardGot passes awardLib % 1000 directly to
+  // Core.BitBlock:Get(index), which is zero-based and MSB-first.
+  return hasBit(Buffer.from(awardState ?? '', 'base64'), index);
 }
 
 function setAchievementAward(awardState, awardLib) {
   const index = achievementAwardIndex(awardLib);
   if (index < 1) throw new Error('Invalid draw achievement award index');
-  const current = Buffer.from(awardState ?? '', 'base64');
-  const byte = Math.floor((index - 1) / 8);
-  let bytes = current;
-  if (current.length <= byte) {
-    bytes = Buffer.alloc(byte + 1);
-    current.copy(bytes);
-  }
-  bytes[byte] |= 0x80 >> ((index - 1) % 8);
-  return bytes;
+  return setBit(Buffer.from(awardState ?? '', 'base64'), index);
 }
 
 function recruitDefaults(lib, recordTid = lib) {
@@ -252,7 +245,10 @@ export function createRecruitService({
   const roleStatistics = [...tables.CountStatistics.values()]
     .filter(row => !row.custom_login && Number(row.type) === 0);
   const drawStatisticsSlot = roleStatistics.findIndex(row => Number(row.tid) === TID_COUNT_DRAW) + 1;
-  if (drawStatisticsSlot <= 0) throw new Error('Recruitment statistics configuration is missing');
+  const drawAchieveStatisticsSlot = roleStatistics.findIndex(row => Number(row.tid) === TID_COUNT_DRAW_ACHIEVE) + 1;
+  if (drawStatisticsSlot <= 0 || drawAchieveStatisticsSlot <= 0) {
+    throw new Error('Recruitment statistics configuration is missing');
+  }
   const customStatistics = [...tables.CountStatistics.values()].filter(row => row.custom_login);
   const achievementAward = heroTables.DrawAchievementAward.get(ACHIEVEMENT_AWARD_TID);
   if (!achievementAward || !Array.isArray(achievementAward.award_lib)) {
@@ -399,11 +395,11 @@ export function createRecruitService({
     model.state.modules.value = [...state.modules];
   }
 
-  function updateDrawStatistics(model, modules, lib, count, seconds, minimum = null) {
+  function updateCountStatistics(model, modules, slot, lib, count, seconds, minimum = null) {
     const statisticsModule = modules.get(STATISTICS_MODULE);
     if (!statisticsModule || !Array.isArray(statisticsModule.value)) fail(5, 'Statistics module is missing');
-    while (statisticsModule.value.length <= drawStatisticsSlot) statisticsModule.value.push(serializedBinary(Buffer.alloc(0)));
-    const current = statisticsModule.value[drawStatisticsSlot];
+    while (statisticsModule.value.length <= slot) statisticsModule.value.push(serializedBinary(Buffer.alloc(0)));
+    const current = statisticsModule.value[slot];
     const data = current?.value?.data?.length
       ? codec.unpack('pb_count_statics_data', Buffer.from(current.value.data))
       : { list: [] };
@@ -415,7 +411,7 @@ export function createRecruitService({
     }
     const previousTotal = nonNegativeInteger(row.total);
     const amount = minimum === null ? count : Math.max(0, minimum - previousTotal);
-    if (amount === 0) return { data, row, slot: drawStatisticsSlot, changed: false };
+    if (amount === 0) return { data, row, slot, changed: false };
     const day = statisticsDay(seconds);
     const previousDay = Number(row.mod_day ?? 0);
     row.count_list ??= [];
@@ -430,24 +426,24 @@ export function createRecruitService({
     }
     row.total = String(previousTotal + amount);
     row.mod_day = String(day);
-    statisticsModule.value[drawStatisticsSlot] = serializedBinary(codec.pack('pb_count_statics_data', data));
+    statisticsModule.value[slot] = serializedBinary(codec.pack('pb_count_statics_data', data));
     modules.set(STATISTICS_MODULE, statisticsModule);
     model.state.modules.value = [...modules];
-    return { data, row, slot: drawStatisticsSlot, changed: true };
+    return { data, row, slot, changed: true };
   }
 
-  function drawStatisticsPush(statistics, lib) {
+  function countStatisticsPush(statTid, data, lib) {
     const value = {
       data_list: [{
-        data: statistics.data,
+        data,
         expand_id_list: [lib],
-        stat_tid: TID_COUNT_DRAW
+        stat_tid: statTid
       }]
     };
     return { type: 2000, data: codec.pack('pb_count_statics_send_list', value) };
   }
 
-  function drawAchievementData(state, seconds) {
+  function serverHeroDrawData(state, seconds) {
     const total = [...state.byLib.values()].reduce((sum, info) => sum + nonNegativeInteger(info.draw_count), 0);
     return {
       list: total > 0 ? [{
@@ -460,21 +456,12 @@ export function createRecruitService({
     };
   }
 
-  function drawAchievementPush(data) {
-    return {
-      type: 2000,
-      data: codec.pack('pb_count_statics_send_list', {
-        data_list: [{ data, expand_id_list: [0], stat_tid: TID_COUNT_DRAW_ACHIEVE }]
-      })
-    };
-  }
-
   function customStatisticsResponse(model) {
     const state = readState(model);
     const seconds = now();
     return encodeEtfBinaryList(customStatistics.map(row => codec.pack(
       'pb_count_statics_data',
-      Number(row.tid) === TID_COUNT_DRAW_ACHIEVE ? drawAchievementData(state, seconds) : { list: [] }
+      Number(row.tid) === TID_COUNT_SERVER_HERO_DRAW ? serverHeroDrawData(state, seconds) : { list: [] }
     )));
   }
 
@@ -485,8 +472,10 @@ export function createRecruitService({
     if (!achievementAwardLibs.has(awardLib)) fail(5, 'Recruitment achievement award is not configured');
     const state = readState(model);
     const tier = heroTables.DrawAchievementLib.get(awardLib);
-    const total = [...state.byLib.values()].reduce((sum, info) => sum + nonNegativeInteger(info.draw_count), 0);
-    if (total < Number(tier.draw_num)) fail(305, 'Recruitment achievement is not complete');
+    // DrawAchievementAward[2] belongs to elite recruitment (lib 2); DrawAchievementMgr
+    // queries CountStatisticsMgr.GetTotalCount(TID_COUNT_DRAW_ACHIEVE=76, { 2 }).
+    const drawCount = nonNegativeInteger(state.byLib.get(ACHIEVEMENT_AWARD_TID)?.draw_count);
+    if (drawCount < Number(tier.draw_num)) fail(305, 'Recruitment achievement is not complete');
     let achievement = state.drawInfo.achieve_list.find(row => Number(row.tid) === ACHIEVEMENT_AWARD_TID);
     if (!achievement) {
       achievement = { tid: ACHIEVEMENT_AWARD_TID, award_state: '' };
@@ -1113,10 +1102,11 @@ export function createRecruitService({
     else info.draw_num_kv_list.push({ key: drawTypeKey, value: String(count) });
     info.data_version = (info.data_version ?? 0) + 1;
     writeDrawInfo(model, state);
-    const statistics = updateDrawStatistics(model, state.modules, lib, count, seconds);
-    const pushes = statistics.changed ? [drawStatisticsPush(statistics, lib)] : [];
-    const achievementData = drawAchievementData(state, seconds);
-    if (achievementData.list.length) pushes.push(drawAchievementPush(achievementData));
+    const statistics = updateCountStatistics(model, state.modules, drawStatisticsSlot, lib, count, seconds);
+    const achieveStatistics = updateCountStatistics(model, state.modules, drawAchieveStatisticsSlot, lib, count, seconds);
+    const pushes = [];
+    if (statistics.changed) pushes.push(countStatisticsPush(TID_COUNT_DRAW, statistics.data, lib));
+    if (achieveStatistics.changed) pushes.push(countStatisticsPush(TID_COUNT_DRAW_ACHIEVE, achieveStatistics.data, lib));
     // Activity progress belongs to the same SQLite transaction as the draw. A
     // callback failure therefore rolls back both the recruitment and activity.
     const activityProgress = onDraw?.(model, { lib, count, seconds }) ?? null;
@@ -1247,7 +1237,9 @@ export function createRecruitService({
         const state = ensureState(model, seconds);
         const modules = new Map(model.state.modules.value);
         for (const [lib, info] of state.draw.byLib) {
-          updateDrawStatistics(model, modules, lib, 0, seconds, Number(info.draw_count ?? 0));
+          const count = Number(info.draw_count ?? 0);
+          updateCountStatistics(model, modules, drawStatisticsSlot, lib, 0, seconds, count);
+          updateCountStatistics(model, modules, drawAchieveStatisticsSlot, lib, 0, seconds, count);
         }
         codec.pack('pb_hero_draw_info', state.draw.drawInfo);
       });
