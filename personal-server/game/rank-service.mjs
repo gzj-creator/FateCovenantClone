@@ -485,7 +485,7 @@ function collectMinigameScores(db, roleId, minigameTables, rankTables, nowMs, sc
   const addWithTypeMirror = (rankId, rawScore, opts) => {
     addMinigameScore(scores, rankTables, rankId, rawScore, opts);
     const typeId = Number(rankTables?.configs?.get?.(Number(rankId))?.type ?? 0);
-    if (typeId > 0 && typeId !== Number(rankId)) {
+    if (typeId > 0 && typeId !== Number(rankId) && !rankTables?.configs?.has?.(typeId) && rankTables?.typeConfigs?.has?.(typeId)) {
       addMinigameScore(scores, rankTables, typeId, rawScore, opts);
     }
   };
@@ -521,8 +521,51 @@ function collectMinigameScores(db, roleId, minigameTables, rankTables, nowMs, sc
       if (cfg) addWithTypeMirror(cfg.player_rank, state.score);
     } else if (family === 'homeland') {
       const cfg = minigameTables.homelandAct?.Version?.byTid?.get(version) ?? minigameTables.homelandAct?.Version?.rows?.[0];
-      if (cfg) addWithTypeMirror(cfg.rank_type, state.score ?? state.lv ?? 0);
+      if (cfg) addWithTypeMirror(cfg.rank_type, state.score ?? state.lv ?? state.prosperity ?? state.level ?? 0);
     }
+  }
+}
+
+function collectExplorationActScores(db, roleId, minigameTables, rankTables, scores) {
+  if (!db) return;
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exploration_act_state'").get()) return;
+  } catch {
+    return;
+  }
+  const rows = db.prepare("SELECT act_id, payload FROM exploration_act_state WHERE role_id=? AND module='homeland_act'").all(roleId);
+  if (!rows.length) return;
+  let albumScore = 0;
+  let homeProsperity = 0;
+  try {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='minigame_act_state'").get()) {
+      const albumRow = db.prepare("SELECT data FROM minigame_act_state WHERE role_id=? AND act_key='album:1'").get(roleId);
+      if (albumRow?.data) {
+        const album = JSON.parse(albumRow.data);
+        albumScore = (album.activated?.length ?? 0) * 100;
+      }
+      const homeRow = db.prepare("SELECT data FROM minigame_act_state WHERE role_id=? AND act_key='homeland:1'").get(roleId);
+      if (homeRow?.data) {
+        const home = JSON.parse(homeRow.data);
+        homeProsperity = Number(home.prosperity ?? 0);
+      }
+    }
+  } catch {}
+  for (const row of rows) {
+    let state;
+    try { state = JSON.parse(row.payload); } catch { continue; }
+    const actId = Number(row.act_id ?? 0);
+    const version = actId > 0 ? actId % 1000 : Number(state?.version ?? 0);
+    const cfg = minigameTables?.homelandAct?.Version?.byTid?.get(version) ?? minigameTables?.homelandAct?.Version?.rows?.[0];
+    const rankId = Number(cfg?.rank_type ?? 402);
+    const prosperity = Math.max((state.decorate_list ?? []).length * 10, homeProsperity);
+    const totalHappiness =
+      Math.max(0, Number(state.task_score ?? 0)) +
+      Math.max(0, Number(state.favour_intimacy ?? 0)) +
+      Math.max(0, albumScore) +
+      Math.max(0, prosperity) +
+      Math.max(0, Number(state.rune_happiness ?? 0));
+    if (totalHappiness > 0) addMinigameScore(scores, rankTables, rankId, totalHappiness);
   }
 }
 
@@ -669,6 +712,21 @@ export function createRankService({
       }
     }
     collectMinigameScores(db, model.state.roleId, minigameTables, tables, now(), scores);
+    collectExplorationActScores(db, model.state.roleId, minigameTables, tables, scores);
+    // Mirror Config.tid scores onto TypeConfig-only dynamic rank types (zero collision with other Config.tid)
+    // so composite queries like [[Config.type, ...]] resolve the same authoritative score.
+    for (const [rankId, value] of [...scores.entries()]) {
+      const typeId = Number(tables?.configs?.get?.(rankId)?.type ?? 0);
+      if (
+        typeId > 0 &&
+        typeId !== rankId &&
+        !tables?.configs?.has?.(typeId) &&
+        tables?.typeConfigs?.has?.(typeId) &&
+        !scores.has(typeId)
+      ) {
+        scores.set(typeId, value);
+      }
+    }
     return scores;
   }
 

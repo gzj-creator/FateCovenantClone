@@ -408,3 +408,43 @@ test('baking minigame_act_state (act_key=baking:1101002, kind=main, relative day
   assert.equal(Number(nextDaily.self_rank ?? 0), 0);
   assert.equal((nextDaily.rank_list ?? []).length, 0);
 });
+
+test('homeland_act exploration state syncs happiness to 402 composite board and safe TypeConfig-only mirroring works', t => {
+  const { fixture, service } = setup(t);
+  const roleId = fixture.store.state().roleId;
+  fixture.store.inspect(db => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS exploration_act_state (
+        role_id INTEGER NOT NULL, module TEXT NOT NULL, act_id INTEGER NOT NULL,
+        payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY(role_id, module, act_id)
+      );
+      CREATE TABLE IF NOT EXISTS swap_arena_state (role_id INTEGER PRIMARY KEY, rank INTEGER NOT NULL);
+    `);
+    db.prepare('INSERT OR REPLACE INTO exploration_act_state VALUES (?,?,?,?,?,?)').run(
+      roleId,
+      'homeland_act',
+      1085008,
+      JSON.stringify({
+        selected_hero_tid: 5040101,
+        is_cleaned: true,
+        clear_count: 1,
+        task_score: 10,
+        decorate_list: [{ furniture_tid: 1 }, { furniture_tid: 2 }]
+      }),
+      '2026-12-06',
+      '2026-12-06'
+    );
+    db.prepare('INSERT OR REPLACE INTO swap_arena_state VALUES (?,?)').run(roleId, 1);
+  });
+
+  // Dream House version 8 (act_id=1085008) queries composite [[402, 1085008, 1]]
+  const dreamHouse = unpack(service, 2000, [[402, 1085008, 1]], 'rank_to_client');
+  assert.equal(dreamHouse.self_rank, 1);
+  assert.equal(dreamHouse.self_value, '30');
+
+  // Swap Arena (Config 53 -> TypeConfig-only 36) mirrors safely without colliding with other Config.tid
+  const swapComposite = unpack(service, 2000, [[36, 1]], 'rank_to_client');
+  assert.equal(swapComposite.self_rank, 1);
+  assert.equal(swapComposite.self_value, '1');
+});

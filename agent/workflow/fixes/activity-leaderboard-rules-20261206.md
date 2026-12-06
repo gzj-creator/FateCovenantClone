@@ -81,5 +81,21 @@
 
 ### 验证等级
 - **组件测试**：`node --test test/rank-service.test.mjs test/boss-rank-services.test.mjs test/item-rankachieve-service.test.mjs` 28/28 通过（0 失败）。
-- **部署与远端冒烟**：待合入 `origin/main` 并部署命运一服后核验。
+- **部署与远端冒烟**：已上线命运一服（`dcc30c4`），真实存档冒烟 `439=5632`、`[416,2]=3828`。
 - **APK 真机**：待用户验收。
+
+---
+
+## 2026-12-06 同类榜全量排查补强（RK3b：梦中小屋 `homeland_act` 幸福值与安全 `TypeConfig` 镜像）
+
+### 排查与根因
+- 全量核查线上 `game.local-only.sqlite` 与 `RankTable.Config/TypeConfig` 后发现：
+  1. 梦中小屋（`homeland_act`，如 `1085008`）权威状态存于 `exploration_act_state`（`module='homeland_act'`），原 `rank-service.mjs` 只查了 `minigame_act_state` 的 `homeland:1`（常驻家园，字段为 `prosperity`/`level` 而非 `score`/`lv`），导致梦中小屋幸福值榜（`402`/`392`）未同步。
+  2. `RankTable.Config` 312 条中有 269 条的 `Config.type` 与其他 `Config.tid` 重合（如 `DiamondVein` 公会榜 `306` 的 `type=275` 与三消榜重合），而另有 42 条仅存在于 `TypeConfig`（`!configs.has(typeId) && typeConfigs.has(typeId)`，如 `36`/`30`/`22`/`415`/`416`）。
+  3. 晶矿 `diamond` 仅配置 `guild_rank`（`TypeConfig.type=2` 公会榜），不可误用 `roleId` 写入个人行。
+
+### 修复与验证
+- `personal-server/game/rank-service.mjs`：
+  - 新增 `collectExplorationActScores()` 读取 `exploration_act_state(module='homeland_act')`，按与 `exploration-act-service.mjs` 一致的 5 项幸福值公式（`task_score + favour_intimacy + albumScore + prosperity + rune_happiness`）同步到 `HomelandActTable.Version[act_id % 1000].rank_type`（`402`/`392`）；常驻家园 `homeland:1` 补读 `prosperity ?? level`。
+  - 在 `authoritativeScores()` 末尾及 `addWithTypeMirror` 统一采用无碰撞镜像规则：仅当 `!configs.has(typeId) && typeConfigs.has(typeId)` 时镜像 `Config.type`，覆盖全部 42 个动态复合 `TypeConfig` 榜且杜绝跨榜覆盖。
+- `personal-server/test/rank-service.test.mjs`：新增梦中小屋 `1085008` 复合查询 `[[402, 1085008, 1]]` 与 `SwapArena 53 → [[36, 1]]` 安全镜像测试，**29/29 通过**。
