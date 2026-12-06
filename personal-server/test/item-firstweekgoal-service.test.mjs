@@ -157,11 +157,68 @@ test('response encoding and SQLite failures roll back reward and claim writes', 
   assert.equal(claimCount(first.store), 0);
 });
 
-test('unrecovered task progress is a business rejection rather than a fixed success', t => {
+test('arena contest task 1306 and reverse swap-arena task 1307 evaluate real state instead of throwing unimplemented', t => {
   const { store, service } = setup(t);
+  const roleId = store.state().roleId;
   setStatistic(store, 999);
-  assert.throws(() => service.execute(67005, [1306]), error => error.code === 5 && /progress is unavailable/.test(error.message));
+  // Before signing up for ArenaContest or ranking in SwapArena, both are cleanly incomplete (not unimplemented).
+  assert.throws(() => service.execute(67005, [1306]), error => error.code === 5 && /is not complete/.test(error.message));
+  assert.throws(() => service.execute(67005, [1307]), error => error.code === 5 && /is not complete/.test(error.message));
   assert.equal(claimCount(store), 0);
+
+  // Seed authoritative SQLite state for arena_contest_state (pf=177) and swap_arena_state (pf=147, reverse).
+  store.inspect(db => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS arena_contest_state (role_id INTEGER PRIMARY KEY, sign_up_num INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS swap_arena_state (role_id INTEGER PRIMARY KEY, history_rank INTEGER NOT NULL);
+    `);
+    db.prepare('INSERT OR REPLACE INTO arena_contest_state (role_id, sign_up_num) VALUES (?, 1)').run(roleId);
+    db.prepare('INSERT OR REPLACE INTO swap_arena_state (role_id, history_rank) VALUES (?, 1500)').run(roleId);
+  });
+  const claimed = service.execute(67005, [1306, 1307]);
+  assert.deepEqual(claimed.value.ids, [1306, 1307]);
+  assert.equal(claimCount(store), 2);
+});
+
+test('T3: 14-day guide (version 2 / 46002) day 2 tasks 2206 (GrowthRoad pf=254) and 2205 (SoulTrial pf=252) claim via real db and module 141', t => {
+  // Day 9 of server = day 2 of 14-day guide (46002 starts on server day 8).
+  const day9Now = Date.parse('2026-11-01T12:00:00+08:00');
+  const { store, service } = setup(t, { now: day9Now });
+  const roleId = store.state().roleId;
+  const wire = { clientRequest: true };
+
+  // Without GrowthRoad points or SoulTrial clears, 2206 and 2205 reject cleanly as incomplete (not unimplemented).
+  assert.throws(() => service.execute(67005, [202, 2206], wire), error => error.code === 5 && /is not complete/.test(error.message));
+  assert.throws(() => service.execute(67005, [202, 2205], wire), error => error.code === 5 && /is not complete/.test(error.message));
+
+  // Seed GrowthRoad version 1 progress_value=670 (target 450) and SoulTrial module 141 with 12 total passes (target 10).
+  store.inspect(db => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS growth_road_state (
+        role_id INTEGER PRIMARY KEY, road_version INTEGER NOT NULL,
+        progress_value INTEGER NOT NULL DEFAULT 0, rev_overdue INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+      );
+    `);
+    db.prepare("INSERT OR REPLACE INTO growth_road_state VALUES (?, 1, 670, 0, '2026-11-01T04:00:00.000Z')").run(roleId);
+  });
+  store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(141, {
+      value: [serializedBinary(codec.pack('pb_soul_trial_role', {
+        camps: [{ camp: 1, pass_tid: 10007 }, { camp: 2, pass_tid: 20005 }],
+        left_times: 0, stamp: 0, day_fight_times: 0
+      }))],
+      improper: false
+    });
+    model.state.modules.value = [...modules];
+  });
+
+  const c2206 = service.execute(67005, [202, 2206], wire);
+  assert.deepEqual(c2206.value.ids, [2206]);
+  assert.equal(c2206.value.version, 2);
+  const c2205 = service.execute(67005, [202, 2205], wire);
+  assert.deepEqual(c2205.value.ids, [2205]);
+  assert.equal(claimCount(store), 2);
 });
 
 test('client reward pairs validate the configured day, future day and reward selection', t => {

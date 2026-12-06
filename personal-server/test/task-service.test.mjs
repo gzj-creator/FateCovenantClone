@@ -494,3 +494,81 @@ test('evaluates MethodTable DynamicArgs 152/153 hero cells, 154 figure rank, and
   assert.equal(currentTaskProgress(model, { task_type: 1807, task_param: 0 }, codec, tables), 3);
   assert.equal(currentTaskProgress(model, { task_type: 1803, task_param: 0 }, codec, tables), 1);
 });
+
+test('T3: all FirstWeekGoal, GrowthTarget, and GrowthRoad task rows evaluate without unimplemented errors and cover pf 147..366', async t => {
+  const { readFirstWeekGoalTables } = await import('../config/first-week-goal-tables.mjs');
+  const { readGrowthTargetTables } = await import('../config/growth-target-tables.mjs');
+  const { readGrowthRoadTables } = await import('../config/growth-road-tables.mjs');
+  const env = setup(t);
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(107, serializedBinary(codec.pack('pb_destiny_data', { cur_stage: 2, slot_state: Buffer.alloc(0) })));
+    modules.set(140, { value: [serializedBinary(codec.pack('pb_elite_mission', { mission_id: 10201 }))], improper: false });
+    modules.set(141, { value: [serializedBinary(codec.pack('pb_soul_trial_role', { camps: [{ camp: 1, pass_tid: 10012 }] }))], improper: false });
+    modules.set(157, { value: [serializedBinary(codec.pack('pb_magic_circle_role', { magic_circle: [{ id: 1, level: 12 }] }))], improper: false });
+    modules.set(158, { value: [serializedBinary(codec.pack('pb_pet_develop_data', { pets: [{ tid: '1', quality: 40 }, { tid: '2', quality: 20 }] }))], improper: false });
+    modules.set(518, { value: [serializedBinary(codec.pack('pb_fantasy_equip_res', { equips: [{ uid: '7', tid: '1', quality: '50', star: '3' }] }))], improper: false });
+    modules.set(538, { value: [serializedBinary(codec.pack('pb_elves_develop', { elves: [{ tid: '1', quality: 30 }, { tid: '2', quality: 40 }] }))], improper: false });
+    model.state.modules.value = [...modules];
+    model.heroInfo.hero_list[0].fantasy_equip = 7;
+    model.heroInfo.hero_list[0].relic = [101, 102, 103, 104];
+    model.resources.set('5501900', { tid: '5501900', num: '45', location: [1, 1, 0] });
+  });
+  const roleId = env.store.read().state.roleId;
+  env.store.inspect(db => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS swap_arena_state (role_id INTEGER PRIMARY KEY, history_rank INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS arena_contest_state (role_id INTEGER PRIMARY KEY, sign_up_num INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS hunter_arena_state (role_id INTEGER PRIMARY KEY, max_score INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS growth_road_state (role_id INTEGER PRIMARY KEY, road_version INTEGER NOT NULL, progress_value INTEGER NOT NULL, rev_overdue INTEGER NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS tournament_role (role_id INTEGER PRIMARY KEY, stage INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS world_boss_state (role_id INTEGER PRIMARY KEY, state_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS fame_hall_state (role_id INTEGER PRIMARY KEY, state_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS relic_depot (role_id INTEGER NOT NULL, uid TEXT NOT NULL, tid INTEGER NOT NULL, star INTEGER NOT NULL DEFAULT 0, stage INTEGER NOT NULL DEFAULT 0);
+    `);
+    db.prepare('INSERT OR REPLACE INTO swap_arena_state VALUES (?, 888)').run(roleId);
+    db.prepare('INSERT OR REPLACE INTO arena_contest_state VALUES (?, 2)').run(roleId);
+    db.prepare('INSERT OR REPLACE INTO hunter_arena_state VALUES (?, 1600)').run(roleId);
+    db.prepare("INSERT OR REPLACE INTO growth_road_state VALUES (?, 1, 670, 0, '2026-12-06T00:00:00.000Z')").run(roleId);
+    db.prepare('INSERT OR REPLACE INTO tournament_role VALUES (?, 6)').run(roleId);
+    db.prepare(`INSERT OR REPLACE INTO world_boss_state VALUES (?, '{"maxDamage":"500000"}', '2026-12-06T00:00:00.000Z')`).run(roleId);
+    db.prepare(`INSERT OR REPLACE INTO fame_hall_state VALUES (?, '{"curDifficult":2,"maxStage":0}', '2026-12-06T00:00:00.000Z')`).run(roleId);
+    db.prepare('DELETE FROM relic_depot WHERE role_id=?').run(roleId);
+    const insRelic = db.prepare('INSERT INTO relic_depot VALUES (?,?,?,?,0)');
+    for (const [uid, tid, star] of [['101', 4001109, 2], ['102', 4001209, 2], ['103', 4001309, 1], ['104', 4001409, 0]]) {
+      insRelic.run(roleId, uid, tid, star);
+    }
+  });
+
+  const model = env.store.read();
+  env.store.inspect(db => {
+    for (const [label, rows] of [
+      ['FirstWeekGoal', [...readFirstWeekGoalTables().tasks.values()]],
+      ['GrowthTarget', [...readGrowthTargetTables().tasks.values()]],
+      ['GrowthRoad', [...readGrowthRoadTables().tasks.values()]]
+    ]) {
+      for (const row of rows) {
+        const val = currentTaskProgress(model, { ...row, task_type: row.type }, codec, tables, db);
+        assert.equal(Number.isSafeInteger(val) && val >= 0, true, `${label} ${row.tid} (type ${row.type})`);
+      }
+    }
+    assert.equal(currentTaskProgress(model, { task_type: 1405, task_param: 0 }, codec, tables, db), 888);
+    assert.equal(currentTaskProgress(model, { task_type: 6503, task_param: 0 }, codec, tables, db), 2);
+    assert.ok(currentTaskProgress(model, { task_type: 7001, task_param: 0 }, codec, tables, db) >= 2);
+    assert.equal(currentTaskProgress(model, { task_type: 10002, task_param: 0 }, codec, tables, db), 12);
+    assert.equal(currentTaskProgress(model, { task_type: 11001, task_param: 0 }, codec, tables, db), 670);
+    assert.equal(currentTaskProgress(model, { task_type: 12204, task_param: 0 }, codec, tables, db), 1);
+    assert.equal(currentTaskProgress(model, { task_type: 12208, task_param: 2 }, codec, tables, db), 1);
+    assert.equal(currentTaskProgress(model, { task_type: 12403, task_param: 0 }, codec, tables, db), 106);
+    assert.equal(currentTaskProgress(model, { task_type: 12702, task_param: 40 }, codec, tables, db), 1);
+    assert.equal(currentTaskProgress(model, { task_type: 12712, task_param: 2 }, codec, tables, db), 2);
+    assert.equal(currentTaskProgress(model, { task_type: 12713, task_param: 40 }, codec, tables, db), 4);
+    assert.equal(currentTaskProgress(model, { task_type: 12901, task_param: 1 }, codec, tables, db), 12);
+    assert.equal(currentTaskProgress(model, { task_type: 12904, task_param: 0 }, codec, tables, db), 45);
+    assert.equal(currentTaskProgress(model, { task_type: 13004, task_param: 30 }, codec, tables, db), 1);
+    assert.equal(currentTaskProgress(model, { task_type: 13202, task_param: 0 }, codec, tables, db), 1);
+    assert.equal(currentTaskProgress(model, { task_type: 13501, task_param: 0 }, codec, tables, db), 500000);
+    assert.equal(currentTaskProgress(model, { task_type: 14702, task_param: 30 }, codec, tables, db), 1);
+    assert.equal(currentTaskProgress(model, { task_type: 1, task_param: 0 }, codec, tables, db), 0);
+  });
+});

@@ -138,7 +138,7 @@ function emptyInfo() {
   };
 }
 
-function configuredProgress(model, task, codec, tables, peakTowerLayer) {
+function configuredProgress(model, task, codec, tables, peakTowerLayer, db = null) {
   const type = tables.TaskType.get(task.type);
   if (isDailyLoginTask(task) && type?.progress_type === 0 && type.progress_fun === 0) return 1;
   const modules = new Map(model.state.modules.value);
@@ -150,7 +150,7 @@ function configuredProgress(model, task, codec, tables, peakTowerLayer) {
   }
   if (type?.progress_type === 0 && type.progress_fun === 54) {
     const guild = codec.unpack('pb_res_guild_login', rawBinary(modules.get(24) ?? Buffer.alloc(0)));
-    return Number(BigInt(guild.guildId ?? 0) > 0n);
+    return Number(BigInt(guild.guild_info?.guild_id ?? guild.guild_id ?? guild.guildId ?? 0) > 0n);
   }
   if (type?.progress_type === 1) {
     switch (type.progress_fun) {
@@ -177,7 +177,7 @@ function configuredProgress(model, task, codec, tables, peakTowerLayer) {
       case 154: return Number(model.role.figure_simple_info?.rank ?? 0);
     }
   }
-  return currentTaskProgress(model, { ...task, task_type: task.type }, codec, tables);
+  return currentTaskProgress(model, { ...task, task_type: task.type }, codec, tables, db);
 }
 
 export function createFirstWeekGoalService({
@@ -306,11 +306,11 @@ export function createFirstWeekGoalService({
     return { changes, activityId };
   }
 
-  function progressOf(model, task) {
+  function progressOf(model, task, db = null) {
     try {
       const value = progressForTask
-        ? progressForTask({ model, task, codec, gameTables })
-        : configuredProgress(model, task, codec, gameTables, peakTowerLayer);
+        ? progressForTask({ model, task, codec, gameTables, db })
+        : configuredProgress(model, task, codec, gameTables, peakTowerLayer, db);
       const progress = Number(value);
       if (!Number.isSafeInteger(progress) || progress < 0) fail(CODE_UNAVAILABLE, 'First-week goal task progress is invalid');
       return progress;
@@ -353,14 +353,14 @@ export function createFirstWeekGoalService({
       : requestedIds(input, kind === 'progress' ? 'first-week progress' : 'first-week task');
     const day = activityDay(active, at);
     const taskDays = new Map(goals.flatMap(goal => goal.task_ids.map(id => [id, goal])));
-    function taskProgress(model, task) {
+    function taskProgress(model, task, db = null) {
       const goal = taskDays.get(task.tid);
       const taskDay = goal.tid % 100;
       if (taskDay > day) fail(CODE_UNAVAILABLE, 'First-week task day is locked');
       if (taskDay < day && goal.challenge_tasks.includes(task.tid)) {
         fail(CODE_UNAVAILABLE, 'First-week challenge settlement is unavailable for that day');
       }
-      return progressOf(model, task);
+      return progressOf(model, task, db);
     }
     const taskReached = (task, progress) => gameTables.TaskType.get(task.type)?.reverse
       ? progress <= task.target_count : progress >= task.target_count;
@@ -387,7 +387,7 @@ export function createFirstWeekGoalService({
           }
           const task = versionTasks.get(id);
           try {
-            const progress = taskProgress(model, task);
+            const progress = taskProgress(model, task, db);
             if (!taskReached(task, progress)) { skipped.push({ id, reason: 'progress', progress }); return false; }
             return true;
           } catch (error) {
@@ -413,7 +413,7 @@ export function createFirstWeekGoalService({
           if (already.has(id)) fail(CODE_ALREADY_CLAIMED, `First-week task ${id} was already claimed`);
           const task = versionTasks.get(id);
           if (!task) fail(CODE_INVALID, `Unknown first-week task id ${id}`);
-          const progress = taskProgress(model, task);
+          const progress = taskProgress(model, task, db);
           if (!taskReached(task, progress)) fail(CODE_UNAVAILABLE, `First-week task ${id} is not complete`);
         }
       }

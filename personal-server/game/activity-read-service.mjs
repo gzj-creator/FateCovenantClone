@@ -986,7 +986,11 @@ export function createActivityReadService({ codec, store, tables, calendar, logg
         const dailyCycle = Number(row.cycle_type) === HELP_UP_DAILY_CYCLE;
         const claimed = dailyCycle ? daily : weekly;
         if (claimed.has(tid)) throw new GameError(310, 'Help-up task reward is already claimed');
-        const progress = currentTaskProgress(model, { task_type: Number(row.task_type) }, codec, tables);
+        const progress = currentTaskProgress(model, {
+          task_type: Number(row.task_type),
+          task_param: Number(row.task_param ?? 0),
+          target_count: Number(row.target_count ?? 0)
+        }, codec, tables, db);
         if (progress < Number(row.target_count)) throw new GameError(311, 'Help-up task is not complete');
         awards.push(...(row.award ?? []));
         claimed.add(tid);

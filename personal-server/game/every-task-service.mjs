@@ -140,11 +140,11 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
     return taskMap(tables, scope)?.get(Number(taskId)) ?? null;
   }
 
-  function progressOf(model, task) {
+  function progressOf(model, task, db = null) {
     return currentTaskProgress(model, {
       ...task,
       task_type: task.task_type ?? task.type
-    }, codec, tables);
+    }, codec, tables, db);
   }
 
   function dailyVitalityConfig(model, milliseconds) {
@@ -263,7 +263,7 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
         const taskId = Number(task.tid);
         if (already.has(taskId)) { skipped.push({ taskId, reason: 'claimed' }); continue; }
         let progress;
-        try { progress = progressOf(model, task); }
+        try { progress = progressOf(model, task, db); }
         catch (error) {
           if (!all) throw error;
           skipped.push({ taskId, reason: error instanceof GameError ? error.message : 'progress unavailable' });

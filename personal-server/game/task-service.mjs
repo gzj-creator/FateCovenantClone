@@ -5,6 +5,10 @@ import { readCommonTaskTables } from '../config/common-task-tables.mjs';
 import { readMissionTables } from '../config/mission-tables.mjs';
 import { readEquipTables } from '../config/equip-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
+import { readHunterArenaTables } from '../config/arena-tables.mjs';
+import { readHeroBlazonTables } from '../config/hero-blazon-tables.mjs';
+import { readFameHallTables } from '../config/fame-hall-tables.mjs';
+import { readRelicTables, relicQualityOf } from '../config/relic-tables.mjs';
 import { CAMPSITE_MODULE_ID } from '../config/cabin-tables.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
 
@@ -17,8 +21,26 @@ const STATISTICS_MODULE = 21;
 const GUILD_MODULE = 24;
 const ARTIFACT_MODULE = 50;
 const DESTINY_MODULE = 107;
+const SWAP_ARENA_MODULE = 109;
+const ARENA_CONTEST_MODULE = 113;
+const HUNTER_ARENA_MODULE = 121;
 const MARTIAL_CLUB_MODULE = 123;
 const ELITE_MISSION_MODULE = 140;
+const SOUL_TRIAL_MODULE = 141;
+const TOURNAMENT_MODULE = 150;
+const HERO_BLAZON_MODULE = 152;
+const MAGIC_CIRCLE_MODULE = 157;
+const PET_MODULE = 158;
+const FAME_HALL_MODULE = 161;
+const WORLD_BOSS_MODULE = 164;
+const FANTASY_EQUIP_MODULE = 518;
+const RELIC_MODULE = 522;
+const ELVES_MODULE = 538;
+const GROWTH_ROAD_MODULE = 53696;
+const SWAP_ARENA_HISTORY_EMPTY_RANK = 9999;
+const SOUL_TRIAL_TID_GAP = 10000;
+const MAGIC_CIRCLE_POINT_ITEM_TID = '5501900';
+const TOURNAMENT_STAGE_BASE_TID = 100;
 const HERO_FAVOR_SLOT = 4;
 const ROLE_STATISTICS_TYPE = 0;
 const MAIN_LINEAR_TASK_PROGRESS = 1201;
@@ -31,6 +53,7 @@ const GUILD_JOINED_PROGRESS = 54;
 const HERO_MAX_STAR_PROGRESS = 66;
 const HERO_MAX_MASTERY_BREAK_PROGRESS = 81;
 const HERO_STAR_COUNT_BY_TYPE_PARAM = 82;
+const SWAP_ARENA_HISTORY_MAX_RANK_PROGRESS = 147;
 const EQUIP_REFINE_COUNT_PROGRESS = 148;
 const EQUIP_STRENGTH_COUNT_PROGRESS = 149;
 const EQUIP_QUALITY_COUNT_PROGRESS = 150;
@@ -42,16 +65,33 @@ const DESTINY_REAL_STAGE_PROGRESS = 155;
 const CAMPSITE_UNLOCK_CELL_COUNT_PROGRESS = 162;
 const ARTIFACT_STAR_COUNT_PROGRESS = 163;
 const HERO_FAVOR_TOTAL_LEVEL_PROGRESS = 175;
+const ARENA_CONTEST_SIGN_UP_TIMES_PROGRESS = 177;
+const HUNTER_ARENA_MAX_RANK_PROGRESS = 183;
 const FRIEND_COUNT_PROGRESS = 185;
 const MARTIAL_CLUB_PASS_BOSS_PROGRESS = 187;
 const HERO_QUALITY_COUNT_BY_TYPE_PARAM = 203;
 const HERO_FAVOR_LEVEL_COUNT_PROGRESS = 240;
 const MARTIAL_CLUB_PASS_TEAM_BOSS_PROGRESS = 241;
 const ELITE_CHAPTER_PROGRESS = 247;
+const SOUL_TRIAL_PASSED_FIGHT_NUM_PROGRESS = 252;
+const GROWTH_ROAD_PROGRESS_VALUE_PROGRESS = 254;
 const ELITE_MISSION_ID_PROGRESS = 257;
+const HERO_BLAZON_ALL_CHART_VALUE_PROGRESS = 266;
+const FANTASY_EQUIP_WEAR_ORANGE_COUNT_PROGRESS = 269;
+const TOURNAMENT_MY_STAGE_PROGRESS = 275;
 const RELIC_WEAR_COUNT_PROGRESS = 279;
+const RELIC_SUIT_COUNT_BY_QUALITY_PROGRESS = 280;
+const RELIC_TIMES_STAR_X_PROGRESS = 290;
+const MAGIC_CIRCLE_DATA_LV_PROGRESS = 291;
+const FANTASY_EQUIP_REACH_STAR_COUNT_PROGRESS = 295;
 const MISSION_DEFEATED_BOSS_PROGRESS = 321;
+const WORLD_BOSS_HISTORY_MAX_DAMAGE_PROGRESS = 322;
+const FAME_HALL_FINISH_DIFFICULT_PROGRESS = 323;
 const ELITE_MISSION_DEFEATED_BOSS_PROGRESS = 329;
+const PET_COUNT_BY_QUALITY_PROGRESS = 352;
+const MAGIC_CIRCLE_POINT_PROGRESS = 353;
+const RELIC_WEAR_COUNT_BY_QUALITY_PROGRESS = 354;
+const ELVES_COUNT_BY_QUALITY_PROGRESS = 366;
 const NORMAL_MAX_AWARD_CHAPTER_PROGRESS = 437;
 const COMMON_TASK_BASE_NUMBER = 10000;
 const LINEAR_TASK_CLAIM = 'linear_task';
@@ -68,6 +108,8 @@ function totalStatisticProgress(model, config, codec, tables) {
   if (!typeConfig || !Array.isArray(typeConfig.stat_expand)) throw new GameError(5, 'Linear task statistics are not configured');
 
   const statisticsType = Number(typeConfig.data);
+  const statConfig = tables.CountStatistics.get(statisticsType);
+  if (statConfig?.custom_login) return 0;
   const roleStatistics = [...tables.CountStatistics.values()]
     .filter(row => !row.custom_login && Number(row.type) === ROLE_STATISTICS_TYPE);
   const statisticsIndex = roleStatistics.findIndex(row => Number(row.tid) === statisticsType);
@@ -165,30 +207,47 @@ function maxStatisticProgress(model, config, codec, tables) {
   const typeConfig = tables.TaskType.get(Number(config.task_type));
   if (!typeConfig) throw new GameError(5, 'Linear task statistics are not configured');
   const statisticsType = Number(typeConfig.data);
+  const statConfig = tables.CountStatistics.get(statisticsType);
+  if (statConfig?.custom_login) return 0;
   const roleStatistics = [...tables.CountStatistics.values()]
     .filter(row => !row.custom_login && Number(row.type) === ROLE_STATISTICS_TYPE);
   const statisticsIndex = roleStatistics.findIndex(row => Number(row.tid) === statisticsType);
   if (statisticsIndex < 0) throw new GameError(5, 'Linear task statistics are not configured');
   const module = new Map(model.state.modules.value).get(STATISTICS_MODULE);
   if (!module || !Array.isArray(module.value)) return 0;
-  const payload = module.value[statisticsIndex + 1];
-  if (payload == null) return 0;
-  let data;
-  try {
-    const bytes = rawBinary(payload);
-    if (!bytes.length) return 0;
-    data = codec.unpack('pb_count_statics_data', bytes);
-  } catch {
-    throw new GameError(5, 'Linear task statistics are invalid');
-  }
-  const filterIds = Array.isArray(typeConfig.stat_expand) && typeConfig.stat_expand.length
-    ? new Set(typeConfig.stat_expand.map(String))
-    : null;
   let best = 0n;
-  for (const row of data.list ?? []) {
-    if (filterIds && !filterIds.has(String(row.id))) continue;
-    const value = BigInt(row.total ?? 0);
-    if (value > best) best = value;
+  // Slot 0 stores pb_count_statics_max (max_list indexed by tid, e.g. tid=3 max combat power).
+  const maxPayload = module.value[0];
+  if (maxPayload != null) {
+    try {
+      const bytes = rawBinary(maxPayload);
+      if (bytes.length) {
+        const maxData = codec.unpack('pb_count_statics_max', bytes);
+        for (const row of maxData.max_list ?? []) {
+          if (Number(row.tid) !== statisticsType) continue;
+          const value = BigInt(row.progress ?? 0);
+          if (value > best) best = value;
+        }
+      }
+    } catch {}
+  }
+  const payload = module.value[statisticsIndex + 1];
+  if (payload != null) {
+    let data;
+    try {
+      const bytes = rawBinary(payload);
+      if (bytes.length) data = codec.unpack('pb_count_statics_data', bytes);
+    } catch {
+      throw new GameError(5, 'Linear task statistics are invalid');
+    }
+    const filterIds = Array.isArray(typeConfig.stat_expand) && typeConfig.stat_expand.length
+      ? new Set(typeConfig.stat_expand.map(String))
+      : null;
+    for (const row of data?.list ?? []) {
+      if (filterIds && !filterIds.has(String(row.id))) continue;
+      const value = BigInt(row.total ?? 0);
+      if (value > best) best = value;
+    }
   }
   if (best > BigInt(Number.MAX_SAFE_INTEGER)) throw new GameError(5, 'Linear task statistics are invalid');
   return Number(best);
@@ -359,6 +418,256 @@ function friendCountProgress(model, db) {
   return 0;
 }
 
+function unpackModuleSlot(model, moduleId, schema, codec, slotIndex = 0) {
+  const module = new Map(model.state?.modules?.value ?? []).get(moduleId);
+  if (!module) return null;
+  const raw = Array.isArray(module.value) ? module.value[slotIndex] : module;
+  if (raw == null) return null;
+  try {
+    const bytes = rawBinary(raw);
+    if (!bytes.length) return null;
+    return codec.unpack(schema, bytes);
+  } catch {
+    return null;
+  }
+}
+
+function swapArenaHistoryMaxRankProgress(model, codec, db) {
+  let rank = 0;
+  if (db) {
+    try {
+      const row = db.prepare('SELECT history_rank FROM swap_arena_state WHERE role_id=?').get(model.state.roleId);
+      if (row) rank = Number(row.history_rank ?? 0);
+    } catch {}
+  }
+  if (rank <= 0) {
+    const login = unpackModuleSlot(model, SWAP_ARENA_MODULE, 'pb_swap_arena_login', codec, 0);
+    rank = Number(login?.role_data?.history_rank ?? 0);
+  }
+  return rank > 0 ? rank : SWAP_ARENA_HISTORY_EMPTY_RANK;
+}
+
+function arenaContestSignUpTimesProgress(model, codec, db) {
+  if (db) {
+    try {
+      const row = db.prepare('SELECT sign_up_num FROM arena_contest_state WHERE role_id=?').get(model.state.roleId);
+      if (row) return Math.max(0, Number(row.sign_up_num ?? 0));
+    } catch {}
+  }
+  const role = unpackModuleSlot(model, ARENA_CONTEST_MODULE, 'pb_arena_contest_role', codec, 0);
+  return Math.max(0, Number(role?.sign_up_num ?? 0));
+}
+
+function hunterArenaMaxRankProgress(model, codec, db) {
+  let maxScore = 0;
+  if (db) {
+    try {
+      const row = db.prepare('SELECT max_score FROM hunter_arena_state WHERE role_id=?').get(model.state.roleId);
+      if (row) maxScore = Number(row.max_score ?? 0);
+    } catch {}
+  }
+  if (maxScore <= 0) {
+    const login = unpackModuleSlot(model, HUNTER_ARENA_MODULE, 'pb_hunter_arena_login', codec, 0);
+    maxScore = Number(login?.hunter_arena?.base?.max_score ?? login?.score ?? 0);
+  }
+  let bestTid = 1;
+  try {
+    const levels = [...readHunterArenaTables().level.values()].sort((a, b) => Number(a.tid) - Number(b.tid));
+    for (const row of levels) {
+      if (Number(row.integral ?? 0) <= maxScore) bestTid = Number(row.tid);
+    }
+  } catch {}
+  return bestTid;
+}
+
+function soulTrialPassedFightNumProgress(model, codec) {
+  const role = unpackModuleSlot(model, SOUL_TRIAL_MODULE, 'pb_soul_trial_role', codec, 0);
+  let total = 0;
+  for (const camp of role?.camps ?? []) {
+    const passTid = Number(camp?.pass_tid ?? 0);
+    if (passTid > 0) total += passTid % SOUL_TRIAL_TID_GAP;
+  }
+  return total;
+}
+
+function growthRoadProgressValue(model, codec, db, version) {
+  const ver = Math.max(1, Number(version || 1));
+  if (db) {
+    try {
+      const row = db.prepare(
+        'SELECT progress_value FROM growth_road_state WHERE role_id=? AND road_version=?'
+      ).get(model.state.roleId, ver);
+      if (row) return Math.max(0, Number(row.progress_value ?? 0));
+    } catch {}
+  }
+  const master = unpackModuleSlot(model, GROWTH_ROAD_MODULE, 'pb_growth_road_master', codec, 0);
+  const info = (master?.data_list ?? []).find(entry => Number(entry?.version) === ver);
+  return Math.max(0, Number(info?.progress_value ?? 0));
+}
+
+function heroBlazonAllChartValueProgress(model, codec) {
+  const blazon = unpackModuleSlot(model, HERO_BLAZON_MODULE, 'pb_hero_blazon', codec, 0);
+  if (!blazon) return 0;
+  let total = Number(blazon.max_chart ?? 0);
+  try {
+    const bonds = [];
+    for (const chapter of blazon.bond_list ?? []) {
+      for (const tid of chapter?.bond_list ?? []) bonds.push(Number(tid));
+    }
+    if (bonds.length) {
+      const values = readHeroBlazonTables().chartValuesFromBonds(bonds);
+      let sum = 0;
+      for (const v of values.values()) sum += Number(v ?? 0);
+      total = Math.max(total, sum);
+    }
+  } catch {}
+  return Math.max(0, total);
+}
+
+function readFantasyEquips(model, codec) {
+  const res = unpackModuleSlot(model, FANTASY_EQUIP_MODULE, 'pb_fantasy_equip_res', codec, 0);
+  return Array.isArray(res?.equips) ? res.equips : [];
+}
+
+function fantasyEquipWearOrangeCountProgress(model, codec) {
+  const byUid = new Map(readFantasyEquips(model, codec).map(e => [String(e.uid), e]));
+  let count = 0;
+  for (const hero of model.heroInfo?.hero_list ?? []) {
+    const uid = Number(hero?.fantasy_equip ?? 0);
+    if (uid <= 0) continue;
+    const equip = byUid.get(String(uid));
+    if (equip && Number(equip.quality ?? 0) >= 50) count += 1;
+  }
+  return count;
+}
+
+function fantasyEquipReachStarCountProgress(model, codec, minStar) {
+  return readFantasyEquips(model, codec).filter(e => Number(e.star ?? 0) >= minStar).length;
+}
+
+function tournamentMyStageProgress(model, codec, db) {
+  if (db) {
+    try {
+      const row = db.prepare('SELECT stage FROM tournament_role WHERE role_id=?').get(model.state.roleId);
+      if (row) return TOURNAMENT_STAGE_BASE_TID + Math.max(0, Number(row.stage ?? 0));
+    } catch {}
+  }
+  const login = unpackModuleSlot(model, TOURNAMENT_MODULE, 'pb_tournament_login', codec, 0);
+  return TOURNAMENT_STAGE_BASE_TID + Math.max(0, Number(login?.tournament?.stage ?? 0));
+}
+
+function readRoleRelics(model, codec, db) {
+  if (db) {
+    try {
+      const rows = db.prepare('SELECT uid, tid, star, stage FROM relic_depot WHERE role_id=?').all(model.state.roleId);
+      if (rows.length) return rows.map(r => ({ uid: String(r.uid), tid: Number(r.tid), star: Number(r.star ?? 0), stage: Number(r.stage ?? 0) }));
+    } catch {}
+  }
+  const depot = unpackModuleSlot(model, RELIC_MODULE, 'pb_relic_depot', codec, 0);
+  return (depot?.relic_list ?? []).map(r => ({
+    uid: String(r.uid), tid: Number(r.tid), star: Number(r.star ?? 0), stage: Number(r.stage ?? 0)
+  }));
+}
+
+function relicSuitCountByQualityProgress(model, codec, db, minQuality) {
+  const relics = new Map(readRoleRelics(model, codec, db).map(r => [r.uid, r]));
+  const relicConfigs = readRelicTables().Relic;
+  let suitCount = 0;
+  for (const hero of model.heroInfo?.hero_list ?? []) {
+    const bySuit = new Map();
+    for (const rawUid of hero.relic ?? []) {
+      const uid = String(rawUid ?? '0');
+      if (uid === '0') continue;
+      const relic = relics.get(uid);
+      if (!relic) continue;
+      const quality = Number(relicQualityOf(relic.tid) ?? 0);
+      if (quality < minQuality) continue;
+      const suit = Number(relicConfigs.get(relic.tid)?.suit ?? 0);
+      if (suit <= 0) continue;
+      bySuit.set(suit, (bySuit.get(suit) ?? 0) + 1);
+    }
+    for (const pieces of bySuit.values()) {
+      if (pieces >= 4) suitCount += 1;
+    }
+  }
+  return suitCount;
+}
+
+function relicTimesStarXProgress(model, codec, db, minStar) {
+  return readRoleRelics(model, codec, db).filter(r => r.star >= minStar).length;
+}
+
+function relicWearCountByQualityProgress(model, codec, db, minQuality) {
+  const relics = new Map(readRoleRelics(model, codec, db).map(r => [r.uid, r]));
+  let count = 0;
+  for (const hero of model.heroInfo?.hero_list ?? []) {
+    for (const rawUid of hero.relic ?? []) {
+      const uid = String(rawUid ?? '0');
+      if (uid === '0') continue;
+      const relic = relics.get(uid);
+      if (!relic) continue;
+      if (Number(relicQualityOf(relic.tid) ?? 0) >= minQuality) count += 1;
+    }
+  }
+  return count;
+}
+
+function magicCircleDataLvProgress(model, codec, circleTid) {
+  const role = unpackModuleSlot(model, MAGIC_CIRCLE_MODULE, 'pb_magic_circle_role', codec, 0);
+  const circle = (role?.magic_circle ?? []).find(c => Number(c.id ?? c.tid) === Number(circleTid));
+  return Math.max(0, Number(circle?.level ?? 0));
+}
+
+function worldBossHistoryMaxDamageProgress(model, codec, db) {
+  if (db) {
+    try {
+      const row = db.prepare('SELECT state_json FROM world_boss_state WHERE role_id=?').get(model.state.roleId);
+      if (row) {
+        const parsed = JSON.parse(row.state_json);
+        const dmg = Number(parsed?.maxDamage ?? parsed?.historyMaxDamage ?? 0);
+        if (Number.isFinite(dmg) && dmg >= 0) return dmg;
+      }
+    } catch {}
+  }
+  const person = unpackModuleSlot(model, WORLD_BOSS_MODULE, 'pb_world_boss_person', codec, 0);
+  return Math.max(0, Number(person?.history_max_damage ?? person?.max_damage ?? 0));
+}
+
+function fameHallFinishDifficultProgress(model, codec, db) {
+  let curDifficult = 0;
+  let maxStage = 0;
+  if (db) {
+    try {
+      const row = db.prepare('SELECT state_json FROM fame_hall_state WHERE role_id=?').get(model.state.roleId);
+      if (row) {
+        const parsed = JSON.parse(row.state_json);
+        curDifficult = Number(parsed?.curDifficult ?? 0);
+        maxStage = Number(parsed?.maxStage ?? 0);
+      }
+    } catch {}
+  }
+  if (curDifficult <= 0) {
+    const role = unpackModuleSlot(model, FAME_HALL_MODULE, 'pb_fame_hall_role', codec, 0);
+    curDifficult = Number(role?.cur_difficult ?? 0);
+    maxStage = Number(role?.max_stage ?? 0);
+  }
+  if (curDifficult <= 0) return 0;
+  const cfg = readFameHallTables().difficulties.get(curDifficult);
+  const targetStage = Number(cfg?.max_stage ?? 0);
+  if (targetStage > 0 && maxStage >= targetStage) return curDifficult;
+  return Math.max(0, curDifficult - 1);
+}
+
+function petCountByQualityProgress(model, codec, minQuality) {
+  const data = unpackModuleSlot(model, PET_MODULE, 'pb_pet_develop_data', codec, 0);
+  return (data?.pets ?? []).filter(p => Number(p.quality ?? 0) >= minQuality).length;
+}
+
+function elvesCountByQualityProgress(model, codec, targetQuality) {
+  const data = unpackModuleSlot(model, ELVES_MODULE, 'pb_elves_develop', codec, 0);
+  return (data?.elves ?? []).filter(e => Number(e.quality ?? 0) === targetQuality).length;
+}
+
 export function currentTaskProgress(model, config, codec, tables, db = null, options = {}) {
   const taskType = Number(config.task_type);
   if (taskType === MAIN_LINEAR_TASK_PROGRESS) {
@@ -485,6 +794,68 @@ export function currentTaskProgress(model, config, codec, tables, db = null, opt
         }
       }
       return count;
+    }
+    if (progressFun === SWAP_ARENA_HISTORY_MAX_RANK_PROGRESS) {
+      return swapArenaHistoryMaxRankProgress(model, codec, db);
+    }
+    if (progressFun === ARENA_CONTEST_SIGN_UP_TIMES_PROGRESS) {
+      return arenaContestSignUpTimesProgress(model, codec, db);
+    }
+    if (progressFun === HUNTER_ARENA_MAX_RANK_PROGRESS) {
+      return hunterArenaMaxRankProgress(model, codec, db);
+    }
+    if (progressFun === SOUL_TRIAL_PASSED_FIGHT_NUM_PROGRESS) {
+      return soulTrialPassedFightNumProgress(model, codec);
+    }
+    if (progressFun === GROWTH_ROAD_PROGRESS_VALUE_PROGRESS) {
+      const version = Number(config.task_param || typeConfig.progress_param || 1);
+      return growthRoadProgressValue(model, codec, db, version);
+    }
+    if (progressFun === HERO_BLAZON_ALL_CHART_VALUE_PROGRESS) {
+      return heroBlazonAllChartValueProgress(model, codec);
+    }
+    if (progressFun === FANTASY_EQUIP_WEAR_ORANGE_COUNT_PROGRESS) {
+      return fantasyEquipWearOrangeCountProgress(model, codec);
+    }
+    if (progressFun === TOURNAMENT_MY_STAGE_PROGRESS) {
+      return tournamentMyStageProgress(model, codec, db);
+    }
+    if (progressFun === RELIC_SUIT_COUNT_BY_QUALITY_PROGRESS) {
+      const minQuality = Number(config.task_param || typeConfig.progress_param || 0);
+      return relicSuitCountByQualityProgress(model, codec, db, minQuality);
+    }
+    if (progressFun === RELIC_TIMES_STAR_X_PROGRESS) {
+      const minStar = Number(config.task_param || typeConfig.progress_param || 0);
+      return relicTimesStarXProgress(model, codec, db, minStar);
+    }
+    if (progressFun === MAGIC_CIRCLE_DATA_LV_PROGRESS) {
+      const circleTid = Number(config.task_param || typeConfig.progress_param || 1);
+      return magicCircleDataLvProgress(model, codec, circleTid);
+    }
+    if (progressFun === FANTASY_EQUIP_REACH_STAR_COUNT_PROGRESS) {
+      const minStar = Number(config.task_param || typeConfig.progress_param || 0);
+      return fantasyEquipReachStarCountProgress(model, codec, minStar);
+    }
+    if (progressFun === WORLD_BOSS_HISTORY_MAX_DAMAGE_PROGRESS) {
+      return worldBossHistoryMaxDamageProgress(model, codec, db);
+    }
+    if (progressFun === FAME_HALL_FINISH_DIFFICULT_PROGRESS) {
+      return fameHallFinishDifficultProgress(model, codec, db);
+    }
+    if (progressFun === PET_COUNT_BY_QUALITY_PROGRESS) {
+      const minQuality = Number(config.task_param || typeConfig.progress_param || 0);
+      return petCountByQualityProgress(model, codec, minQuality);
+    }
+    if (progressFun === MAGIC_CIRCLE_POINT_PROGRESS) {
+      return Number(model.resources?.get?.(MAGIC_CIRCLE_POINT_ITEM_TID)?.num ?? 0);
+    }
+    if (progressFun === RELIC_WEAR_COUNT_BY_QUALITY_PROGRESS) {
+      const minQuality = Number(config.task_param || typeConfig.progress_param || 0);
+      return relicWearCountByQualityProgress(model, codec, db, minQuality);
+    }
+    if (progressFun === ELVES_COUNT_BY_QUALITY_PROGRESS) {
+      const targetQuality = Number(config.task_param || typeConfig.progress_param || 0);
+      return elvesCountByQualityProgress(model, codec, targetQuality);
     }
   }
   throw new GameError(5, 'Linear task progress is not implemented');
