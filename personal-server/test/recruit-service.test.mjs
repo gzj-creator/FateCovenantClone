@@ -669,7 +669,7 @@ test('elite unlock is enforced for new state and preserves existing progressed p
 });
 
 test('elite wish selections persist per library and replace matching SSR draws', t => {
-  const env = setup(t, () => 0.9);
+  const env = setup(t, () => 0.98);
   setDrawCounts(env, { 1: 50, 2: 50 });
   setPity(env, 2, 0);
   rejected(() => env.service.execute(642, {
@@ -707,7 +707,7 @@ test('elite pity resets only when the selected target adventurer is drawn', t =>
   assert.equal(Number(result.value.recruit_info.guaranteed_count), 5);
   assert.equal(Number(result.value.recruit_info.daily_ssr_draw_num), 0);
 
-  roll = 0.9;
+  roll = 0.98;
   result = env.service.execute(601, { draw_lib: 2, point_draw_num: 1 });
   assert.equal(result.valueForLog.results[0].quality, 50);
   assert.equal(result.valueForLog.results[0].tid, 1030101);
@@ -717,7 +717,7 @@ test('elite pity resets only when the selected target adventurer is drawn', t =>
 });
 
 test('elite pity continues when an SSR is drawn without a selected target', t => {
-  const env = setup(t, () => 0.95);
+  const env = setup(t, () => 0.98);
   setDrawCounts(env, { 1: 50, 2: 50 });
   updateRecruitInfo(env, 2, info => {
     info.guaranteed_count = 4;
@@ -923,7 +923,7 @@ test('wish selection uses the client exchange catalog for adventure and elite po
 });
 
 test('adventure wish can target a client-listed hero outside the random pool', t => {
-  const env = setup(t, () => 0.9);
+  const env = setup(t, () => 0.99);
   setDrawCounts(env, { 1: 50, 2: 50 });
   env.service.execute(642, {
     draw_lib: 1,
