@@ -33,5 +33,26 @@
 - **APK 真机**：待用户重登确认等级奖已领（无红点）、战力奖可正常领取且领完红点消失。
 
 ## 6. 防复发措施
-- `block-j-role-support.test.mjs` 断言 `rank=1` 的 `1313([1])`/`1313([2])` 精确置位 `bit 2`/`bit 3` 并持久化在 `figure_simple_info.rank_award_bin`。
+- `block-j-role-support.test.mjs` 断言 `rank=1` 的 `1313([0])`/`1313([1])` 精确置位 `bit 1`/`bit 2`、持久化在 `figure_simple_info.rank_award_bin`、自动修复 RR1 错位 `"MAA=" → "YA=="`，并断言 `1312` 升阶按当前 `FigureRank(current)` 校验与扣料。
 - 记入 [BUG-MEMORY.md](BUG-MEMORY.md) 与 [README.md](README.md)。
+
+---
+
+## 7. 复发复盘（2026-12-06 19:27，RR1 漏核枚举值导致仍卡灵士 1 → 灵士 2）
+
+### 为什么上一条记录和测试没拦住
+1. **未核对枚举定义本体**：RR1 反汇编了 `RoleFigureMgr.GetRankAwardIsGot`（P63：`cfg.tid * 2 + (tagType - 1)`），但**凭习惯假设** `RoleFigureReqTagType = { LEVEL = 1, POWER = 2 }`，没有反汇编 `RoleFigureMgr.lua.bin` 根原型（pc 6–7）的真实定义：
+   ```lua
+   RoleFigureReqTagType = { LEVEL = 0, POWER = 1 }
+   ```
+2. **后果**：
+   - 代入真实枚举值后，客户端 `GetRankAwardIsGot` 实际读的是 `LEVEL(0) → rank * 2 - 1`（rank 1 为 **bit 1**）、`POWER(1) → rank * 2`（rank 1 为 **bit 2**）。
+   - RR1 写成了 `bit 2`/`bit 3` 且把旧档 bit 1 右移成了 bit 2，导致角色 1 线上变为 `"MAA="`（bit 2 与 bit 3 置位、**bit 1=0**）；客户端 `RankRed` 判定等级奖未领（红点不消），且 `TID_ROLE_FIGURE_RANK = canUp and levelGot and powerGot` 为 `false`，导致 `ReqUpRank`（`1312`）因 `GetFigureRankCount() ~= 1` 直接静默返回，完全卡死灵士 1 → 灵士 2 晋升。
+3. **顺带发现 `1312 upRank()` 查错行**：客户端 `ReqUpRank`（P41）→ `CheckUpLevelCondition(curRank)`（P70）在 `curRank > 0` 时检查的是 **`FigureRank(curRank)`**（例如灵士 1 → 2 查 `tid=1`：`level 33 / power 150000 / 34002×1`；`curRank=0 → 1` 免检激活），而 `role-service.mjs` 原代码查的是 `rankRow(current + 1)`（`tid=2`：`level 36 / power 350000 / 34002×2`）。
+
+### 本轮补修与防复发
+- `role-service.mjs`：
+  - `rankAward()` 改为 `RoleFigureReqTagType` 真实值 `0=LEVEL / 1=POWER`，位号恢复为 `levelBit = rank * 2 - 1`、`powerBit = rank * 2`（拒绝非法 `tagType`）。
+  - `migrateLegacyRankAwardBits()` 取消旧字段迁移的 `+1` 偏移，并新增对 RR1 错位存档的自愈逻辑（当 `rank > 0`、`!hasBit(bits, 1)` 且 `hasBit(bits, rank * 2 + 1)` 时整体左移 1 位，把角色 1 的 `"MAA="` 无损修回 `"YA=="` = bit 1/2，不重发钻石）。
+  - `upRank()`（`1312`）改为：`current === 0` 免费激活到 `1`，`current > 0` 按 `rankRow(current)` 校验等级/战力并扣除道具。
+- 回归测试 `block-j-role-support.test.mjs` 16/16 通过，`check:command-dispatch` 通过；已部署命运一服，待用户重登真机验收灵士 1 → 灵士 2 晋升。
