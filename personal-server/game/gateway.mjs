@@ -172,6 +172,7 @@ import { createEliteMissionBattle } from './elite-mission-battle.mjs';
 import { createPeakTowerBattle } from './peak-tower-battle.mjs';
 import { createPitLordBattle } from './pit-lord-battle.mjs';
 import { createSoulTrialBattle } from './soul-trial-battle.mjs';
+import { createDreamTrialBattle } from './dream-trial-battle.mjs';
 import { createPeakTowerService, PEAK_TOWER_MODULE } from './peak-tower-service.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
 import { createSwapArenaService } from './swap-arena-service.mjs';
@@ -1877,6 +1878,7 @@ export function createLocalGame({
       peakTowerBattle: createPeakTowerBattle({ store, codec, peakTower, logger: log, now: clock }),
       pitLordBattle: createPitLordBattle({ store, codec, pitLord, logger: log, now: clock }),
       soulTrialBattle: createSoulTrialBattle({ store, codec, soulTrial, logger: log, now: clock }),
+      dreamTrialBattle: createDreamTrialBattle({ store, codec, rankService: ranks, gameTables: tables, logger: log, now: clock }),
       // BATTLE-REPORT: every committed journey win becomes the pass record that
       // ReportCmd 211 lists. pass_tid is the FightTable row the battle reported
       // (pb_fight_report.tid) and id is the cleared mission id.
