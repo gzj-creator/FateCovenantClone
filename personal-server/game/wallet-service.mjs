@@ -72,7 +72,7 @@ export function createWalletService({
     return Number(row.role_id);
   }
   const permits = monthPermit ?? createMonthPermitService({ codec, tables });
-  const standardPermits = permitService ?? createPermitService({ codec, tables });
+  const standardPermits = permitService ?? createPermitService({ codec, tables, now });
   const monthlyCards = monthlyCard ?? createMonthlyCardService({ codec, tables });
   const diamondFunds = diamondFund ?? createDiamondFundService({ codec, tables });
   const permanentCards = permanentCard ?? createPermanentCardService({ codec, tables });
@@ -302,7 +302,12 @@ export function createWalletService({
     const modules = new Map(model.state.modules.value);
     let changed = false;
     if (diamondFunds.restoreFromOrders({ modules, rows, at: now() })) changed = true;
-    if (permits.prunePhantomPermits?.(modules)) changed = true;
+    if (standardPermits.prunePhantomPermits(modules)) changed = true;
+    const permitRepair = standardPermits.repairCorruptedPermits({ model, modules });
+    if (permitRepair.changed) {
+      changed = true;
+      log({ event: 'standard_permit_levels_repaired', roleId: model.state.roleId, repairs: permitRepair.repairs });
+    }
     if (permanentCards.restoreFromOrders({ modules, rows })) changed = true;
     if (regularGifts.restoreFromOrders({ modules, rows, at: now() })) changed = true;
     const loginRaw = modules.get(19);

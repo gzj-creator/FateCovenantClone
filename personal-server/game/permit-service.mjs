@@ -56,10 +56,29 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     model.state.modules.value = [...modules];
   }
 
-  function levelRows(permitId) {
+  // PermitUtil.AnalysisPermitLevelTid encodes tid = permitId * 1000 + period * 100 + level.
+  // Each period has its own level sequence (1..N) and exp thresholds; mixing rows across
+  // periods turns period-3 level 1 (tid % 1000 = 301, exp = 50) into maxLevel = 301 and
+  // falsely claims every row across periods 0..3.
+  function parsePermitLevelTid(tid) {
+    const numeric = Number(tid);
+    const permitId = Math.floor(numeric / 1000);
+    const remainder = numeric % 1000;
+    return {
+      permitId,
+      period: Math.floor(remainder / 100),
+      level: numeric % 100
+    };
+  }
+
+  function levelRows(permitId, period = 0) {
+    const targetPeriod = Number(period ?? 0);
     return [...(tables.PermitLevel?.values?.() ?? [])]
-      .filter(row => Math.floor(Number(row.tid) / 1000) === permitId)
-      .sort((left, right) => Number(left.exp) - Number(right.exp));
+      .filter(row => {
+        const parsed = parsePermitLevelTid(row.tid);
+        return parsed.permitId === permitId && parsed.period === targetPeriod;
+      })
+      .sort((left, right) => (Number(left.tid) % 100) - (Number(right.tid) % 100));
   }
 
   function currentExperience({ model, permit }) {
@@ -101,10 +120,13 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     return totalExperience;
   }
 
+  // Matches PermitUtil.CalcPermitLv: iterate current-period levels in ascending
+  // level order while exp >= row.exp.
   function currentLevel(rows, experience) {
     let level = 0;
     for (const row of rows) {
-      if (Number(row.exp) <= experience) level = Math.max(level, Number(row.tid) % 1000);
+      if (Number(row.exp) <= experience) level = Math.max(level, Number(row.tid) % 100);
+      else break;
     }
     return level;
   }
@@ -117,7 +139,8 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     const found = findInfo(model, id);
     if (paidOnly && found.info.is_pay !== true) throw new GameError(NOT_BUY_PERMIT, 'Permit has not been purchased');
 
-    const rows = levelRows(id);
+    const period = Number(found.info.period ?? 0);
+    const rows = levelRows(id, period);
     if (rows.length === 0) throw new GameError(5, 'Permit level configuration is unavailable');
     const experience = experienceForInfo({ model, permit, info: found.info });
     const maxLevel = currentLevel(rows, experience);
@@ -126,8 +149,8 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     const changed = [];
 
     for (const row of rows) {
-      const level = Number(row.tid) % 1000;
-      if (level > maxLevel || level <= 0) continue;
+      const level = Number(row.tid) % 100;
+      if (level > maxLevel || level <= 0 || Number(row.exp) > experience) continue;
       let state = levelState.get(level);
       if (!state) {
         state = { level };
@@ -154,15 +177,21 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     found.info.levels = [...levelState.values()].sort((left, right) => Number(left.level) - Number(right.level));
     const granted = grantResources(model, awards, tables, { codec });
     persistInfo(model, found);
+    // PermitNewMgr.ParseReceiveData treats a non-nil `pb_permit_receive_back.permit`
+    // as a period-completion/discard replacement: for `is_discard=true` permit types
+    // (1101/1201/1301/1401/2401/2501) it deletes `permitInfos[id] = nil` before
+    // `CheckRedDot()`, hiding the permit immediately and leaving its red dot stuck.
+    // Normal claims omit `permit` so the client updates `UpLevelInfo(rsp.levels)` in
+    // place and clears the red dot cleanly.
     return {
       permitId: String(id),
+      period,
       experience,
       level: maxLevel,
       levels: changed,
       response: {
         levels: changed,
-        res: { changes: granted.changes, is_overflow: false },
-        permit: found.info
+        res: { changes: granted.changes, is_overflow: false }
       }
     };
   }
@@ -245,6 +274,70 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     return changed;
   }
 
+  // Repair persisted permit rows damaged by the legacy `tid % 1000` multi-period
+  // claim bug (which wrote invalid level numbers >= 100 such as 101..301 and
+  // falsely marked unreachable current-period levels as claimed). Only rows that
+  // contain an invalid level outside the current period's PermitLevel table are
+  // repaired, trimming levels back to the valid claimed levels <= currentLevel.
+  function repairCorruptedPermits({ model, modules }) {
+    const moduleValue = modules.get(PERMIT_MODULE);
+    if (!moduleValue || !Array.isArray(moduleValue.value)) return { changed: false, repairs: [] };
+    let changed = false;
+    const repairs = [];
+    for (let elementIndex = 0; elementIndex < moduleValue.value.length; elementIndex++) {
+      let data;
+      try {
+        data = codec.unpack('pb_permit_data', rawBinary(moduleValue.value[elementIndex]));
+      } catch {
+        continue;
+      }
+      let slotChanged = false;
+      for (const info of data.permit_list ?? []) {
+        const levels = info.levels ?? [];
+        if (levels.length === 0) continue;
+        const id = Number(info.id);
+        const permit = tables.PermitBase?.get(id);
+        if (!permit) continue;
+        const period = Number(info.period ?? 0);
+        const rows = levelRows(id, period);
+        if (rows.length === 0) continue;
+        const validLevels = new Set(rows.map(row => Number(row.tid) % 100));
+        const hasInvalidLevel = levels.some(entry => !validLevels.has(Number(entry.level)));
+        if (!hasInvalidLevel) continue;
+
+        let experience = 0;
+        try {
+          experience = experienceForInfo({ model, permit, info });
+        } catch {
+          experience = 0;
+        }
+        const maxLevel = currentLevel(rows, experience);
+        const repairedLevels = levels
+          .filter(entry => {
+            const lv = Number(entry.level);
+            return validLevels.has(lv) && lv <= maxLevel;
+          })
+          .sort((left, right) => Number(left.level) - Number(right.level));
+        info.levels = repairedLevels;
+        slotChanged = true;
+        repairs.push({
+          permitId: id,
+          period,
+          experience,
+          maxLevel,
+          beforeCount: levels.length,
+          afterCount: repairedLevels.length
+        });
+      }
+      if (slotChanged) {
+        moduleValue.value[elementIndex] = serializedBinary(codec.pack('pb_permit_data', data));
+        changed = true;
+      }
+    }
+    if (changed) modules.set(PERMIT_MODULE, moduleValue);
+    return { changed, repairs };
+  }
+
   return {
     supports,
     assertPurchaseAvailable,
@@ -254,6 +347,7 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     claimPaid: ({ model, permitId }) => claim({ model, permitId, paid: true, paidOnly: true }),
     claimAll: ({ model, permitId }) => claim({ model, permitId, free: true, paid: true, oneKey: true }),
     prunePhantomPermits,
+    repairCorruptedPermits,
     permitByRecharge
   };
 }

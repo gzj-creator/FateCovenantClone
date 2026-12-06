@@ -146,9 +146,9 @@ test('empty free and paid reward rows still commit both claim flags and persist'
   assert.deepEqual(result.levels.map(row => [Number(row.level), row.receive_free, row.receive_permit]), [[1, true, true]]);
   assert.deepEqual(result.response.levels, result.levels);
   assert.deepEqual(result.response.res.changes, []);
-  assert.deepEqual(result.response.permit.levels.map(row => [
-    Number(row.level), row.receive_free, row.receive_permit
-  ]), [[1, true, true]]);
+  // PermitNewMgr.ParseReceiveData deletes is_discard=true permits when rsp.permit
+  // is present; normal claims omit rsp.permit and rely on UpLevelInfo(rsp.levels).
+  assert.equal(result.response.permit, undefined);
   assert.throws(
     () => env.store.transaction(model => env.service.claimAll({ model, permitId: PERMIT_ID })),
     error => error.code === 25003

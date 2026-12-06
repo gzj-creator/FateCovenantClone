@@ -212,7 +212,9 @@ test('gateway routes 35005 and 105803 over real TCP', async t => {
   const standard = await request(35005, 2, await encodeEtf([STANDARD_PERMIT]));
   assert.equal(standard.err, undefined, JSON.stringify(events.filter(event => event.seq === 2)));
   const standardValue = codec.unpack('pb_permit_receive_back', Buffer.from(standard.data, 'base64'));
-  assert.equal(Number(standardValue.permit.id), STANDARD_PERMIT);
+  // PermitNewMgr.ParseReceiveData deletes is_discard=true permits (such as 1401/1101/2501)
+  // when rsp.permit is present, skipping CheckRedDot clearing. Normal claims must omit permit.
+  assert.equal(standardValue.permit, undefined);
   assert.equal(standardValue.levels.length, 7);
 
   const month = await request(105803, 3, Buffer.alloc(0));
