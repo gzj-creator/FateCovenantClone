@@ -3,7 +3,7 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "07F0363B36ACE5A25D0E41086B7F7A8B6217A22D2DDBECBA53AF756FA74750C4"
+      "sha256": "0D219A8CEF272FBEB4DB2E47207EC9B60748E3CDFFA2D910BAA00ED632159146"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",
@@ -21,8 +21,8 @@
     "gatewayRoute": 18,
     "multiOwner": 8,
     "unrouted": 0,
-    "requestEncodingMismatch": 186,
-    "requestEncodingUnverified": 934,
+    "requestEncodingMismatch": 188,
+    "requestEncodingUnverified": 931,
     "responseRuntimeUnverified": 1407,
     "responseSchemaMissing": 223
   },
@@ -1697,14 +1697,14 @@
       "shadowedOwners": [],
       "requestEncoding": "etf",
       "requestSchema": null,
-      "runtimeRequestEncoding": "conditional",
-      "requestEncodingDifference": false,
+      "runtimeRequestEncoding": "protobuf",
+      "requestEncodingDifference": true,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_hero_handbook_raise_up_rsp",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
       "evidenceGaps": [
-        "request_encoding_unverified"
+        "request_encoding_mismatch"
       ]
     },
     {
@@ -1721,15 +1721,13 @@
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_hero_handbook_raise_one_key_req",
-      "runtimeRequestEncoding": "conditional",
+      "runtimeRequestEncoding": "protobuf",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_hero_handbook_raise_up_rsp",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
-      "evidenceGaps": [
-        "request_encoding_unverified"
-      ]
+      "evidenceGaps": []
     },
     {
       "type": 646,
@@ -1914,14 +1912,14 @@
       "shadowedOwners": [],
       "requestEncoding": "etf",
       "requestSchema": null,
-      "runtimeRequestEncoding": "conditional",
-      "requestEncodingDifference": false,
+      "runtimeRequestEncoding": "protobuf",
+      "requestEncodingDifference": true,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_hero_handbook_own_award_back",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
       "evidenceGaps": [
-        "request_encoding_unverified"
+        "request_encoding_mismatch"
       ]
     },
     {

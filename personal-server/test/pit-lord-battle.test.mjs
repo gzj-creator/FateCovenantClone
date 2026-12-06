@@ -222,7 +222,7 @@ test('PitLord full TCP wiring: login module 530, 201/207 battle, 92804 free awar
     assert.equal(rankRes.err, undefined);
     const rankPb = codec.unpack('rank_to_client', bytesOf(rankRes.data));
     assert.ok(rankPb.rank_list.length >= 1, `Rank ${rankId} should have player entry`);
-    const topObj = codec.unpack('pb_rank_obj', bytesOf(rankPb.rank_list[0]));
+    const topObj = codec.unpack('rank_info', bytesOf(rankPb.rank_list[0]));
     assert.equal(String(topObj.value), String(pitRsp.turn_damage));
   }
 });

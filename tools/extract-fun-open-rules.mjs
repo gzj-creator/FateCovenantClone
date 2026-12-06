@@ -32,7 +32,8 @@ const CONDITION_BINDINGS = new Map([
   [1017, new Set([955132601017])],
   [1022, new Set([955132601022])],
   [1413, new Set([955132601007])],
-  [1514, new Set([955132601007])]
+  [1514, new Set([955132601007])],
+  [1573, new Set([955132601007])]
 ]);
 
 // These assertion bodies have had their short-circuit truth tables checked
@@ -41,6 +42,7 @@ const CONDITION_BINDINGS = new Map([
 const COMPOUND_CONDITION_BINDINGS = new Set([
   955132601006,
   955132601030,
+  955132601105,
   955132601155
 ]);
 
@@ -52,7 +54,14 @@ const NUMBER_THRESHOLD_BINDINGS = new Set([
   955132601006,
   955132601017,
   955132601030,
+  955132601105,
   955132601155
+]);
+
+// Show rows whose client display branches and primary assertion script have
+// been verified instruction-by-instruction to represent the exact same rule.
+const REVIEWED_SHOW_FUN_IDS = new Set([
+  1105
 ]);
 
 function sha256(buffer) {
@@ -211,7 +220,19 @@ function compoundExpression(prototype, scriptId, dynamicArgGetters) {
   }
   // The reviewed four-expression form is `(a AND b) OR (c AND d)`.
   if (instructions.length === 43 && connector(9, 'ISF') && connector(20, 'IST') && connector(31, 'ISF')) {
-    return { shape: 'any_all', starts: [0, 11, 22, 33] };
+    return { shape: 'any_all', starts: [0, 11, 22, 33], split: 2 };
+  }
+  // 955132601105 (TID_RED_CLIFF / 勇闯名人堂): 54-op `(a AND b AND c) OR (d AND e)`
+  // where old servers (openTime <= 1763326799) require serverDay >= 2 && level >= 34
+  // and new servers (openTime >= 1763326800) require serverDay >= 4.
+  if (scriptId === 955132601105) {
+    const jumps54 = [10, 21, 32, 43].map(index =>
+      instructions[index]?.name === 'JMP' ? index + 1 + instructions[index].d - 32768 : null);
+    return instructions.length === 54
+      && connector(9, 'ISF') && connector(20, 'ISF') && connector(31, 'IST') && connector(42, 'ISF')
+      && instructions[53].name === 'RET1' && instructions[53].a === 1
+      && jumps54[0] === 33 && jumps54[1] === 33 && jumps54[2] === 53 && jumps54[3] === 53
+      ? { shape: 'any_all', starts: [0, 11, 22, 33, 44], split: 3 } : null;
   }
   return null;
 }
@@ -236,11 +257,12 @@ export function classifyAssertion(scriptId, scripts, methodScript, dynamicArgGet
     const leaves = comparisons.map(value => conditionForComparison(value, dynamicArgGetters));
     const invalid = leaves.find(value => !value.condition);
     if (invalid) return { ...result, status: 'evidence_gap', reason: invalid.reason };
+    const split = compound.split ?? 2;
     const groups = compound.shape === 'all'
       ? [{ type: 'all', conditions: leaves.map(value => value.condition) }]
       : [
-          { type: 'all', conditions: leaves.slice(0, 2).map(value => value.condition) },
-          { type: 'all', conditions: leaves.slice(2).map(value => value.condition) }
+          { type: 'all', conditions: leaves.slice(0, split).map(value => value.condition) },
+          { type: 'all', conditions: leaves.slice(split).map(value => value.condition) }
         ];
     return {
       ...result,
@@ -315,7 +337,7 @@ export function generateFunOpenRules({ funOpenFile, funOpenRawFile, methodScript
     // can replace the list via Show, however, so keep those dynamic rows closed
     // until the selector expression and both branches have been recovered.
     if (!Array.isArray(showRows)) evidenceGap.push({ reason: 'show_table_missing' });
-    else if (showByTid.has(funId)) evidenceGap.push({ reason: 'dynamic_show_asserts_unproven' });
+    else if (showByTid.has(funId) && !REVIEWED_SHOW_FUN_IDS.has(funId)) evidenceGap.push({ reason: 'dynamic_show_asserts_unproven' });
     if (!Array.isArray(row.asserts)) evidenceGap.push({ reason: 'assert_list_missing_or_table_empty', value: row.asserts });
     else if (asserts.length === 0) evidenceGap.push({ reason: 'assert_list_empty' });
     const boundEvidence = [];

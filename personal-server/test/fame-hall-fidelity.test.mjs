@@ -113,13 +113,13 @@ test('reconciliation removes stale ready bits while preserving force-open, evide
   const features = createFeatureService({
     store: fixture.store, codec, rules,
     overrides: () => [{ funId: 1514, mode: 'force_open' }],
-    context: () => ({ serverDay: 2, createDay: 1 })
+    context: () => ({ serverDay: 2, createDay: 1, serverOpenTime: 1795852476 })
   });
   features.reconcile();
   const open = codec.unpack('res_fun_open_login', rawBinary(new Map(fixture.store.state().modules.value).get(3)));
   const ids = openFeatureIds(open);
   assert.equal(ids.has(FAME_HALL), false, 'ready FameHall false is authoritative and clears the stale bit');
-  assert.equal(ids.has(1105), false, 'the legacy FameHall guide alias follows the same gate');
+  assert.equal(ids.has(1105), false, 'new-server 1105 stays closed before server day 4');
   assert.equal(ids.has(1054), true, 'evidence-gap bits stay untouched');
   assert.equal(ids.has(1514), true, 'force_open wins over a false computed rule');
   assert.equal(features.reconcile().length, 0);
@@ -219,4 +219,90 @@ test('current recovered Guide rows do not claim an unproven FameHall first-entry
   const table = readGuideTables();
   assert.equal(table.Step.size, 718);
   assert.equal([...table.Step.values()].some(step => step.step_module?.reference === 'GuideFameHallFirstEnterStep'), false);
+});
+
+test('1105 TID_RED_CLIFF matches original 955132601105 old/new server branches', () => {
+  const rule = rules.find(entry => entry.funId === 1105);
+  assert.equal(rule.status, 'ready');
+  assert.deepEqual(rule.asserts, [955132601105]);
+  for (const [level, serverDay, serverOpenTime, expected] of [
+    [18, 3, 1795852476, false],
+    [18, 4, 1795852476, true],
+    [1, 16, 1795852476, true],
+    [33, 2, 1763326799, false],
+    [34, 1, 1763326799, false],
+    [34, 2, 1763326799, true],
+    [18, 10, 1763326799, false]
+  ]) {
+    assert.equal(
+      evaluateFunOpen({ level }, [rule], { serverDay, serverOpenTime }).open.has(1105),
+      expected,
+      `level=${level}, day=${serverDay}, openTime=${serverOpenTime}`
+    );
+  }
+});
+
+test('real temporary TCP opens 1105 and populates module 161 on new-server day 4+ while keeping 1218 gated', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-fame-1105-wire-'));
+  const openedAt = 1795852476;
+  const loginAt = openedAt + 15 * 86400;
+  const game = createLocalGame({
+    databasePath: path.join(directory, 'game.sqlite'), statePath: path.join(directory, 'legacy.json'),
+    capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
+    launchProfileId: 'fame-hall-1105-test', serverOpenedAt: openedAt,
+    activityWindowAnchor: openedAt - 86400, emptyRealm: true,
+    resolveSession: () => ({ userId: 'fame-1105-user' }),
+    now: () => loginAt * 1000
+  });
+  t.after(async () => { await game.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const address = await game.listen(0);
+  const socket = net.connect(address.port, '127.0.0.1');
+  t.after(() => socket.destroy());
+  const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 });
+  const queue = [], waiters = [];
+  socket.on('data', chunk => { for (const payload of decoder.push(chunk)) {
+    if (waiters.length) waiters.shift()(payload); else queue.push(payload);
+  } });
+  const next = () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('FameHall 1105 TCP response timeout')), 10000);
+    waiters.push(payload => { clearTimeout(timer); resolve(payload); });
+  });
+  const send = bytes => socket.write(encodeGameFrame(bytes));
+  await once(socket, 'connect');
+  send(Buffer.from('verify'));
+  const challenge = parseServerChallenge(await next()), key = 'ClientKey1234567';
+  send(Buffer.concat([Buffer.from(key), localAesBeforeFinal(challenge.clientVerify, key, HANDSHAKE_FIXED_IV,
+    { profile: LOCAL_AES_PROFILE }), challenge.rawFlags, Buffer.from('1.55.090365')]));
+  const request = async (type, seq, data) => {
+    send(codec.pack('pb_c2s', { type, seq, data }));
+    return codec.unpack('pb_s2c', await next());
+  };
+  const loginResponse = await request(909103, 1, codec.pack('login', {
+    server_id: 1, channel_uid: 'fame-1105-user', verify_code: 'test-session', channel_extra: ''
+  }));
+  const login = await decodeEtf(Buffer.from(loginResponse.data, 'base64'));
+  assert.equal(login[0], 1);
+  const moduleEntries = new Map(login[2].value);
+  const funOpenLogin = codec.unpack('res_fun_open_login', Buffer.from(moduleEntries.get(3).value));
+  const openOnLogin = openFeatureIds(funOpenLogin);
+  assert.equal(openOnLogin.has(1105), true, '1105 opens on new-server day 4+ even below level 32');
+  assert.equal(openOnLogin.has(1218), false, '1218 remains gated on level >= 32');
+  const mod161Bytes = Buffer.from(moduleEntries.get(161).value);
+  assert.ok(mod161Bytes.length > 0, 'module 161 carries non-empty pb_fame_hall_role for FameHallMgr.LoginParse');
+  const mod161 = codec.unpack('pb_fame_hall_role', mod161Bytes);
+  assert.equal(Number(mod161.data_version), 1);
+  assert.equal(Number(mod161.cur_difficult ?? 0), 0);
+
+  const ack = await request(7000, 2, await encodeEtf([1105]));
+  assert.equal(ack.err, undefined);
+  const ackValue = codec.unpack('res_fun_open', Buffer.from(ack.data, 'base64'));
+  assert.deepEqual(ackValue.fail_id_list, []);
+  assert.equal(openFeatureIds({ target_list: ackValue.target_list }).has(1105), true);
+
+  const enter = await request(91101, 3, codec.pack('pb_fame_hall_enter_difficult', { difficult: 1 }));
+  assert.equal(enter.err, undefined);
+  const roleId = Number(moduleEntries.get(1)[1]);
+  const persistedMod161 = codec.unpack('pb_fame_hall_role', rawBinary(new Map(game.store.read(roleId).state.modules.value).get(161)));
+  assert.equal(Number(persistedMod161.cur_difficult), 1);
+  assert.equal(Number(persistedMod161.stage), 1);
 });

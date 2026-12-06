@@ -3,6 +3,8 @@ import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { setBit } from './bit-block.mjs';
 import { wrapEtfBinary } from './etf-binary.mjs';
+import { currentTaskProgress } from './task-service.mjs';
+import { serializedBinary } from '../protocol/game-codec.mjs';
 import { readGrowthRoadTables } from '../config/growth-road-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 
@@ -14,12 +16,28 @@ export const GROWTH_ROAD_MODULE_ID = 53696;
 export const GROWTH_ROAD_COMMANDS = Object.freeze({ progress: 69001, task: 69002 });
 export const GROWTH_ROAD_ACTIVITY_FUNC = 17;
 export const GROWTH_ROAD_ACTIVITY_ID = 17001;
+export const HERO_GROWTH_STATISTICS_TID = 2;
 
 const CODE_INVALID = 1;
 const CODE_UNAVAILABLE = 5;
 const CODE_ALREADY_CLAIMED = 310;
 const STATISTICS_MODULE = 21;
 const ROLE_STATISTICS_TYPE = 0;
+
+// TaskTable.TaskType 1102..1110 read CountStatistics TID 2 with these expand IDs:
+// 15000 = own initial SSR (quality 50); 23005/24003/24005/25003/25005 = initial
+// R/SR/SSR reached star 3/5; 33040/33050/34050 = initial R/SR awakened to SR/SSR.
+const HERO_GROWTH_COUNTERS = Object.freeze([
+  ['15000', (initQ) => initQ === 50],
+  ['23005', (initQ, _curQ, star) => initQ === 30 && star >= 5],
+  ['24003', (initQ, _curQ, star) => initQ === 40 && star >= 3],
+  ['24005', (initQ, _curQ, star) => initQ === 40 && star >= 5],
+  ['25003', (initQ, _curQ, star) => initQ === 50 && star >= 3],
+  ['25005', (initQ, _curQ, star) => initQ === 50 && star >= 5],
+  ['33040', (initQ, curQ) => initQ === 30 && curQ >= 40],
+  ['33050', (initQ, curQ) => initQ === 30 && curQ >= 50],
+  ['34050', (initQ, curQ) => initQ === 40 && curQ >= 50]
+]);
 
 function fail(code, message) {
   throw new GameError(code, message);
@@ -115,25 +133,108 @@ function activityFor({ gameTables, serverOpenedAt, activityReferenceOpenedAt, at
   };
 }
 
-// TaskTable.TaskType rows 1102..1110 use progress_type=2 and therefore read the
-// same module-21 statistics slot as the existing task service. Types 1111..1113
-// rely on client progress_fun callbacks (203 and 82) that the personal server
-// has no authoritative producer for, so they stay unavailable instead of being
-// credited from guessed values.
+function statisticsSlotFor(gameTables, statisticsTid) {
+  const roleStatistics = [...(gameTables?.CountStatistics?.values?.() ?? [])]
+    .filter(row => !row.custom_login && Number(row.type) === ROLE_STATISTICS_TYPE);
+  const index = roleStatistics.findIndex(row => Number(row.tid) === Number(statisticsTid));
+  return index >= 0 ? index + 1 : -1;
+}
+
+export function computeHeroGrowthCounters(model, gameTables) {
+  const seen = new Set();
+  const counts = new Map(HERO_GROWTH_COUNTERS.map(([id]) => [id, 0]));
+  for (const hero of model?.heroInfo?.hero_list ?? []) {
+    if (Number(hero?.count ?? 1) <= 0) continue;
+    const tid = Number(hero.tid);
+    if (!Number.isSafeInteger(tid) || tid <= 0 || seen.has(tid)) continue;
+    seen.add(tid);
+    const config = gameTables?.Hero?.get?.(tid);
+    const initQ = Number(config?.quality ?? 0);
+    if (initQ <= 0) continue;
+    const curQ = Math.max(initQ, Number(hero.quality ?? initQ));
+    const star = Math.max(Number(hero.star ?? 0), Number(config?.star ?? 0));
+    for (const [id, matches] of HERO_GROWTH_COUNTERS) {
+      if (matches(initQ, curQ, star)) counts.set(id, counts.get(id) + 1);
+    }
+  }
+  return counts;
+}
+
+export function syncHeroGrowthStatisticsModel(model, codec, gameTables) {
+  const slot = statisticsSlotFor(gameTables, HERO_GROWTH_STATISTICS_TID);
+  if (slot <= 0) return { changed: false, changedIds: [], data: null, push: null };
+  const modules = new Map(model?.state?.modules?.value ?? []);
+  const module = modules.get(STATISTICS_MODULE);
+  if (!module || !Array.isArray(module.value)) return { changed: false, changedIds: [], data: null, push: null };
+  const current = module.value[slot];
+  let data = { list: [] };
+  if (current != null) {
+    try {
+      const bytes = rawBinary(current);
+      if (bytes.length) data = codec.unpack('pb_count_statics_data', bytes);
+    } catch {
+      return { changed: false, changedIds: [], data: null, push: null };
+    }
+  }
+  data.list = Array.isArray(data.list) ? data.list : [];
+  const computed = computeHeroGrowthCounters(model, gameTables);
+  const changedIds = [];
+  for (const [id, value] of computed) {
+    if (value <= 0) continue;
+    let row = data.list.find(entry => String(entry?.id) === id);
+    if (!row) {
+      row = { id, total: String(value), mod_day: '0', count_list: [], snapshot_list: [] };
+      data.list.push(row);
+      changedIds.push(Number(id));
+      continue;
+    }
+    const existing = Number(row.total ?? 0);
+    if (!Number.isFinite(existing) || value > existing) {
+      row.total = String(value);
+      changedIds.push(Number(id));
+    }
+  }
+  if (!changedIds.length) return { changed: false, changedIds: [], data, push: null };
+  module.value[slot] = serializedBinary(codec.pack('pb_count_statics_data', data));
+  modules.set(STATISTICS_MODULE, module);
+  model.state.modules.value = [...modules];
+  const push = {
+    type: 2000,
+    data: codec.pack('pb_count_statics_send_list', {
+      data_list: [{
+        data,
+        expand_id_list: changedIds,
+        stat_tid: HERO_GROWTH_STATISTICS_TID
+      }]
+    })
+  };
+  return { changed: true, changedIds, data, push };
+}
+
+// TaskTable.TaskType rows 1102..1110 use progress_type=2 (CountStatistics TID 2,
+// module 21 slot 2). Types 1111..1113 use progress_type=1 (progress_fun 203 =
+// HeroDataMgr.CalcQualityHeroCount and progress_fun 82 =
+// HeroDataMgr.CalcNoLessStarHeroCount), evaluated through currentTaskProgress.
 function statisticProgress(model, task, codec, gameTables) {
   const typeConfig = gameTables.TaskType?.get(Number(task.type));
   if (!typeConfig) fail(CODE_UNAVAILABLE, 'Growth road task type is not configured');
+  if (Number(typeConfig.progress_type) === 1) {
+    return currentTaskProgress(
+      model,
+      { task_type: Number(task.type), target_count: Number(task.target_count ?? 0), task_param: 0 },
+      codec,
+      gameTables
+    );
+  }
   if (Number(typeConfig.progress_type) !== 2 || !Array.isArray(typeConfig.stat_expand)) {
     fail(CODE_UNAVAILABLE, `Growth road task progress_fun ${typeConfig.progress_fun ?? 0} is unavailable`);
   }
   const statisticsType = Number(typeConfig.data);
-  const roleStatistics = [...(gameTables.CountStatistics?.values() ?? [])]
-    .filter(row => !row.custom_login && Number(row.type) === ROLE_STATISTICS_TYPE);
-  const index = roleStatistics.findIndex(row => Number(row.tid) === statisticsType);
-  if (index < 0) fail(CODE_UNAVAILABLE, 'Growth road statistics slot is not configured');
+  const slot = statisticsSlotFor(gameTables, statisticsType);
+  if (slot <= 0) fail(CODE_UNAVAILABLE, 'Growth road statistics slot is not configured');
   const module = new Map(model.state.modules.value).get(STATISTICS_MODULE);
   if (!module || !Array.isArray(module.value)) fail(CODE_UNAVAILABLE, 'Statistics login module is missing');
-  const payload = module.value[index + 1];
+  const payload = module.value[slot];
   if (payload == null) return 0;
   let data;
   try {
@@ -244,6 +345,7 @@ export function createGrowthRoadService({
       let progressValue = infoBefore.progress_value;
       let rewards;
       if (kind === 'task') {
+        if (!progressForTask) syncHeroGrowthStatisticsModel(model, codec, gameTables);
         const progress = progressOf(model, task);
         if (progress < Number(task.target_count)) {
           fail(CODE_UNAVAILABLE, `Growth road task ${tid} is not complete (${progress}/${task.target_count})`);
@@ -260,7 +362,8 @@ export function createGrowthRoadService({
         if (active.expired && (!highest || Number(highest.tid) !== tid)) {
           fail(CODE_UNAVAILABLE, 'Growth road activity is over; only the highest reached milestone is claimable');
         }
-        const useNew = active.nowSeconds >= Number(tables.versionRow.cutting_time ?? 0);
+        const serverOpenSeconds = Math.floor(milliseconds(openedAt) / 1000);
+        const useNew = serverOpenSeconds >= Number(tables.versionRow.cutting_time ?? 0);
         rewards = awardsOf(milestone, useNew, active.expired);
       }
       db.prepare('INSERT INTO growth_road_claims VALUES (?,?,?,?,?)')
@@ -282,20 +385,29 @@ export function createGrowthRoadService({
     });
   }
 
+  function syncHeroStatistics() {
+    const preview = store.read();
+    const probe = syncHeroGrowthStatisticsModel(structuredClone(preview), codec, gameTables);
+    if (!probe.changed) return probe;
+    return store.transaction(model => syncHeroGrowthStatisticsModel(model, codec, gameTables));
+  }
+
   return {
     supports: type => type === GROWTH_ROAD_COMMANDS.progress || type === GROWTH_ROAD_COMMANDS.task,
     execute,
+    syncHeroStatistics,
     ensureLoginState(at = now()) {
+      const heroStats = syncHeroStatistics();
       let active;
-      try { active = activeAt(at); } catch { return { open: false, version: tables.version }; }
-      if (!active.open && !active.expired) return { open: false, version: tables.version };
+      try { active = activeAt(at); } catch { return { open: false, version: tables.version, heroStatsChanged: heroStats.changed }; }
+      if (!active.open && !active.expired) return { open: false, version: tables.version, heroStatsChanged: heroStats.changed };
       store.inspect(db => {
         ensureTables(db);
         const roleId = store.read().state.roleId;
         db.prepare('INSERT OR IGNORE INTO growth_road_state VALUES (?,?,?,?,?)')
           .run(roleId, tables.version, 0, 0, new Date(milliseconds(at)).toISOString());
       });
-      return { open: true, version: tables.version, expired: active.expired };
+      return { open: true, version: tables.version, expired: active.expired, heroStatsChanged: heroStats.changed };
     },
     loginPayload(at = now()) {
       let active;

@@ -49,7 +49,7 @@ import { createMessageService } from './message-service.mjs';
 import { createArtifactService } from './artifact-service.mjs';
 import { createChatService } from './chat-service.mjs';
 import { readRankAchieveTables } from '../config/rank-achieve-tables.mjs';
-import { createFeatureService } from './feature-service.mjs';
+import { createFeatureService, openFeatureIds } from './feature-service.mjs';
 import { createFeatureOverrideStore } from './feature-overrides.mjs';
 import { loadFunOpenRules } from './feature-rules.mjs';
 import { createCommandRegistry, loadCommandCatalog, loadCommandGateRules } from './command-registry.mjs';
@@ -395,7 +395,7 @@ export function createLocalGame({
     const repaired = store.inspect(db => {
       db.exec('BEGIN IMMEDIATE');
       try {
-        const result = repairCapturedLoginModules(db, template);
+        const result = repairCapturedLoginModules(db, template, { codec });
         db.exec('COMMIT');
         return result;
       } catch (error) {
@@ -1251,9 +1251,13 @@ export function createLocalGame({
     rechargeBonus.synchronize();
     onlineGift.beginSession();
     rankAchieve.ensureLoginState();
+    growthRoad.ensureLoginState(clock());
     store.transaction((model, db) => {
       features.reconcileModel(model);
       lineFirstRecharge.synchronizeModel(model, db);
+      const funOpenRaw = new Map(model.state.modules.value).get(3);
+      const openIds = funOpenRaw ? openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(funOpenRaw))) : new Set();
+      fameHall.synchronizeModel(model, db, { ensureInitialized: openIds.has(1105) || openIds.has(1218) });
     });
     const state = store.state();
     const storedModules = new Map(state.modules.value);
@@ -1308,7 +1312,6 @@ export function createLocalGame({
       binary(rankAchieveLogin.cross),
       binary(rankAchieveLogin.cross)
     ]);
-    growthRoad.ensureLoginState(clock());
     modules.set(growthRoad.moduleId, binary(growthRoad.loginPayload(clock())));
     modules.set(functionManual.moduleId, binary(functionManual.loginPayload()));
     // A2-OVERALLPVP has no recovered login module: the snapshot is requested
@@ -3782,6 +3785,10 @@ export function createLocalGame({
           const result = recruit.execute(type, input);
           send(seq, result.data);
           publishResultPushes(result.pushes, { kind: 'role', roleId: connectionRoleId });
+          if (type === 601) {
+            const heroGrowth = growthRoad.syncHeroStatistics();
+            if (heroGrowth.push) publishResultPushes([heroGrowth.push], { kind: 'role', roleId: connectionRoleId });
+          }
           log({ event: 'recruit_committed', type, seq, responseBytes: result.data.length, pushCount: result.pushes?.length ?? 0, ...result.valueForLog });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;
@@ -3821,6 +3828,10 @@ export function createLocalGame({
           else input = await singleIdArgument(request.data, 'Invalid hero command hero id');
           const result = heroExtra.execute(type, input);
           send(seq, result.data);
+          if (type === 614) {
+            const heroGrowth = growthRoad.syncHeroStatistics();
+            if (heroGrowth.push) publishResultPushes([heroGrowth.push], { kind: 'role', roleId: connectionRoleId });
+          }
           log({ event: 'hero_extra_committed', type, seq, responseBytes: result.data.length, ...result.valueForLog });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;
@@ -3843,6 +3854,10 @@ export function createLocalGame({
           const result = heroCommand.execute(type, input);
           send(seq, result.data);
           publishResultPushes(result.pushes, { kind: 'role', roleId: connectionRoleId });
+          if (heroCommand === heroDevelop) {
+            const heroGrowth = growthRoad.syncHeroStatistics();
+            if (heroGrowth.push) publishResultPushes([heroGrowth.push], { kind: 'role', roleId: connectionRoleId });
+          }
           log({ event: 'hero_command_committed', type, seq, responseBytes: result.data.length, pushCount: result.pushes?.length ?? 0, ...result.valueForLog });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;
@@ -3877,6 +3892,10 @@ export function createLocalGame({
           const input = type === 636 ? unpack('pb_hero_up_lv_req', request.data) : type === 640 ? unpack('pb_hero_wake_req', request.data) : await decodeEtf(request.data);
           const result = progression.execute(type, input?.value ?? input);
           send(seq, result.data);
+          if (type === 639 || type === 640) {
+            const heroGrowth = growthRoad.syncHeroStatistics();
+            if (heroGrowth.push) publishResultPushes([heroGrowth.push], { kind: 'role', roleId: connectionRoleId });
+          }
           const diagnostics = type === 636 ? {
             heroUid: String(input.hero_uid),
             cellIndex: input.cell_index,

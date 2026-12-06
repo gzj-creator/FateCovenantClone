@@ -206,7 +206,7 @@ test('template cleanup clears exact captured payloads and leaves account-specifi
   const store = createGameStore({ databasePath, codec, seed: options => createSeed(codec, options) });
   t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
   const template = new Map(fixtureModules().value);
-  const ids = [162, 164, 524, 546, 553];
+  const ids = [162, 164, 524, 533, 546, 553];
   const roleId = store.currentRoleId();
   const stamp = new Date(1700000000 * 1000).toISOString();
   store.inspect(db => db.prepare(`

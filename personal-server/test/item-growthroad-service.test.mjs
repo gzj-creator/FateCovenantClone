@@ -143,14 +143,78 @@ test('invalid ids and multi-id ETF payloads are rejected', t => {
   assert.throws(() => service.execute(GROWTH_ROAD_COMMANDS.task, []), error => error.code === 1);
 });
 
-test('progress_type=1 callbacks stay explicitly unavailable', t => {
-  const { service } = setup(t);
-  const task = [...tables.tasks.values()].find(row => Number(row.type) === 1111);
-  assert.ok(task);
+test('progress_type=1 hero quality and star callbacks (1111/1112/1113) evaluate owned heroes', t => {
+  const { store, service } = setup(t);
+  const urTask = [...tables.tasks.values()].find(row => Number(row.type) === 1111 && Number(row.target_count) === 1);
+  const star8Task = [...tables.tasks.values()].find(row => Number(row.type) === 1112 && Number(row.target_count) === 1);
+  const star10Task = [...tables.tasks.values()].find(row => Number(row.type) === 1113 && Number(row.target_count) === 1);
+  assert.ok(urTask && star8Task && star10Task);
   assert.throws(
-    () => service.execute(GROWTH_ROAD_COMMANDS.task, [task.tid]),
-    error => error.code === 5 && /progress_fun 203/.test(error.message)
+    () => service.execute(GROWTH_ROAD_COMMANDS.task, [urTask.tid]),
+    error => error.code === 5 && /not complete/.test(error.message)
   );
+
+  store.transaction(model => {
+    model.heroInfo.hero_list.push({
+      tid: '1040201', uid: '1040201', count: 1, level: 1, star: 10, star_progress: 0,
+      breakthrough_level: 0, source: 1, quality: 60,
+      relic: [], up_star_high_consume: [], source_point_list: [], pendant_select_list: []
+    });
+  });
+
+  const c1 = service.execute(GROWTH_ROAD_COMMANDS.task, [urTask.tid]);
+  const c2 = service.execute(GROWTH_ROAD_COMMANDS.task, [star8Task.tid]);
+  const c3 = service.execute(GROWTH_ROAD_COMMANDS.task, [star10Task.tid]);
+  assert.equal(c1.value.progressValue, Number(urTask.growth_value));
+  assert.equal(c2.value.progressValue, Number(urTask.growth_value) + Number(star8Task.growth_value));
+  assert.equal(c3.value.progressValue, Number(urTask.growth_value) + Number(star8Task.growth_value) + Number(star10Task.growth_value));
+});
+
+test('syncHeroStatistics backfills CountStatistics TID 2 monotonically and emits type 2000 push', t => {
+  const { store, service } = setup(t);
+  // Seed an unrelated TID 2 entry (4001) and a hero roster covering initial R/SR/SSR star & awaken milestones.
+  setStatistic(store, 2, 4001, 7);
+  const rHero = [...gameTables.Hero.values()].find(h => Number(h.quality) === 30);
+  const srHero = [...gameTables.Hero.values()].find(h => Number(h.quality) === 40);
+  const ssrHero = [...gameTables.Hero.values()].find(h => Number(h.quality) === 50);
+  assert.ok(rHero && srHero && ssrHero);
+  store.transaction(model => {
+    model.heroInfo.hero_list = [
+      { tid: String(rHero.tid), uid: String(rHero.tid), count: 1, level: 1, star: 5, quality: 50 },
+      { tid: String(srHero.tid), uid: String(srHero.tid), count: 1, level: 1, star: 5, quality: 50 },
+      { tid: String(ssrHero.tid), uid: String(ssrHero.tid), count: 1, level: 1, star: 5, quality: 50 }
+    ];
+  });
+
+  const synced = service.syncHeroStatistics();
+  assert.equal(synced.changed, true);
+  assert.equal(synced.push?.type, 2000);
+  const byId = new Map(synced.data.list.map(row => [String(row.id), Number(row.total)]));
+  assert.equal(byId.get('4001'), 7);
+  for (const id of ['15000', '23005', '24003', '24005', '25003', '25005', '33040', '33050', '34050']) {
+    assert.equal(byId.get(id), 1, `expected CountStatistics TID 2[${id}] === 1`);
+  }
+
+  // Claiming a task backed by TID 2 (1001: 1 initial R hero at 5-star) now succeeds directly.
+  const claimed = service.execute(GROWTH_ROAD_COMMANDS.task, [1001]);
+  assert.equal(claimed.value.tid, 1001);
+  // Second sync without hero changes is a no-op.
+  assert.equal(service.syncHeroStatistics().changed, false);
+});
+
+test('milestone 106 grants Captain Fashion 40002 using serverOpenedAt cutting_time and sets bit tid % 100', t => {
+  const { store, service } = setup(t);
+  store.inspect(db => {
+    db.prepare('INSERT OR REPLACE INTO growth_road_state VALUES (?,?,?,?,?)')
+      .run(store.read().state.roleId, 1, 2500, 0, new Date(fixedNow).toISOString());
+  });
+  const claimed = service.execute(GROWTH_ROAD_COMMANDS.progress, [106]);
+  assert.equal(claimed.value.tid, 106);
+  assert.equal(resource(store, 40002), 1n);
+  const info = infoOf(service);
+  const bits = Buffer.from(info.progress_award, 'base64');
+  // 106 % 100 = 6 -> byte 0, bit 6 (MSB-first: 0x80 >> 6 = 0x02)
+  assert.equal(bits[0] & (0x80 >> 6), 0x80 >> 6);
 });
 
 test('PB encoding failure rolls back the claim and resource changes', t => {

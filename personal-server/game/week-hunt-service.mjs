@@ -78,6 +78,17 @@ export function createWeekHuntService({ store, codec, tables, now = Date.now }) 
           if (kind) addRecord(week, day, kind, Number(order.product_id));
         }
       }
+      // WeekHuntRedDotMgr.OnLogin iterates cur_versions without checking
+      // IsInPeriod(), whereas WelfareWeekHuntEntry hides once duration_day has
+      // passed. Drop expired versions from cur_versions so finished cycles
+      // cannot leave an un-clearable Welfare (10556) red dot while preserving
+      // historical week_period_info records.
+      const today = rechargeDayIndex(now());
+      const byVersion = new Map((info.week_period_info ?? []).map(week => [Number(week.version), week]));
+      info.cur_versions = (info.cur_versions ?? []).filter(version => {
+        const week = byVersion.get(Number(version));
+        return Boolean(week && inActivityDays(week, today));
+      });
       // Orders only add evidenced purchases to retained periods. Existing task
       // progress is preserved, and this does not create a new activity cycle.
       if (modules.has(WEEK_HUNT_MODULE)) {

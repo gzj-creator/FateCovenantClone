@@ -102,6 +102,45 @@ test('role-level function locks pause login visibility without closing the serve
   assert.equal(activityStore.instance(1, 1).stage, 'running');
 });
 
+test('legacy ActivityTable activities resolve ActivityFunc.func_open instead of raw config.func', t => {
+  const { store, activityStore } = fixture(t);
+  const tables = readGameTables();
+  assert.ok(tables.ActivityFunc?.size > 0);
+  assert.equal(tables.ActivityFunc.get(17)?.func_open, 1035);
+  assert.equal(tables.ActivityFunc.get(18)?.func_open, 1250);
+  assert.equal(tables.ActivityFunc.get(9)?.func_open, 1044);
+
+  const openedAt = 1795852476;
+  const loginAt = openedAt + 8 * 86400;
+  const calendar = createActivityCalendar({ tables, serverOpenedAt: openedAt, now: () => loginAt * 1000 });
+  // 1035 (GrowthRoad 17001) and 1250 (GrowthTarget 18003) are open; 1044 (9001) is still locked.
+  // Raw ActivityTable.Func IDs 17, 18, 9 are NOT in funOpen.
+  const runtime = createActivityRuntime({
+    store,
+    calendar,
+    tables,
+    activityStore,
+    featureService: { openIds: () => new Set([1035, 1250]) },
+    now: () => loginAt * 1000
+  });
+  const activity = {
+    act_list: [{ state_data: { act_id: 9001, cur_state_id: 50 } }],
+    act_parallel_list: [
+      { states_data: [{ act_id: 17001, cur_state_id: 50 }], module_login_data: '' },
+      { states_data: [{ act_id: 18003, cur_state_id: 50 }], module_login_data: '' }
+    ],
+    act_pause_list: [],
+    act_custom_list: []
+  };
+  const states = runtime.synchronizeLogin(activity, loginAt);
+  const view = applyActivityRuntimeLoginView(activity, states);
+  assert.ok(!activity.act_pause_list.includes(17001), '17001 must not be paused when FunOpen 1035 is open');
+  assert.ok(!activity.act_pause_list.includes(18003), '18003 must not be paused when FunOpen 1250 is open');
+  assert.ok(activity.act_pause_list.includes(9001), '9001 must stay paused when FunOpen 1044 is locked');
+  assert.ok(view.visible.includes(17001));
+  assert.ok(view.visible.includes(18003));
+});
+
 test('a client-incompatible hidden row can be removed from module 92 without affecting visible states', () => {
   const activity = {
     act_list: [
