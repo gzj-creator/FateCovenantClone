@@ -121,9 +121,11 @@ test('hero blazon tables expose the original families and bond/skill indexes', (
   assert.equal(tables.bondMaxStar(1001), 25);
   assert.deepEqual(tables.bondNeedsForGroup(1001).map(row => row.special_item),
     [33000402, 32000302, 32000402, 32000502, 32000202]);
-  // Skill tids are source*10+star.
-  assert.equal(tables.skillSource(1101), 110);
+  // Skill tids are source*100+star (stars 0..10).
+  assert.equal(tables.skillSource(1101), 11);
   assert.equal(tables.skillStar(1101), 1);
+  assert.equal(tables.skillSource(1110), 11);
+  assert.equal(tables.skillStar(1110), 10);
   // HeroBlazonMgr.GetChartValueByChapterTid delegates to the bond rows.
   const chart = tables.chartValuesFromBonds([100101, 100201]);
   assert.equal(tables.bondAttrForTid(100101).chart_value, 12);
@@ -156,7 +158,7 @@ test('88955 rejects a skill whose predecessor star is missing without touching r
   const env = setup(t);
   writeBlazon(env.store, blazonState({ bonds: [100103], skills: [] }));
   setItem(env.store, SKILL_ITEM, 5);
-  assert.throws(() => env.service.execute(88955, 1101), error => error.code === 5 && /previous star/.test(error.message));
+  assert.throws(() => env.service.execute(88955, 1102), error => error.code === 5 && /previous star/.test(error.message));
   assert.deepEqual(readBlazon(env.store).skill_list, []);
   assert.equal(itemAmount(env.store, SKILL_ITEM), 5);
 });

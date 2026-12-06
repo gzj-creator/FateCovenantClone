@@ -1,7 +1,13 @@
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
+import { setBit } from './bit-block.mjs';
+import { serverDay } from './time.mjs';
+import { serializedBinary } from '../protocol/game-codec.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readWorldBossTables } from '../config/world-boss-tables.mjs';
+
+export const WORLD_BOSS_MODULE_ID = 164;
+export const WORLD_BOSS_FEATURE_ID = 1224;
 
 // WorldBossCmd.lua: enter/leave/receive/history are EncodeErl (ETF) commands;
 // receive_achievement is EncodePB(pb_world_boss_achieve_reward_req).
@@ -61,7 +67,21 @@ function ensureTables(db) {
   `);
 }
 
-function emptyState() { return { inMap: false, received: {}, maxDamage: '0', achievements: {} }; }
+function emptyState() {
+  return {
+    inMap: false,
+    received: {},
+    receiveBossTid: 0,
+    receiveRefDay: '0',
+    maxDamage: '0',
+    historyMaxDamage: '0',
+    atkCount: 0,
+    atkTime: '0',
+    lastAtkTime: '0',
+    periodFightTimes: 0,
+    achievements: {}
+  };
+}
 
 function readState(db, roleId) {
   const row = db.prepare('SELECT state_json FROM world_boss_state WHERE role_id=?').get(roleId);
@@ -87,59 +107,179 @@ export function createWorldBossService({
   const constant = tables.constants.get(1) ?? [...tables.constants.values()][0];
   if (!constant) throw new Error('WorldBoss Const table is empty');
 
-  function dayIndex(nowMs = now()) {
-    const opened = Number(serverOpenedAt) > 0 ? Number(serverOpenedAt) * 1000 : 0;
-    return Math.max(1, Math.floor((nowMs - opened) / 86400000) + 1);
+  // WorldBossMgr.GetBossSplitIdx (proto 81): openTime >= boss_cut_time uses
+  // open_date[2] (index 1); older realms use open_date[1] (index 0).
+  function splitIndex() {
+    return Number(serverOpenedAt) >= Number(constant.boss_cut_time ?? 0) ? 1 : 0;
   }
 
-  function resolveBoss(day) {
+  function dayIndex(nowMs = now()) {
+    if (Number(serverOpenedAt) > 0) return serverDay(serverOpenedAt, nowMs);
+    return 1;
+  }
+
+  function resolveSchedule(nowMs = now()) {
     if (Number(bossTid) > 0) {
       const configured = tables.bosses.get(Number(bossTid));
       if (!configured) fail(CODE_STATE, 'World boss deployment configuration names an unknown boss');
-      return configured;
+      const day = dayIndex(nowMs);
+      return { day, boss: configured, refreshDay: day };
     }
-    const date = new Date(now());
-    const dayOfMonth = date.getUTCDate(), month = date.getUTCMonth() + 1;
-    const matches = [...tables.bosses.values()].filter(row => {
-      const open = Array.isArray(row.open_date) ? row.open_date.map(Number) : [];
-      return open.length >= 2 && ((open[0] === month && open[1] === dayOfMonth) || open[0] === dayOfMonth || open[1] === dayOfMonth);
-    });
-    if (matches.length !== 1) {
-      // The captured table does not expose enough information to derive the
-      // active boss outside its open_date windows. A deployment may pin it
-      // explicitly through the constructor option; otherwise fail closed.
+    if (Number(serverOpenedAt) <= 0) {
       fail(CODE_STATE, 'World boss current-boss configuration is missing for this period');
     }
-    return matches[0];
+    const day = serverDay(serverOpenedAt, nowMs);
+    if (day <= 0) return { day: 0, boss: null, refreshDay: 0 };
+    const idx = splitIndex();
+    const ordered = [...tables.bosses.values()]
+      .sort((a, b) => Number(a.tid) - Number(b.tid))
+      .map(row => ({ row, openDay: Number(row.open_date?.[idx]) }));
+    if (!ordered.length || ordered.some(entry => !Number.isSafeInteger(entry.openDay) || entry.openDay <= 0)) {
+      fail(CODE_STATE, 'World boss open_date configuration is invalid');
+    }
+    if (day < ordered[0].openDay) return { day, boss: null, refreshDay: 0 };
+    let selected = ordered[0];
+    for (const entry of ordered) {
+      if (entry.openDay <= day) selected = entry;
+      else break;
+    }
+    let refreshDay = selected.openDay;
+    if (selected === ordered[ordered.length - 1]) {
+      const loopDays = Math.max(1, Number(constant.auto_loop_day ?? 4));
+      refreshDay = selected.openDay + Math.floor((day - selected.openDay) / loopDays) * loopDays;
+    }
+    return { day, boss: selected.row, refreshDay };
   }
 
-  function dailyTotal(db, day, boss) {
-    const rows = db.prepare('SELECT role_id,damage FROM world_boss_daily WHERE day_index=? AND boss_tid=?').all(day, Number(boss.tid));
+  function dailyTotal(db, periodDay, boss) {
+    const rows = db.prepare('SELECT role_id,damage FROM world_boss_daily WHERE day_index=? AND boss_tid=?').all(periodDay, Number(boss.tid));
     const order = rows.map(row => ({ roleId: String(row.role_id), damage: BigInt(String(row.damage)) }))
       .sort((a, b) => a.damage === b.damage ? (a.roleId < b.roleId ? -1 : 1) : (a.damage > b.damage ? -1 : 1));
     const total = rows.reduce((sum, row) => sum + BigInt(String(row.damage)), 0n);
     return { order, total };
   }
 
-  function bossPb(boss, damage) {
+  function bossPb(boss, damage, refreshDay, currentDay) {
     const maxHp = BigInt(String(boss.base_hp ?? 0));
     const curHp = maxHp > damage ? maxHp - damage : 0n;
     return {
       tid: Number(boss.tid), cur_hp: curHp.toString(), max_hp: maxHp.toString(),
-      refresh_day: String(dayIndex()), auto_hurt_time: String(0), alive_day: String(0),
-      atk: String(0), kill_boss_time: '0'
+      refresh_day: String(refreshDay), auto_hurt_time: '0',
+      alive_day: String(Math.max(0, Number(currentDay) - Number(refreshDay))),
+      atk: '0', kill_boss_time: '0'
     };
   }
 
-  function serverPb(db, day, boss, state) {
-    const { order, total } = dailyTotal(db, day, boss);
-    const rankList = order.map(row => codec.pack('pb_rank_obj', { id: row.roleId, value: row.damage.toString(), extra: Buffer.alloc(0) }));
-    const damageList = order.map(row => ({ role_id: row.roleId, damage: row.damage.toString() }));
-    return {
-      cur_boss: bossPb(boss, total), map_role_list: rankList, damage_list: damageList,
-      refresh_day: String(day), skill_list: [], calc_hp_rate: false, cross_state: 0,
-      is_close: Number(state?.inMap ? 0 : 1) === 0, last_active_num: Number(constant.init_active_num ?? 0)
+  function mapRoleIds(db) {
+    const ids = [];
+    for (const row of db.prepare('SELECT role_id, state_json FROM world_boss_state ORDER BY role_id ASC').all()) {
+      try {
+        if (JSON.parse(row.state_json)?.inMap) ids.push(String(row.role_id));
+      } catch {}
+    }
+    return ids;
+  }
+
+  function serverPb(db, schedule) {
+    const value = {
+      map_role_list: mapRoleIds(db),
+      damage_list: [],
+      refresh_day: String(schedule.day),
+      skill_list: [],
+      calc_hp_rate: false,
+      cross_state: 0,
+      is_close: false,
+      last_active_num: Number(constant.init_active_num ?? 0)
     };
+    if (schedule.boss) {
+      const { order, total } = dailyTotal(db, schedule.refreshDay, schedule.boss);
+      value.cur_boss = bossPb(schedule.boss, total, schedule.refreshDay, schedule.day);
+      value.damage_list = order.map(row => ({ role_id: row.roleId, damage: row.damage.toString() }));
+    }
+    return value;
+  }
+
+  function roleRankList(db, roleId, fallbackBossTid = 0, fallbackDamage = null) {
+    const selfKey = String(roleId);
+    const bossTids = new Set(
+      db.prepare('SELECT DISTINCT boss_tid FROM world_boss_daily WHERE role_id=?').all(Number(roleId)).map(r => Number(r.boss_tid))
+    );
+    if (fallbackBossTid > 0) bossTids.add(Number(fallbackBossTid));
+    const list = [];
+    for (const tid of [...bossTids].sort((a, b) => a - b)) {
+      const totals = new Map();
+      for (const row of db.prepare('SELECT role_id,damage FROM world_boss_daily WHERE boss_tid=?').all(tid)) {
+        const rid = String(row.role_id);
+        totals.set(rid, (totals.get(rid) ?? 0n) + BigInt(String(row.damage)));
+      }
+      if (!totals.has(selfKey) && tid === Number(fallbackBossTid) && fallbackDamage != null) {
+        totals.set(selfKey, BigInt(String(fallbackDamage)));
+      }
+      const selfDamage = totals.get(selfKey);
+      if (selfDamage == null) continue;
+      const order = [...totals].sort((a, b) => a[1] === b[1] ? (a[0] < b[0] ? -1 : 1) : (a[1] > b[1] ? -1 : 1));
+      const selfRankIndex = order.findIndex(([rid]) => rid === selfKey);
+      list.push({
+        boss_tid: tid,
+        self_rank: selfRankIndex >= 0 ? selfRankIndex + 1 : 0,
+        self_value: selfDamage.toString()
+      });
+    }
+    return list;
+  }
+
+  function achievementBitBlock(db, roleId, state) {
+    let bits = Buffer.alloc(0);
+    for (const [tid, claimed] of Object.entries(state?.achievements ?? {})) {
+      const id = Number(tid);
+      if (claimed && Number.isSafeInteger(id) && id > 0) bits = setBit(bits, id);
+    }
+    for (const row of db.prepare("SELECT claim_key FROM reward_claims WHERE role_id=? AND claim_type='world_boss_achievement'").all(Number(roleId))) {
+      const id = Number(row.claim_key);
+      if (Number.isSafeInteger(id) && id > 0) bits = setBit(bits, id);
+    }
+    return bits;
+  }
+
+  function personPb(db, roleId, state, { fallbackBossTid = 0, fallbackDamage = null } = {}) {
+    const maxDamage = String(state.maxDamage ?? '0');
+    const historyMax = BigInt(String(state.historyMaxDamage ?? '0')) >= BigInt(maxDamage)
+      ? String(state.historyMaxDamage ?? '0')
+      : maxDamage;
+    return {
+      atk_count: { count: Number(state.atkCount ?? 0), time: String(state.atkTime ?? '0') },
+      receive_boss_tid: Number(state.receiveBossTid ?? 0),
+      attach_skill: '0',
+      max_damage: maxDamage,
+      rank_list: roleRankList(db, roleId, fallbackBossTid, fallbackDamage),
+      history_max_damage: historyMax,
+      last_atk_time: String(state.lastAtkTime ?? '0'),
+      receive_ref_day: String(state.receiveRefDay ?? '0'),
+      period_fight_times: Number(state.periodFightTimes ?? 0),
+      achievements: achievementBitBlock(db, roleId, state)
+    };
+  }
+
+  function writeLoginModule(model, serverBytes, personBytes) {
+    const modules = new Map(model.state.modules.value);
+    modules.set(WORLD_BOSS_MODULE_ID, {
+      value: [serializedBinary(serverBytes), serializedBinary(personBytes)],
+      improper: false
+    });
+    model.state.modules.value = [...modules];
+  }
+
+  function synchronizeModel(model, db) {
+    if (Number(serverOpenedAt) <= 0 && Number(bossTid) <= 0) return null;
+    ensureTables(db);
+    const schedule = resolveSchedule(now());
+    const state = readState(db, model.state.roleId);
+    const serverValue = serverPb(db, schedule);
+    const personValue = personPb(db, model.state.roleId, state);
+    const serverBytes = codec.pack('pb_world_boss_server', serverValue);
+    const personBytes = codec.pack('pb_world_boss_person', personValue);
+    writeLoginModule(model, serverBytes, personBytes);
+    return { serverValue, personValue, serverBytes, personBytes, schedule };
   }
 
   function recordDamage(roleId, damage, options = {}) {
@@ -147,8 +287,11 @@ export function createWorldBossService({
     if (!Number.isSafeInteger(amount) || amount <= 0) fail(CODE_INVALID, 'Invalid world boss damage');
     return store.transaction((model, db) => {
       ensureTables(db);
-      const day = Number(options.dayIndex ?? dayIndex());
-      const bossRow = options.bossTid ? (tables.bosses.get(Number(options.bossTid)) ?? fail(CODE_STATE, 'World boss deployment configuration names an unknown boss')) : resolveBoss(day);
+      const schedule = options.bossTid ? null : resolveSchedule(now());
+      const bossRow = options.bossTid
+        ? (tables.bosses.get(Number(options.bossTid)) ?? fail(CODE_STATE, 'World boss deployment configuration names an unknown boss'))
+        : (schedule?.boss ?? fail(CODE_STATE, 'World boss is not active for this period'));
+      const day = Number(options.dayIndex ?? schedule?.refreshDay ?? dayIndex());
       const existing = db.prepare('SELECT damage FROM world_boss_daily WHERE day_index=? AND boss_tid=? AND role_id=?')
         .get(day, Number(bossRow.tid), Number(roleId));
       const total = BigInt(String(existing?.damage ?? '0')) + BigInt(amount);
@@ -165,7 +308,10 @@ export function createWorldBossService({
       const state = readState(db, model.state.roleId);
       const previousMax = BigInt(String(state.maxDamage ?? '0'));
       if (total > previousMax) state.maxDamage = total.toString();
+      const previousHistory = BigInt(String(state.historyMaxDamage ?? '0'));
+      if (total > previousHistory) state.historyMaxDamage = total.toString();
       writeState(db, model.state.roleId, state, now());
+      if (Number(serverOpenedAt) > 0 || Number(bossTid) > 0) synchronizeModel(model, db);
       log({ event: 'world_boss_damage_recorded', day, bossTid: Number(bossRow.tid), damage: amount });
       return { dayIndex: day, bossTid: Number(bossRow.tid), damage: total.toString() };
     });
@@ -174,12 +320,16 @@ export function createWorldBossService({
   function enterMap() {
     return store.transaction((model, db) => {
       ensureTables(db);
-      const day = dayIndex(), boss = resolveBoss(day), state = readState(db, model.state.roleId);
+      const schedule = resolveSchedule(now());
+      const state = readState(db, model.state.roleId);
       state.inMap = true;
       writeState(db, model.state.roleId, state, now());
-      const value = serverPb(db, day, boss, state);
-      log({ event: 'world_boss_map_entered', day, bossTid: Number(boss.tid) });
-      return { value, data: codec.pack('pb_world_boss_server', value) };
+      const value = serverPb(db, schedule);
+      const serverBytes = codec.pack('pb_world_boss_server', value);
+      const personBytes = codec.pack('pb_world_boss_person', personPb(db, model.state.roleId, state));
+      writeLoginModule(model, serverBytes, personBytes);
+      log({ event: 'world_boss_map_entered', day: schedule.day, refreshDay: schedule.refreshDay, bossTid: Number(schedule.boss?.tid ?? 0) });
+      return { value, data: serverBytes };
     });
   }
 
@@ -218,25 +368,19 @@ export function createWorldBossService({
         .run(model.state.roleId, `${unclaimed.day_index}:${unclaimed.boss_tid}`, new Date(now()).toISOString());
       const state = readState(db, model.state.roleId);
       state.received[String(unclaimed.boss_tid)] = true;
+      state.receiveBossTid = Number(unclaimed.boss_tid);
+      state.receiveRefDay = String(unclaimed.day_index);
       writeState(db, model.state.roleId, state, now());
-      const totals = new Map();
-      for (const row of db.prepare('SELECT role_id,damage FROM world_boss_daily WHERE boss_tid=?').all(Number(unclaimed.boss_tid))) {
-        const rid = String(row.role_id);
-        totals.set(rid, (totals.get(rid) ?? 0n) + BigInt(String(row.damage)));
+      const person = personPb(db, model.state.roleId, state, {
+        fallbackBossTid: Number(unclaimed.boss_tid),
+        fallbackDamage: unclaimed.damage ?? 0
+      });
+      if (Number(serverOpenedAt) > 0 || Number(bossTid) > 0) {
+        const schedule = resolveSchedule(now());
+        writeLoginModule(model, codec.pack('pb_world_boss_server', serverPb(db, schedule)), codec.pack('pb_world_boss_person', person));
       }
-      const selfKey = String(model.state.roleId);
-      if (!totals.has(selfKey)) totals.set(selfKey, BigInt(String(unclaimed.damage ?? 0)));
-      const order = [...totals].sort((a, b) => a[1] === b[1] ? (a[0] < b[0] ? -1 : 1) : (a[1] > b[1] ? -1 : 1));
-      const selfRankIndex = order.findIndex(([rid]) => rid === selfKey);
-      const selfRank = selfRankIndex >= 0 ? selfRankIndex + 1 : 0;
       const value = {
-        person: {
-          atk_count: { count: 0, time: '0' }, receive_boss_tid: Number(unclaimed.boss_tid),
-          attach_skill: [], max_damage: String(state.maxDamage ?? '0'),
-          rank_list: [{ boss_tid: Number(unclaimed.boss_tid), self_rank: selfRank, self_value: String(unclaimed.damage) }],
-          history_max_damage: String(state.maxDamage ?? '0'), last_atk_time: '0',
-          receive_ref_day: String(unclaimed.day_index), period_fight_times: 0, achievements: Buffer.alloc(0)
-        },
+        person,
         res: { changes: result.changes, is_overflow: false }
       };
       log({ event: 'world_boss_kill_reward_committed', bossTid: Number(unclaimed.boss_tid), awards });
@@ -272,7 +416,10 @@ export function createWorldBossService({
       for (const tid of requested) {
         const row = tables.achievements.get(tid);
         if (!row) fail(CODE_STATE, 'World boss achievement is not configured');
-        if (BigInt(String(state.maxDamage ?? '0')) < BigInt(String(row.damage ?? 0))) {
+        const best = BigInt(String(state.historyMaxDamage ?? '0')) >= BigInt(String(state.maxDamage ?? '0'))
+          ? BigInt(String(state.historyMaxDamage ?? '0'))
+          : BigInt(String(state.maxDamage ?? '0'));
+        if (best < BigInt(String(row.damage ?? 0))) {
           fail(CODE_STATE, 'World boss achievement condition is not met');
         }
         if (db.prepare("SELECT 1 FROM reward_claims WHERE role_id=? AND claim_type='world_boss_achievement' AND claim_key=?")
@@ -286,6 +433,7 @@ export function createWorldBossService({
         state.achievements[String(tid)] = true;
       }
       writeState(db, model.state.roleId, state, now());
+      if (Number(serverOpenedAt) > 0 || Number(bossTid) > 0) synchronizeModel(model, db);
       const value = { changes: result.changes, is_overflow: false };
       log({ event: 'world_boss_achievement_committed', tids: requested });
       return { value, data: codec.pack('pb_res_to_client', value) };
@@ -305,5 +453,18 @@ export function createWorldBossService({
     }
   }
 
-  return { supports, execute, recordDamage, enterMap, leaveMap, receive, historyRank, achievement, dayIndex, tables };
+  return {
+    supports,
+    execute,
+    recordDamage,
+    enterMap,
+    leaveMap,
+    receive,
+    historyRank,
+    achievement,
+    synchronizeModel,
+    resolveSchedule,
+    dayIndex,
+    tables
+  };
 }

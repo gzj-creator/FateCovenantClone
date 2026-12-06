@@ -3,7 +3,7 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "E079679D4704CFEF9EE01A8EEF6FB5A30E2ACC1DB4ECB8A73DA5FF89A7A617AA"
+      "sha256": "67F95C0846DD8D0B52CBB5613D1A7FE0484F16B33936760D29B83CF1EDD7ABF1"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",
@@ -17,12 +17,12 @@
   "method": "runtime supports() snapshot + ordered top-level gateway type conditions + static C2S metadata",
   "summary": {
     "total": 1407,
-    "serviceRoute": 1381,
+    "serviceRoute": 1379,
     "gatewayRoute": 18,
     "multiOwner": 8,
-    "unrouted": 0,
-    "requestEncodingMismatch": 188,
-    "requestEncodingUnverified": 931,
+    "unrouted": 2,
+    "requestEncodingMismatch": 186,
+    "requestEncodingUnverified": 933,
     "responseRuntimeUnverified": 1407,
     "responseSchemaMissing": 223
   },
@@ -2306,22 +2306,20 @@
       "module": "IntelliCmd",
       "task": "HERO-INTELLI",
       "access": "write",
-      "status": "service_route",
-      "reachableOwner": "r1FailClosed",
-      "owners": [
-        "r1FailClosed"
-      ],
+      "status": "unrouted",
+      "reachableOwner": null,
+      "owners": [],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_intelli_unlock_req",
-      "runtimeRequestEncoding": "etf",
-      "requestEncodingDifference": true,
+      "runtimeRequestEncoding": "unverified",
+      "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "intelli_to_client",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
       "evidenceGaps": [
-        "request_encoding_mismatch"
+        "request_encoding_unverified"
       ]
     },
     {
@@ -2330,22 +2328,20 @@
       "module": "IntelliCmd",
       "task": "HERO-INTELLI",
       "access": "write",
-      "status": "service_route",
-      "reachableOwner": "r1FailClosed",
-      "owners": [
-        "r1FailClosed"
-      ],
+      "status": "unrouted",
+      "reachableOwner": null,
+      "owners": [],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_intelli_batch_handle",
-      "runtimeRequestEncoding": "etf",
-      "requestEncodingDifference": true,
+      "runtimeRequestEncoding": "unverified",
+      "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "intelli_to_client",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
       "evidenceGaps": [
-        "request_encoding_mismatch"
+        "request_encoding_unverified"
       ]
     },
     {

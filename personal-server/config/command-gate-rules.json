@@ -18,11 +18,11 @@
     "funOpenFiles": 454,
     "parseErrors": 11,
     "commandsWithSends": 431,
-    "commandsWithRule": 180,
+    "commandsWithRule": 178,
     "directRules": 14,
-    "fileRules": 166,
+    "fileRules": 164,
     "accessOverrides": 0,
-    "commandGaps": 251
+    "commandGaps": 253
   },
   "rules": [
     {
@@ -4422,68 +4422,6 @@
             "directIds": [],
             "fileIds": [
               1223
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "type": 91801,
-      "name": "req_world_boss_enter_map",
-      "module": "WorldBossCmd",
-      "requires": [
-        1224
-      ],
-      "evidence": {
-        "scope": "same_file_unique",
-        "funOpenConstants": [
-          "TID_FUN_WORLD_BOSS"
-        ],
-        "namespaceAffinity": [
-          "BOSS",
-          "WORLD"
-        ],
-        "candidates": [
-          {
-            "file": "15826776243903015000-WorldBossMgr.lua.bin",
-            "module": "WorldBossCmd",
-            "prototype": 57,
-            "tgetsPc": 5,
-            "callPc": 8,
-            "directIds": [],
-            "fileIds": [
-              1224
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "type": 91802,
-      "name": "req_world_boss_leave_map",
-      "module": "WorldBossCmd",
-      "requires": [
-        1224
-      ],
-      "evidence": {
-        "scope": "same_file_unique",
-        "funOpenConstants": [
-          "TID_FUN_WORLD_BOSS"
-        ],
-        "namespaceAffinity": [
-          "BOSS",
-          "WORLD"
-        ],
-        "candidates": [
-          {
-            "file": "15826776243903015000-WorldBossMgr.lua.bin",
-            "module": "WorldBossCmd",
-            "prototype": 59,
-            "tgetsPc": 5,
-            "callPc": 8,
-            "directIds": [],
-            "fileIds": [
-              1224
             ]
           }
         ]

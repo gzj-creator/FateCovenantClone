@@ -33,6 +33,7 @@ import { createDevelopExtraService } from './develop-extra-service.mjs';
 import { createRelicService } from './relic-service.mjs';
 import { readRelicTables } from '../config/relic-tables.mjs';
 import { createCabinService, CAMPSITE_MODULE_ID } from './cabin-service.mjs';
+import { createIntelliService } from './intelli-service.mjs';
 import { createHouseAssistantService, HOUSE_ASSISTANT_MODULE_ID } from './house-assistant-service.mjs';
 import { readHouseAssistantTables } from '../config/house-assistant-tables.mjs';
 import { createAssistantService, ASSISTANT_COMMANDS } from './assistant-service.mjs';
@@ -199,7 +200,7 @@ import { readTopArenaTables } from '../config/top-arena-tables.mjs';
 import { createGeneralDungeonService } from './general-dungeon-service.mjs';
 import { readGeneralDungeonTables } from '../config/general-dungeon-tables.mjs';
 import { createFameHallService } from './fame-hall-service.mjs';
-import { createWorldBossService } from './world-boss-service.mjs';
+import { createWorldBossService, WORLD_BOSS_FEATURE_ID } from './world-boss-service.mjs';
 import { createPitLordService, PIT_LORD_MODULE_ID } from './pit-lord-service.mjs';
 import { createRedCliffService } from './red-cliff-service.mjs';
 import { readRedCliffTables } from '../config/dungeon-activity-tables.mjs';
@@ -771,6 +772,7 @@ export function createLocalGame({
   const artifact = createArtifactService({ store, codec, gameTables: tables, logger });
   const relic = createRelicService({ store, codec, tables: readRelicTables(), resourceTables: tables, random, now });
   const cabin = createCabinService({ store, codec, heroTables });
+  const intelli = createIntelliService({ store, codec, gameTables: tables, now: clock, logger });
   const houseAssistant = createHouseAssistantService({
     store,
     codec,
@@ -849,6 +851,10 @@ export function createLocalGame({
       if (funId === LEADER_EQUIP_FEATURE_ID) {
         const bytes = leaderEquipModuleBytes(model);
         return bytes.length ? [{ flag: funId, data: bytes }] : [];
+      }
+      if (funId === WORLD_BOSS_FEATURE_ID) {
+        const synced = worldBoss.synchronizeModel(model, db);
+        return synced?.serverBytes?.length ? [{ flag: funId, data: synced.serverBytes }] : [];
       }
       if (funId !== LINE_FIRST_RECHARGE_FEATURE_ID) return [];
       const { info, group } = lineFirstRecharge.synchronizeModel(model, db);
@@ -986,7 +992,7 @@ export function createLocalGame({
   // BATTLE-FAMEHALL / WORLDBOSS / PITLORD. Fame hall command payload encodings are
   // recovered from FameHallCmd.lua; the boss groups keep their own SQLite state.
   const fameHall = createFameHallService({ store, codec, gameTables: tables, artifact, now: clock, logger });
-  const worldBoss = createWorldBossService({ store, codec, gameTables: tables, now: clock, logger });
+  const worldBoss = createWorldBossService({ store, codec, gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, now: clock, logger });
   const pitLord = createPitLordService({ store, codec, gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, now: clock, logger });
   // RedCliffCmd 55001-55004. ETF requests; state and claim bits live in the
   // shared dungeon activity tables so a restart keeps progress.
@@ -1240,6 +1246,7 @@ export function createLocalGame({
     everyTasks.ensureLoginState();
     timeTemple.ensureLoginState();
     cabin.ensureLoginState();
+    intelli.ensureLoginState();
     const houseAssistantRepair = houseAssistant.ensureLoginState();
     if (houseAssistantRepair.defaults.length || houseAssistantRepair.expired.length) {
       logger({
@@ -1259,6 +1266,7 @@ export function createLocalGame({
       const funOpenRaw = new Map(model.state.modules.value).get(3);
       const openIds = funOpenRaw ? openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(funOpenRaw))) : new Set();
       fameHall.synchronizeModel(model, db, { ensureInitialized: openIds.has(1105) || openIds.has(1218) });
+      worldBoss.synchronizeModel(model, db);
     });
     const state = store.state();
     const storedModules = new Map(state.modules.value);
@@ -3721,6 +3729,20 @@ export function createLocalGame({
           const code = error instanceof GameError ? error.code : 2;
           send(seq, Buffer.alloc(0), { err: code });
           log({ event: 'cabin_rejected', type, seq, code, message: error.message });
+        }
+        return;
+      }
+      if (intelli.supports(type)) {
+        try {
+          const schema = type === 701 ? 'pb_intelli_unlock_req' : 'pb_intelli_batch_handle';
+          const input = request.data?.length ? unpack(schema, request.data) : {};
+          const result = intelli.execute(type, input);
+          send(seq, result.data);
+          log({ event: 'intelli_committed', type, seq, ...result.valueForLog });
+        } catch (error) {
+          const code = error instanceof GameError ? error.code : 2;
+          send(seq, Buffer.alloc(0), { err: code });
+          log({ event: 'intelli_rejected', type, seq, code, message: error.message });
         }
         return;
       }

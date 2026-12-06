@@ -13,11 +13,11 @@ import { createR1FailClosedCommandService, R1_FAIL_CLOSED_COMMAND_TYPES } from '
 
 const codec = createGameCodec();
 
-test('all 23 unresolved R1 commands fail closed before any state change', () => {
+test('all 21 unresolved R1 commands fail closed before any state change', () => {
   const logged = [];
   const service = createR1FailClosedCommandService({ logger: event => logged.push(event) });
-  assert.equal(R1_FAIL_CLOSED_COMMAND_TYPES.length, 23);
-  assert.equal(new Set(R1_FAIL_CLOSED_COMMAND_TYPES).size, 23);
+  assert.equal(R1_FAIL_CLOSED_COMMAND_TYPES.length, 21);
+  assert.equal(new Set(R1_FAIL_CLOSED_COMMAND_TYPES).size, 21);
   for (const type of R1_FAIL_CLOSED_COMMAND_TYPES) {
     assert.equal(service.supports(type), true);
     assert.throws(
@@ -25,9 +25,9 @@ test('all 23 unresolved R1 commands fail closed before any state change', () => 
       error => error.code === 5 && error.message.startsWith(`R1 command ${type} is fail-closed:`)
     );
   }
-  assert.equal(logged.length, 23);
+  assert.equal(logged.length, 21);
   assert.ok(logged.every(event => event.event === 'r1_command_refused'));
-  for (const type of [69006, 69007, 69101, 69102, 85804, 88957, 91501, 91502, 91503]) assert.equal(service.supports(type), false);
+  for (const type of [701, 702, 69006, 69007, 69101, 69102, 85804, 88957, 91501, 91502, 91503]) assert.equal(service.supports(type), false);
 });
 
 test('gateway returns an explicit R1 business refusal and no state change for every unresolved type', { timeout: 15000 }, async t => {

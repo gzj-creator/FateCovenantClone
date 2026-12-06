@@ -34,7 +34,9 @@ const EXPECTED_COUNTS = Object.freeze({
   EmbedCell: 414
 });
 
-const SKILL_INDEX_SCALE = 10;
+// HeroBlazonSkillUtil defines skill tid as source * 100 + star (stars 0..10,
+// where star 0 is the unactivated placeholder row and stars 1..10 are active).
+const SKILL_INDEX_SCALE = 100;
 const BOND_GROUP_SCALE = 100;
 
 function integer(value, label, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {

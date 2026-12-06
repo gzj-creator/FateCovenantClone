@@ -9,8 +9,6 @@ export const R1_FAIL_CLOSED_COMMAND_REASONS = Object.freeze({
   88951: 'HERO-HEROBLAZON: normal-cell cost consumer and activated-cell result bitmap are not recovered [R1-HEROBLAZON-CHAPTER]',
   88953: 'HERO-HEROBLAZON: talent-point producer yields no points and TalentUp omits need_other_level [R1-HEROBLAZON-TALENT]',
   88956: 'HERO-HEROBLAZON: no client producer and no skill-reset cost or refund family are recovered [R1-HEROBLAZON-SKILLRESET]',
-  701: 'HERO-INTELLI: unlock script evaluation, camp eligibility and unlock cost are not recovered [HERO-INTELLI-701]',
-  702: 'HERO-INTELLI: completion award, dispatch eligibility/selection and start-to-finish state machine are not recovered [HERO-INTELLI-702]',
   87701: 'HERO-LINEUPSNAPSHOT: no pb_lineup_snapshot writer, reference, day or visibility producer [B-R1-87701]',
   87702: 'HERO-LINEUPSNAPSHOT: same missing producer as 87701; key_list is server-fed [B-R1-87702]',
   88963: 'HERO-NEWHEROEXCLUSIVE: ETF schema, instance binding and re-selection semantics unrecovered; candidates derive from Version/WishDraw [B-R1-88963]',
