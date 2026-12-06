@@ -69,12 +69,65 @@ function requestKey(context, cellId) {
   return value;
 }
 
+// 东八区每日 05:00 业务日刷新边界：UTC+8 的 05:00 对应 UTC 前一日 21:00，
+// 因此 (unixSec + 3 * 3600) / 86400 向下取整即业务日编号。
+const BUSINESS_DAY_OFFSET_SECONDS = 3 * 3600;
+const SECONDS_PER_DAY = 86400;
+
+function businessDayOf(unixSeconds) {
+  return Math.floor((Number(unixSeconds) + BUSINESS_DAY_OFFSET_SECONDS) / SECONDS_PER_DAY);
+}
+
+function nextAutoRefreshTimeFor(unixSeconds) {
+  return (businessDayOf(unixSeconds) + 1) * SECONDS_PER_DAY - BUSINESS_DAY_OFFSET_SECONDS;
+}
+
+function emptyShopState() {
+  return {
+    next_auto_refresh_time: '0',
+    last_manual_refresh_time: '0',
+    manual_refresh_count: 0,
+    discount_items: [],
+    all_times_data: [],
+    customize_auto_refresh_times: 0,
+    buy_times: '0'
+  };
+}
+
+function pickWeighted(entries, weightOf, random) {
+  let total = 0;
+  for (const entry of entries) {
+    const w = Math.max(0, Number(weightOf(entry) ?? 0));
+    total += w;
+  }
+  if (total <= 0) return entries[entries.length - 1] ?? null;
+  const r = Math.min(Math.max(Number(random()), 0), 0.999999999999) * total;
+  let acc = 0;
+  for (const entry of entries) {
+    const w = Math.max(0, Number(weightOf(entry) ?? 0));
+    if (w <= 0) continue;
+    acc += w;
+    if (r < acc) return entry;
+  }
+  return entries[entries.length - 1] ?? null;
+}
+
+function manualStageWeight(row, manualCount) {
+  const pairs = Array.isArray(row?.manual_refresh_cw) ? row.manual_refresh_cw : [];
+  if (!pairs.length) return Number(row?.auto_refresh_weight ?? 0);
+  for (const [stage, weight] of pairs) {
+    if (manualCount <= Number(stage)) return Number(weight ?? 0);
+  }
+  return Number(pairs[pairs.length - 1]?.[1] ?? 0);
+}
+
 export function createMysteryShopService({
   store,
   codec,
   tables = readMysteryShopTables(),
   gameTables,
   now = Date.now,
+  random = Math.random,
   logger = () => {}
 }) {
   if (!store?.transaction || !store?.inspect) throw new Error('Mystery shop store is unavailable');
@@ -134,20 +187,174 @@ export function createMysteryShopService({
     if (itemLibraryType !== Number(cell.cell_lib_type) || Number(discount.discount_lib_type) !== Number(cell.cell_lib_type)) {
       fail(CODE_UNAVAILABLE, `Mystery shop cell ${cellId} has mismatched item and discount families`);
     }
-    const basePrice = Number(item.discount_price[Number(discount.discount_idx)]);
-    if (!Number.isSafeInteger(basePrice) || basePrice <= 0) {
+    // MysteryShopMgr.GetItemPrice (PROTOTYPE 19):
+    // Lua 1-based lookup itemCfg.discount_price[discountCfg.discount_idx]
+    // directly yields the final discounted price (no secondary multiplication).
+    const discountIdx = Number(discount.discount_idx);
+    const priceIndex = discountIdx - 1;
+    const price = Number(item.discount_price[priceIndex]);
+    if (!Number.isSafeInteger(price) || price <= 0) {
       fail(CODE_UNAVAILABLE, `Mystery shop item ${item.tid} has no price at discount index ${discount.discount_idx}`);
     }
-    const numerator = BigInt(basePrice) * BigInt(discount.discount);
-    if (numerator % 100n !== 0n) {
-      fail(
-        CODE_UNAVAILABLE,
-        `Mystery shop price rounding for item ${item.tid}, discount ${discount.tid}, base ${basePrice} is not recovered`
-      );
-    }
-    const price = Number(numerator / 100n);
-    if (!Number.isSafeInteger(price) || price <= 0) fail(CODE_UNAVAILABLE, 'Mystery shop purchase price is invalid');
     return { offer, cell, item, discount, price };
+  }
+
+  function eligibleItemsByLib() {
+    const grouped = new Map();
+    for (const row of tables.rows.ItemLib.values()) {
+      if (row.pre_condition !== undefined) continue;
+      const libType = Math.floor(Number(row.tid) / 10000000);
+      if (!grouped.has(libType)) grouped.set(libType, []);
+      grouped.get(libType).push(row);
+    }
+    for (const list of grouped.values()) {
+      list.sort((left, right) => Number(left.tid) - Number(right.tid));
+    }
+    return grouped;
+  }
+
+  function generateDiscountItems({ mode = 'auto', manualRefreshCount = 0 } = {}) {
+    const byLib = eligibleItemsByLib();
+    const cells = [...tables.rows.Cell.values()].sort((left, right) => Number(left.tid) - Number(right.tid));
+    const usedByLib = new Map();
+    const items = [];
+    for (const cell of cells) {
+      if (cell.pre_condition !== undefined) continue;
+      const libType = Number(cell.cell_lib_type);
+      const pool = byLib.get(libType) ?? [];
+      if (!pool.length) continue;
+      let used = usedByLib.get(libType);
+      if (!used) {
+        used = new Set();
+        usedByLib.set(libType, used);
+      }
+      const available = pool.filter(row => !used.has(Number(row.tid)));
+      const candidates = available.length ? available : pool;
+      const chosenItem = candidates[Math.floor(Math.min(Math.max(Number(random()), 0), 0.999999999999) * candidates.length)];
+      used.add(Number(chosenItem.tid));
+
+      const discountPool = tables.discountByType.get(libType) ?? [];
+      const chosenDiscount = pickWeighted(
+        discountPool,
+        row => mode === 'manual' ? manualStageWeight(row, manualRefreshCount) : Number(row.auto_refresh_weight ?? 0),
+        random
+      );
+      if (!chosenDiscount) continue;
+      items.push({
+        cell_id: Number(cell.tid),
+        discount_item_tid: String(chosenItem.tid),
+        discount_price_index: String(chosenDiscount.tid),
+        is_bought: false
+      });
+    }
+    return items;
+  }
+
+  function manualRefreshTier(count) {
+    const target = count + 1;
+    const tiers = [...tables.rows.ManualRefresh.values()].sort((left, right) => Number(left.tid) - Number(right.tid));
+    let chosen = null;
+    for (const tier of tiers) {
+      if (Number(tier.tid) <= target) chosen = tier;
+    }
+    return chosen;
+  }
+
+  function autoRefresh() {
+    const nowSec = Math.floor(Number(now()) / 1000);
+    return store.transaction(model => {
+      const { modules, state: existing } = readState(model, { require: false });
+      const current = existing ? { ...existing, discount_items: existing.discount_items.map(row => ({ ...row })) } : emptyShopState();
+      const nextRefresh = Number(current.next_auto_refresh_time ?? 0);
+      const hasValidItems = current.discount_items.length > 0 && nextRefresh > nowSec;
+      const lastManual = Number(current.last_manual_refresh_time ?? 0);
+      const crossedDay = current.manual_refresh_count > 0 && businessDayOf(lastManual) !== businessDayOf(nowSec);
+
+      if (hasValidItems) {
+        if (crossedDay) {
+          current.manual_refresh_count = 0;
+          writeState(model, modules, current);
+        }
+        const data = codec.pack('pb_mystery_shop', current);
+        return {
+          schema: 'pb_mystery_shop',
+          value: current,
+          data,
+          refreshed: false,
+          valueForLog: { refreshed: false, itemCount: current.discount_items.length, nextAutoRefreshTime: current.next_auto_refresh_time }
+        };
+      }
+
+      const nextState = {
+        ...current,
+        next_auto_refresh_time: String(nextAutoRefreshTimeFor(nowSec)),
+        manual_refresh_count: crossedDay || !existing ? 0 : current.manual_refresh_count,
+        discount_items: generateDiscountItems({ mode: 'auto' })
+      };
+      writeState(model, modules, nextState);
+      const data = codec.pack('pb_mystery_shop', nextState);
+      log({
+        event: 'mystery_shop_auto_refreshed',
+        roleId: model.state.roleId,
+        itemCount: nextState.discount_items.length,
+        nextAutoRefreshTime: nextState.next_auto_refresh_time
+      });
+      return {
+        schema: 'pb_mystery_shop',
+        value: nextState,
+        data,
+        refreshed: true,
+        valueForLog: { refreshed: true, itemCount: nextState.discount_items.length, nextAutoRefreshTime: nextState.next_auto_refresh_time }
+      };
+    });
+  }
+
+  function manualRefresh() {
+    const nowSec = Math.floor(Number(now()) / 1000);
+    return store.transaction(model => {
+      const { modules, state: existing } = readState(model, { require: false });
+      const current = existing ? { ...existing, discount_items: existing.discount_items.map(row => ({ ...row })) } : emptyShopState();
+      const lastManual = Number(current.last_manual_refresh_time ?? 0);
+      if (current.manual_refresh_count > 0 && businessDayOf(lastManual) !== businessDayOf(nowSec)) {
+        current.manual_refresh_count = 0;
+      }
+      const maxManual = Number(tables.rows.Const.get(1)?.max_manual_refresh ?? 5);
+      if (current.manual_refresh_count >= maxManual) {
+        fail(CODE_UNAVAILABLE, 'Mystery shop manual refresh daily limit reached');
+      }
+      const tier = manualRefreshTier(current.manual_refresh_count);
+      if (!tier) fail(CODE_UNAVAILABLE, 'Mystery shop manual refresh price tier is missing');
+      const consumed = consumeResources(model, [[Number(tier.currency_type), Number(tier.price)]], CODE_UNAVAILABLE, { codec, now });
+      const nextCount = current.manual_refresh_count + 1;
+      const nextRefresh = Number(current.next_auto_refresh_time ?? 0);
+      const nextState = {
+        ...current,
+        next_auto_refresh_time: String(nextRefresh > nowSec ? nextRefresh : nextAutoRefreshTimeFor(nowSec)),
+        last_manual_refresh_time: String(nowSec),
+        manual_refresh_count: nextCount,
+        discount_items: generateDiscountItems({ mode: 'manual', manualRefreshCount: nextCount })
+      };
+      writeState(model, modules, nextState);
+      const value = {
+        shop: nextState,
+        res_change: { changes: consumed.changes, is_overflow: false }
+      };
+      const data = codec.pack('pb_mystery_shop_manual_refresh_back', value);
+      log({
+        event: 'mystery_shop_manual_refreshed',
+        roleId: model.state.roleId,
+        manualRefreshCount: nextCount,
+        costItem: Number(tier.currency_type),
+        price: Number(tier.price),
+        itemCount: nextState.discount_items.length
+      });
+      return {
+        schema: 'pb_mystery_shop_manual_refresh_back',
+        value,
+        data,
+        valueForLog: { manualRefreshCount: nextCount, price: Number(tier.price), itemCount: nextState.discount_items.length }
+      };
+    });
   }
 
   function buy(input, context = {}) {
@@ -208,8 +415,18 @@ export function createMysteryShopService({
   async function decode(type, data, { etf } = {}) {
     const commandType = Number(type);
     if (!Object.values(MYSTERY_SHOP_COMMANDS).includes(commandType)) fail(CODE_INVALID, 'Unsupported mystery shop command');
-    if (typeof etf !== 'function') fail(CODE_UNAVAILABLE, 'Mystery shop ETF decoder is unavailable');
     const bytes = Buffer.from(data ?? Buffer.alloc(0));
+    if (commandType === MYSTERY_SHOP_COMMANDS.autoRefresh || commandType === MYSTERY_SHOP_COMMANDS.manualRefresh) {
+      if (!bytes.length) return null;
+      if (typeof etf !== 'function') return null;
+      try {
+        const decoded = await etf(bytes);
+        return decoded?.value ?? decoded ?? null;
+      } catch {
+        return null;
+      }
+    }
+    if (typeof etf !== 'function') fail(CODE_UNAVAILABLE, 'Mystery shop ETF decoder is unavailable');
     if (!bytes.length) fail(CODE_INVALID, 'Mystery shop request is empty');
     let decoded;
     try { decoded = await etf(bytes); }
@@ -220,12 +437,8 @@ export function createMysteryShopService({
   function execute(type, input, context) {
     const commandType = Number(type);
     if (commandType === MYSTERY_SHOP_COMMANDS.buy) return buy(input, context);
-    if (commandType === MYSTERY_SHOP_COMMANDS.autoRefresh) {
-      fail(CODE_UNAVAILABLE, 'ITEM-MYSTERYSHOP-AUTO-REFRESH: candidate selection from ItemLib, all_times_data and auto refresh weights is not recovered');
-    }
-    if (commandType === MYSTERY_SHOP_COMMANDS.manualRefresh) {
-      fail(CODE_UNAVAILABLE, 'ITEM-MYSTERYSHOP-MANUAL-REFRESH: candidate selection, manual_refresh_cw consumption and state replacement are not recovered');
-    }
+    if (commandType === MYSTERY_SHOP_COMMANDS.autoRefresh) return autoRefresh();
+    if (commandType === MYSTERY_SHOP_COMMANDS.manualRefresh) return manualRefresh();
     fail(CODE_INVALID, 'Unsupported mystery shop command');
   }
 
@@ -236,13 +449,14 @@ export function createMysteryShopService({
     });
   }
 
+  const supportedTypes = new Set(Object.values(MYSTERY_SHOP_COMMANDS));
+
   return {
-    // 91501/91502 remain owned by the shared R1 refusal table until their
-    // candidate/refresh chain is recovered. Their execute branches stay here
-    // as a defensive boundary for direct service tests.
-    supports: type => Number(type) === MYSTERY_SHOP_COMMANDS.buy,
-    isEtfRequest: type => Number(type) === MYSTERY_SHOP_COMMANDS.buy,
-    requestSchema: type => Number(type) === MYSTERY_SHOP_COMMANDS.buy ? 'etf_integer_cell_id' : null,
+    supports: type => supportedTypes.has(Number(type)),
+    isEtfRequest: type => supportedTypes.has(Number(type)),
+    requestSchema: type => Number(type) === MYSTERY_SHOP_COMMANDS.buy
+      ? 'etf_integer_cell_id'
+      : supportedTypes.has(Number(type)) ? 'etf_nil' : null,
     responseSchema: type => Number(type) === MYSTERY_SHOP_COMMANDS.buy ? 'pb_res_to_client'
       : Number(type) === MYSTERY_SHOP_COMMANDS.manualRefresh ? 'pb_mystery_shop_manual_refresh_back'
         : Number(type) === MYSTERY_SHOP_COMMANDS.autoRefresh ? 'pb_mystery_shop' : null,

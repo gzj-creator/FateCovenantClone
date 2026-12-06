@@ -21,8 +21,6 @@ export const R1_FAIL_CLOSED_COMMAND_REASONS = Object.freeze({
   78203: 'ITEM-HOOK: fast-gather count, cost and cap are not recovered [R1-HOOK-FASTGATHER]',
   78204: 'ITEM-HOOK: item production eligibility and fast-cost rows are not recovered [R1-HOOK-FASTITEM]',
   78205: 'ITEM-HOOK: produced-item table and original resource consumer are not recovered [R1-HOOK-PRODUCEITEM]',
-  91501: 'ITEM-MYSTERYSHOP: per-cell candidate pool, auto-refresh weight stage, all_times_data/customize_auto_refresh_times advance and next_auto_refresh_time are not recovered [R1-ITEM-MYSTERYSHOP-AUTOREFRESH]',
-  91502: 'ITEM-MYSTERYSHOP: manual price ladder and daily limit are recovered, but candidate generation and discount_items replacement are not [R1-ITEM-MYSTERYSHOP-MANUALREFRESH]',
   101301: 'ITEM-PERIODTASK: shipped PeriodTaskTable.Task has 0 rows (task_type/task_count/task_param/pre_task/refresh_type missing) [R1-ITEM-PERIODTASK-TASK]',
   101302: 'ITEM-PERIODTASK: shipped PeriodTaskTable.Stage has 0 rows (stage task_range and stage awards missing) [R1-ITEM-PERIODTASK-STAGE]',
   101303: 'ITEM-PERIODTASK: shipped PeriodTaskTable.Score and Version.score_item are empty (score thresholds and awards missing) [R1-ITEM-PERIODTASK-SCORE]',

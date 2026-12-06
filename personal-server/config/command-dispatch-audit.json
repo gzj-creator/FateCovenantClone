@@ -18819,9 +18819,9 @@
       "task": "ITEM-MYSTERYSHOP",
       "access": "write",
       "status": "service_route",
-      "reachableOwner": "r1FailClosed",
+      "reachableOwner": "itemCommandServices[5]",
       "owners": [
-        "r1FailClosed"
+        "itemCommandServices[5]"
       ],
       "shadowedOwners": [],
       "requestEncoding": "etf",
@@ -18841,9 +18841,9 @@
       "task": "ITEM-MYSTERYSHOP",
       "access": "write",
       "status": "service_route",
-      "reachableOwner": "r1FailClosed",
+      "reachableOwner": "itemCommandServices[5]",
       "owners": [
-        "r1FailClosed"
+        "itemCommandServices[5]"
       ],
       "shadowedOwners": [],
       "requestEncoding": "etf",

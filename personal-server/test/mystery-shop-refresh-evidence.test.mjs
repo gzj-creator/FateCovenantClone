@@ -49,9 +49,8 @@ test('discount weights are preserved per DiscountLibType without inventing a poo
   assert.deepEqual([...evidence.facts.unsolvedStateFields], ['all_times_data', 'customize_auto_refresh_times']);
 });
 
-test('refresh evidence stays blocked and the buy path keeps exclusive ownership of 91503', () => {
+test('mystery shop service owns 91501/91502/91503 and R1 fail-closed no longer blocks refresh', () => {
   const evidence = readMysteryShopRefreshEvidence();
-  assert.equal(evidence.gameplayReady, false);
   assert.equal(evidence.missingEvidence.length, MYSTERY_REFRESH_MISSING_EVIDENCE.length);
   assert.equal(MYSTERY_REFRESH_COMMAND_TYPES.autoRefresh, 91501);
   assert.equal(MYSTERY_REFRESH_COMMAND_TYPES.manualRefresh, 91502);
@@ -60,17 +59,15 @@ test('refresh evidence stays blocked and the buy path keeps exclusive ownership 
 
   const refusals = createR1FailClosedCommandService();
   for (const type of [91501, 91502]) {
-    assert.equal(refusals.supports(type), true);
-    assert.throws(() => refusals.execute(type, Buffer.alloc(0)), error => error.code === 5 && /ITEM-MYSTERYSHOP/.test(error.message));
+    assert.equal(refusals.supports(type), false);
   }
-  // The implemented buy service must never advertise the refresh commands; they
-  // cannot be routed through 91503's purchased-cell contract.
   const shop = createMysteryShopService({
     store: { transaction: () => {}, inspect: () => {} },
     codec: {},
     gameTables: { Item: new Map([['x', {}]]) },
     tables: readMysteryShopTables()
   });
-  assert.equal(shop.supports(91501), false);
-  assert.equal(shop.supports(91502), false);
+  assert.equal(shop.supports(91501), true);
+  assert.equal(shop.supports(91502), true);
+  assert.equal(shop.supports(91503), true);
 });

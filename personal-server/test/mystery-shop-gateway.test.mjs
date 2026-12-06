@@ -164,12 +164,12 @@ test('91503 routes ETF purchase through module 162, rolls back repeats and survi
   const result = codec.unpack('pb_res_to_client', Buffer.from(response.data, 'base64'));
   assert.equal(Boolean(result.is_overflow), false);
   assert.equal(result.changes.length, 2);
-  assert.equal(amount(game.store, 101500), beforeCurrency - 570);
+  assert.equal(amount(game.store, 101500), beforeCurrency - 600);
   assert.equal(amount(game.store, 21300104), beforeItem + 5);
 
   response = await client.request(91503, 3, await encodeEtf(1));
   assert.equal(response.err, undefined);
-  assert.equal(amount(game.store, 101500), beforeCurrency - 570);
+  assert.equal(amount(game.store, 101500), beforeCurrency - 600);
   assert.equal(amount(game.store, 21300104), beforeItem + 5);
   const owned = game.commandSupportOwners().itemCommandServices.find(service => service.supports(91503));
   assert.ok(owned);
@@ -192,7 +192,7 @@ test('91503 routes ETF purchase through module 162, rolls back repeats and survi
   const persisted = codec.unpack('pb_mystery_shop', rawBinary(persistedModules.get(MYSTERY_SHOP_MODULE_ID)));
   assert.equal(persisted.discount_items[0].is_bought, true);
   assert.equal(persisted.buy_times, '8');
-  assert.equal(amount(reopened, 101500), beforeCurrency - 570);
+  assert.equal(amount(reopened, 101500), beforeCurrency - 600);
   assert.equal(amount(reopened, 21300104), beforeItem + 5);
   reopened.close();
 
@@ -201,4 +201,18 @@ test('91503 routes ETF purchase through module 162, rolls back repeats and survi
   state = codec.unpack('pb_mystery_shop', bytesOf(client.modules.get(MYSTERY_SHOP_MODULE_ID)));
   assert.equal(state.discount_items[0].is_bought, true);
   assert.equal(state.buy_times, '8');
+
+  // Verify 91501 (auto-refresh) and 91502 (manual-refresh) over real TCP.
+  const autoRsp = await client.request(91501, 4, await encodeEtf(null));
+  assert.equal(autoRsp.err, undefined);
+  const autoShop = codec.unpack('pb_mystery_shop', Buffer.from(autoRsp.data, 'base64'));
+  assert.equal(autoShop.discount_items.length, 11);
+  assert.ok(Number(autoShop.next_auto_refresh_time) > Math.floor(FIXED_NOW / 1000));
+
+  const manualRsp = await client.request(91502, 5, await encodeEtf(null));
+  assert.equal(manualRsp.err, undefined);
+  const manualBack = codec.unpack('pb_mystery_shop_manual_refresh_back', Buffer.from(manualRsp.data, 'base64'));
+  assert.equal(manualBack.shop.manual_refresh_count, 1);
+  assert.equal(manualBack.shop.discount_items.length, 11);
+  assert.ok(manualBack.res_change.changes.length >= 1);
 });
