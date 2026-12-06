@@ -2,7 +2,7 @@ import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { readCombatPowerTables } from '../config/combat-power-tables.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
-import { hasBit, setBit } from './bit-block.mjs';
+import { hasBit, rawBitBlock, setBit } from './bit-block.mjs';
 
 const COMMAND_RECEIVE_AWARD = 802;
 const SUPPORTED = Object.freeze([COMMAND_RECEIVE_AWARD]);
@@ -202,7 +202,7 @@ export function createCombatPowerService({
       saveState(model, history, nextBits);
       const value = {
         res: { changes: granted.changes, is_overflow: false },
-        gain_award_data: encodeBitBlockSync(nextBits)
+        gain_award_data: rawBitBlock(nextBits)
       };
       const data = codec.pack('pb_power_award_toc', value);
       log({

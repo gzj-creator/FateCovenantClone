@@ -71,9 +71,11 @@ test('89602 grants the real 175002 x150 chapter award once and keeps the claim b
   assert.equal(changes.length, 1);
   assert.equal(String(changes[0].tid), String(AWARD_ITEM));
   assert.equal(String(changes[0].diff_num), '150');
-  const awardBits = await decodeBitBlock(Buffer.from(reply.chapter.chapter_star_award, 'base64'));
+  const awardBits = Buffer.from(reply.chapter.chapter_star_award, 'base64');
+  assert.notEqual(awardBits[0], 0x83, 'chapter_star_award must be raw Core.BitBlock bytes');
   assert.equal(hasBit(awardBits, 0), true, 'the 9-star award is bit 0');
-  const starBits = await decodeBitBlock(Buffer.from(reply.chapter.mission_star, 'base64'));
+  const starBits = Buffer.from(reply.chapter.mission_star, 'base64');
+  assert.notEqual(starBits[0], 0x83, 'mission_star must be raw Core.BitBlock bytes');
   assert.equal(hasBit(starBits, 8), true, 'the seeded star block is echoed back');
 
   const reopened = env.fixture.open();

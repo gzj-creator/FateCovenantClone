@@ -11,11 +11,16 @@ export function encodeBitBlock(bits) {
   return encodeEtf(binary(bits));
 }
 
+// Protobuf `bytes` fields consumed directly by client `Core.BitBlock(bytes)`
+// (without Codec.DecodeErl) must carry raw MSB-first bit bytes. Return at
+// least one zero byte when empty so protobuf never omits the field as nil.
 export function rawBitBlock(bits) {
   const buf = Buffer.isBuffer(bits) ? Buffer.from(bits) : Buffer.from(bits ?? []);
   return buf.length ? buf : Buffer.alloc(1);
 }
 
+// Read a BitBlock that may be stored either as raw Core.BitBlock bytes or as a
+// legacy ETF-wrapped binary (0x83 0x6d <uint32BE len> <payload>).
 export function readRawBitBlock(raw) {
   const buf = Buffer.isBuffer(raw)
     ? raw

@@ -1,5 +1,5 @@
 import { GameError } from './hero-progression.mjs';
-import { encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
+import { hasBit, rawBitBlock, setBit } from './bit-block.mjs';
 import { grantResources } from './resources.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readMatchPvpTables, stageForScore } from '../config/match-pvp-tables.mjs';
@@ -483,8 +483,8 @@ export function createTournamentService({
       recent_fight_result: state.recentFightResult,
       fight_times: state.fightTimes,
       win_times: state.winTimes,
-      got_day_award: encodeBitBlock(state.gotDayAward),
-      got_season_award: encodeBitBlock(state.gotSeasonAward),
+      got_day_award: rawBitBlock(state.gotDayAward),
+      got_season_award: rawBitBlock(state.gotSeasonAward),
       last_flush_stamp: state.lastFlushStamp,
       fight_reports: state.fightReports.map(reportPacket),
       read_report_time: state.readReportTime,

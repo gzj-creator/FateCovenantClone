@@ -4,7 +4,7 @@ import { readMissionTables } from '../config/mission-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { energyMaxForRole, missionEnergyBin, refreshEnergyResource } from './energy.mjs';
-import { decodeBitBlock, encodeBitBlock, setBit } from './bit-block.mjs';
+import { rawBitBlock, readRawBitBlock, setBit } from './bit-block.mjs';
 import { createMissionFightService } from './mission-fight-service.mjs';
 
 // Mission commands around the ordinary journey fight path: free meal stamina
@@ -576,8 +576,8 @@ export function createMissionExtraService({
     // pb_mission.boss_bin is the documented "Boss通关领奖数据" BitBlock, encoded
     // the same way as the chapter box bitmap so the client can read it.
     const expectedBossBin = snapshotMission.boss_bin ?? '';
-    const currentBossBits = await decodeBitBlock(Buffer.from(expectedBossBin, 'base64'));
-    const nextBossBin = (await encodeBitBlock(setBit(currentBossBits, tid))).toString('base64');
+    const currentBossBits = readRawBitBlock(expectedBossBin);
+    const nextBossBin = rawBitBlock(setBit(currentBossBits, tid)).toString('base64');
 
     return store.transaction((model, db) => {
       ensureTables(db);

@@ -1,5 +1,5 @@
 import { GameError } from './hero-progression.mjs';
-import { encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
+import { hasBit, rawBitBlock, setBit } from './bit-block.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readTopArenaTables, rankRewardFor, rangeRowFor } from '../config/top-arena-tables.mjs';
@@ -404,7 +404,7 @@ export function createTopArenaService({
       })),
       read_report_time: Number(semi.readReportTime ?? 0),
       day_got_award: (semi.dayGotAward ?? []).map(Number),
-      server_help_award: encodeBitBlock(parseHex(semi.serverHelpAward)),
+      server_help_award: rawBitBlock(parseHex(semi.serverHelpAward)),
       team_list: (semi.teamList ?? []).map(entry => ({
         team_id: Number(entry.teamId ?? 0),
         healthy_time: String(entry.healthyTime ?? '0'),
@@ -416,7 +416,7 @@ export function createTopArenaService({
       con_win_num: Number(semi.conWinNum ?? 0),
       def_con_win_num: Number(semi.defConWinNum ?? 0),
       got_server_award: Boolean(semi.gotServerAward),
-      help_exchange: encodeBitBlock(parseHex(semi.helpExchange)),
+      help_exchange: rawBitBlock(parseHex(semi.helpExchange)),
       is_help: Boolean(semi.isHelp),
       got_max_server_award: Boolean(semi.gotMaxServerAward),
       has_counted: Boolean(semi.hasCounted)
@@ -534,7 +534,7 @@ export function createTopArenaService({
         data: codec.pack('pb_top_arena_server_help_rsp', {
           res: resPacket([]),
           help_point: activity.helpPoint,
-          server_help_award: encodeBitBlock(parseHex(row.semi.serverHelpAward))
+          server_help_award: rawBitBlock(parseHex(row.semi.serverHelpAward))
         })
       };
     });
@@ -586,7 +586,7 @@ export function createTopArenaService({
         data: codec.pack('pb_top_arena_server_help_rsp', {
           res: resPacket(reward.changes),
           help_point: activity.helpPoint,
-          server_help_award: encodeBitBlock(bits)
+          server_help_award: rawBitBlock(bits)
         })
       };
     });

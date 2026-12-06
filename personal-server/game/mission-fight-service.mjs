@@ -16,7 +16,7 @@ import { ownedHeroesForFetters } from './hero-fetter-rules.mjs';
 import { artifactWearLimit, collectArtifactAttributes, equippedArtifactAbilities } from './artifact-rules.mjs';
 import { collectLeaderEquipAttributes } from './leader-equip-rules.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
-import { decodeBitBlock, encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
+import { hasBit, rawBitBlock, readRawBitBlock, setBit } from './bit-block.mjs';
 import { missionPosition } from './mission-progress.mjs';
 import { energyMaxForRole, refreshEnergyResources } from './energy.mjs';
 import { buildHeroSkillLoadout, buildNpcSkillLoadout, selectFightActionIds } from './hero-skill-loadout.mjs';
@@ -1249,12 +1249,12 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       // toward chapter progress.
       return rows.filter(section => Number(section.index) <= Number(currentSection.index)).length;
     };
-    const bits = await decodeBitBlock(Buffer.from(current.box_award ?? '', 'base64'));
+    const bits = readRawBitBlock(current.box_award ?? '');
     const requiredBytes = Math.floor(Math.max(...boxes.map(box => Number(box.tid))) / 8) + 1;
     let nextBits = Buffer.alloc(Math.max(bits.length, requiredBytes));
     bits.copy(nextBits);
     for (const box of boxes) nextBits = setBit(nextBits, Number(box.tid));
-    const nextMission = { ...current, box_award: (await encodeBitBlock(nextBits)).toString('base64') };
+    const nextMission = { ...current, box_award: rawBitBlock(nextBits).toString('base64') };
     const moduleBytes = serializedBinary(codec.pack('pb_mission', nextMission));
     // Module 8 also owns time-refreshed energy in slot 2. Compare only the
     // pb_mission slot consumed by this operation so unrelated dynamic slots do

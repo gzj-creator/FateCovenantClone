@@ -149,7 +149,8 @@ test('802 grants the exact tier reward, encodes the BitBlock and remains idempot
 
   const result = service.execute(802, 1);
   const response = codec.unpack('pb_power_award_toc', result.data);
-  const bits = await decodeBitBlock(Buffer.from(response.gain_award_data, 'base64'));
+  const bits = Buffer.from(response.gain_award_data, 'base64');
+  assert.notEqual(bits[0], 0x83, 'gain_award_data must be raw Core.BitBlock bytes');
   assert.equal(hasBit(bits, 1), true);
   assert.equal(response.res.changes.find(change => Number(change.tid) === 391002).diff_num, '200');
   assert.equal(resourceAmount(env.store, 391002), 200);
@@ -248,7 +249,8 @@ test('real gateway routes ETF 802 and the 803 preset power refresh', { timeout: 
   const response = await peer.request(802, 2, await encodeEtf(1));
   assert.equal(response.err, undefined);
   const award = codec.unpack('pb_power_award_toc', Buffer.from(response.data, 'base64'));
-  const bits = await decodeBitBlock(Buffer.from(award.gain_award_data, 'base64'));
+  const bits = Buffer.from(award.gain_award_data, 'base64');
+  assert.notEqual(bits[0], 0x83, 'gain_award_data must be raw Core.BitBlock bytes');
   assert.equal(hasBit(bits, 1), true);
   assert.equal(award.res.changes.find(change => Number(change.tid) === 391002).diff_num, '200');
 

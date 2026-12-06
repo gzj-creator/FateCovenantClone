@@ -1,4 +1,4 @@
-import { encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
+import { hasBit, rawBitBlock, setBit } from './bit-block.mjs';
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import {
@@ -134,8 +134,8 @@ export function createStarMissionService({
     const value = {
       chapter: {
         chapter: tier.chapter,
-        mission_star: await encodeBitBlock(committed.state.starBits),
-        chapter_star_award: await encodeBitBlock(committed.state.awardBits)
+        mission_star: rawBitBlock(committed.state.starBits),
+        chapter_star_award: rawBitBlock(committed.state.awardBits)
       },
       res_change: { changes: committed.changes, is_overflow: false }
     };

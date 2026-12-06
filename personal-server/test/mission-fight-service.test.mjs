@@ -620,7 +620,7 @@ test('mission box claim ignores a time-refreshed energy slot in module 8', async
   const result = await env.service.execute(506, await encodeEtf([1]));
   const response = codec.unpack('pb_mission_rsp', result.data);
   assert.ok(response.res_change.changes.some(change => change.tid === '101500' && change.diff_num === '30'));
-  assert.deepEqual([...(await decodeEtf(Buffer.from(response.mission.box_award, 'base64'))).value], [0x40]);
+  assert.deepEqual([...Buffer.from(response.mission.box_award, 'base64')], [0x40]);
 });
 
 test('mission box claim still rejects a concurrent mission payload change', async t => {
@@ -656,7 +656,7 @@ test('mission chapter box grants configured rewards once and persists its BitBlo
     { tid: '101500', diff_num: '30' },
     { tid: '201500', diff_num: '50000' }
   ]);
-  assert.deepEqual([...(await decodeEtf(Buffer.from(response.mission.box_award, 'base64'))).value], [0x40]);
+  assert.deepEqual([...Buffer.from(response.mission.box_award, 'base64')], [0x40]);
   assert.equal(BigInt(env.store.read().resources.get('25002').num), before['25002'] + 1n);
   assert.equal(BigInt(env.store.read().resources.get('101500').num), before['101500'] + 30n);
   assert.equal(BigInt(env.store.read().resources.get('201500').num), before['201500'] + 50000n);
@@ -683,7 +683,7 @@ test('mission one-key claim skips previously claimed boxes and is idempotent acr
     { tid: '101500', diff_num: '160' },
     { tid: '201500', diff_num: '150000' }
   ]);
-  assert.deepEqual([...(await decodeEtf(Buffer.from(response.mission.box_award, 'base64'))).value], [0x78]);
+  assert.deepEqual([...Buffer.from(response.mission.box_award, 'base64')], [0x78]);
   assert.equal(BigInt(env.store.read().resources.get('25002').num), before['25002'] + 5n);
   assert.equal(BigInt(env.store.read().resources.get('101500').num), before['101500'] + 190n);
   assert.equal(BigInt(env.store.read().resources.get('201500').num), before['201500'] + 200000n);
