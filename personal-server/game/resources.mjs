@@ -41,7 +41,18 @@ const ITEM_GROUP_HANDLERS = new Map([
   // TreasureHuntTable HighAward rows use museum collection items. The museum
   // service consumes the same family, so rewards must land in an inventory
   // container instead of failing with an unknown-resource error.
-  ['3000:MuseumCollectionItem', 0]
+  ['3000:MuseumCollectionItem', 0],
+  // Countable box reward and item families across ItemTable.Item (IB1 audit).
+  ['11:Embryo', 0], ['11:EmbryoChip', 0],
+  ['15:PetEquip', 0],
+  ['16:ItemWarRune', 0],
+  ['17:TreasureChip', 0],
+  ['23:ItemTimeBox', 1],
+  ['1600:ItemBase', 0], ['2000:ItemBase', 0], ['2300:ItemBase', 0], ['2500:ItemBase', 0],
+  ['2900:ItemBase', 0], ['3100:TreasureHuntItem', 0], ['3400:ItemLottery', 0],
+  ['3500:ItemBase', 0], ['3600:ItemBase', 0], ['3700:ItemBase', 0],
+  ['3800:ItemBase', 0], ['3900:ItemBase', 0], ['4500:ItemBase', 0],
+  ['4300:SourcePoint', 0], ['4400:Furniture', 0]
 ]);
 
 let schemaCodec;

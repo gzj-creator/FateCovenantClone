@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources, rewardHandlerFor } from './resources.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { buildRecruitPoolCatalog } from './recruit-pool-rules.mjs';
 
 // Backpack item commands (ItemCmd). Only rules fully described by shipped configuration run:
 // ItemTable.Random_Box -> DrawTable lib (weighted group + weighted award), including configured guarantees.
@@ -57,6 +58,76 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
   // read-only view grantResources resolves handlers from.
   const grantTables = heroTables?.Hero ? { ...tables, Hero: heroTables.Hero } : tables;
   const timestamp = () => new Date(Number(now()) || Date.now()).toISOString();
+  const isGrantableTarget = tid => Boolean(tables.Item.has(tid) || grantTables.Hero?.has?.(tid));
+
+  // Client DrawTable strips lib_range on server-only hero/item random groups
+  // (e.g. 101/102/103 SSR/SR/R hero pools used by 41200/1581200, 151-154 camp
+  // SSR hero pools, 201-203 relic pools, 601-603 treasure pools, 47003-47004
+  // artifact pools). Rebuild deterministic pools from shipped static tables.
+  let strippedGroupPools;
+  function resolveStrippedGroupRanges(groupId) {
+    if (!strippedGroupPools) {
+      strippedGroupPools = new Map();
+      const register = (gid, tids, num = 1) => {
+        const list = [...new Set(tids.map(Number))].filter(id => Number.isSafeInteger(id) && id > 0 && isGrantableTarget(id));
+        if (list.length) strippedGroupPools.set(gid, list.map(id => [100, id, num]));
+      };
+      const standardHeroByQuality = new Map();
+      if (heroTables?.Hero?.size) {
+        try {
+          const catalog = buildRecruitPoolCatalog(heroTables);
+          const normal = catalog.get(1);
+          for (const q of [30, 40, 50, 60]) {
+            const entries = normal?.byQuality?.get?.(q) ?? [];
+            if (entries.length) standardHeroByQuality.set(q, entries.map(e => Number(e.tid)));
+          }
+        } catch {}
+        for (const q of [30, 40, 50, 60]) {
+          if (!standardHeroByQuality.has(q)) {
+            standardHeroByQuality.set(
+              q,
+              [...heroTables.Hero.values()].filter(h => Number(h.quality) === q).map(h => Number(h.tid))
+            );
+          }
+        }
+        const ssr = standardHeroByQuality.get(50) ?? [];
+        const sr = standardHeroByQuality.get(40) ?? [];
+        const r = standardHeroByQuality.get(30) ?? [];
+        const ur = standardHeroByQuality.get(60) ?? [];
+        for (const gid of [101, 107, 109]) register(gid, ssr);
+        register(102, sr);
+        register(103, r);
+        for (let camp = 1; camp <= 4; camp += 1) {
+          const campSsr = ssr.filter(id => Number(heroTables.Hero.get(id)?.camp) === camp);
+          register(150 + camp, campSsr.length ? campSsr : ssr);
+        }
+        register(611, ssr);
+        register(621, ur.length ? ur : ssr);
+      }
+      const itemsByFilter = predicate => [...(tables.Item?.values?.() ?? [])]
+        .filter(item => {
+          const type = tables.Type?.get?.(Number(item.type));
+          return predicate(item, type);
+        })
+        .map(item => Number(item.tid));
+      register(104, itemsByFilter((item, type) => Number(type?.res_type) === 4 && Number(item.quality) === 50), 1);
+      register(105, itemsByFilter((item, type) => Number(type?.res_type) === 4 && Number(item.quality) === 40), 1);
+      register(106, itemsByFilter((item, type) => Number(type?.res_type) === 4 && Number(item.quality) === 30), 1);
+      for (const [gid, quality] of [[201, 50], [202, 40], [203, 30], [3003, 30], [3004, 40], [3005, 50]]) {
+        register(gid, itemsByFilter((item, type) => Number(type?.res_type) === 9 && Number(item.quality) === quality), 1);
+      }
+      for (const [gid, quality] of [[601, 30], [602, 40], [603, 50]]) {
+        register(gid, itemsByFilter((item, type) => Number(type?.res_type) === 17 && type?.obj_class?.reference === 'Treasure' && Number(item.quality) === quality), 1);
+      }
+      for (const [gid, quality] of [[34001, 30], [34002, 40], [34003, 20], [34004, 50]]) {
+        register(gid, itemsByFilter((item, type) => Number(type?.res_type) === 17 && type?.obj_class?.reference === 'TreasureChip' && Number(item.quality) === quality), 1);
+      }
+      for (const gid of [47003, 47004]) {
+        register(gid, itemsByFilter((item, type) => Number(type?.res_type) === 10 && Number(item.quality) === 50), 1);
+      }
+    }
+    return strippedGroupPools.get(Number(groupId)) ?? [];
+  }
 
   function ensureTables(db) {
     for (const statement of SCHEMA_STATEMENTS) db.exec(statement);
@@ -138,7 +209,10 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
     const guaranteeThreshold = guaranteedGroups.length && guaranteedWeight > 0
       ? Math.max(1, Math.ceil(totalWeight / guaranteedWeight))
       : 0;
-    return { kind: 'random', groups, guaranteedGroups, counterGuaranteedGroups, guaranteeThreshold };
+    const batchUseNum = Number(draw.use_style) === 1 && Number(draw.batch_use_num) > 0
+      ? Number(draw.batch_use_num)
+      : 1;
+    return { kind: 'random', groups, guaranteedGroups, counterGuaranteedGroups, guaranteeThreshold, batchUseNum };
   }
 
   function optionalRule(tid) {
@@ -150,9 +224,7 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
     const options = range.map(entry => {
       if (!Array.isArray(entry) || entry.length < 2) throw new GameError(5, 'Optional box award is invalid');
       const rewardTid = Number(entry[0]), rewardNum = Number(entry[1]);
-      if (!Number.isSafeInteger(rewardTid) || !Number.isSafeInteger(rewardNum) || rewardNum <= 0 || !tables.Item.has(rewardTid)) {
-        // A few selectors award whole heroes rather than inventory items; those need a
-        // hero-creation handler and must not be half-applied as an empty resource.
+      if (!Number.isSafeInteger(rewardTid) || !Number.isSafeInteger(rewardNum) || rewardNum <= 0 || !isGrantableTarget(rewardTid)) {
         throw new GameError(5, 'Optional box award is not an inventory item');
       }
       return [rewardTid, rewardNum];
@@ -168,7 +240,7 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
     const awards = list.map(entry => {
       if (!Array.isArray(entry) || entry.length < 2) throw new GameError(5, 'Designated box award is invalid');
       const rewardTid = Number(entry[0]), rewardNum = Number(entry[1]);
-      if (!Number.isSafeInteger(rewardTid) || !Number.isSafeInteger(rewardNum) || rewardNum <= 0 || !tables.Item.has(rewardTid)) {
+      if (!Number.isSafeInteger(rewardTid) || !Number.isSafeInteger(rewardNum) || rewardNum <= 0 || !isGrantableTarget(rewardTid)) {
         throw new GameError(5, 'Designated box award is invalid');
       }
       return [rewardTid, rewardNum];
@@ -236,7 +308,7 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
       if (!held || BigInt(held.num) < 1n) throw new GameError(1, 'Not enough suit boxes');
       held.num = String(BigInt(held.num) - 1n);
       const changes = [{ tid: String(tid), new_num: held.num, diff_num: '-1' }];
-      changes.push(...grantResources(model, chosen.awards, tables, { db }).changes);
+      changes.push(...grantResources(model, chosen.awards, grantTables, { db, codec }).changes);
       const value = { changes: mergeChanges(changes), is_overflow: false };
       return { value, data: codec.pack('pb_res_to_client', value) };
     });
@@ -296,10 +368,11 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
     state.openCount += 1;
     state.openTotalCount += 1;
     if (counterIds.has(Number(group.tid))) state.counterGuaranteeCount += 1;
-    const ranges = [...(group.lib_range ?? [])];
+    const rawRanges = [...(group.lib_range ?? [])];
+    const ranges = rawRanges.length ? rawRanges : resolveStrippedGroupRanges(group.tid);
     if (!ranges.length) throw new GameError(5, 'Box draw award list is empty');
     const [, tid, num] = pickWeighted(ranges, entry => entry[0]);
-    if (!tables.Item.has(tid) || !Number.isSafeInteger(num) || num <= 0) throw new GameError(5, 'Box draw award is invalid');
+    if (!isGrantableTarget(tid) || !Number.isSafeInteger(num) || num <= 0) throw new GameError(5, 'Box draw award is invalid');
     return [tid, num];
   }
 
@@ -332,8 +405,13 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
         if (!held || BigInt(held.num) < BigInt(need)) throw new GameError(1, 'Not enough boxes');
         consumed.set(request.tid, need);
         if (request.rule.kind === 'random') {
+          const batchUnit = Number(request.rule.batchUseNum ?? 1);
+          if (batchUnit > 1 && request.num % batchUnit !== 0) {
+            throw new GameError(1, 'Box use count must be a multiple of ' + batchUnit);
+          }
+          const rolls = Math.floor(request.num / batchUnit);
           const guarantee = guaranteeState(model, db, request.tid);
-          for (let n = 0; n < request.num; n++) awards.push(roll(request.rule, guarantee));
+          for (let n = 0; n < rolls; n++) awards.push(roll(request.rule, guarantee));
           saveGuarantee(model, db, guarantee);
         } else if (request.rule.kind === 'designated') {
           for (let n = 0; n < request.num; n++) awards.push(...request.rule.awards);
@@ -345,7 +423,7 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
         held.num = String(BigInt(held.num) - BigInt(num));
         changes.push({ tid: String(tid), new_num: held.num, diff_num: String(-num) });
       }
-      changes.push(...grantResources(model, awards, tables, { db }).changes);
+      changes.push(...grantResources(model, awards, grantTables, { db, codec }).changes);
       const value = { changes: mergeChanges(changes), is_overflow: false };
       return { value, data: codec.pack('pb_res_to_client', value) };
     });
@@ -386,7 +464,7 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
       }
       held.num = String(BigInt(held.num) - BigInt(num));
       const changes = [{ tid: String(tid), new_num: held.num, diff_num: String(-num) }];
-      changes.push(...grantResources(model, awards, tables, { db }).changes);
+      changes.push(...grantResources(model, awards, grantTables, { db, codec }).changes);
       const value = { changes: mergeChanges(changes), is_overflow: false };
       return { value, data: codec.pack('pb_res_to_client', value) };
     });
