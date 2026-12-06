@@ -1,7 +1,7 @@
 import { GameError } from './hero-progression.mjs';
 import { rawBinary, serializedBinary, encodeEtfIntegerTuple } from '../protocol/game-codec.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
-import { decodeBitBlock, encodeBitBlock, hasBit, setBit } from './bit-block.mjs';
+import { hasBit, rawBitBlock, readRawBitBlock, setBit } from './bit-block.mjs';
 import { grantResources } from './resources.mjs';
 
 const ELITE_MISSION_MODULE = 140;
@@ -142,7 +142,7 @@ export function createEliteMissionService({ store, codec, tables = readGameTable
       configuredAwards(box, 'Elite box');
       return box;
     });
-    const bits = await decodeBitBlock(Buffer.from(info.box_award_bin ?? '', 'base64'));
+    const bits = readRawBitBlock(info.box_award_bin ?? '');
     const plannedClaims = store.inspect(db => boxes.map(box => Boolean(
       db.prepare('SELECT 1 FROM reward_claims WHERE role_id=? AND claim_type=? AND claim_key=?')
         .get(store.state().roleId, BOX_CLAIM_TYPE, String(box.tid))
@@ -157,7 +157,7 @@ export function createEliteMissionService({ store, codec, tables = readGameTable
       }
       nextBits = setBit(nextBits, boxId);
     }
-    const nextBoxAwardBin = await encodeBitBlock(nextBits);
+    const nextBoxAwardBin = rawBitBlock(nextBits);
 
     return store.transaction((model, db) => {
       ensureTables(db);

@@ -11,6 +11,24 @@ export function encodeBitBlock(bits) {
   return encodeEtf(binary(bits));
 }
 
+export function rawBitBlock(bits) {
+  const buf = Buffer.isBuffer(bits) ? Buffer.from(bits) : Buffer.from(bits ?? []);
+  return buf.length ? buf : Buffer.alloc(1);
+}
+
+export function readRawBitBlock(raw) {
+  const buf = Buffer.isBuffer(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? Buffer.from(raw, 'base64')
+      : Buffer.from(raw ?? []);
+  if (!buf.length) return Buffer.alloc(0);
+  if (buf.length >= 6 && buf[0] === 0x83 && buf[1] === 0x6d && buf.readUInt32BE(2) === buf.length - 6) {
+    return Buffer.from(buf.subarray(6));
+  }
+  return Buffer.from(buf);
+}
+
 // Client BitBlock indexes are zero-based and MSB-first within each byte.
 export function setBit(bits, bit) {
   if (!Number.isSafeInteger(bit) || bit < 0) throw new RangeError('BitBlock index must be a non-negative integer');
