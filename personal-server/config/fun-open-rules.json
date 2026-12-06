@@ -21,11 +21,11 @@
   },
   "summary": {
     "rules": 523,
-    "ready": 185,
-    "evidenceGap": 338,
+    "ready": 186,
+    "evidenceGap": 337,
     "uniqueAsserts": 271,
     "mappedAsserts": 271,
-    "readyAsserts": 96,
+    "readyAsserts": 97,
     "dynamicArgs": {
       "1": "GetRoleLv",
       "2": "GetPassedSection",
@@ -3413,8 +3413,21 @@
         "KNUM",
         "CALLT"
       ],
-      "status": "evidence_gap",
-      "reason": "expression_not_supported"
+      "status": "ready",
+      "condition": {
+        "type": "mission",
+        "operator": ">=",
+        "args": {
+          "missionId": 80210
+        }
+      },
+      "comparison": {
+        "methodId": 3,
+        "comparator": "EGreaterThan",
+        "dynamicArg": 2,
+        "getter": "GetPassedSection",
+        "threshold": 80210
+      }
     },
     {
       "scriptId": 955132601225,
@@ -12433,16 +12446,18 @@
       "switch": 0,
       "sysSwitch": 164,
       "funName": 16215,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 80210
+          }
+        }
+      ],
       "asserts": [
         955132601224
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601224,
-          "reason": "expression_not_supported"
-        }
       ]
     },
     {
@@ -13146,7 +13161,7 @@
       "evidenceGap": [
         {
           "scriptId": 955132601224,
-          "reason": "expression_not_supported"
+          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
         }
       ]
     },

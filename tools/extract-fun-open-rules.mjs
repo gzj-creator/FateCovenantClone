@@ -31,6 +31,7 @@ const CONDITION_BY_GETTER = new Map([
 const CONDITION_BINDINGS = new Map([
   [1017, new Set([955132601017])],
   [1022, new Set([955132601022])],
+  [1224, new Set([955132601224])],
   [1413, new Set([955132601007])],
   [1514, new Set([955132601007])],
   [1573, new Set([955132601007])]
@@ -55,7 +56,8 @@ const NUMBER_THRESHOLD_BINDINGS = new Set([
   955132601017,
   955132601030,
   955132601105,
-  955132601155
+  955132601155,
+  955132601224
 ]);
 
 // Show rows whose client display branches and primary assertion script have

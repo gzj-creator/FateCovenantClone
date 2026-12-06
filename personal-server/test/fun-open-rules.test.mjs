@@ -17,11 +17,11 @@ test('the exported FunOpen table covers all client rows with source hashes', () 
   assert.equal(new Set(config.rules.map(rule => rule.funId)).size, 523);
   assert.deepEqual(config.summary, {
     rules: 523,
-    ready: 185,
-    evidenceGap: 338,
+    ready: 186,
+    evidenceGap: 337,
     uniqueAsserts: 271,
     mappedAsserts: 271,
-    readyAsserts: 96,
+    readyAsserts: 97,
     dynamicArgs: {
       1: 'GetRoleLv',
       2: 'GetPassedSection',
@@ -84,6 +84,10 @@ test('bytecode-proven row conditions retain their exact comparator and threshold
   }]);
   assert.deepEqual(byId.get(1017).conditions, [
     { type: 'mission', operator: '>=', args: { missionId: 80208 } }
+  ]);
+  assert.equal(byId.get(1224).status, 'ready');
+  assert.deepEqual(byId.get(1224).conditions, [
+    { type: 'mission', operator: '>=', args: { missionId: 80210 } }
   ]);
   assert.deepEqual(byId.get(1155).conditions, [{
     type: 'any',

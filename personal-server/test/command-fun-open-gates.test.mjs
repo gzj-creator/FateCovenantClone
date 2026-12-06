@@ -111,12 +111,13 @@ test('shipped command gate evidence is valid and excludes generic false positive
     if (rule.evidence?.scope === 'same_prototype') direct += 1;
     if (rule.evidence?.scope === 'same_file_unique') fileUnique += 1;
   }
-  assert.equal(rules.length, 180);
+  assert.equal(rules.length, 178);
   assert.equal(direct, 14);
-  assert.equal(fileUnique, 166);
+  assert.equal(fileUnique, 164);
   assert.equal(commandByType.get(21008).access, 'write');
   assert.equal(commandByType.get(84410).access, 'write');
-  for (const type of [151, 201, 202, 503, 666, 1304, 1308, 1309, 1310, 1315, 21023]) assert.equal(ruleTypes.has(type), false);
+  for (const type of [151, 201, 202, 503, 666, 1304, 1308, 1309, 1310, 1315, 21023, 91801, 91802]) assert.equal(ruleTypes.has(type), false);
+  for (const type of [91803, 91804, 91805]) assert.deepEqual(rules.find(rule => rule.type === type).requires, [1224]);
   assert.deepEqual(rules.find(rule => rule.type === 661).requires, [1321]);
   assert.deepEqual(rules.find(rule => rule.type === 1312).requires, [1051]);
   assert.deepEqual(rules.find(rule => rule.type === 1313).requires, [1051]);

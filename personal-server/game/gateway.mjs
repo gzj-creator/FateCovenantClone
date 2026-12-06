@@ -200,7 +200,7 @@ import { readTopArenaTables } from '../config/top-arena-tables.mjs';
 import { createGeneralDungeonService } from './general-dungeon-service.mjs';
 import { readGeneralDungeonTables } from '../config/general-dungeon-tables.mjs';
 import { createFameHallService } from './fame-hall-service.mjs';
-import { createWorldBossService } from './world-boss-service.mjs';
+import { createWorldBossService, WORLD_BOSS_FEATURE_ID } from './world-boss-service.mjs';
 import { createPitLordService, PIT_LORD_MODULE_ID } from './pit-lord-service.mjs';
 import { createRedCliffService } from './red-cliff-service.mjs';
 import { readRedCliffTables } from '../config/dungeon-activity-tables.mjs';
@@ -852,6 +852,10 @@ export function createLocalGame({
         const bytes = leaderEquipModuleBytes(model);
         return bytes.length ? [{ flag: funId, data: bytes }] : [];
       }
+      if (funId === WORLD_BOSS_FEATURE_ID) {
+        const synced = worldBoss.synchronizeModel(model, db);
+        return synced?.serverBytes?.length ? [{ flag: funId, data: synced.serverBytes }] : [];
+      }
       if (funId !== LINE_FIRST_RECHARGE_FEATURE_ID) return [];
       const { info, group } = lineFirstRecharge.synchronizeModel(model, db);
       return group ? [{ flag: funId, data: codec.pack('pb_line_first_recharge', info) }] : [];
@@ -988,7 +992,7 @@ export function createLocalGame({
   // BATTLE-FAMEHALL / WORLDBOSS / PITLORD. Fame hall command payload encodings are
   // recovered from FameHallCmd.lua; the boss groups keep their own SQLite state.
   const fameHall = createFameHallService({ store, codec, gameTables: tables, artifact, now: clock, logger });
-  const worldBoss = createWorldBossService({ store, codec, gameTables: tables, now: clock, logger });
+  const worldBoss = createWorldBossService({ store, codec, gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, now: clock, logger });
   const pitLord = createPitLordService({ store, codec, gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, now: clock, logger });
   // RedCliffCmd 55001-55004. ETF requests; state and claim bits live in the
   // shared dungeon activity tables so a restart keeps progress.
@@ -1262,6 +1266,7 @@ export function createLocalGame({
       const funOpenRaw = new Map(model.state.modules.value).get(3);
       const openIds = funOpenRaw ? openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(funOpenRaw))) : new Set();
       fameHall.synchronizeModel(model, db, { ensureInitialized: openIds.has(1105) || openIds.has(1218) });
+      worldBoss.synchronizeModel(model, db);
     });
     const state = store.state();
     const storedModules = new Map(state.modules.value);
