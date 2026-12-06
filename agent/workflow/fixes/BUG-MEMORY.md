@@ -152,6 +152,7 @@
 
 - `GetHeroStarAddAttrTid` 的参数为星级、品质、升星小段，索引为 `min(star,5)*10000+quality*100+star_progress`，与阵营无关。低星 `*_sum_add` 是累计平值，高星四维是百分比；基础成长除以 100，百分比才除以 10000。必须从原消费者核对参数和单位，禁止仅凭字段名推断。[vell-basic-attack-attributes-20261116.md](vell-basic-attack-attributes-20261116.md)
 - 属性缓存必须包含 `star_progress` 等全部实际贡献字段。回归固定原数值并覆盖阵营独立、小段升星、成长和高星比例，禁止把错误的当前输出写成正确期望。
+- `attribute-service.mjs` 的 `addExchangedSources` 必须对 `exchange: []` 的直接 `AttrType`（全表 103 条，如圣装附带的 `13` 增伤、`11` 暴击、`12` 暴伤、`23` 减伤）回退映射 `[sourceAttr]`，与 `captainFightAttrs` 一致，严禁因 `exchange` 为空抛 `Exchanged attribute target missing` 阻断 `1312/1313/1316/201`。[AT1](attribute-direct-exchange-fallback-20261206.md)
 - GM 数值发布在事务提交后切换属性表并清除已缓存的阵容结果。回归先命中 `1316` 缓存、开战，再发布并复查同一连接的属性、原战报及结算。技能按效果序号改倍率，同号追加动作须保留自己的倍率。 [GM2](hero-number-publish-20261129.md)
 - 属性到主线/PvP 战斗的每次对象转换都要保留基础暴击、暴伤和阵营；明确的 0 不得被职业默认值覆盖。战报复用完整权威战力，不能只拿四维重算。[B2](combat-numeric-projection-20261117.md)
 - 养成测试必须验证扣料后的属性或技能结果；专精等级逐行累计、专精突破只取当前累计行、突破天赋逐级累计，并按 AttrType.exchange 处理聚合属性。[B3](hero-development-attribute-sources-20261117.md)
