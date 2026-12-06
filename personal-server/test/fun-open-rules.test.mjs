@@ -17,8 +17,8 @@ test('the exported FunOpen table covers all client rows with source hashes', () 
   assert.equal(new Set(config.rules.map(rule => rule.funId)).size, 523);
   assert.deepEqual(config.summary, {
     rules: 523,
-    ready: 242,
-    evidenceGap: 281,
+    ready: 243,
+    evidenceGap: 280,
     uniqueAsserts: 271,
     mappedAsserts: 271,
     readyAsserts: 97,
@@ -132,7 +132,7 @@ test('unproven expressions, dynamic Show lists, empty asserts and non-client tar
 });
 
 test('only proven numeric condition families and comparators are executable', () => {
-  const allowedTypes = new Set(['all', 'any', 'role_level', 'create_day', 'server_day', 'server_open_time', 'mission']);
+  const allowedTypes = new Set(['all', 'any', 'role_level', 'create_day', 'server_day', 'server_open_time', 'mission', 'cross_tournament_open_day', 'cross_divine_or_double_open_time']);
   const allowedOperators = new Set(['>=', '>', '<=', '<', '==', '!=']);
   const assertLeaf = condition => {
     assert.ok(allowedTypes.has(condition.type));

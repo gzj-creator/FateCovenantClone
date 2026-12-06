@@ -59,6 +59,10 @@ function evaluateCondition(condition, role, context, open) {
       return numericCondition(context?.serverDay, args, condition);
     case 'server_open_time':
       return numericCondition(context?.serverOpenTime, args, condition);
+    case 'cross_tournament_open_day':
+      return numericCondition(context?.crossTournamentOpenDay ?? context?.serverDay, args, condition);
+    case 'cross_divine_or_double_open_time':
+      return numericCondition(context?.crossDivineOrDoubleOpenTime ?? 0, args, condition);
     case 'guide':
       return Number(role?.guides?.[args.step ?? args.value] ?? 0) >= Number(args.count ?? 1);
     case 'fun_open':

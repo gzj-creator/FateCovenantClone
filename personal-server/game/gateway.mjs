@@ -1372,8 +1372,21 @@ export function createLocalGame({
     // A2-OVERALLPVP has no recovered login module: the snapshot is requested
     // through 101122, so login only makes sure the cycle row exists first.
     overallPvp.ensureLoginState(loginSeconds);
-    // Cross-server membership is deliberately empty in this single local server.
-    modules.set(63, binary(pack('pb_cross_login', { cross_infos: [], role_info: pack('pb_cross_role', {}) })));
+    // R1 single-server cross group: provide explicit single-server membership
+    // for Hunter (type=1, cross_id=100000+serverId) and Tournament (type=2,
+    // cross_id=200000+serverId) so CrossMgr.GetCrossMainServerOpenDayTournament()
+    // resolves this server's real open day instead of 0 (which blocked FunOpen
+    // 1066 / 巅峰币商店 and caused client "-N天后开启" countdown tips).
+    const crossOpenedAt = Number(calendar.serverOpenedAt) || loginSeconds;
+    const crossCreateDay = Math.max(1, Math.floor(crossOpenedAt / 86400));
+    const singleServerEntry = { server_id: state.serverId, release_time: crossOpenedAt, name: serverName };
+    modules.set(63, binary(pack('pb_cross_login', {
+      cross_infos: [
+        pack('pb_cross_to_client', { cross_id: 100000 + state.serverId, servers: [singleServerEntry], stage: 1, create_day: crossCreateDay }),
+        pack('pb_cross_to_client', { cross_id: 200000 + state.serverId, servers: [singleServerEntry], stage: 1, create_day: crossCreateDay })
+      ],
+      role_info: pack('pb_cross_role', {})
+    })));
     if (state.lineups) modules.set(9, binary(Buffer.from(state.lineups, 'base64')));
     modules.set(guildRoster.moduleId, binary(guildRoster.loginPayload()));
     // GuildWarMgr is referenced by MainHouseForm during the login transition.

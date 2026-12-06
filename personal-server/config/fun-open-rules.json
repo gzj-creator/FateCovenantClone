@@ -21,8 +21,8 @@
   },
   "summary": {
     "rules": 523,
-    "ready": 242,
-    "evidenceGap": 281,
+    "ready": 243,
+    "evidenceGap": 280,
     "uniqueAsserts": 271,
     "mappedAsserts": 271,
     "readyAsserts": 97,
@@ -10118,18 +10118,52 @@
       "switch": 0,
       "sysSwitch": 121,
       "funName": 8430,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "role_level",
+          "operator": ">=",
+          "args": {
+            "level": 38
+          }
+        },
+        {
+          "type": "all",
+          "conditions": [
+            {
+              "type": "server_day",
+              "operator": ">=",
+              "args": {
+                "day": 4
+              }
+            },
+            {
+              "type": "any",
+              "conditions": [
+                {
+                  "type": "cross_tournament_open_day",
+                  "operator": ">=",
+                  "args": {
+                    "day": 1
+                  }
+                },
+                {
+                  "type": "cross_divine_or_double_open_time",
+                  "operator": ">",
+                  "args": {
+                    "value": 1
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
       "asserts": [
         955132601066,
         187548001066
       ],
-      "evidenceGap": [
-        {
-          "scriptId": 187548001066,
-          "reason": "expression_not_supported"
-        }
-      ]
+      "evidenceGap": []
     },
     {
       "funId": 1067,
