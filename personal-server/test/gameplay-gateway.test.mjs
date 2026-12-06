@@ -1148,3 +1148,131 @@ test('gateway draws WishTree rebates over real TCP, persists them, and rejects a
   assert.equal(Number(persistedRow.can_wish_count ?? 0), 0);
   assert.ok(Buffer.from(persistedRow.normal_bin, 'base64')[0] & 0x10);
 });
+
+test('gateway accepts 642 elite wish at 41 adventure draws and 3-slot adventure wish after recharge, persisting across relogin', { timeout: 30000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-wish-unlock-tcp-'));
+  const openedAt = Date.parse('2026-11-21T05:00:00+08:00') / 1000;
+  const game = createLocalGame({
+    databasePath: path.join(dir, 'game.sqlite'),
+    statePath: path.join(dir, 'absent.json'),
+    capturePath,
+    freshAccount: true,
+    serverOpenedAt: openedAt,
+    now: () => Date.parse('2026-12-06T06:30:00Z'),
+    verifySession: (uid, token) => uid === 'local-user' && token === 'test-session',
+    logger: () => {}
+  });
+  const sockets = [];
+  t.after(async () => {
+    for (const s of sockets) s.destroy();
+    await game.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const address = await game.listen(0);
+
+  const openSession = async () => {
+    const socket = net.connect(address.port, '127.0.0.1');
+    sockets.push(socket);
+    const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 });
+    const queue = [], waiters = [];
+    socket.on('data', chunk => {
+      for (const data of decoder.push(chunk)) {
+        if (waiters.length) waiters.shift()(data);
+        else queue.push(data);
+      }
+    });
+    const next = () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Gateway response timeout')), 12000);
+      waiters.push(data => { clearTimeout(timer); resolve(data); });
+    });
+    const send = payload => socket.write(encodeGameFrame(payload));
+    await once(socket, 'connect');
+    send(Buffer.from('verify'));
+    const parsed = parseServerChallenge(await next()), key = 'ClientKey1234567';
+    send(Buffer.concat([Buffer.from(key), localAesBeforeFinal(parsed.clientVerify, key, HANDSHAKE_FIXED_IV, { profile: LOCAL_AES_PROFILE }), parsed.rawFlags, Buffer.from('1.55.090365')]));
+    const request = async (type, seq, data) => {
+      send(codec.pack('pb_c2s', { type, seq, data }));
+      let frame;
+      do { frame = codec.unpack('pb_s2c', await next()); } while (frame.seq !== seq);
+      return frame;
+    };
+    const login = await request(909103, 1, codec.pack('login', { server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: '' }));
+    return { socket, request, loginDecoded: await decodeEtf(Buffer.from(login.data, 'base64')) };
+  };
+
+  // Seed 41 adventure draws and 0 elite draws (matching realm 1 role 1 when 642 returned errCode 305).
+  game.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const mod10 = modules.get(10);
+    const drawInfo = codec.unpack('pb_hero_draw_info', Buffer.from(mod10.value[2].value.data));
+    const lib1 = drawInfo.recruit_list.find(row => Number(row.draw_lib) === 1);
+    lib1.draw_count = 41;
+    mod10.value[2] = serializedBinary(codec.pack('pb_hero_draw_info', drawInfo));
+    model.state.modules.value = [...modules];
+  });
+
+  const session1 = await openSession();
+  // Elite (lib 2) SSR slots 1 & 2 succeed at 41 adventure draws.
+  let rsp = await session1.request(642, 46, codec.pack('pb_draw_choose_wish_req', {
+    draw_lib: 2,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 }
+    ]
+  }));
+  assert.equal(rsp.err, undefined);
+  const eliteRecruit = codec.unpack('pb_hero_recruit', Buffer.from(rsp.data, 'base64'));
+  assert.deepEqual(eliteRecruit.wish_hero_list.map(item => item.tid), ['1030601', '3030501']);
+
+  // Elite slot 3 (UR 2040201) stays locked until 100 elite draws.
+  rsp = await session1.request(642, 47, codec.pack('pb_draw_choose_wish_req', {
+    draw_lib: 2,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 },
+      { index: 3, hero_tid: 2040201 }
+    ]
+  }));
+  assert.equal(rsp.err?.err, 305);
+
+  // Adventure (lib 1) 3-slot submission succeeds once adventure >= 100 and recharge >= 50000 cents.
+  game.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const mod10 = modules.get(10);
+    const drawInfo = codec.unpack('pb_hero_draw_info', Buffer.from(mod10.value[2].value.data));
+    drawInfo.recruit_list.find(row => Number(row.draw_lib) === 1).draw_count = 111;
+    mod10.value[2] = serializedBinary(codec.pack('pb_hero_draw_info', drawInfo));
+    const mod19 = modules.get(19);
+    const login19 = mod19 ? codec.unpack('res_recharge_login', Buffer.from(mod19.value.data)) : {};
+    login19.total_amount = 50000;
+    modules.set(19, serializedBinary(codec.pack('res_recharge_login', login19)));
+    model.state.modules.value = [...modules];
+  });
+  rsp = await session1.request(642, 48, codec.pack('pb_draw_choose_wish_req', {
+    draw_lib: 1,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 },
+      { index: 3, hero_tid: 4030601 }
+    ]
+  }));
+  assert.equal(rsp.err, undefined);
+  const normalRecruit = codec.unpack('pb_hero_recruit', Buffer.from(rsp.data, 'base64'));
+  assert.deepEqual(normalRecruit.wish_hero_list.map(item => item.tid), ['1030601', '3030501', '4030601']);
+  session1.socket.destroy();
+
+  // Relogin verifies both lib 1 and lib 2 wish lists persist in login module 10.
+  const session2 = await openSession();
+  const mod10List = session2.loginDecoded[2].value ?? session2.loginDecoded[2];
+  const mod10Entry = mod10List.find(entry => Number(entry[0]) === 10);
+  const mod10Slots = mod10Entry[1].value ?? mod10Entry[1];
+  const reloginDrawInfo = codec.unpack('pb_hero_draw_info', Buffer.from(mod10Slots[2].value ?? mod10Slots[2]));
+  assert.deepEqual(
+    reloginDrawInfo.recruit_list.find(row => Number(row.draw_lib) === 2).wish_hero_list.map(item => item.tid),
+    ['1030601', '3030501']
+  );
+  assert.deepEqual(
+    reloginDrawInfo.recruit_list.find(row => Number(row.draw_lib) === 1).wish_hero_list.map(item => item.tid),
+    ['1030601', '3030501', '4030601']
+  );
+});

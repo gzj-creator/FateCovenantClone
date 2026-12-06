@@ -66,11 +66,17 @@ test('wish catalogs retain every client-listed candidate without changing random
     assert.equal(adventure.wishByTid.has(tid), true);
   }
   assert.deepEqual(adventure.rule.wish.fieldMaxByQuality, {
-    wish_hero_list: [[50, 2]],
+    wish_hero_list: [[50, 3]],
     extra_wish_list: [[50, 1]]
   });
+  assert.equal(adventure.rule.wish.unlockScope, 'adventure');
+  assert.equal(adventure.rule.wish.minCompletedDraws, 100);
 
   const elite = catalog.get(2);
+  assert.equal(elite.rule.wish.unlockScope, 'adventure');
+  assert.equal(elite.rule.wish.minCompletedDraws, 30);
+  assert.equal(elite.rule.wish.allowExistingPoolProgress, true);
+  assert.deepEqual(elite.rule.wish.qualityUnlock, { 60: { scope: 'elite', minCompletedDraws: 100 } });
   assert.equal(elite.byTid.has(2030601), false);
   assert.equal(elite.wishByTid.has(2030601), true);
   assert.equal(elite.wishByTid.has(2040201), true);
