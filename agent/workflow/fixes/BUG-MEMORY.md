@@ -55,6 +55,7 @@
 - 客户端会遍历探测未开放活动；读取接口（107703、104801 等）应返回空状态或关闭标志，不能抛全局“配置出错”。[entry-display-config-error-20261111.md](entry-display-config-error-20261111.md)、[act-shop-20261112.md](act-shop-20261112.md)
 - 大厅自动读取的回归必须同时覆盖“已开放 × 无公会”等正常空状态。`107703` 不把合法的模块 24 `guildId=0` 当作损坏配置，不写公会或发奖；`107702` 仍要求已有公会和真实贡献。必须对真实登录后的请求及 protobuf 回包做 TCP 断言。[E1 复盘](entry-display-config-error-20261111.md)
 - 同一活动可能存在新旧两代 ID/type（20001 与 1102 都指向百抽），版本表要做代际映射，不能只接受新 type。[activity-ticket-audit-20261111.md](activity-ticket-audit-20261111.md)
+- 客户端 `ActShopMgr:ReqBuyGoods` 按 `GetActDataByVersion(version)` 查找运行中的商店 `act_tid`。当某 `ActShop` version（如 `801`）已有正式排期运行中的活动（如 `182811`）时，禁止把旧百抽 `20001` 下未开放的同 version companion（如 `182810`）继续注入模块 183，否则客户端会错发旧 `act_tid` 触发 `309`（仅显示商品不可操作）；同时模块 183 须同步 `ActShop` 的 ETF-wrapped `pb_act_shop_db_info`。[AS2](yeli-act-shop-shadow-20261206.md)
 - 世界时间活动按“目标服开服 + (world_time - 参考服开服)”换算；同一行同时有明确 `world_time` 和默认 `refer_day/server_day` 时以 `world_time` 为准。[activity-relative-time-20261111.md](activity-relative-time-20261111.md)
 - 登录模块 1 第 5 项 `ServerInfo.OpenTime` 使用活动日历的开服时间，不能用角色 `createdAt`；区服列表的 `release_time/show_time/open_time` 必须同一基准，不允许隐式回退 `now - 1`。[sprint-claim-expired.md](sprint-claim-expired.md)
 - Type 1085 梦中小屋必须按 `ServerInfo.OpenTime` 推导的开服天数判断：新区第 8 天起、老服世界时间期第 29 天起；不能按绝对公历日或旧 `refer_day=1` 行决定入口。新区只选择当前已到达的最新第 8/15/22 天代际，00:00—05:00 间隙不回退旧版本。[dream-house-schedule-login-20261118.md](dream-house-schedule-login-20261118.md)

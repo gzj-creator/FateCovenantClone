@@ -1,15 +1,16 @@
 import { GameError } from './hero-progression.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { wrapEtfBinary } from './etf-binary.mjs';
+import { consumeResources, grantResources } from './resources.mjs';
 
 // ActShopMgr owns one ActShopData entity for every ActFrame type whose
 // ActFrameType.big_type is 6. Each entity stores an ETF-wrapped
-// pb_act_shop_db_info in module_login_data. 104801 is a read command; buying a
-// good (104802) and claiming a MultiLevel award (104803) have separate state
-// transitions and remain fail-closed until those transitions are fully known.
+// pb_act_shop_db_info in module_login_data.
 export const ACT_SHOP_MODULE_ID = 92;
 export const ACT_SHOP_BIG_TYPE = 6;
 export const ACT_SHOP_READ_COMMAND = 104801;
+export const ACT_SHOP_BUY_COMMAND = 104802;
+export const ACT_SHOP_LEVEL_REWARD_COMMAND = 104803;
 
 const ETF_VERSION = 0x83;
 const ETF_BINARY_EXT = 0x6d;
@@ -231,14 +232,112 @@ export function createActShopService({ store, codec, tables, actShopTables, cale
     };
   }
 
+  function buyGoods(input) {
+    const actTid = positive(input?.act_tid, 'ActShop act_tid');
+    const goodsId = positive(input?.goods_tid, 'ActShop goods_tid');
+    const count = positive(input?.count ?? 1, 'ActShop buy count');
+    if (count > 1000) throw new GameError(1, 'ActShop buy count is too large');
+    const at = currentSeconds();
+    const result = store.transaction(model => {
+      const modules = new Map(model.state.modules.value);
+      const activity = readActivityFrom(modules);
+      activity.act_list ??= [];
+      const frame = runningFrames(activity, at).find(candidate => candidate.actId === actTid);
+      if (!frame) throw new GameError(309, 'ActShop activity is not running');
+      const goods = actShopTables?.goodsById?.get(goodsId)
+        ?? (actShopTables?.goodsByVersion?.get(frame.version) ?? []).find(row => Number(row.goodsTid) === goodsId);
+      if (!goods || Number(goods.version) !== frame.version) {
+        throw new GameError(1, 'ActShop goods does not belong to this activity');
+      }
+      const created = [];
+      const state = ensureEntry(activity, frame, created);
+      const existing = state.goods_list.find(row => Number(row.goods_id) === Number(goods.tid));
+      const bought = Number(existing?.times ?? 0);
+      if (Number(goods.buyLimit ?? 0) > 0 && bought + count > Number(goods.buyLimit)) {
+        throw new GameError(307, 'ActShop goods purchase limit reached');
+      }
+      const changes = [];
+      const price = Number(goods.buyPrice ?? 0) * count;
+      if (price > 0) {
+        if (!Number.isSafeInteger(Number(goods.buyItem)) || Number(goods.buyItem) <= 0) {
+          throw new GameError(5, 'ActShop currency is not configured');
+        }
+        changes.push(...consumeResources(model, [[Number(goods.buyItem), price]], 301).changes);
+      }
+      changes.push(...grantResources(model, [[Number(goods.goodsTid), Number(goods.count) * count]], tables, { codec }).changes);
+      if (existing) {
+        existing.times = String(bought + count);
+      } else {
+        state.goods_list.push({
+          goods_id: String(goods.tid),
+          goods_tid: String(goods.goodsTid),
+          count: String(goods.count),
+          times: String(count)
+        });
+      }
+      const entry = activityEntry(activity, actTid);
+      encodeState(entry, state);
+      const latestModules = new Map(model.state.modules.value);
+      latestModules.set(ACT_SHOP_MODULE_ID, serializedBinary(codec.pack('pb_act_login', activity)));
+      model.state.modules.value = [...latestModules];
+      const value = { res: { changes, is_overflow: false }, shop_info: state };
+      return { value, data: codec.pack('pb_act_buy_goods_rsp', value), actTid, goodsId: goods.tid, count, changes: changes.length };
+    });
+    return {
+      value: { actTid: result.actTid, goodsId: result.goodsId, count: result.count, changes: result.changes },
+      data: result.data
+    };
+  }
+
+  function claimLevelRewards(input) {
+    const actTid = positive(input?.act_tid, 'ActShop act_tid');
+    const levelTid = positive(input?.shop_level_tid, 'ActShop shop_level_tid');
+    const at = currentSeconds();
+    const result = store.transaction(model => {
+      const modules = new Map(model.state.modules.value);
+      const activity = readActivityFrom(modules);
+      activity.act_list ??= [];
+      const frame = runningFrames(activity, at).find(candidate => candidate.actId === actTid);
+      if (!frame) throw new GameError(309, 'ActShop activity is not running');
+      const level = (actShopTables?.multiLevelByVersion?.get(frame.version) ?? []).find(row => Number(row.tid) === levelTid);
+      if (!level) throw new GameError(1, 'ActShop level reward does not belong to this activity');
+      const created = [];
+      const state = ensureEntry(activity, frame, created);
+      if (state.claimed_tid_list.map(Number).includes(levelTid)) {
+        throw new GameError(310, 'ActShop level reward is already claimed');
+      }
+      const rawAwards = Array.isArray(level.award) ? level.award : [];
+      if (!rawAwards.length) throw new GameError(5, 'ActShop level reward is not configured');
+      const granted = grantResources(model, rawAwards.map(([tid, num]) => [Number(tid), Number(num)]), tables, { codec });
+      state.claimed_tid_list.push(String(levelTid));
+      if (Number(state.history_tid) < levelTid) state.history_tid = String(levelTid);
+      const entry = activityEntry(activity, actTid);
+      encodeState(entry, state);
+      const latestModules = new Map(model.state.modules.value);
+      latestModules.set(ACT_SHOP_MODULE_ID, serializedBinary(codec.pack('pb_act_login', activity)));
+      model.state.modules.value = [...latestModules];
+      const value = { res: { changes: granted.changes, is_overflow: false }, shop_info: state };
+      return { value, data: codec.pack('pb_act_shop_level_rewards_rsp', value), actTid, levelTid, changes: granted.changes.length };
+    });
+    return {
+      value: { actTid: result.actTid, levelTid: result.levelTid, changes: result.changes },
+      data: result.data
+    };
+  }
+
   return {
-    supports: type => Number(type) === ACT_SHOP_READ_COMMAND,
+    supports: type => [ACT_SHOP_READ_COMMAND, ACT_SHOP_BUY_COMMAND, ACT_SHOP_LEVEL_REWARD_COMMAND].includes(Number(type)),
     command: ACT_SHOP_READ_COMMAND,
     synchronizeLogin,
     shopInfo,
+    buyGoods,
+    claimLevelRewards,
     execute(type, input) {
-      if (Number(type) !== ACT_SHOP_READ_COMMAND) throw new GameError(1, 'Unsupported ActShop command');
-      return shopInfo(input?.version);
+      const cmd = Number(type);
+      if (cmd === ACT_SHOP_READ_COMMAND) return shopInfo(input?.version);
+      if (cmd === ACT_SHOP_BUY_COMMAND) return buyGoods(input);
+      if (cmd === ACT_SHOP_LEVEL_REWARD_COMMAND) return claimLevelRewards(input);
+      throw new GameError(1, 'Unsupported ActShop command');
     }
   };
 }

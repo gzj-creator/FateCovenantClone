@@ -1406,12 +1406,24 @@ export function createLocalGame({
     // rebased windows and state history as snapshot-backed activities.
     calendar.applyLoginSchedule(activity, loginSeconds);
     const managedLogin = new Map();
+    const actFrameModule92Ids = new Set((actShopLogin.activityIds ?? []).map(Number));
+    const actFrameSyncedLogin = new Map();
     for (const entry of activity.act_list ?? []) {
       const actId = Number(entry.state_data?.act_id);
       const data = taskActivity.scheduledTaskLogin(actId, loginSeconds) ?? actReward.scheduledHeroSignLogin(actId, loginSeconds);
-      if (!data) continue;
-      entry.module_login_data = data.toString('base64');
-      managedLogin.set(actId, entry.module_login_data);
+      if (data) {
+        entry.module_login_data = data.toString('base64');
+        managedLogin.set(actId, entry.module_login_data);
+        continue;
+      }
+      if (actFrameModule92Ids.has(actId) && entry.module_login_data) {
+        const bytes = Buffer.isBuffer(entry.module_login_data)
+          ? entry.module_login_data
+          : Buffer.from(String(entry.module_login_data), 'base64');
+        if (bytes.length >= 6 && bytes[0] === 0x83 && bytes[1] === 0x6d) {
+          actFrameSyncedLogin.set(actId, bytes.toString('base64'));
+        }
+      }
     }
     const runtimeLogin = activityRuntime.synchronizeLogin(activity, loginSeconds);
     const runtimeLoginView = activityRuntime.applyLoginVisibility(activity, runtimeLogin);
@@ -1483,6 +1495,29 @@ export function createLocalGame({
     // HundredDrawActData 的登录块同时挂在模块 92 与模块 183；模块 183 的
     // module_login_data 必须带 ETF BINARY 包装的 pb_hundred_draw_act_data，
     // 否则 ActFrame 行存在但客户端拿不到目标、保底和升星领取位。
+    // 当同 version 的 ActShop 已有正式排期运行（例如开服第 8 天起的 182811/version=801），
+    // 不得再把旧百抽 20001 下未到期的同 version companion（如 182810/version=801）
+    // 注入模块 183，否则客户端 ActShopMgr.GetActDataByVersion(801) 会错选 182810，
+    // 导致 104802 购买被服务端拒为 309（仅显示商品不可操作）。
+    const runningActShopIds = new Set((actShopLogin.activityIds ?? []).map(Number));
+    const runningActShopVersions = new Set(
+      [...runningActShopIds]
+        .map(id => Number(tables.ActFrameAct?.get?.(id)?.version))
+        .filter(version => Number.isSafeInteger(version) && version > 0)
+    );
+    const effectiveHundredDrawActFrameGroups = hundredDrawActFrameGroups.map(group => ({
+      ...group,
+      companionIds: (group.companionIds ?? []).filter(cid => {
+        const companionId = Number(cid);
+        if (runningActShopIds.has(companionId)) return true;
+        const frame = tables.ActFrameAct?.get?.(companionId);
+        const type = frame ? tables.ActFrameType?.get?.(Number(frame.type)) : null;
+        if (type && Number(type.big_type) === 6 && runningActShopVersions.has(Number(frame.version))) {
+          return false;
+        }
+        return true;
+      })
+    }));
     for (const activity of hundredDrawLogin.loginActivities ?? []) {
       if (!loginActivities.some(entry => Number(entry.actTid) === Number(activity.actTid))) {
         loginActivities.push(activity);
@@ -1492,7 +1527,7 @@ export function createLocalGame({
     let premiumLogin = null;
     const premiumLoginPreview = premiumAct.openActivityIds(loginSeconds);
     const scheduledPremiumIds = premiumLoginPreview.filter(id => calendar.isActivityRunning(id, null, activity, loginSeconds));
-    if (loginActivities.length || managedLogin.size || storedModules.has(RELIC_ACTIVITY_LOGIN_MODULE_ID) || premiumLoginPreview.length) {
+    if (loginActivities.length || managedLogin.size || actFrameSyncedLogin.size || storedModules.has(RELIC_ACTIVITY_LOGIN_MODULE_ID) || premiumLoginPreview.length) {
       const merged = mergeRelicLoginContainer({
         codec,
         entry: storedModules.get(RELIC_ACTIVITY_LOGIN_MODULE_ID) ?? null,
@@ -1502,12 +1537,13 @@ export function createLocalGame({
           server.act_stage_list = server.act_stage_list.filter(row => !lockedBankIds.has(Number(row.act_id)));
           const normalization = calendar.normalizeActFrameLogin(player, server, loginSeconds, {
             activityIds: [...afterActivityIds, ...scheduledPremiumIds],
-            activityGroups: hundredDrawActFrameGroups,
+            activityGroups: effectiveHundredDrawActFrameGroups,
             activity,
             runtimeStates: runtimeLogin
           });
           for (const row of player.data_list) {
-            const data = managedLogin.get(Number(row.act_stage?.act_id));
+            const actId = Number(row.act_stage?.act_id);
+            const data = managedLogin.get(actId) ?? actFrameSyncedLogin.get(actId);
             if (data) row.module_login_data = data;
           }
           premiumLogin = premiumAct.synchronizeLogin({ player, server }, loginSeconds);
@@ -1549,7 +1585,7 @@ export function createLocalGame({
       slotGameActIds: slotGameLoginIds,
       explorationActActivityIds: explorationLogin.activityIds,
       explorationLoginModules: [...explorationLogin.modules.keys()],
-      hundredDrawActFrameActivityIds: hundredDrawActFrameGroups.flatMap(group => [group.actId, ...group.companionIds]),
+      hundredDrawActFrameActivityIds: effectiveHundredDrawActFrameGroups.flatMap(group => [group.actId, ...group.companionIds]),
       removedActivityIds: [...beforeActivityIds].filter(id => !afterActivityIds.has(id)),
       addedActivityIds: [...afterActivityIds].filter(id => !beforeActivityIds.has(id)),
       runtimeHiddenActivityIds: runtimeLoginView.hidden,
@@ -2822,7 +2858,12 @@ export function createLocalGame({
       }
       if (actShop.supports(type)) {
         try {
-          const input = unpackRequest('pb_act_shop_info_req', request.data);
+          const schema = type === 104802
+            ? 'pb_act_buy_goods_req'
+            : type === 104803
+              ? 'pb_act_shop_level_rewards_req'
+              : 'pb_act_shop_info_req';
+          const input = unpackRequest(schema, request.data);
           const result = actShop.execute(type, input);
           send(seq, result.data);
           log({ event: 'act_shop_committed', type, seq, ...result.value });
