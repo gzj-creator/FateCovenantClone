@@ -861,3 +861,38 @@ test('spirit assist, banquet and banquet award remain explicit evidence gaps', a
   assert.throws(() => world.service.execute(105015, {}), error => error instanceof GameError && error.code === 5);
 });
 
+test('spirit courtyard auto-unlocks free lands for intimacy level and active blessings without unlocking paid lands', async t => {
+  const world = setup(t);
+  const futureDay = Math.floor((Date.now() / 1000 + 8 * 3600) / 86400) + 30;
+  world.store.transaction((model, db) => {
+    db.prepare('INSERT OR REPLACE INTO minigame_act_state (role_id,act_key,kind,data,updated_at) VALUES (?,?,?,?,?)')
+      .run(model.state.roleId, 'spirit:1', 'main', JSON.stringify({
+        intimacy: 100,
+        intimacy_lv: 2,
+        lands: [{ id: 1, crop_tid: 0, update_time: 0, mature_time: 0, fix_award_list: [] }],
+        entrusts: [],
+        task_claims: [],
+        base_vip_expire_day: futureDay,
+        high_vip_expire_day: futureDay
+      }), new Date().toISOString());
+  });
+  const login = codec.unpack('pb_spirit_courtyard_login', world.service.spiritLoginPayload(world.store.state().roleId));
+  const landIds = login.role_info.land_list.map(row => Number(row.id)).sort((a, b) => a - b);
+  assert.deepEqual(landIds, [1, 2, 4, 8, 12, 13, 16]);
+  assert.equal(landIds.includes(3), false, 'paid land 3 must not auto-unlock');
+
+  // Planting on free intimacy-2 land 2 and normal-bless land 4 succeeds.
+  const plantReq = await world.service.decode(105001, codec.pack('pb_req_spirit_courtyard_tree_plant', {
+    plant_list: [{ id: 2, tree_tid: 101 }, { id: 4, tree_tid: 801 }]
+  }));
+  const planted = codec.unpack('pb_rsp_spirit_courtyard_tree_plant', world.service.execute(105001, plantReq).data);
+  assert.equal(Number(planted.land.find(l => Number(l.id) === 2)?.crop_tid), 101);
+  assert.equal(Number(planted.land.find(l => Number(l.id) === 4)?.crop_tid), 801);
+
+  // Planting on locked paid land 3 still rejects with 311.
+  const lockedReq = await world.service.decode(105001, codec.pack('pb_req_spirit_courtyard_tree_plant', {
+    plant_list: [{ id: 3, tree_tid: 101 }]
+  }));
+  assert.throws(() => world.service.execute(105001, lockedReq), error => error instanceof GameError && error.code === 311);
+});
+

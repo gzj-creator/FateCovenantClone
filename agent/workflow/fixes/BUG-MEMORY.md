@@ -35,6 +35,7 @@
 - 装扮图鉴 `76007/76008` 同时覆盖 `SkinHandbookShow.point_skin`（英雄皮肤，模块 65）与 `point_role`（团长时装，模块 110 `pb_fashion_data`），`pb_skin_handbook.score` 须合计英雄皮肤与 `FashionTable.Fashion.score`，并同步写回模块 65 槽 1 以保证重登一致。[SKH1](skin-handbook-captain-fashion-20261206.md)
 - 天极/超凡图鉴 `89802` 真实客户端发 `[bookTid, blessHeroTid]`（而非槽位号），且 `IsCanBless` 仅验图鉴星级不要求先拥有庇护英雄；圣器图鉴 `37073` 按 `HandbookAddition`（`quality * 100 + star`）推进并写回模块 50 `handbook_list`。[HB1](legend-bless-and-artifact-handbook-20261206.md)
 - `Random_Box` 中 `use_style=1 && batch_use_num>0` 的碎片随机箱（如 `1581200`）须按 `num % batch_use_num === 0` 校验并抽取 `num / batch_use_num` 次；客户端剥离 `lib_range` 的随机池组须从静态表重建；宝箱调用 `grantResources` 须传含 `Hero` 的 `grantTables` 与 `codec`。[IB1](item-box-full-support-20261206.md)
+- 妖灵庭院 `SpiritCourtyardTable.Land` 中 `cost=0 && cost_num=0` 的免费地块在亲密度等级与普通/高级祝福条件满足时由客户端直接视为可种植（无单独解锁协议），`spiritState` 必须自动补齐满足条件的免费地块并严格排除付费地块；`105001` 真实客户端发 `CropOutput.tid`（如 `101/201/801`），须兼容解析。[SC2](spirit-courtyard-free-lands-20261206.md)
 - 圣器奖励的 `pb_res_change.new_bin` 需要能解出与模块 50 一致的 `pb_artifact`，用新号同连接的首次 `8001` 和其他圣器奖励入口覆盖。四柱引导恢复须同时核实 Award 11 账本、领取位和圣器存档，重登只补中间键 `206002`。 [G7](guide-light-touch-artifact-20261129.md)
 - `111` 成功回包须为 ETF 整数，空确认或布尔值不能替代；新手跳过只由 `112` 确认，服务端冻结档位、复核未通关，并原子写入进度和领取状态；用真实重登回包验证，禁止补写未取证的资源包。 [G8 / R15](tutorial-skip-popup-20261202.md)
 - 601 首获和 614 合成的 `pb_res_change` 必须用英雄本体 TID 触发 `HeroRes`，`extra` 是含英雄 PB 的 ETF 列表，不能挂在碎片变化上。重复抽取才转碎片；同连接用回包中的 UID 测 209，另测重登模块 10，不能用存档替代实时回包。[R3](recruit-squad-live-sync-20261118.md)

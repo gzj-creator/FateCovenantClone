@@ -638,11 +638,33 @@ export function createMinigameActService({
 
   // ---- PLAY-SPIRITCOURTYARD (105001-105016) ------------------------------
   const SPIRIT_KEY = 'spirit:1';
+  function ensureSpiritFreeLands(state, at = currentSeconds()) {
+    const today = Math.floor((Number(at) + 8 * 3600) / 86400);
+    const normalBlessActive = Number(state.base_vip_expire_day ?? 0) > today;
+    const highBlessActive = Number(state.high_vip_expire_day ?? 0) > today;
+    const existing = new Set(state.lands.map(land => Number(land.id)));
+    let added = false;
+    for (const row of t.spirit.Land.rows) {
+      if (Number(row.cost ?? 0) > 0 || Number(row.cost_num ?? 0) > 0) continue;
+      if (Number(row.intimacy_level ?? 1) > Number(state.intimacy_lv ?? 1)) continue;
+      if (row.need_normal_bless && !normalBlessActive) continue;
+      if (row.need_high_bless && !highBlessActive) continue;
+      const tid = Number(row.tid);
+      if (existing.has(tid)) continue;
+      state.lands.push({ id: tid, crop_tid: 0, update_time: 0, mature_time: 0, fix_award_list: [] });
+      existing.add(tid);
+      added = true;
+    }
+    if (added) state.lands.sort((left, right) => Number(left.id) - Number(right.id));
+    return added;
+  }
   function spiritState(ctx) {
+    const at = Number(ctx.at ?? currentSeconds());
     const state = loadState(ctx.db, ctx.roleId, SPIRIT_KEY);
     state.intimacy = Number(state.intimacy ?? 0);
     state.intimacy_lv = Number(state.intimacy_lv ?? 1);
     state.lands = Array.isArray(state.lands) && state.lands.length ? state.lands : [{ id: 1, crop_tid: 0, update_time: 0, mature_time: 0 }];
+    ensureSpiritFreeLands(state, at);
     state.entrusts = Array.isArray(state.entrusts) ? state.entrusts.map(entrust => ({
       ...entrust,
       uid: int64(entrust?.uid, 'spirit courtyard entrust uid', { min: 1n })
@@ -695,6 +717,16 @@ export function createMinigameActService({
     return t.spirit.CropOutput.rows.find(row => Number(row.belong) === Number(crop.type))
       ?? t.spirit.CropOutput.rows[0];
   }
+  function spiritResolveCrop(treeTid) {
+    const id = Number(treeTid);
+    const byOutput = t.spirit.CropOutput.byTid.get(id);
+    if (byOutput) {
+      const crop = t.spirit.Crop.rows.find(row => Number(row.type) === Number(byOutput.belong)) ?? null;
+      return { cropTid: Number(byOutput.tid), crop, output: byOutput };
+    }
+    const crop = requireRow(t.spirit.Crop, id, 'Spirit courtyard crop');
+    return { cropTid: Number(crop.tid), crop, output: spiritOutputFor(crop) };
+  }
 
   register(105001, {
     card: 'PLAY-SPIRITCOURTYARD', encoding: 'pb', request: 'pb_req_spirit_courtyard_tree_plant',
@@ -706,11 +738,10 @@ export function createMinigameActService({
         const land = state.lands.find(candidate => Number(candidate.id) === Number(item.id));
         if (!land) throw new GameError(311, 'Spirit courtyard land is not unlocked');
         if (Number(land.crop_tid)) throw new GameError(311, 'Spirit courtyard land is occupied');
-        const crop = requireRow(t.spirit.Crop, item.tree_tid, 'Spirit courtyard crop');
-        const output = spiritOutputFor(crop);
-        land.crop_tid = Number(crop.tid);
+        const resolved = spiritResolveCrop(item.tree_tid);
+        land.crop_tid = resolved.cropTid;
         land.update_time = ctx.at;
-        land.mature_time = ctx.at + Number(output?.total_duration ?? 3600);
+        land.mature_time = ctx.at + Number(resolved.output?.total_duration ?? 3600);
       }
       saveState(ctx.db, ctx.roleId, SPIRIT_KEY, state, ctx.at);
       return { schema: 'pb_rsp_spirit_courtyard_tree_plant', actKey: SPIRIT_KEY, value: { land: state.lands.map(spiritLand), res: resOf({ changes: [] }) } };
@@ -725,8 +756,7 @@ export function createMinigameActService({
       for (const land of state.lands) {
         if (!Number(land.crop_tid)) continue;
         if (Number(land.mature_time) > ctx.at) continue;
-        const crop = requireRow(t.spirit.Crop, land.crop_tid, 'Spirit courtyard crop');
-        const output = spiritOutputFor(crop);
+        const { output } = spiritResolveCrop(land.crop_tid);
         for (const [libTid, count] of output.award ?? []) {
           const lib = requireRow(t.spirit.CropOutputLib, libTid, 'Spirit courtyard crop output');
           for (let index = 0; index < Number(count); index += 1) awards.push(...awardsOf(lib.award, 'Spirit courtyard crop reward'));
