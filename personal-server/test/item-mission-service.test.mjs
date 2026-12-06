@@ -129,6 +129,11 @@ test('505 energy exchange supports [tid, count] batch bread use and respects Ene
   // Real client EnergyBuyForm sends [energyTid, count] (e.g. [100012900, 2]).
   const batch = codec.unpack('pb_res_to_client', (await env.service.execute(505, await encodeEtf([100012900, 2]))).data);
   assert.deepEqual(batch.changes.map(change => [change.tid, change.diff_num]), [['122702', '-2'], ['100012900', '100']]);
+  const energyChange = batch.changes.find(change => change.tid === '100012900');
+  assert.ok(energyChange?.new_bin, '505 stamina change must include pb_mission_energy_res new_bin');
+  const energyPb = codec.unpack('pb_mission_energy_res', Buffer.from(energyChange.new_bin, 'base64'));
+  assert.equal(String(energyPb.tid), '100012900');
+  assert.equal(String(energyPb.num), '250');
   assert.equal(amount(env.store, 100012900), 250n);
   assert.equal(amount(env.store, 122702), 47n);
 

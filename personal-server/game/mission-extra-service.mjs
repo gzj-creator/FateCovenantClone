@@ -3,6 +3,7 @@ import { GameError } from './hero-progression.mjs';
 import { readMissionTables } from '../config/mission-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
+import { energyMaxForRole, missionEnergyBin, refreshEnergyResource } from './energy.mjs';
 import { decodeBitBlock, encodeBitBlock, setBit } from './bit-block.mjs';
 import { createMissionFightService } from './mission-fight-service.mjs';
 
@@ -73,8 +74,13 @@ function mergeChanges(...groups) {
     if (current) {
       current.new_num = String(change.new_num);
       current.diff_num = (BigInt(current.diff_num) + BigInt(change.diff_num)).toString();
+      if (change.new_bin !== undefined) current.new_bin = change.new_bin;
+      if (change.extra !== undefined) current.extra = change.extra;
     } else {
-      changes.set(tid, { tid, new_num: String(change.new_num), diff_num: String(change.diff_num) });
+      const entry = { tid, new_num: String(change.new_num), diff_num: String(change.diff_num) };
+      if (change.new_bin !== undefined) entry.new_bin = change.new_bin;
+      if (change.extra !== undefined) entry.extra = change.extra;
+      changes.set(tid, entry);
     }
   }
   return [...changes.values()];
@@ -305,34 +311,63 @@ export function createMissionExtraService({
   }
 
   function applyStamina(model, tid, delta) {
-    const current = staminaBalance(model, tid);
-    const next = current + BigInt(delta);
-    if (next < 0n) throw new GameError(301, 'Insufficient stamina');
-    if (next > 9223372036854775807n) throw new GameError(1, 'Stamina limit reached');
+    const nowSeconds = Math.floor(Number(now()) / 1000);
     let row = model.resources.get(String(tid));
+    const entry = staminaEntry(model, tid);
     if (!row) {
       const groups = new Map(model.state.modules.value).get(6).value;
       while (groups.length <= STAMINA_GROUP) groups.push({ value: [], improper: false });
       const slot = groups[STAMINA_GROUP].value.length;
       groups[STAMINA_GROUP].value.push(serializedBinary(Buffer.alloc(0)));
-      row = { tid: String(tid), num: '0', location: [6, STAMINA_GROUP, slot] };
+      row = {
+        tid: String(tid),
+        num: String(entry?.num ?? 0),
+        produce_time: Number(entry?.produce_time || nowSeconds),
+        location: [6, STAMINA_GROUP, slot]
+      };
       model.resources.set(String(tid), row);
     }
+    if (row.produce_time == null || Number(row.produce_time) <= 0) {
+      row.produce_time = Number(entry?.produce_time || nowSeconds);
+    }
+    refreshEnergyResource(row, { missionTables, roleLevel: model.role?.level, now });
+    const current = BigInt(row.num ?? 0);
+    const next = current + BigInt(delta);
+    if (next < 0n) throw new GameError(301, 'Insufficient stamina');
+    if (next > 9223372036854775807n) throw new GameError(1, 'Stamina limit reached');
     row.num = next.toString();
-    const entry = staminaEntry(model, tid);
-    if (entry) {
-      const modules = new Map(model.state.modules.value);
-      const module = modules.get(MISSION_MODULE);
-      const data = codec.unpack('pb_role_energy_res', rawBinary(module.value[2]));
-      const target = (data.res ?? []).find(item => Number(item.tid) === Number(tid));
-      if (target) {
-        target.num = next.toString();
+    const naturalCap = energyMaxForRole(missionTables, tid, model.role?.level);
+    if (Number.isSafeInteger(naturalCap) && naturalCap > 0 && next >= BigInt(naturalCap)) {
+      row.produce_time = nowSeconds;
+    }
+    const produceTime = Number(row.produce_time || nowSeconds);
+    const modules = new Map(model.state.modules.value);
+    const module = modules.get(MISSION_MODULE);
+    if (module && Array.isArray(module.value) && module.value[2] != null) {
+      try {
+        const data = codec.unpack('pb_role_energy_res', rawBinary(module.value[2]));
+        data.res ??= [];
+        const target = data.res.find(item => Number(item.tid) === Number(tid));
+        if (target) {
+          target.num = next.toString();
+          target.produce_time = produceTime;
+        } else {
+          data.res.push({ tid: String(tid), num: next.toString(), produce_time: produceTime });
+        }
         module.value[2] = serializedBinary(codec.pack('pb_role_energy_res', data));
         modules.set(MISSION_MODULE, module);
         model.state.modules.value = [...modules];
-      }
+      } catch {}
     }
-    return { tid: String(tid), new_num: next.toString(), diff_num: String(delta) };
+    // EnergyRes:ResChange decodes change.new_bin as pb_mission_energy_res and
+    // stores it in self._data[item.tid]; omitting new_bin leaves client stamina
+    // unchanged after consuming bread.
+    const new_bin = missionEnergyBin(codec, {
+      tid: String(tid),
+      num: next.toString(),
+      produce_time: produceTime
+    });
+    return { tid: String(tid), new_num: next.toString(), diff_num: String(delta), new_bin };
   }
 
   async function parseEnergyExchangePayload(bytes) {

@@ -38,3 +38,11 @@
 
 ## 7. 未验证项与已知边界
 - 客户端真机批量滑块使用面包及邮件领取 1000 个面包待用户实测验收。
+
+## 8. 追加修复：面包使用后体力不刷新（2026-12-06 17:28）
+- **现象**：用户实测 `505`（`seq=72/73`，使用 4 个/1 个面包）扣面包成功但客户端体力数值未增加。
+- **根因**：
+  1. 客户端 `EnergyRes:ResChange`（`EnergyRes.lua.bin` proto 1）直接调用 `Codec.DecodePB("pb_mission_energy_res", change.new_bin)` 覆盖 `self._data[item.tid]`；
+  2. `mission-extra-service.mjs` 的 `applyStamina` 未填充 `new_bin`，且 `mergeChanges` 合并 `pb_res_change` 时丢弃了 `new_bin` 与 `extra`，导致客户端收到空 `new_bin` 解码出 `tid=0` 而未刷新 `100012900`。
+- **修复**：`applyStamina` 刷新自然回复、同步写回模块 8 槽 2（`pb_role_energy_res`）并在返回变更中携带 `missionEnergyBin(codec, ...)` 生成的 `pb_mission_energy_res` `new_bin`；`mergeChanges` 保留并更新 `new_bin` 与 `extra`。
+- **验证**：`item-mission-service.test.mjs` 新增断言从 `505` 响应解码 `change.new_bin` 为 `pb_mission_energy_res`（`tid=100012900, num=250`），10/10 + TCP 回归通过。
