@@ -16,6 +16,7 @@ import {
   OFFLINE_FIXTURE_STARTER_STAMINA,
   rollbackPrematureOfflineFixtureMissionCursor
 } from '../game/mission-progress.mjs';
+import { sanitizeRoleFigure } from '../game/figure-utils.mjs';
 
 const HERO_INFO_MODULE_ID = 10;
 const LINEUP_LOGIN_MODULE_ID = 9;
@@ -68,7 +69,7 @@ function modelFromState(state, codec) {
     if (Array.isArray(group.value)) group.value.forEach((value, entry) => add(codec.unpack('pb_res_obj', rawBinary(value)), [6, groupIndex, entry]));
   });
   const login = codec.unpack('pb_lineup_login', rawBinary(modules.get(9)));
-  return { state, role: codec.unpack('to_client_role_info', Buffer.from(state.rolePb, 'base64')),
+  return { state, role: sanitizeRoleFigure(codec.unpack('to_client_role_info', Buffer.from(state.rolePb, 'base64'))),
     heroInfo: heroes, resources, lineups: codec.unpack('pb_role_lineup', Buffer.from(login.pre_lineup, 'base64')),
     playLineups: login.lineups.map(bytes => codec.unpack('pb_lineup', Buffer.from(bytes, 'base64'))) };
 }
@@ -80,6 +81,7 @@ export function materializeState(model, codec) {
 
 function projectState(state, model, codec) {
   const modules = new Map(state.modules.value);
+  sanitizeRoleFigure(model.role);
   state.rolePb = codec.pack('to_client_role_info', model.role).toString('base64');
   const lineupBytes = synchronizeLineupLoginModule(modules, codec, model.lineups, model.playLineups);
   state.lineups = lineupBytes.toString('base64');
@@ -917,7 +919,7 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
     const hero_list = selectHeroes.all(id).map(hero => ({ ...JSON.parse(hero.payload_json), uid: hero.uid, tid: hero.tid, level: hero.level, star: hero.star, star_progress: hero.star_progress, breakthrough_level: hero.break_level }));
     const cell_list = selectCells.all(id).map(cell => ({ ...JSON.parse(cell.payload_json), index: cell.cell_index, level: cell.level, break_level: cell.break_level }));
     const resources = new Map(selectResources.all(id).map(resource => [resource.tid, { ...JSON.parse(resource.payload_json), tid: resource.tid, num: resource.amount, location: JSON.parse(resource.location_json) }]));
-    return { state, role: JSON.parse(row.profile_json), heroInfo: { hero_list, cell_list }, resources, lineups: JSON.parse(selectLineup.get(id).payload_json),
+    return { state, role: sanitizeRoleFigure(JSON.parse(row.profile_json)), heroInfo: { hero_list, cell_list }, resources, lineups: JSON.parse(selectLineup.get(id).payload_json),
       playLineups: selectPlayLineups.all(id).map(row => JSON.parse(row.payload_json)) };
   }
   function resolveAccount(accountId, { loginCode = accountId, phone = '' } = {}) {

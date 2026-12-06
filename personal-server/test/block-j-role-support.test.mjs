@@ -446,24 +446,68 @@ test('rank upgrades enforce level, power and item gates; rank 22 is free and awa
 
 test('stable figure BitBlocks drive ownership and login have-info without negative indexes', async t => {
   const env = setup(t, { level: 120 });
-  env.grant([[100108, 1], [300108, 1], [200108, 1]]);
+  env.grant([[100108, 1], [300108, 1], [200508, 1], [400108, 1]]);
   const role = env.role();
   const info = codec.unpack('pb_figure_have_info', (await role.execute(1308, {})).data);
   assert.equal(hasBit(Buffer.from(info.stable_head_info, 'base64'), 1), true);
-  assert.equal(hasBit(Buffer.from(info.stable_frame_info, 'base64'), 1), true);
+  assert.equal(hasBit(Buffer.from(info.stable_frame_info, 'base64'), 5), true);
   assert.equal(hasBit(Buffer.from(info.stable_title_info, 'base64'), 1), true);
+  assert.equal(hasBit(Buffer.from(info.stable_bubble_info, 'base64'), 1), true);
   assert.deepEqual(info.limit_title_list.map(row => row.tid), ['300108']);
 
+  // Sanitization omits unset title_info / new_chat_bubble instead of writing tid=0.
+  const initialRole = codec.unpack('to_client_role_info', Buffer.from(env.store.state().rolePb, 'base64'));
+  assert.equal(initialRole.figure_simple_info.title_info, undefined);
+  assert.equal(initialRole.figure_simple_info.new_chat_bubble, undefined);
+  assert.equal(initialRole.figure_simple_info.head_info.tid, '105308');
+  assert.equal(initialRole.figure_simple_info.frame_info.tid, '200108');
+
+  // Legacy single-arg 1304 and client 3-arg [figureType, tid, isUnload] both work.
+  const head = await role.execute(1304, { etf: [100108] });
+  const headSimple = codec.unpack('pb_figure_simple_info', head.data);
+  assert.equal(headSimple.head_info.tid, '100108');
+  assert.equal(headSimple.title_info, undefined);
+  assert.equal(headSimple.new_chat_bubble, undefined);
+
+  const frame = await role.execute(1304, { etf: [2, 200508, false] });
+  assert.equal(codec.unpack('pb_figure_simple_info', frame.data).frame_info.tid, '200508');
+
+  // Unowned figures are rejected with 420.
+  await assert.rejects(() => role.execute(1304, { etf: [1, 100208, false] }), error => error.code === 420);
+  await assert.rejects(() => role.execute(1304, { etf: [2, 200608, false] }), error => error.code === 420);
+  await assert.rejects(() => role.execute(1304, { etf: [3, 300208, false] }), error => error.code === 420);
+  await assert.rejects(() => role.execute(1304, { etf: [5, 400208, false] }), error => error.code === 420);
+
+  // Equip and unload title via 1305 and 1304 [3, tid, true/false].
   const selected = await role.execute(1305, { etf: [300108] });
   const selectedData = codec.unpack('pb_active_title_req_back', selected.data);
   assert.equal(selectedData.simple_info.title_info.tid, '300108');
-  const head = await role.execute(1304, { etf: [100108] });
-  assert.equal(codec.unpack('pb_figure_simple_info', head.data).head_info.tid, '100108');
+
+  const unloadedTitle = await role.execute(1304, { etf: [3, 300108, true] });
+  assert.equal(codec.unpack('pb_figure_simple_info', unloadedTitle.data).title_info, undefined);
+  const reEquippedTitle = await role.execute(1304, { etf: [3, 300108, false] });
+  assert.equal(codec.unpack('pb_figure_simple_info', reEquippedTitle.data).title_info.tid, '300108');
+  await role.execute(1304, { etf: [3, 300108, true] });
+
+  // Equip and unload chat bubble via 1304 [5, tid, false/true] and 1315.
+  const bubbleOn = await role.execute(1304, { etf: [5, 400108, false] });
+  assert.equal(codec.unpack('pb_figure_simple_info', bubbleOn.data).new_chat_bubble.tid, '400108');
+  const bubbleOff = await role.execute(1304, { etf: [5, 400108, true] });
+  assert.equal(codec.unpack('pb_figure_simple_info', bubbleOff.data).new_chat_bubble, undefined);
+
+  const bubbleVia1315 = await role.execute(1315, { etf: [400108] });
+  assert.equal(bubbleVia1315.etfTerm, 400108);
+  assert.equal(env.store.read().role.figure_simple_info.new_chat_bubble.tid, '400108');
+  const clearVia1315 = await role.execute(1315, { etf: [0] });
+  assert.equal(clearVia1315.etfTerm, 0);
+  assert.equal(env.store.read().role.figure_simple_info.new_chat_bubble, undefined);
+
   await role.execute(1309, { etf: [2] });
   await role.execute(1310, { etf: [0] });
-  await role.execute(1315, { etf: [0] });
   assert.equal(env.store.read().role.figure_simple_info.sex, 2);
   assert.equal(env.store.read().role.figure_simple_info.style_id, '0');
+  assert.equal(env.store.read().role.figure_simple_info.title_info, undefined);
+  assert.equal(env.store.read().role.figure_simple_info.new_chat_bubble, undefined);
 });
 
 test('player-data resolver serves explicit blocks and cache-misses blocks without an authority', async t => {

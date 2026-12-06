@@ -1,6 +1,7 @@
 import { GameError } from './hero-progression.mjs';
 import { readMessageTables, CHANNEL_TYPES, channelTargetOf, channelTypeOf } from '../config/message-tables.mjs';
 import { encodeEtfInteger } from '../protocol/game-codec.mjs';
+import { sanitizeFigureSimple } from './figure-utils.mjs';
 
 // MsgCmd 10501-10511 (see agent/workflow/gameplay-completion/SOC-MSG).
 //
@@ -297,7 +298,9 @@ export function createMessageService({
         level: Number(profile?.level ?? 0),
         // vip/server_name/cross_stage/figure_simple_info are copied when the
         // local save carries them; protobuf defaults cover the rest.
-        figure_simple_info: profile?.figure_simple_info ?? undefined,
+        figure_simple_info: profile?.figure_simple_info
+          ? sanitizeFigureSimple(structuredClone(profile.figure_simple_info))
+          : undefined,
         vip: Number(profile?.vip ?? 0),
         is_robot: false,
         server_name: '',

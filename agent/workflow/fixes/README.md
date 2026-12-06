@@ -142,6 +142,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | SC2 | 妖灵庭院作物种植点击显示“已过期” | [spirit-courtyard-free-lands-20261206.md](spirit-courtyard-free-lands-20261206.md) | `spiritState` 按亲密度与普通/高级祝福自动补齐 `cost=0` 免费地块（2/4/8/12/16）而不解锁付费地块，兼容 `CropOutput.tid` 种植；43/43 通过，已部署命运一服，APK 待验收 |
 | R4 | 冒险/精英/友情/限定招募 SSR 概率过高 | [recruit-original-rates-20261206.md](recruit-original-rates-20261206.md) | 按原版 `DrawTable.LibWeight[101/102/103/110]` 还原权重（冒险 2.07%、精英 4%、友情 2%、限定 4%）；38/38 通过，已部署命运一服，APK 待验收 |
 | R5 | 设置自选冒险者完成选择显示“已达上限” | [recruit-wish-unlock-20261206.md](recruit-wish-unlock-20261206.md) | 精英招募 `lib=2` 心愿按 `FunOpen 1243`（`adventure>=30`）随池开放 SSR 槽 1/2、UR 槽 3 独立校 `elite>=100`（`419271000003`）；冒险招募 `lib=1` 改按 `adventure>=100` 与 `NormalDrawWishCell`（`955132601228/306289200002/955132601241`）并允许 `642` 提交全 3 槽；75/75（含临时 TCP）通过，已部署命运一服，APK 待验收 |
+| RF1 | 个性化进去就点不动、全部空白并显示“头像名称呀呀呀” | [personalization-figure-crash-20261206.md](personalization-figure-crash-20261206.md) | 剥离并禁止写入 `tid=0` 的 `title_info`/`new_chat_bubble`（修复 `GetFigureDue→ShowTitleByTid(0)` 崩溃并在读/登层自愈线上旧档）；`1304` 完整支持 `[figureType,tid,isUnload]` 四类佩戴/卸下，修正 `stable_bubble_info` 偏移 `4000`，移除 `1304/1308/1309/1310/1315` 误报 `FunOpen 1051` 门禁；专项 62/62 与全量测试通过，待合并部署与 APK 验收 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 
