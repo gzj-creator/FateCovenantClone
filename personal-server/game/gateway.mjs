@@ -394,7 +394,7 @@ export function createLocalGame({
     const repaired = store.inspect(db => {
       db.exec('BEGIN IMMEDIATE');
       try {
-        const result = repairCapturedLoginModules(db, template);
+        const result = repairCapturedLoginModules(db, template, { codec });
         db.exec('COMMIT');
         return result;
       } catch (error) {

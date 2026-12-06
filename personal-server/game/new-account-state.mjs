@@ -12,7 +12,12 @@ export const DEFAULT_STARTER_HEROES = Object.freeze([2010101, 2010201]);
 
 // Each slot has independent evidence of captured player data. Do not use
 // a blanket equality check across modules: several valid defaults match.
-const CAPTURED_PLAYER_MODULES = [162, 164, 524, 546, 553];
+// Module 533 (pb_week_hunt) carries the capture account's stale period 1
+// (start_day=20745, task_id=3 count=40); once expired, WeekHuntDataMgr.IsValid()
+// hides the Welfare tab while WeekHuntRedDotMgr.OnLogin() still lights up
+// TID_WEEK_HUNT_VIEW / TID_WEEK_HUNT_UPGRADE_UNLOCK_TASK under Welfare (10556).
+const CAPTURED_PLAYER_MODULES = [162, 164, 524, 533, 546, 553];
+const CAPTURED_REPACK_PROTO = new Map([[533, 'pb_week_hunt']]);
 
 function readModule(modules, id) {
   const entry = modules.get(id);
@@ -31,7 +36,7 @@ function clearModule(modules, id) {
     : emptySerialized());
 }
 
-export function repairCapturedLoginModules(db, template) {
+export function repairCapturedLoginModules(db, template, { codec } = {}) {
   const replace = db.prepare(`
     UPDATE login_modules SET payload_json=?
     WHERE module_id=? AND payload_json=?
@@ -43,10 +48,21 @@ export function repairCapturedLoginModules(db, template) {
     const modules = new Map([[id, captured]]);
     clearModule(modules, id);
     const target = JSON.stringify(modules.get(id));
-    const original = JSON.stringify(captured);
-    if (target === original) continue;
-    const { changes } = replace.run(target, id, original);
-    if (changes) repaired.push({ moduleId: id, changes });
+    const originals = new Set([JSON.stringify(captured)]);
+    const protoName = CAPTURED_REPACK_PROTO.get(id);
+    if (protoName && codec) {
+      try {
+        const repacked = serializedBinary(codec.pack(protoName, codec.unpack(protoName, rawBinary(captured))));
+        originals.add(JSON.stringify(repacked));
+      } catch {}
+    }
+    let totalChanges = 0;
+    for (const original of originals) {
+      if (target === original) continue;
+      const { changes } = replace.run(target, id, original);
+      totalChanges += changes;
+    }
+    if (totalChanges) repaired.push({ moduleId: id, changes: totalChanges });
   }
   return repaired;
 }
