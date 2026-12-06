@@ -401,15 +401,23 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
       const consumed = new Map(), awards = [];
       for (const request of requests) {
         const held = model.resources.get(String(request.tid));
-        const need = (consumed.get(request.tid) ?? 0) + request.num;
+        let consumeCount = request.num;
+        let rolls = request.num;
+        if (request.rule.kind === 'random') {
+          const batchUnit = Number(request.rule.batchUseNum ?? 1);
+          // Client BagpackOneKeyUtils.JudgeRandomBox sends the full held stack
+          // (e.g. num=70 when batch_use_num=60); consume floor(num/batchUnit)*batchUnit
+          // so the remainder stays intact in the player's bag.
+          rolls = Math.floor(request.num / batchUnit);
+          if (rolls <= 0) {
+            throw new GameError(1, 'Box use count must be at least ' + batchUnit);
+          }
+          consumeCount = rolls * batchUnit;
+        }
+        const need = (consumed.get(request.tid) ?? 0) + consumeCount;
         if (!held || BigInt(held.num) < BigInt(need)) throw new GameError(1, 'Not enough boxes');
         consumed.set(request.tid, need);
         if (request.rule.kind === 'random') {
-          const batchUnit = Number(request.rule.batchUseNum ?? 1);
-          if (batchUnit > 1 && request.num % batchUnit !== 0) {
-            throw new GameError(1, 'Box use count must be a multiple of ' + batchUnit);
-          }
-          const rolls = Math.floor(request.num / batchUnit);
           const guarantee = guaranteeState(model, db, request.tid);
           for (let n = 0; n < rolls; n++) awards.push(roll(request.rule, guarantee));
           saveGuarantee(model, db, guarantee);

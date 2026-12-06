@@ -47,3 +47,17 @@
 ## 防复发措施
 
 - `personal-server/test/item-box-service.test.mjs` 新增全量不变量断言：每次测试自动遍历全部 `Designated_Box`（63）、`OptionalBox`（344）、`OptionalSuitBox`（8），确保任意一项失去 `rewardHandlerFor` 都会立即失败。
+
+## 2026-12-06 14:25 复发复盘（一键开启仍提示“服务器参数出错”）
+
+- **现象与真实日志**：
+  - 用户点击背包一键开启，客户端提示“服务器参数出错”（`errCode: 1`）。
+  - `/data/game/realms/1/data/events.jsonl`（`2026-12-06T06:24:42Z`–`06:25:44Z`，`type: 159`，seq 21/24/25）记录：`item_box_rejected: code=1, message="Box use count must be a multiple of 60"`。
+  - 只读数据库角色 1 持有 `1581200` 数量为 **70**。
+- **上一条记录为何没拦住**：
+  - IB1 仅核对了单次使用弹窗 `ItemBoxUseNewForm.lua.bin`（传入 `batch_use_num` 倍数 `60`），未检查一键开启逻辑 `BagpackOneKeyUtils.lua.bin` 的 `JudgeRandomBox(tid)`（proto 0）：客户端仅校验 `num >= boxCfg.batch_use_num` 后直接返回**原始持有数量 `num`（`70`）**发给 `159`，没有先向下取整。
+  - 之前的测试 `item-box-service.test.mjs` 虽然给背包加了 70 个，却手工传 `num: 60` 而不是真实一键开启发送的 `num: 70`，导致漏网。
+- **修复与防复发**：
+  - `personal-server/game/item-box-service.mjs`：对 `batchUseNum > 1` 的随机箱，不再拒绝非倍数请求，改为 `rolls = Math.floor(request.num / batchUnit)`；若 `rolls <= 0` 拒绝（`code 1`），否则实际扣除 `consumeCount = rolls * batchUnit`（如传 `70` 扣 `60`、保留 `10` 余数在背包）并抽取 `rolls` 次。
+  - `personal-server/test/item-box-service.test.mjs`：将 `1581200` 回归断言改为传入真实一键开启载荷 `num: 70`，断言 `diff_num === '-60'`、`new_num === '10'` 且抽出 1 次，同时保留 `num: 1 / 59` 拒绝断言。
+  - 验证：`node --test test/item-box-service.test.mjs` 13/13 通过；合入 `main` 并部署命运一服；APK 真机待用户实测。
