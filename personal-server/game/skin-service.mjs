@@ -2,8 +2,10 @@
 import { consumeResources, grantResources } from './resources.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { properList, termInt } from './role-service.mjs';
+import { hasBit } from './bit-block.mjs';
 
 const SUPPORTED = new Set([76003, 76004, 76005, 76006, 76007, 76008, 76009]);
+const FASHION_MODULE_ID = 110;
 
 export function createSkinService({ store, codec, tables, now = Date.now, logger = () => {} }) {
   const log = event => { try { logger(event); } catch {} };
@@ -36,6 +38,50 @@ export function createSkinService({ store, codec, tables, now = Date.now, logger
     }
     module.value[0] = serializedBinary(codec.pack('pb_skin_info', data));
     model.state.modules.value = [...modules];
+  }
+
+  function syncModuleSkinHandbook(model, skinList, score) {
+    const modules = new Map(model.state.modules.value);
+    const module = modules.get(65);
+    if (!module || !Array.isArray(module.value) || module.value.length < 2) return;
+    module.value[1] = serializedBinary(codec.pack('pb_skin_handbook', { skin_list: skinList, score }));
+    model.state.modules.value = [...modules];
+  }
+
+  function ownedFashions(model) {
+    const modules = new Map(model.state.modules.value);
+    const entry = modules.get(FASHION_MODULE_ID);
+    const slot = Array.isArray(entry?.value) ? entry.value[0] : entry;
+    const bytes = slot ? rawBinary(slot) : Buffer.alloc(0);
+    if (!bytes.length) return [];
+    let data;
+    try {
+      data = codec.unpack('pb_fashion_data', bytes);
+    } catch {
+      return [];
+    }
+    const owned = new Set();
+    const valid = id => Number.isSafeInteger(id) && id > 0 && (!tables?.Fashion || tables.Fashion.has(id));
+    const curId = Number(data?.cur_id ?? 0);
+    if (valid(curId)) owned.add(curId);
+    for (const row of data?.info_list ?? []) {
+      const id = Number(row?.id ?? 0);
+      if (valid(id)) owned.add(id);
+    }
+    const rawState = data?.state;
+    const stateBuf = Buffer.isBuffer(rawState)
+      ? rawState
+      : typeof rawState === 'string' && rawState.length
+        ? Buffer.from(rawState, 'base64')
+        : rawState instanceof Uint8Array
+          ? Buffer.from(rawState)
+          : Buffer.alloc(0);
+    if (stateBuf.length && tables?.Fashion) {
+      for (const fashionId of tables.Fashion.keys()) {
+        if (hasBit(stateBuf, Number(fashionId))) owned.add(Number(fashionId));
+      }
+    }
+    return [...owned].sort((left, right) => left - right);
   }
 
   function ownedSkins(model, db, roleId) {
@@ -161,31 +207,63 @@ export function createSkinService({ store, codec, tables, now = Date.now, logger
     });
   }
 
-  function handbook(current) {
+  function handbook(current, input) {
     return store.transaction((model, db) => {
       const roleId = model.state.roleId;
       const skins = ownedSkins(model, db, roleId);
-      const handbookBySkin = new Map([...(tables.SkinHandbookShow?.values?.() ?? [])]
-        .filter(row => row?.not_show !== true && Number(row?.point_skin) > 0)
+      const fashions = ownedFashions(model);
+      const ownedSkinSet = new Set(skins.map(skin => Number(skin.skin_tid)));
+      const ownedFashionSet = new Set(fashions);
+      const showRows = [...(tables.SkinHandbookShow?.values?.() ?? [])]
+        .filter(row => row?.not_show !== true);
+      const handbookById = new Map(showRows.map(row => [Number(row.tid), row]));
+      const handbookBySkin = new Map(showRows
+        .filter(row => Number(row?.point_skin) > 0)
         .map(row => [Number(row.point_skin), Number(row.tid)]));
+      const handbookByRole = new Map(showRows
+        .filter(row => Number(row?.point_role) > 0)
+        .map(row => [Number(row.point_role), Number(row.tid)]));
       if (current) {
         const insert = db.prepare('INSERT OR IGNORE INTO role_skin_handbook (role_id,handbook_id,created_at) VALUES (?,?,?)');
-        for (const skin of skins) {
-          const handbookId = handbookBySkin.get(Number(skin.skin_tid));
-          if (handbookId) insert.run(roleId, handbookId, stamp());
+        const requestedId = requestedSkin(input);
+        if (requestedId !== null && requestedId > 0) {
+          const entry = handbookById.get(requestedId);
+          if (!entry) throw new GameError(1, 'Invalid skin handbook id');
+          const pointSkin = Number(entry.point_skin ?? 0);
+          const pointRole = Number(entry.point_role ?? 0);
+          const isOwned = (pointSkin > 0 && ownedSkinSet.has(pointSkin))
+            || (pointRole > 0 && ownedFashionSet.has(pointRole));
+          if (!isOwned) throw new GameError(420, 'Skin or fashion is not owned');
+          insert.run(roleId, requestedId, stamp());
+        } else {
+          for (const skin of skins) {
+            const handbookId = handbookBySkin.get(Number(skin.skin_tid));
+            if (handbookId) insert.run(roleId, handbookId, stamp());
+          }
+          for (const fashionId of fashions) {
+            const handbookId = handbookByRole.get(fashionId);
+            if (handbookId) insert.run(roleId, handbookId, stamp());
+          }
         }
       }
       const rows = db.prepare('SELECT * FROM role_skin_handbook WHERE role_id=? ORDER BY handbook_id').all(roleId);
-      const score = skins.reduce((total, skin) => {
+      const skinList = rows.map(row => Number(row.handbook_id));
+      const heroScore = skins.reduce((total, skin) => {
         const config = tables.Skin.get(Number(skin.skin_tid));
         const quality = Number(tables.Item?.get?.(Number(skin.skin_tid))?.quality ?? 0);
         const level = Number(skin.increase_level ?? 0);
         const increase = tables.SkinIncrease?.get?.(quality * 1000 + level);
         return total + Number(config?.score ?? 0) + Number(increase?.score ?? 0);
       }, 0);
+      const fashionScore = fashions.reduce((total, fashionId) => {
+        const config = tables.Fashion?.get?.(fashionId);
+        return total + Number(config?.score ?? 0);
+      }, 0);
+      const score = heroScore + fashionScore;
+      syncModuleSkinHandbook(model, skinList, score);
       return {
         value: { activated: rows.length, score },
-        data: codec.pack('pb_skin_handbook', { skin_list: rows.map(row => Number(row.handbook_id)), score })
+        data: codec.pack('pb_skin_handbook', { skin_list: skinList, score })
       };
     });
   }
@@ -229,7 +307,7 @@ export function createSkinService({ store, codec, tables, now = Date.now, logger
       case 76004: return chooseExchange(context.etf);
       case 76005: return exchange(context.etf);
       case 76006: return toggleIgnore(context.request);
-      case 76007: return handbook(true);
+      case 76007: return handbook(true, context.etf);
       case 76008: return handbook(false);
       case 76009: return increase(context.etf);
       default: throw new GameError(1, 'Unsupported skin command');

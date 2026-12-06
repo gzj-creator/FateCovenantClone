@@ -346,6 +346,51 @@ test('skin increase persists login-module-owned skins and their level in module 
   assert.equal(loginSkins.find(row => Number(row.id) === 200612).increase_level, 2);
 });
 
+test('skin handbook activates captain fashions from module 110, adds FashionTable score, and syncs module 65 slot 1', async t => {
+  const env = setup(t);
+  setModules(env, current => {
+    const mod65 = current.get(65);
+    const next65 = { ...mod65, value: [...mod65.value] };
+    next65.value[0] = serializedBinary(codec.pack('pb_skin_info', {
+      skin_list: [{ id: '170112', num: 1, increase_level: 0 }]
+    }));
+    next65.value[1] = serializedBinary(Buffer.alloc(0));
+    current.set(65, next65);
+    current.set(110, serializedBinary(codec.pack('pb_fashion_data', {
+      cur_id: 11,
+      state: Buffer.from('ABA=', 'base64'),
+      info_list: [{ id: 11, lv: 0 }]
+    })));
+  });
+
+  const skin = env.skin();
+  // Activating an unowned captain fashion (handbook 26 -> point_role 1) is rejected.
+  await assert.rejects(() => skin.execute(76007, { etf: 26 }), error => error.code === 420);
+
+  // Activate owned hero skin (170112 -> handbook 11) and owned captain fashion (11 -> handbook 36).
+  const heroAct = await skin.execute(76007, { etf: 11 });
+  const heroData = codec.unpack('pb_skin_handbook', heroAct.data);
+  assert.deepEqual(heroData.skin_list, [11]);
+
+  const fashionAct = await skin.execute(76007, { etf: 36 });
+  const fashionData = codec.unpack('pb_skin_handbook', fashionAct.data);
+  assert.deepEqual(fashionData.skin_list, [11, 36]);
+  const expectedScore = Number(env.tables.Skin.get(170112).score) + Number(env.tables.Fashion.get(11).score);
+  assert.equal(expectedScore, Number(env.tables.Skin.get(170112).score) + 360);
+  assert.equal(fashionData.score, expectedScore);
+
+  // Module 65 slot 1 is updated for relogin.
+  const m65Slot1 = codec.unpack('pb_skin_handbook', rawBinary(new Map(env.store.read().state.modules.value).get(65).value[1]));
+  assert.deepEqual(m65Slot1.skin_list, [11, 36]);
+  assert.equal(m65Slot1.score, expectedScore);
+
+  // Reopen database preserves both 76008 response and module 65 slot 1.
+  env.reopen();
+  const reopened = codec.unpack('pb_skin_handbook', (await env.skin().execute(76008, {})).data);
+  assert.deepEqual(reopened.skin_list, [11, 36]);
+  assert.equal(reopened.score, expectedScore);
+});
+
 test('rank upgrades enforce level, power and item gates; rank 22 is free and awards are idempotent', async t => {
   const env = setup(t);
   const role = env.role();
