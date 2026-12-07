@@ -3,7 +3,7 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "5E38884C10BCA229646C1D2F716A56674EBDDF58208F9C47064CCA8F60064A9F"
+      "sha256": "E86270684F5ED4C10EB9B4D0E59DCBB2C99702AAD627C586A57F8EDF52AFC840"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",
@@ -11,7 +11,7 @@
     },
     "staticInterfaces": {
       "path": "agent/workflow/interface-catalog/static-interfaces.json",
-      "sha256": "B36BD2A0E6DB5A8C725FD242E3F1FFD3E13585CA5F78C7197C00E9001A53822F"
+      "sha256": "F7F44ACFA103B30658AF95B7FE7BEC133126C95D2E7AEBBDB9265F86206F7E55"
     }
   },
   "method": "runtime supports() snapshot + ordered top-level gateway type conditions + static C2S metadata",
@@ -21,8 +21,8 @@
     "gatewayRoute": 18,
     "multiOwner": 8,
     "unrouted": 2,
-    "requestEncodingMismatch": 186,
-    "requestEncodingUnverified": 933,
+    "requestEncodingMismatch": 183,
+    "requestEncodingUnverified": 936,
     "responseRuntimeUnverified": 1407,
     "responseSchemaMissing": 223
   },
@@ -9221,21 +9221,21 @@
       "task": "ITEM-HOOK",
       "access": "write",
       "status": "service_route",
-      "reachableOwner": "r1FailClosed",
+      "reachableOwner": "hookService",
       "owners": [
-        "r1FailClosed"
+        "hookService"
       ],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_hook_gather_or_preview_req",
-      "runtimeRequestEncoding": "etf",
-      "requestEncodingDifference": true,
+      "runtimeRequestEncoding": "unverified",
+      "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_hook_gather_rsp",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
       "evidenceGaps": [
-        "request_encoding_mismatch"
+        "request_encoding_unverified"
       ]
     },
     {
@@ -9245,21 +9245,21 @@
       "task": "ITEM-HOOK",
       "access": "write",
       "status": "service_route",
-      "reachableOwner": "r1FailClosed",
+      "reachableOwner": "hookService",
       "owners": [
-        "r1FailClosed"
+        "hookService"
       ],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_hook_gather_or_preview_req",
-      "runtimeRequestEncoding": "etf",
-      "requestEncodingDifference": true,
+      "runtimeRequestEncoding": "unverified",
+      "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_hook_preview_rsp",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
       "evidenceGaps": [
-        "request_encoding_mismatch"
+        "request_encoding_unverified"
       ]
     },
     {
@@ -9269,21 +9269,21 @@
       "task": "ITEM-HOOK",
       "access": "write",
       "status": "service_route",
-      "reachableOwner": "r1FailClosed",
+      "reachableOwner": "hookService",
       "owners": [
-        "r1FailClosed"
+        "hookService"
       ],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_hook_fast_gather_req",
-      "runtimeRequestEncoding": "etf",
-      "requestEncodingDifference": true,
+      "runtimeRequestEncoding": "unverified",
+      "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_hook_fast_rsp",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
       "evidenceGaps": [
-        "request_encoding_mismatch"
+        "request_encoding_unverified"
       ]
     },
     {

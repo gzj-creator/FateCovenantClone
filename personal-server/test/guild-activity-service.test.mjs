@@ -54,12 +54,43 @@ test('module 24 guild id scopes red envelope reads, thanks and fetch join', t =>
   const thanks = harness.service.execute(83106, { id: 5 });
   assert.equal(thanks.value.thanks, true);
   assert.equal(harness.service.execute(83108).value.fetchJoin, 1);
-  assert.equal(harness.service.execute(83108).value.fetchJoin, 2);
 
-  for (const type of [83101, 83102, 83104, 83105]) {
-    assert.throws(() => harness.service.execute(type, {}), error => error.code === 5, 'type ' + type);
-    assert.ok(harness.service.gap(type), 'gap ' + type);
-  }
+  // 83104 create (including ETF string_ext byte-string encoding for small tids like [1, 10])
+  const created = harness.service.execute(83104, String.fromCharCode(1, 10));
+  assert.deepEqual(created.value.created, [1, 10]);
+  const roleInfo = codec.unpack('pb_role_guild_red_envelope', created.data);
+  assert.equal(roleInfo.inactive_envelope.length, 2);
+
+  // Idempotent duplicate 83104 does not error or duplicate inactive entries
+  const dup = harness.service.execute(83104, [1, 10]);
+  assert.deepEqual(dup.value.created, []);
+
+  // 83103 reflects inactive envelopes
+  const afterCreateData = codec.unpack('pb_guild_red_envelope_get_data_rsp', harness.service.execute(83103).data);
+  assert.equal(afterCreateData.inactive_envelope.length, 1);
+  assert.equal(afterCreateData.inactive_envelope[0].envelope.length, 2);
+
+  // 83102 send moves tid 1 from inactive to active board
+  const sent = harness.service.execute(83102, 1);
+  assert.equal(sent.value.tid, 1);
+  assert.ok(sent.value.id >= 1);
+
+  // 83101 fetch grants diamonds and rejects duplicate claim by same actor
+  const fetched = harness.service.execute(83101, { id: sent.value.id, tid: 1 });
+  assert.ok(fetched.value.gold > 0);
+  const fetchRsp = codec.unpack('pb_guild_red_envelope_fetch_rsp', fetched.data);
+  assert.equal(fetchRsp.envelope.id, sent.value.id);
+  assert.equal(fetchRsp.res_changes.changes.length, 1);
+  assert.throws(() => harness.service.execute(83101, { id: sent.value.id, tid: 1 }), error => error.code === 310);
+
+  // 83107 rank reflects sent envelope gold
+  const rank = codec.unpack('pb_guild_red_envelope_rank_list', harness.service.execute(83107).data);
+  assert.equal(rank.rank_list.length, 1);
+  assert.equal(Number(rank.rank_list[0].day_gold), 100);
+
+  // 83105 still fails closed due to absent pb_guild_red_envelope_fetch_log schema
+  assert.throws(() => harness.service.execute(83105, {}), error => error.code === 5);
+  assert.ok(harness.service.gap(83105));
 });
 
 test('83401-83411 trial reads and writes persist real event state', t => {
@@ -150,11 +181,13 @@ test('907xx duel and 912xx racing reads and attends keep their own state', t => 
 
 test('guild activity state survives a SQLite reopen', t => {
   const harness = setup(t);
+  harness.service.execute(83104, [1]);
   harness.service.execute(83108);
   harness.service.execute(89306);
   harness.service.execute(90005, [9]);
   harness.reopen();
-  assert.equal(harness.service.execute(83108).value.fetchJoin, 2);
+  assert.deepEqual(harness.service.execute(83104, [1]).value.created, []);
+  assert.equal(harness.service.execute(83108).value.fetchJoin, 1);
   assert.equal(harness.service.execute(89306).value.round, 2);
   const gather = harness.store.inspect(db => db.prepare("SELECT value_json FROM guild_activity_state WHERE guild_id=900001 AND scope='war' AND key='gather_loc'").get());
   assert.equal(JSON.parse(gather.value_json).loc, 9);

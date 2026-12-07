@@ -7,6 +7,9 @@ import {
   GUILD_EXPEDITION_LOGIN_MODULE_ID,
   GUILD_EXPLORE_LOGIN_MODULE_ID,
   GUILD_EXPLORE_TRIAL_LOGIN_MODULE_ID,
+  GUILD_RACING_LOGIN_MODULE_ID,
+  GUILD_RED_ENVELOPE_LOGIN_MODULE_ID,
+  GUILD_TRIAL_LOGIN_MODULE_ID,
   GUILD_VOTE_LOGIN_MODULE_ID,
   GUILD_WAR_LOGIN_MODULE_ID
 } from '../game/guild-activity-service.mjs';
@@ -77,14 +80,27 @@ test('guild explore, trial, vote and expedition modules decode to neutral login 
   const modules = await service.loginModulePayloads();
 
   assert.deepEqual([...modules.keys()], [
+    GUILD_RED_ENVELOPE_LOGIN_MODULE_ID,
+    GUILD_TRIAL_LOGIN_MODULE_ID,
+    GUILD_RACING_LOGIN_MODULE_ID,
     GUILD_EXPLORE_LOGIN_MODULE_ID,
     GUILD_EXPLORE_TRIAL_LOGIN_MODULE_ID,
     GUILD_VOTE_LOGIN_MODULE_ID,
     GUILD_EXPEDITION_LOGIN_MODULE_ID
   ]);
+  assert.equal(Buffer.isBuffer(modules.get(GUILD_RED_ENVELOPE_LOGIN_MODULE_ID)), true);
+  assert.equal(Array.isArray(modules.get(GUILD_TRIAL_LOGIN_MODULE_ID)), true);
+  assert.equal(Buffer.isBuffer(modules.get(GUILD_RACING_LOGIN_MODULE_ID)), true);
+  assert.equal(Buffer.isBuffer(modules.get(GUILD_EXPLORE_LOGIN_MODULE_ID)), true);
+  assert.equal(Array.isArray(modules.get(GUILD_EXPLORE_TRIAL_LOGIN_MODULE_ID)), true);
+  assert.equal(Array.isArray(modules.get(GUILD_VOTE_LOGIN_MODULE_ID)), true);
+  assert.equal(Buffer.isBuffer(modules.get(GUILD_EXPEDITION_LOGIN_MODULE_ID)), true);
   assert.equal([...modules.values()].flat().every(payload => Buffer.isBuffer(payload)), true);
 
-  const explore = codec.unpack('pb_guild_explore_login', modules.get(GUILD_EXPLORE_LOGIN_MODULE_ID)[0]);
+  const redEnv = codec.unpack('pb_client_red_envelope_login', modules.get(GUILD_RED_ENVELOPE_LOGIN_MODULE_ID));
+  assert.ok(redEnv.info);
+
+  const explore = codec.unpack('pb_guild_explore_login', modules.get(GUILD_EXPLORE_LOGIN_MODULE_ID));
   const exploreGuild = codec.unpack('pb_guild_explore_guild', Buffer.from(explore.explore_guild_bin, 'base64'));
   const explorePerson = codec.unpack('pb_guild_explore_person', Buffer.from(explore.explore_person_bin, 'base64'));
   const taskData = explorePerson.task_data;
@@ -109,7 +125,7 @@ test('guild explore, trial, vote and expedition modules decode to neutral login 
   const vote = codec.unpack('pb_guild_vote_list', modules.get(GUILD_VOTE_LOGIN_MODULE_ID)[0]);
   assert.deepEqual(vote.vote_list, []);
 
-  const expedition = codec.unpack('pb_guild_expedition_login', modules.get(GUILD_EXPEDITION_LOGIN_MODULE_ID)[0]);
+  const expedition = codec.unpack('pb_guild_expedition_login', modules.get(GUILD_EXPEDITION_LOGIN_MODULE_ID));
   assert.ok(expedition.server_info, 'server_info is a decoded object');
   assert.equal(expedition.server_info.version, '1');
   assert.equal(expedition.server_info.version_start_time, '1');

@@ -1,0 +1,386 @@
+import fs from 'node:fs';
+import zlib from 'node:zlib';
+import { GameError } from './hero-progression.mjs';
+import { grantResources } from './resources.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { tableAsset } from '../assets.mjs';
+import { gameDayIndex } from './time.mjs';
+
+export const HOOK_LOGIN_MODULE_ID = 89;
+export const HOOK_COMMANDS = Object.freeze({
+  GATHER: 78201,
+  PREVIEW: 78202,
+  FAST_GATHER: 78203
+});
+
+const SUPPORTED = new Set(Object.values(HOOK_COMMANDS));
+const CODE_INVALID = 1;
+const CODE_STATE = 5;
+const CODE_LIMIT = 305;
+
+function fail(code, message) { throw new GameError(code, message); }
+
+let cachedHookTables = null;
+export function readHookTables(file = tableAsset('HookTable.data.json.gz')) {
+  if (file === tableAsset('HookTable.data.json.gz') && cachedHookTables) return cachedHookTables;
+  const parsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(file)).toString('utf8'));
+  const raw = parsed?.tables ?? parsed ?? {};
+  const toMap = list => {
+    const map = new Map();
+    const rows = Array.isArray(list) ? list : (list?.rows ?? Object.values(list ?? {}));
+    for (const row of rows) {
+      const tid = Number(row?.tid ?? 0);
+      if (Number.isSafeInteger(tid) && tid > 0) map.set(tid, row);
+    }
+    return map;
+  };
+  const types = toMap(raw.Type);
+  const stages = toMap(raw.Stage);
+  const fastTypes = toMap(raw.FastHookType);
+  const firstStageByType = new Map();
+  for (const row of stages.values()) {
+    const bt = Number(row.belong_hook_type ?? 0);
+    if (bt > 0 && !firstStageByType.has(bt)) firstStageByType.set(bt, row);
+  }
+  const result = { types, stages, fastTypes, firstStageByType };
+  if (file === tableAsset('HookTable.data.json.gz')) cachedHookTables = result;
+  return result;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS hook_state (
+  role_id INTEGER NOT NULL,
+  hook_type INTEGER NOT NULL,
+  last_reap_time INTEGER NOT NULL,
+  last_gather_time INTEGER NOT NULL,
+  rand_reap_time INTEGER NOT NULL,
+  cache_json TEXT NOT NULL DEFAULT '[]',
+  fast_count_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(role_id,hook_type)
+);
+`;
+
+export function createHookService({
+  store,
+  codec,
+  tables = readHookTables(),
+  gameTables = null,
+  peakTowerLayer = () => 1,
+  now = Date.now,
+  logger = () => {}
+}) {
+  const log = event => { try { logger(event); } catch {} };
+  store.inspect(db => db.exec(SCHEMA));
+  const resourceTables = () => gameTables ?? readGameTables();
+  const nowSec = () => Math.floor(Number(now()) / 1000);
+  const isoNow = () => new Date(Number(now())).toISOString();
+
+  function stageForType(hookType, roleId) {
+    if (hookType === 10) {
+      const layer = Math.max(1, Math.min(4580, Number(peakTowerLayer(roleId) || 1)));
+      const exact = tables.stages.get(1000000 + layer);
+      if (exact) return exact;
+      return tables.stages.get(1000001) ?? tables.firstStageByType.get(10) ?? null;
+    }
+    if (hookType === 20) {
+      return tables.stages.get(2000001) ?? tables.firstStageByType.get(20) ?? null;
+    }
+    return tables.firstStageByType.get(hookType) ?? null;
+  }
+
+  function readRow(db, roleId, hookType, currentSec) {
+    const row = db.prepare('SELECT * FROM hook_state WHERE role_id=? AND hook_type=?').get(roleId, hookType);
+    if (!row) {
+      return {
+        hookType,
+        lastReapTime: currentSec,
+        lastGatherTime: currentSec,
+        randReapTime: currentSec,
+        cache: [],
+        fastCount: { day: 0, free: 0, paid: 0, time: currentSec }
+      };
+    }
+    let cache = [];
+    let fastCount = { day: 0, free: 0, paid: 0, time: currentSec };
+    try {
+      const parsed = JSON.parse(row.cache_json || '[]');
+      if (Array.isArray(parsed)) cache = parsed;
+    } catch {}
+    try {
+      const parsed = JSON.parse(row.fast_count_json || '{}');
+      if (parsed && typeof parsed === 'object') fastCount = { ...fastCount, ...parsed };
+    } catch {}
+    return {
+      hookType,
+      lastReapTime: Number(row.last_reap_time ?? currentSec),
+      lastGatherTime: Number(row.last_gather_time ?? currentSec),
+      randReapTime: Number(row.rand_reap_time ?? currentSec),
+      cache,
+      fastCount
+    };
+  }
+
+  function writeRow(db, roleId, entry) {
+    db.prepare(`INSERT INTO hook_state(role_id,hook_type,last_reap_time,last_gather_time,rand_reap_time,cache_json,fast_count_json,updated_at)
+      VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(role_id,hook_type) DO UPDATE SET
+        last_reap_time=excluded.last_reap_time,
+        last_gather_time=excluded.last_gather_time,
+        rand_reap_time=excluded.rand_reap_time,
+        cache_json=excluded.cache_json,
+        fast_count_json=excluded.fast_count_json,
+        updated_at=excluded.updated_at`)
+      .run(
+        roleId, entry.hookType, entry.lastReapTime, entry.lastGatherTime, entry.randReapTime,
+        JSON.stringify(entry.cache ?? []), JSON.stringify(entry.fastCount ?? {}), isoNow()
+      );
+  }
+
+  function computeAccrual(hookType, roleId, entry, elapsedSec) {
+    const typeCfg = tables.types.get(hookType);
+    const stageCfg = stageForType(hookType, roleId);
+    const maxSec = Number(typeCfg?.max_fixed_period ?? 86400);
+    const cappedSec = Math.max(0, Math.min(maxSec, elapsedSec));
+    const totals = new Map();
+    for (const item of entry.cache ?? []) {
+      const tid = Number(item?.tid ?? 0);
+      const num = Number(item?.num ?? 0);
+      if (tid > 0 && num > 0) totals.set(tid, (totals.get(tid) ?? 0) + num);
+    }
+    const fixedAwards = Array.isArray(stageCfg?.fixed_award) ? stageCfg.fixed_award : [];
+    for (const pair of fixedAwards) {
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      const tid = Number(pair[0]);
+      const hourlyRate = Number(pair[1]);
+      if (tid > 0 && hourlyRate > 0 && cappedSec > 0) {
+        totals.set(tid, (totals.get(tid) ?? 0) + (hourlyRate * cappedSec) / 3600);
+      }
+    }
+    const integerAwards = [];
+    const remainderCache = [];
+    for (const [tid, total] of totals) {
+      const whole = Math.floor(total);
+      const frac = Number((total - whole).toFixed(4));
+      if (whole > 0) integerAwards.push([tid, whole]);
+      if (frac > 0) remainderCache.push({ tid: String(tid), num: frac });
+    }
+    return { integerAwards, remainderCache, cappedSec };
+  }
+
+  function hookPb(entry) {
+    return {
+      type: Number(entry.hookType),
+      cache_list: (entry.cache ?? []).map(item => ({ tid: String(item.tid), num: Number(item.num ?? 0) })),
+      last_reap_time: Number(entry.lastReapTime ?? 0),
+      last_gather_time: Number(entry.lastGatherTime ?? 0),
+      old_stage: [],
+      rand_reap_time: Number(entry.randReapTime ?? 0)
+    };
+  }
+
+  function fastHookPb(fastTypeTid, fastCount, currentSec) {
+    const day = gameDayIndex(currentSec);
+    const sameDay = Number(fastCount?.day ?? 0) === day;
+    const free = sameDay ? Number(fastCount?.free ?? 0) : 0;
+    const paid = sameDay ? Number(fastCount?.paid ?? 0) : 0;
+    return {
+      type: Number(fastTypeTid),
+      fast_count: { flush_time: Number(currentSec), count_list: [free, paid] }
+    };
+  }
+
+  function preview(bytes) {
+    const req = codec.unpack('pb_hook_gather_or_preview_req', bytes ?? Buffer.alloc(0));
+    const typeList = (req?.type_list ?? []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0);
+    if (!typeList.length) fail(CODE_INVALID, 'Hook type_list is empty');
+    const currentSec = nowSec();
+    return store.inspect(db => {
+      db.exec(SCHEMA);
+      const roleId = store.read().state.roleId;
+      const awardsMap = new Map();
+      const hooks = [];
+      for (const hookType of typeList) {
+        if (!tables.types.has(hookType)) fail(CODE_INVALID, `Unknown hook type ${hookType}`);
+        const entry = readRow(db, roleId, hookType, currentSec);
+        const { integerAwards } = computeAccrual(hookType, roleId, entry, currentSec - entry.lastReapTime);
+        for (const [tid, num] of integerAwards) {
+          awardsMap.set(tid, (awardsMap.get(tid) ?? 0) + num);
+        }
+        hooks.push(hookPb(entry));
+      }
+      const award = [...awardsMap.entries()].map(([tid, num]) => ({
+        tid: String(tid),
+        num: String(num),
+        uid: '0',
+        extra: Buffer.alloc(0)
+      }));
+      const value = { award, hook: hooks };
+      log({ event: 'hook_previewed', types: typeList, awardCount: award.length });
+      return { value, data: codec.pack('pb_hook_preview_rsp', value) };
+    });
+  }
+
+  function gather(bytes) {
+    const req = codec.unpack('pb_hook_gather_or_preview_req', bytes ?? Buffer.alloc(0));
+    const typeList = (req?.type_list ?? []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0);
+    if (!typeList.length) fail(CODE_INVALID, 'Hook type_list is empty');
+    const currentSec = nowSec();
+    return store.transaction((model, db) => {
+      db.exec(SCHEMA);
+      const roleId = model.state.roleId;
+      const awards = [];
+      const hooks = [];
+      for (const hookType of typeList) {
+        if (!tables.types.has(hookType)) fail(CODE_INVALID, `Unknown hook type ${hookType}`);
+        const entry = readRow(db, roleId, hookType, currentSec);
+        const { integerAwards, remainderCache } = computeAccrual(hookType, roleId, entry, currentSec - entry.lastReapTime);
+        awards.push(...integerAwards);
+        const updated = {
+          ...entry,
+          lastReapTime: currentSec,
+          lastGatherTime: currentSec,
+          randReapTime: currentSec,
+          cache: remainderCache
+        };
+        writeRow(db, roleId, updated);
+        hooks.push(hookPb(updated));
+      }
+      const changes = awards.length
+        ? grantResources(model, awards, resourceTables(), { codec }).changes
+        : [];
+      const value = {
+        res_changes: { changes, is_overflow: false },
+        hooks
+      };
+      log({ event: 'hook_gathered', types: typeList, changes: changes.length });
+      return { value, data: codec.pack('pb_hook_gather_rsp', value) };
+    });
+  }
+
+  function fastGather(bytesOrParams) {
+    const req = Buffer.isBuffer(bytesOrParams) || bytesOrParams instanceof Uint8Array
+      ? codec.unpack('pb_hook_fast_gather_req', bytesOrParams)
+      : (bytesOrParams ?? {});
+    const hookType = Number(req?.type ?? 10);
+    const count = Math.max(1, Number(req?.count ?? 1));
+    const typeCfg = tables.types.get(hookType);
+    if (!typeCfg) fail(CODE_INVALID, `Unknown hook type ${hookType}`);
+    const fastCfg = tables.fastTypes.get(Number(typeCfg.fast_gather_type ?? 0));
+    if (!fastCfg) fail(CODE_STATE, `Fast hook configuration missing for type ${hookType}`);
+    const currentSec = nowSec();
+    const day = gameDayIndex(currentSec);
+    return store.transaction((model, db) => {
+      db.exec(SCHEMA);
+      const roleId = model.state.roleId;
+      const entry = readRow(db, roleId, hookType, currentSec);
+      const sameDay = Number(entry.fastCount?.day ?? 0) === day;
+      let freeUsed = sameDay ? Number(entry.fastCount?.free ?? 0) : 0;
+      let paidUsed = sameDay ? Number(entry.fastCount?.paid ?? 0) : 0;
+      const maxFree = Number(fastCfg.fast_gather_n?.[0] ?? 0);
+      const maxPaid = Number(fastCfg.fast_gather_n?.[1] ?? 0);
+      const prices = Array.isArray(fastCfg.fast_gather_price) ? fastCfg.fast_gather_price.map(Number) : [];
+      const costItem = Number(fastCfg.fast_gather_cost_item ?? 101500);
+      const fastTime = Math.max(60, Number(fastCfg.fast_gather_time ?? 7200));
+
+      const changes = [];
+      let executed = 0;
+      for (let i = 0; i < count; i++) {
+        if (freeUsed < maxFree) {
+          freeUsed += 1;
+        } else if (paidUsed < maxPaid) {
+          const price = prices[Math.min(paidUsed, Math.max(0, prices.length - 1))] ?? 0;
+          if (price > 0) {
+            const currentQty = Number(model.resourceQuantity?.(costItem) ?? 0);
+            if (currentQty < price) {
+              if (executed > 0) break;
+              fail(301, 'Insufficient currency for fast hook');
+            }
+            const deducted = grantResources(model, [[costItem, -price]], resourceTables(), { codec });
+            changes.push(...deducted.changes);
+          }
+          paidUsed += 1;
+        } else {
+          if (executed > 0) break;
+          fail(CODE_LIMIT, 'Daily fast hook limit reached');
+        }
+        const { integerAwards } = computeAccrual(hookType, roleId, { cache: [] }, fastTime);
+        if (integerAwards.length) {
+          const granted = grantResources(model, integerAwards, resourceTables(), { codec });
+          changes.push(...granted.changes);
+        }
+        executed += 1;
+      }
+
+      const updated = {
+        ...entry,
+        fastCount: { day, free: freeUsed, paid: paidUsed, time: currentSec }
+      };
+      writeRow(db, roleId, updated);
+      const value = {
+        res_changes: { changes, is_overflow: false },
+        hooks: [hookPb(updated)],
+        fast_hooks: fastHookPb(fastCfg.tid, updated.fastCount, currentSec)
+      };
+      log({ event: 'hook_fast_gathered', hookType, executed, changes: changes.length });
+      return { value, data: codec.pack('pb_hook_fast_rsp', value) };
+    });
+  }
+
+  function loginPayload() {
+    const currentSec = nowSec();
+    return store.inspect(db => {
+      db.exec(SCHEMA);
+      let roleId = 0;
+      try { roleId = store.read().state.roleId; } catch { roleId = 0; }
+      const rows = roleId > 0
+        ? db.prepare('SELECT * FROM hook_state WHERE role_id=?').all(roleId)
+        : [];
+      const byType = new Map();
+      for (const row of rows) {
+        const entry = readRow(db, roleId, Number(row.hook_type), currentSec);
+        byType.set(entry.hookType, entry);
+      }
+      // HookMgr.ParseHookInfo returns early when info.hooks is empty/nil,
+      // leaving fastHookDataMap = nil and breaking AssistantPeakTowerBuyAward.
+      // Always include at least the baseline PeakTower (10) and SoulTrial (20)
+      // hook entries so HookMgr initializes hookDataMap and fastHookDataMap.
+      for (const defaultType of [10, 20]) {
+        if (!byType.has(defaultType) && tables.types.has(defaultType)) {
+          byType.set(defaultType, readRow(db, roleId, defaultType, currentSec));
+        }
+      }
+      const hooks = [];
+      const fastHooks = [];
+      for (const entry of byType.values()) {
+        hooks.push(hookPb(entry));
+        const typeCfg = tables.types.get(entry.hookType);
+        const fastTid = Number(typeCfg?.fast_gather_type ?? 0);
+        if (fastTid > 0) fastHooks.push(fastHookPb(fastTid, entry.fastCount, currentSec));
+      }
+      return codec.pack('pb_hook_info', { hooks, fast_hooks: fastHooks });
+    });
+  }
+
+  function supports(type) { return SUPPORTED.has(Number(type)); }
+
+  function execute(type, bytes) {
+    switch (Number(type)) {
+      case HOOK_COMMANDS.GATHER: return gather(bytes);
+      case HOOK_COMMANDS.PREVIEW: return preview(bytes);
+      case HOOK_COMMANDS.FAST_GATHER: return fastGather(bytes);
+      default: fail(CODE_INVALID, `Unsupported hook command ${type}`);
+    }
+  }
+
+  return {
+    moduleId: HOOK_LOGIN_MODULE_ID,
+    commands: HOOK_COMMANDS,
+    supports,
+    execute,
+    preview,
+    gather,
+    fastGather,
+    loginPayload
+  };
+}

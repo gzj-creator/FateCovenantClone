@@ -37,6 +37,7 @@ import { createIntelliService } from './intelli-service.mjs';
 import { createHouseAssistantService, HOUSE_ASSISTANT_MODULE_ID } from './house-assistant-service.mjs';
 import { readHouseAssistantTables } from '../config/house-assistant-tables.mjs';
 import { createAssistantService, ASSISTANT_COMMANDS } from './assistant-service.mjs';
+import { createHookService } from './hook-service.mjs';
 import { readAssistantTables } from '../config/assistant-tables.mjs';
 import { createRankService } from './rank-service.mjs';
 import { createRankAchieveService } from './rank-achieve-service.mjs';
@@ -173,6 +174,7 @@ import { createPeakTowerBattle } from './peak-tower-battle.mjs';
 import { createPitLordBattle } from './pit-lord-battle.mjs';
 import { createSoulTrialBattle } from './soul-trial-battle.mjs';
 import { createDreamTrialBattle } from './dream-trial-battle.mjs';
+import { createWorldBossBattle } from './world-boss-battle.mjs';
 import { createPeakTowerService, PEAK_TOWER_MODULE } from './peak-tower-service.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
 import { createSwapArenaService } from './swap-arena-service.mjs';
@@ -781,10 +783,46 @@ export function createLocalGame({
     tables: readHouseAssistantTables(),
     now: clock
   });
+  const hookService = createHookService({
+    store,
+    codec,
+    gameTables: tables,
+    peakTowerLayer: roleId => peakTower.state(roleId).layer,
+    now: clock,
+    logger
+  });
   const assistant = createAssistantService({
     store,
     codec,
     tables: readAssistantTables(),
+    customHandlers: {
+      8: () => {
+        const roleId = store.read().state.roleId;
+        const ptState = peakTower.state(roleId);
+        return codec.pack('pb_peak_tower_assistant_back', {
+          peak_tower_data: { layer: Number(ptState?.layer ?? 0) },
+          res_list: [],
+          is_stop: true
+        });
+      },
+      10: () => {
+        try {
+          return hookService.fastGather({ type: 10, count: 1 }).data;
+        } catch (error) {
+          if (error instanceof GameError && (error.code === 301 || error.code === 305)) {
+            return codec.pack('pb_hook_fast_rsp', {
+              res_changes: { changes: [], is_overflow: false },
+              hooks: []
+            });
+          }
+          throw error;
+        }
+      },
+      53: () => codec.pack('pb_camp_tower_assist_fight_back', {
+        fight_data_list: [],
+        linear_levels: []
+      })
+    },
     now: clock,
     logger
   });
@@ -1335,8 +1373,8 @@ export function createLocalGame({
     // Every block must encode a non-empty neutral object; GuildWarMgr indexes
     // these structures before checking whether the activity is open.
     modules.set(GUILD_WAR_LOGIN_MODULE_ID, guildActivity.loginPayloads().map(entry => binary(entry)));
-    for (const [moduleId, payloads] of await guildActivity.loginModulePayloads()) {
-      modules.set(moduleId, payloads.map(entry => binary(entry)));
+    for (const [moduleId, payload] of await guildActivity.loginModulePayloads()) {
+      modules.set(moduleId, Array.isArray(payload) ? payload.map(entry => binary(entry)) : binary(payload));
     }
     const triMatchLogin = triMatch.loginPayload(state.roleId);
     modules.set(TRI_MATCH_LOGIN_MODULES.hero, binary(triMatchLogin.hero));
@@ -1879,6 +1917,7 @@ export function createLocalGame({
       pitLordBattle: createPitLordBattle({ store, codec, pitLord, logger: log, now: clock }),
       soulTrialBattle: createSoulTrialBattle({ store, codec, soulTrial, logger: log, now: clock }),
       dreamTrialBattle: createDreamTrialBattle({ store, codec, rankService: ranks, gameTables: tables, logger: log, now: clock }),
+      worldBossBattle: createWorldBossBattle({ store, codec, worldBoss, logger: log, now: clock }),
       // BATTLE-REPORT: every committed journey win becomes the pass record that
       // ReportCmd 211 lists. pass_tid is the FightTable row the battle reported
       // (pb_fight_report.tid) and id is the cleared mission id.
@@ -1974,6 +2013,24 @@ export function createLocalGame({
       // when the command catalog also has an incomplete FunOpen rule. These
       // commands perform no read or mutation, so handling them before gates
       // cannot expose a feature; it only prevents a misleading 309 response.
+      if (hookService.supports(type)) {
+        try {
+          const homelandHookResult = minigameAct.tryExecuteHomelandHook(type, request.data ?? Buffer.alloc(0));
+          if (homelandHookResult) {
+            send(seq, homelandHookResult.data);
+            log({ event: 'minigame_command_committed', type, seq, card: 'PLAY-HOMELAND-HOOK', actKey: homelandHookResult.actKey });
+            return;
+          }
+          const result = hookService.execute(type, request.data);
+          send(seq, result.data ?? Buffer.alloc(0));
+          log({ event: 'hook_command_committed', type, seq });
+        } catch (error) {
+          const code = error instanceof GameError ? error.code : 2;
+          send(seq, Buffer.alloc(0), { err: code });
+          log({ event: 'hook_command_rejected', type, seq, code, message: error.message });
+        }
+        return;
+      }
       if (r1FailClosed.supports(type)) {
         try {
           const homelandHookResult = minigameAct.tryExecuteHomelandHook(type, request.data ?? Buffer.alloc(0));
@@ -4283,6 +4340,7 @@ export function createLocalGame({
       heroExtra,
       heroFavor,
       heroMastery,
+      hookService,
       houseAssistant,
       hundredAcc,
       hundredDraw,

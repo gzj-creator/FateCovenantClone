@@ -292,7 +292,7 @@ export function createArenaContestService({
         const serverDay = Math.floor((nowMs / 1000 - Number(serverOpenedAt)) / 86400) + 1;
         if (serverDay < openServerDay) fail(CODE_STATE, 'Arena contest opens on server day ' + openServerDay);
       }
-      if (!phase.signUpOpen) fail(CODE_STATE, 'Arena contest sign-up window is closed');
+      if (!phase.signUpOpen) fail(309, 'Arena contest sign-up window is closed');
       if (state.signUpTime > 0) fail(CODE_LIMIT, 'Arena contest sign-up was already recorded');
       state.signUpTime = Math.floor(nowMs / 1000);
       state.signUpNum += 1;

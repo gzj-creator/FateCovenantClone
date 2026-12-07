@@ -7,6 +7,7 @@ import { readGameTables } from '../config/game-tables.mjs';
 import { readWorldBossTables } from '../config/world-boss-tables.mjs';
 
 export const WORLD_BOSS_MODULE_ID = 164;
+export const WORLD_BOSS_LOGIN_MODULE_ID = WORLD_BOSS_MODULE_ID;
 export const WORLD_BOSS_FEATURE_ID = 1224;
 
 // WorldBossCmd.lua: enter/leave/receive/history are EncodeErl (ETF) commands;
@@ -440,6 +441,110 @@ export function createWorldBossService({
     });
   }
 
+  function previewFightResponse(boss, damage) {
+    const nowMs = now();
+    const nowSec = Math.floor(nowMs / 1000);
+    const schedule = resolveSchedule(nowMs);
+    const day = Number(schedule.refreshDay || dayIndex(nowMs));
+    const dmgBig = BigInt(Math.max(1, Math.floor(Number(damage) || 1)));
+    return store.inspect(db => {
+      ensureTables(db);
+      const roleId = store.read().state.roleId;
+      const state = readState(db, roleId);
+      const maxAtk = Math.max(1, Number(constant.atk_n ?? 1));
+      const sameDay = Number(state.atkDay ?? 0) === day;
+      const curAtk = sameDay ? Number(state.atkCount ?? 0) : 0;
+      const { total, order } = dailyTotal(db, day, boss);
+      const isEffectAtk = total < BigInt(String(boss.base_hp ?? 0)) && curAtk < maxAtk;
+      const prevMax = BigInt(String(state.maxDamage ?? '0'));
+      const prevHist = BigInt(String(state.historyMaxDamage ?? state.maxDamage ?? '0'));
+      const nextMax = dmgBig > prevMax ? dmgBig : prevMax;
+      const nextHist = nextMax > prevHist ? nextMax : prevHist;
+      const idx = order.findIndex(r => r.roleId === String(roleId));
+      return {
+        max_damage: nextMax.toString(),
+        rank: idx >= 0 ? idx + 1 : 1,
+        atk_count: { count: isEffectAtk ? curAtk + 1 : curAtk, time: String(nowSec) },
+        res: { changes: [], is_overflow: false },
+        is_effect_atk: isEffectAtk,
+        history_max_damage: nextHist.toString()
+      };
+    });
+  }
+
+  function recordFight({ boss, damage }) {
+    const amount = Math.max(1, Math.floor(Number(damage) || 1));
+    const dmgBig = BigInt(amount);
+    const nowMs = now();
+    const nowSec = Math.floor(nowMs / 1000);
+    const schedule = resolveSchedule(nowMs);
+    const day = Number(schedule.refreshDay || dayIndex(nowMs));
+    return store.transaction((model, db) => {
+      ensureTables(db);
+      const roleId = model.state.roleId;
+      const state = readState(db, roleId);
+      const maxAtk = Math.max(1, Number(constant.atk_n ?? 1));
+      const sameDay = Number(state.atkDay ?? 0) === day;
+      let curAtk = sameDay ? Number(state.atkCount ?? 0) : 0;
+      const beforeRaid = dailyTotal(db, day, boss);
+      const maxHp = BigInt(String(boss.base_hp ?? 0));
+      const isEffectAtk = beforeRaid.total < maxHp && curAtk < maxAtk;
+
+      let changes = [];
+      if (isEffectAtk) {
+        const existing = db.prepare('SELECT damage FROM world_boss_daily WHERE day_index=? AND boss_tid=? AND role_id=?')
+          .get(day, Number(boss.tid), Number(roleId));
+        const nextTotal = BigInt(String(existing?.damage ?? '0')) + dmgBig;
+        db.prepare(`INSERT INTO world_boss_daily(day_index,boss_tid,role_id,damage) VALUES(?,?,?,?)
+          ON CONFLICT(day_index,boss_tid,role_id) DO UPDATE SET damage=excluded.damage`)
+          .run(day, Number(boss.tid), Number(roleId), nextTotal.toString());
+        const afterRaid = dailyTotal(db, day, boss);
+        if (afterRaid.total >= maxHp) {
+          db.prepare(`INSERT OR IGNORE INTO world_boss_kills(day_index,boss_tid,role_id,damage,created_at) VALUES(?,?,?,?,?)`)
+            .run(day, Number(boss.tid), Number(roleId), nextTotal.toString(), new Date(nowMs).toISOString());
+          log({ event: 'world_boss_kill_recorded', day, bossTid: Number(boss.tid), roleId: String(roleId) });
+        }
+        const awards = pairs(boss.alive_award, 'World boss alive reward');
+        if (awards.length) {
+          const granted = grantResources(model, awards, resourceTables(), { codec });
+          changes = granted.changes;
+        }
+        curAtk += 1;
+      }
+
+      const prevMax = BigInt(String(state.maxDamage ?? '0'));
+      const prevHist = BigInt(String(state.historyMaxDamage ?? state.maxDamage ?? '0'));
+      const nextMax = dmgBig > prevMax ? dmgBig : prevMax;
+      const nextHist = nextMax > prevHist ? nextMax : prevHist;
+      state.atkDay = day;
+      state.atkCount = curAtk;
+      state.atkTime = nowSec;
+      state.maxDamage = nextMax.toString();
+      state.historyMaxDamage = nextHist.toString();
+      state.periodFightTimes = Number(state.periodFightTimes ?? 0) + 1;
+      state.lastAtkTime = nowSec;
+      writeState(db, roleId, state, nowMs);
+      if (Number(serverOpenedAt) > 0 || Number(bossTid) > 0) synchronizeModel(model, db);
+
+      const { order } = dailyTotal(db, day, boss);
+      const idx = order.findIndex(r => r.roleId === String(roleId));
+      const rank = idx >= 0 ? idx + 1 : 1;
+      const payload = {
+        max_damage: nextMax.toString(),
+        rank,
+        atk_count: { count: curAtk, time: String(nowSec) },
+        res: { changes, is_overflow: false },
+        is_effect_atk: isEffectAtk,
+        history_max_damage: nextHist.toString()
+      };
+      log({ event: 'world_boss_fight_committed', day, bossTid: Number(boss.tid), damage: amount, isEffectAtk, rank, changes: changes.length });
+      return {
+        value: { ...payload, isEffectAtk, changes },
+        data: codec.pack('pb_world_boss_atk_back', payload)
+      };
+    });
+  }
+
   function supports(type) { return SUPPORTED.includes(Number(type)); }
 
   async function execute(type, input) {
@@ -457,6 +562,8 @@ export function createWorldBossService({
     supports,
     execute,
     recordDamage,
+    recordFight,
+    previewFightResponse,
     enterMap,
     leaveMap,
     receive,

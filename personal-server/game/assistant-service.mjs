@@ -80,7 +80,7 @@ function toPbFunc(row) {
   };
 }
 
-export function createAssistantService({ store, codec, tables, now = Date.now, logger = () => {} }) {
+export function createAssistantService({ store, codec, tables, customHandlers = {}, now = Date.now, logger = () => {} }) {
   const log = event => { try { logger(event); } catch {} };
 
   function readState(modules) {
@@ -181,13 +181,18 @@ export function createAssistantService({ store, codec, tables, now = Date.now, l
     const funcCfg = tables.funcs.get(tid);
     if (!funcCfg) fail(1, `Unknown assistant func tid: ${tid}`);
 
-    if (funcCfg.needCustomized) {
+    const customHandler = customHandlers?.[tid] ?? null;
+    if (funcCfg.needCustomized && !customHandler) {
       log({ event: 'assistant_do_command_unsupported_custom', tid, luaModule: funcCfg.luaModule });
       fail(5, `Assistant customized module ${tid} (${funcCfg.luaModule || 'unknown'}) is not implemented on the local server`);
     }
 
     const nowSec = Math.floor(Number(now()) / 1000);
     const currentDay = gameDayIndex(nowSec);
+    let funcToClient = Buffer.alloc(0);
+    if (customHandler) {
+      funcToClient = customHandler({ tid, request, funcCfg, nowSec }) ?? Buffer.alloc(0);
+    }
     const result = store.transaction(model => {
       const modules = new Map(model.state.modules.value);
       const state = readState(modules);
@@ -209,7 +214,7 @@ export function createAssistantService({ store, codec, tables, now = Date.now, l
       writeState(model, modules, state);
       const value = {
         count_data: nextCountData,
-        func_to_client: Buffer.alloc(0)
+        func_to_client: funcToClient
       };
       return {
         value,

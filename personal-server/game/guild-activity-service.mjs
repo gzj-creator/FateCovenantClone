@@ -1,6 +1,10 @@
 import { GameError } from './hero-progression.mjs';
 import { rawBinary } from '../protocol/game-codec.mjs';
 import { serverDayNumber } from './activity-calendar.mjs';
+import { rawBitBlock } from './bit-block.mjs';
+import { grantResources } from './resources.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { readGuildRedEnvelopeTables } from '../config/guild-red-envelope-tables.mjs';
 
 // E1 guild activity commands:
 //   GuildRedEnvelopeCmd  83101-83108
@@ -76,6 +80,9 @@ const GUILD_MODULE_ID = 24;
 // four binaries in the order below. MainHouseForm calls GetRealTimeMap during
 // the guide-to-home transition, so this module must be present even when the
 // activity gate is closed.
+export const GUILD_RED_ENVELOPE_LOGIN_MODULE_ID = 24037;
+export const GUILD_TRIAL_LOGIN_MODULE_ID = 24039;
+export const GUILD_RACING_LOGIN_MODULE_ID = 24041;
 export const GUILD_WAR_LOGIN_MODULE_ID = 24047;
 export const GUILD_EXPLORE_LOGIN_MODULE_ID = 24045;
 export const GUILD_EXPLORE_TRIAL_LOGIN_MODULE_ID = 24048;
@@ -103,6 +110,21 @@ CREATE TABLE IF NOT EXISTS guild_activity_events (
 );
 CREATE INDEX IF NOT EXISTS guild_activity_events_idx
   ON guild_activity_events(guild_id,scope,kind,event_id DESC);
+CREATE TABLE IF NOT EXISTS guild_red_envelopes (
+  envelope_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  guild_id INTEGER NOT NULL,
+  tid INTEGER NOT NULL,
+  sender_role_id INTEGER NOT NULL,
+  end_time INTEGER NOT NULL,
+  extra_hex TEXT NOT NULL DEFAULT '',
+  total_gold INTEGER NOT NULL,
+  total_num INTEGER NOT NULL,
+  claims_json TEXT NOT NULL DEFAULT '[]',
+  finished INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS guild_red_envelopes_guild_idx
+  ON guild_red_envelopes(guild_id,finished,envelope_id DESC);
 `;
 
 function fail(code, message) {
@@ -130,11 +152,14 @@ export function createGuildActivityService({
   store,
   codec,
   serverOpenedAt,
+  gameTables = null,
+  redEnvelopeTables = readGuildRedEnvelopeTables(),
   now = Date.now,
   logger = () => {}
 }) {
   if (!store?.transaction || !store?.inspect) throw new Error('Guild activity store is unavailable');
   const openedAt = serverOpenedAt ?? store.serverOpenedAt;
+  const resourceTables = () => gameTables ?? readGameTables();
   const log = event => { try { logger(event); } catch {} };
   store.inspect(db => db.exec(SCHEMA));
 
@@ -209,35 +234,326 @@ export function createGuildActivityService({
   }
 
   const emptyRes = () => ({ changes: [] });
+  const DIAMOND_TID = 101500;
+  const RED_ENVELOPE_TYPE_BIG = 2;
 
-  // GuildRedEnvelopeTable (envelope tid, amount, split rules) is not extracted, so
-  // envelopes can neither be created nor paid out; the reads below are truthful
-  // projections of the (empty) local envelope board.
+  function normalizeTidList(input) {
+    if (input === null || input === undefined) return [];
+    if (typeof input === 'number') return Number.isSafeInteger(input) && input > 0 ? [input] : [];
+    if (typeof input === 'string') {
+      return [...input].map(ch => ch.charCodeAt(0)).filter(n => Number.isSafeInteger(n) && n > 0);
+    }
+    if (Buffer.isBuffer(input) || input instanceof Uint8Array) {
+      return [...input].filter(n => Number.isSafeInteger(n) && n > 0);
+    }
+    if (Array.isArray(input)) {
+      return input.flatMap(entry => normalizeTidList(entry));
+    }
+    if (typeof input === 'object') {
+      if (Array.isArray(input.value) || typeof input.value === 'string' || typeof input.value === 'number' || Buffer.isBuffer(input.value)) {
+        return normalizeTidList(input.value);
+      }
+      if (input.tid !== undefined) return normalizeTidList(input.tid);
+    }
+    return [];
+  }
+
+  function defaultRedEnvelopeRoleState() {
+    return {
+      createdTids: [],
+      inactive: [],
+      createEndTimes: [],
+      fetchCount: { count: 0, day: 0, time: 0 },
+      fetchGoldCount: { count: 0, day: 0, time: 0 },
+      typeFetch: {},
+      thanksCount: { count: 0, day: 0, time: 0 },
+      fetchJoin: 0,
+      bigEnvelopeCount: 0
+    };
+  }
+
+  function readRedEnvelopeRoleState(db, guildId, roleId) {
+    const raw = getState(db, guildId, roleId, 'red_envelope', 'role') ?? {};
+    const state = { ...defaultRedEnvelopeRoleState(), ...raw };
+    const currentDay = today();
+    const nowSec = nowSeconds();
+    const normalizeFlush = entry => {
+      if (!entry || Number(entry.day ?? 0) !== currentDay) {
+        return { count: 0, day: currentDay, time: nowSec };
+      }
+      return { count: Number(entry.count ?? 0), day: currentDay, time: Number(entry.time ?? nowSec) };
+    };
+    state.fetchCount = normalizeFlush(state.fetchCount);
+    state.fetchGoldCount = normalizeFlush(state.fetchGoldCount);
+    state.thanksCount = normalizeFlush(state.thanksCount);
+    const normalizedTypeFetch = {};
+    for (const [typeKey, entry] of Object.entries(state.typeFetch ?? {})) {
+      const next = normalizeFlush(entry);
+      if (next.count > 0) normalizedTypeFetch[typeKey] = next;
+    }
+    state.typeFetch = normalizedTypeFetch;
+    state.createdTids = Array.isArray(state.createdTids) ? state.createdTids.map(Number).filter(n => n > 0) : [];
+    state.inactive = Array.isArray(state.inactive)
+      ? state.inactive.filter(item => Number(item?.tid ?? 0) > 0 && Number(item?.end_time ?? 0) > nowSec)
+      : [];
+    state.createEndTimes = Array.isArray(state.createEndTimes)
+      ? state.createEndTimes.filter(item => Number(item?.tid ?? 0) > 0 && Number(item?.end_time ?? 0) > nowSec)
+      : [];
+    state.fetchJoin = Number(state.fetchJoin ?? 0) ? 1 : 0;
+    state.bigEnvelopeCount = Number(state.bigEnvelopeCount ?? 0);
+    return state;
+  }
+
+  function roleRedEnvelopePb(state) {
+    return {
+      fetch_count: { count: Number(state.fetchCount.count ?? 0), flush_time: Number(state.fetchCount.time ?? nowSeconds()) },
+      fetch_gold_count: { count: Number(state.fetchGoldCount.count ?? 0), flush_time: Number(state.fetchGoldCount.time ?? nowSeconds()) },
+      created_envelope: rawBitBlock(state.createdTids),
+      inactive_envelope: state.inactive.map(item => ({
+        tid: Number(item.tid),
+        end_time: Number(item.end_time),
+        extra: item.extra_hex ? Buffer.from(item.extra_hex, 'hex') : Buffer.alloc(0)
+      })),
+      create_end_times: state.createEndTimes.map(item => ({
+        tid: Number(item.tid),
+        end_time: Number(item.end_time),
+        extra: item.extra_hex ? Buffer.from(item.extra_hex, 'hex') : Buffer.alloc(0)
+      })),
+      type_fetch_list: Object.entries(state.typeFetch ?? {}).map(([typeKey, entry]) => ({
+        type: Number(typeKey),
+        count: { count: Number(entry.count ?? 0), flush_time: Number(entry.time ?? nowSeconds()) }
+      })),
+      thanks_count: { count: Number(state.thanksCount.count ?? 0), flush_time: Number(state.thanksCount.time ?? nowSeconds()) },
+      fetch_join: Number(state.fetchJoin ?? 0),
+      big_envelope_count: Number(state.bigEnvelopeCount ?? 0)
+    };
+  }
+
+  function envelopeRowToPb(row) {
+    let claims = [];
+    try {
+      const parsed = JSON.parse(row.claims_json || '[]');
+      if (Array.isArray(parsed)) claims = parsed;
+    } catch {
+      claims = [];
+    }
+    return {
+      id: Number(row.envelope_id),
+      tid: Number(row.tid),
+      end_time: Number(row.end_time ?? 0),
+      sender_role_id: String(row.sender_role_id),
+      role_id: claims.map(entry => String(entry.roleId)),
+      gold: claims.map(entry => Number(entry.gold ?? 0)),
+      extra: row.extra_hex ? Buffer.from(row.extra_hex, 'hex') : Buffer.alloc(0)
+    };
+  }
+
+  function computeEnvelopeShare(row, cfg, claims) {
+    const claimedGold = claims.reduce((sum, entry) => sum + Number(entry.gold ?? 0), 0);
+    const remainingGold = Math.max(1, Number(row.total_gold ?? 0) - claimedGold);
+    const totalNum = Math.max(1, Number(row.total_num ?? cfg?.num ?? 1));
+    const remainingNum = Math.max(1, totalNum - claims.length);
+    if (remainingNum <= 1) return remainingGold;
+    const guaranteed = Math.max(1, Math.min(Number(cfg?.guaranteed_gold ?? 1), Math.floor(remainingGold / remainingNum)));
+    const maxShare = Math.max(guaranteed, remainingGold - (remainingNum - 1));
+    const average = Math.max(guaranteed, Math.floor(remainingGold / remainingNum));
+    return Math.min(maxShare, average);
+  }
+
+  function buildRedEnvelopeLoginPayload(db, model) {
+    const guildId = model ? guildIdFor(model, db) : 0;
+    const actor = model ? Number(actorOf(model)) : 0;
+    const roleState = actor > 0 ? readRedEnvelopeRoleState(db, guildId, actor) : defaultRedEnvelopeRoleState();
+    const activeRows = guildId > 0
+      ? db.prepare('SELECT * FROM guild_red_envelopes WHERE guild_id=? AND finished=0 ORDER BY envelope_id DESC LIMIT 100').all(guildId)
+      : [];
+    return codec.pack('pb_client_red_envelope_login', {
+      info: roleRedEnvelopePb(roleState),
+      active_red_envelopes: activeRows.map(envelopeRowToPb),
+      chat_list: { chat_list: [] }
+    });
+  }
+
   function redEnvelope(model, db, command, input) {
     const guildId = guildIdFor(model, db);
     const actor = Number(actorOf(model));
+    const constRow = redEnvelopeTables.constRow;
+    const nowSec = nowSeconds();
     switch (command) {
-      case 83103:
-        return { data: pack('pb_guild_red_envelope_get_data_rsp', { inactive_envelope: [], fetched_red_envelopes: [] }), value: { guildId, envelopes: 0 } };
+      case 83104: {
+        const tids = [...new Set(normalizeTidList(input))];
+        if (!tids.length) fail(CODE_INVALID, 'Red envelope tid list is empty');
+        const state = readRedEnvelopeRoleState(db, guildId, actor);
+        const createdSet = new Set(state.createdTids);
+        const createdNow = [];
+        for (const tid of tids) {
+          const cfg = redEnvelopeTables.envelopes.get(tid);
+          if (!cfg) fail(CODE_INVALID, `Unknown red envelope tid ${tid}`);
+          if (createdSet.has(tid)) continue;
+          createdSet.add(tid);
+          const ttl = Number(cfg.expire ?? 0) > 0 ? Number(cfg.expire) : Number(constRow.inactive_resident ?? 172800);
+          const endTime = nowSec + ttl;
+          state.inactive.push({ tid, end_time: endTime, extra_hex: '' });
+          if (Number(cfg.expire ?? 0) > 0) {
+            state.createEndTimes.push({ tid, end_time: endTime, extra_hex: '' });
+          }
+          createdNow.push(tid);
+        }
+        state.createdTids = [...createdSet].sort((a, b) => a - b);
+        setState(db, guildId, actor, 'red_envelope', 'role', state);
+        if (createdNow.length) {
+          recordEvent(db, guildId, actor, 'red_envelope', 'create', { tids: createdNow });
+        }
+        const info = roleRedEnvelopePb(state);
+        return { data: pack('pb_role_guild_red_envelope', info), value: { guildId, created: createdNow, totalCreated: state.createdTids.length } };
+      }
+      case 83102: {
+        if (guildId <= 0) fail(CODE_INVALID, 'Join a guild before sending red envelopes');
+        const tids = normalizeTidList(input);
+        if (!tids.length) fail(CODE_INVALID, 'Invalid red envelope tid');
+        const tid = tids[0];
+        const cfg = redEnvelopeTables.envelopes.get(tid);
+        if (!cfg) fail(CODE_INVALID, `Unknown red envelope tid ${tid}`);
+        const state = readRedEnvelopeRoleState(db, guildId, actor);
+        const idx = state.inactive.findIndex(item => Number(item.tid) === tid);
+        if (idx === -1) fail(CODE_INVALID, `Red envelope ${tid} is not available to send`);
+        const [removed] = state.inactive.splice(idx, 1);
+        const totalGold = Math.max(1, Number(cfg.total_gold ?? 100));
+        const totalNum = Math.max(1, Number(cfg.num ?? 10));
+        const endTime = nowSec + Number(constRow.inactive_resident ?? 172800);
+        const inserted = db.prepare(`INSERT INTO guild_red_envelopes(guild_id,tid,sender_role_id,end_time,extra_hex,total_gold,total_num,claims_json,finished,created_at)
+          VALUES (?,?,?,?,?,?,?,'[]',0,?)`)
+          .run(guildId, tid, actor, endTime, String(removed.extra_hex ?? ''), totalGold, totalNum, isoNow());
+        const envelopeId = Number(inserted.lastInsertRowid);
+        setState(db, guildId, actor, 'red_envelope', 'role', state);
+        recordEvent(db, guildId, actor, 'red_envelope', 'send', { id: envelopeId, tid, totalGold, day: today() });
+        return { data: Buffer.alloc(0), value: { guildId, id: envelopeId, tid, totalGold, totalNum } };
+      }
+      case 83101: {
+        if (guildId <= 0) fail(CODE_INVALID, 'Join a guild before claiming red envelopes');
+        const envelopeId = numeric(input?.id, 'red envelope id', { min: 1 });
+        const row = db.prepare('SELECT * FROM guild_red_envelopes WHERE envelope_id=? AND guild_id=?').get(envelopeId, guildId);
+        if (!row) fail(CODE_INVALID, `Red envelope ${envelopeId} not found`);
+        const cfg = redEnvelopeTables.envelopes.get(Number(row.tid));
+        if (!cfg) fail(CODE_UNAVAILABLE, `Red envelope configuration missing for tid ${row.tid}`);
+        let claims = [];
+        try {
+          const parsed = JSON.parse(row.claims_json || '[]');
+          if (Array.isArray(parsed)) claims = parsed;
+        } catch {
+          claims = [];
+        }
+        if (Number(row.finished) || claims.length >= Number(row.total_num)) {
+          fail(305, 'Red envelope is already finished');
+        }
+        if (claims.some(entry => String(entry.roleId) === String(actor))) {
+          fail(310, 'Red envelope already claimed');
+        }
+        const state = readRedEnvelopeRoleState(db, guildId, actor);
+        const dailyLimit = Number(constRow.receive_count ?? 50);
+        if (dailyLimit > 0 && state.fetchCount.count >= dailyLimit) {
+          fail(305, 'Daily red envelope receive limit reached');
+        }
+        const envType = Number(cfg.red_envelope_type ?? 1);
+        const typeCfg = redEnvelopeTables.types.get(envType);
+        const typeDayLimit = Number(typeCfg?.day_limit ?? 0);
+        const currentTypeEntry = state.typeFetch[String(envType)] ?? { count: 0, day: today(), time: nowSec };
+        if (typeDayLimit > 0 && currentTypeEntry.count >= typeDayLimit) {
+          fail(305, 'Daily red envelope type limit reached');
+        }
+        const gold = computeEnvelopeShare(row, cfg, claims);
+        const granted = grantResources(model, [[DIAMOND_TID, gold]], resourceTables(), { codec });
+        claims.push({ roleId: String(actor), gold });
+        const finished = claims.length >= Number(row.total_num) ? 1 : 0;
+        const endTime = finished ? nowSec : Number(row.end_time);
+        db.prepare('UPDATE guild_red_envelopes SET claims_json=?,finished=?,end_time=? WHERE envelope_id=?')
+          .run(JSON.stringify(claims), finished, endTime, envelopeId);
+        state.fetchCount = { count: state.fetchCount.count + 1, day: today(), time: nowSec };
+        state.fetchGoldCount = { count: state.fetchGoldCount.count + gold, day: today(), time: nowSec };
+        if (typeDayLimit > 0) {
+          state.typeFetch[String(envType)] = { count: currentTypeEntry.count + 1, day: today(), time: nowSec };
+        }
+        if (envType === RED_ENVELOPE_TYPE_BIG) {
+          state.bigEnvelopeCount += 1;
+        }
+        setState(db, guildId, actor, 'red_envelope', 'role', state);
+        recordEvent(db, guildId, actor, 'red_envelope', 'fetch', { id: envelopeId, tid: Number(row.tid), gold });
+        const updatedRow = { ...row, claims_json: JSON.stringify(claims), finished, end_time: endTime };
+        const rsp = {
+          envelope: envelopeRowToPb(updatedRow),
+          res_changes: { changes: granted.changes, is_overflow: false },
+          fetch_gold_count: { count: state.fetchGoldCount.count, flush_time: Number(state.fetchGoldCount.time) }
+        };
+        return { data: pack('pb_guild_red_envelope_fetch_rsp', rsp), value: { guildId, id: envelopeId, tid: Number(row.tid), gold, finished: Boolean(finished) } };
+      }
+      case 83103: {
+        const stateRows = guildId > 0
+          ? db.prepare("SELECT role_id, value_json FROM guild_activity_state WHERE guild_id=? AND scope='red_envelope' AND key='role'").all(guildId)
+          : [];
+        const inactiveEnvelope = [];
+        for (const item of stateRows) {
+          let parsed = null;
+          try { parsed = JSON.parse(item.value_json); } catch { parsed = null; }
+          const pending = Array.isArray(parsed?.inactive)
+            ? parsed.inactive.filter(e => Number(e?.tid ?? 0) > 0 && Number(e?.end_time ?? 0) > nowSec)
+            : [];
+          if (pending.length) {
+            inactiveEnvelope.push({
+              role_id: String(item.role_id),
+              envelope: pending.map(e => ({
+                tid: Number(e.tid),
+                end_time: Number(e.end_time),
+                extra: e.extra_hex ? Buffer.from(e.extra_hex, 'hex') : Buffer.alloc(0)
+              }))
+            });
+          }
+        }
+        const fetchedRows = guildId > 0
+          ? db.prepare('SELECT * FROM guild_red_envelopes WHERE guild_id=? AND finished=1 ORDER BY envelope_id DESC LIMIT 50').all(guildId)
+          : [];
+        return {
+          data: pack('pb_guild_red_envelope_get_data_rsp', {
+            inactive_envelope: inactiveEnvelope,
+            fetched_red_envelopes: fetchedRows.map(envelopeRowToPb)
+          }),
+          value: { guildId, inactiveRoles: inactiveEnvelope.length, envelopes: fetchedRows.length }
+        };
+      }
       case 83107: {
-        const rows = db.prepare(`SELECT role_id, COUNT(*) AS cnt FROM guild_activity_events
-          WHERE guild_id=? AND scope='red_envelope' GROUP BY role_id ORDER BY cnt DESC, role_id ASC LIMIT 100`).all(guildId);
+        const rows = db.prepare(`SELECT sender_role_id AS role_id, SUM(total_gold) AS total_gold, COUNT(*) AS cnt
+          FROM guild_red_envelopes WHERE guild_id=? GROUP BY sender_role_id ORDER BY total_gold DESC, role_id ASC LIMIT 100`).all(guildId);
         const rankList = rows.map(row => ({
           role_id: String(row.role_id),
-          value: String(row.cnt)
+          rank_val: Number(row.total_gold ?? 0),
+          day_gold: String(row.total_gold ?? 0),
+          flush_stamp: String(nowSec),
+          last_day_gold: '0'
         }));
         return { data: pack('pb_guild_red_envelope_rank_list', { rank_list: rankList }), value: { guildId, ranks: rankList.length } };
       }
       case 83106: {
         const id = numeric(input?.id ?? (Array.isArray(input) ? input[0] : input), 'red envelope id', { min: 1 });
+        const state = readRedEnvelopeRoleState(db, guildId, actor);
+        const maxThanks = Number(constRow.day_thanks_count ?? 100);
+        let changes = [];
+        if (state.thanksCount.count < maxThanks) {
+          const awards = Array.isArray(constRow.thanks_award) ? constRow.thanks_award : [];
+          if (awards.length) {
+            const granted = grantResources(model, awards, resourceTables(), { codec });
+            changes = granted.changes;
+          }
+          state.thanksCount = { count: state.thanksCount.count + 1, day: today(), time: nowSec };
+          setState(db, guildId, actor, 'red_envelope', 'role', state);
+        }
         recordEvent(db, guildId, actor, 'red_envelope', 'thanks', { id });
-        return { data: pack('pb_res_to_client', emptyRes()), value: { guildId, id, thanks: true } };
+        return { data: pack('pb_res_to_client', { changes, is_overflow: false }), value: { guildId, id, thanks: true, changes: changes.length } };
       }
       case 83108: {
-        const current = getState(db, guildId, actor, 'red_envelope', 'fetch_join') ?? { count: 0 };
-        setState(db, guildId, actor, 'red_envelope', 'fetch_join', { count: Number(current.count ?? 0) + 1, day: today() });
+        const state = readRedEnvelopeRoleState(db, guildId, actor);
+        state.fetchJoin = 1;
+        setState(db, guildId, actor, 'red_envelope', 'role', state);
         recordEvent(db, guildId, actor, 'red_envelope', 'fetch_join', {});
-        return { data: pack('pb_res_to_client', emptyRes()), value: { guildId, fetchJoin: Number(current.count ?? 0) + 1 } };
+        return { data: pack('pb_res_to_client', emptyRes()), value: { guildId, fetchJoin: 1 } };
       }
       default:
         fail(CODE_UNAVAILABLE, 'Guild activity command is not implemented');
@@ -479,9 +795,6 @@ export function createGuildActivityService({
   // extracted in this workspace. They answer with an explicit business error and
   // are listed as gaps in agent/workflow/gameplay-completion/BLOCK-E1.
   const GAPS = new Map([
-    [83101, 'GuildRedEnvelopeTable amounts are not extracted'],
-    [83102, 'GuildRedEnvelopeTable amounts are not extracted'],
-    [83104, 'GuildRedEnvelopeTable amounts are not extracted'],
     [83105, 'pb_guild_red_envelope_fetch_log schema is absent from the shipped protobuf assets'],
     [83405, 'GuildTrialTable pass award rows are not extracted'],
     [83406, 'GuildTrialTable box award rows are not extracted'],
@@ -581,26 +894,84 @@ export function createGuildActivityService({
       explore_shop_bin: codec.pack('pb_guild_explore_shop', { next_reset_time: '1' }),
       explore_pre_person: codec.pack('pb_guild_explore_pre_person', { state: 2 })
     });
+    const trialRefreshTime = String(nowSeconds());
+    let redEnvelopeLogin = null;
+    try {
+      const model = store.read();
+      redEnvelopeLogin = store.inspect(db => buildRedEnvelopeLoginPayload(db, model));
+    } catch {
+      redEnvelopeLogin = store.inspect(db => buildRedEnvelopeLoginPayload(db, null));
+    }
     return new Map([
-      [GUILD_EXPLORE_LOGIN_MODULE_ID, [explore]],
+      // GuildRedEnvelopeMgr.LoginParse(isReconnect, bin) passes arg1 directly
+      // to Codec.DecodePB("pb_client_red_envelope_login", bin) (single binary).
+      [GUILD_RED_ENVELOPE_LOGIN_MODULE_ID, redEnvelopeLogin],
+      // GuildTrialMgr.LoginParse(isReconnect, data) calls RefreshByBinL(data)
+      // which decodes data[1..3] as pb_guild_trial_s, pb_guild_trial_g and
+      // pb_guild_trial_r. AssistantGuildTrial / AssistantGuildTrialGive read
+      // roleData directly without nil-guarding when GuildMgr.IsJoinGuild() is
+      // true, and SetAwardRedDot indexes GuildTrialTable.MonGroup(group).
+      [GUILD_TRIAL_LOGIN_MODULE_ID, [
+        codec.pack('pb_guild_trial_s', {
+          cycle_th: 1,
+          refresh_time: trialRefreshTime,
+          mon: { camp: 1, group_tid_list: [1] }
+        }),
+        codec.pack('pb_guild_trial_g', {
+          play_level: 1,
+          last_cycle_play_level: 0,
+          mon_group: { group: 1, mon_list: [] },
+          box_lv_list: [],
+          score: '0',
+          notice: '',
+          report_list: []
+        }),
+        codec.pack('pb_guild_trial_r', {
+          refresh_time: trialRefreshTime,
+          fight_times: 0,
+          helped_list: [],
+          help_times: 0,
+          level_gain: emptyTaskBits,
+          box_list: [],
+          score: '0',
+          help_log_list: [],
+          defeat_mon_list: [],
+          cost_free_times: 0
+        })
+      ]],
+      // GuildRacingMgr.LoginParse(isReconnect, bin) decodes arg1 directly as
+      // pb_guild_racing_login (single binary).
+      [GUILD_RACING_LOGIN_MODULE_ID, codec.pack('pb_guild_racing_login', {
+        is_arrive: false,
+        award_tid: 0,
+        score_mark: false
+      })],
+      // GuildExploreMgr.LoginParse(isReconnect, bin) passes arg1 directly to
+      // Codec.DecodePB("pb_guild_explore_login", bin), NOT bin[1]. Wrapping in
+      // an array makes LoginParse fail and leaves GuildExploreMapPreData
+      // unfinished (state != 2), causing Dragon Land entry to enter pre-map
+      // and black-screen after GuildExploreCutToScene.
+      [GUILD_EXPLORE_LOGIN_MODULE_ID, explore],
+      // GuildExploreTrialMgr.LoginParse indexes data[1] and data[2].
       [GUILD_EXPLORE_TRIAL_LOGIN_MODULE_ID, [
         codec.pack('pb_guild_explore_trial', { end_time: '1' }),
         codec.pack('pb_guild_explore_trial_person', { atk_info: {}, receive_list: [] })
       ]],
+      // GuildVoteMgr.LoginParse indexes data[1].
       [GUILD_VOTE_LOGIN_MODULE_ID, [
         codec.pack('pb_guild_vote_list', { vote_list: [] })
       ]],
-      [GUILD_EXPEDITION_LOGIN_MODULE_ID, [
-        codec.pack('pb_guild_expedition_login', {
-          server_info: {
-            version: '1',
-            version_start_time: '1',
-            version_end_time: '1'
-          },
-          role_info: {},
-          guild_info: {}
-        })
-      ]]
+      // GuildExpeditionMgr.LoginParse(isReconnect, bin) passes arg1 directly to
+      // Codec.DecodePB("pb_guild_expedition_login", bin), NOT bin[1].
+      [GUILD_EXPEDITION_LOGIN_MODULE_ID, codec.pack('pb_guild_expedition_login', {
+        server_info: {
+          version: '1',
+          version_start_time: '1',
+          version_end_time: '1'
+        },
+        role_info: {},
+        guild_info: {}
+      })]
     ]);
   }
 
