@@ -77,6 +77,7 @@
 - 圣器奖励的 `pb_res_change.new_bin` 需要能解出与模块 50 一致的 `pb_artifact`，用新号同连接的首次 `8001` 和其他圣器奖励入口覆盖。四柱引导恢复须同时核实 Award 11 账本、领取位和圣器存档，重登只补中间键 `206002`。 [G7](guide-light-touch-artifact-20261129.md)
 - `111` 成功回包须为 ETF 整数，空确认或布尔值不能替代；新手跳过只由 `112` 确认，服务端冻结档位、复核未通关，并原子写入进度和领取状态；用真实重登回包验证，禁止补写未取证的资源包。 [G8 / R15](tutorial-skip-popup-20261202.md)
 - 601 首获和 614 合成的 `pb_res_change` 必须用英雄本体 TID 触发 `HeroRes`，`extra` 是含英雄 PB 的 ETF 列表，不能挂在碎片变化上。重复抽取才转碎片；同连接用回包中的 UID 测 209，另测重登模块 10，不能用存档替代实时回包。[R3](recruit-squad-live-sync-20261118.md)
+- 客户端 `PetRes:ResChange` 与 `ElvesRes:ResChange` 在 `diff_num > 0` 时直接 `DecodePB("pb_pet"/"pb_elves", change.new_bin)` 注册到 `_ownPetDic`/`_ownElvesDic`，而在 **`diff_num <= 0`（含 `0`）时直接从字典和列表删除该本体**！`resources.mjs` 发放 `pet`/`elves` 首获必须带完整 `new_bin`（含 `quality`/`book_quality` 及 UR/SP `init_star=5`），重复获得必须按 `PetTable.Pet.chip`/`PetTable.Quality.convert_chip`（`30/40→60, 50→80, 60/70→100`，不在 `ItemTable.Chip` 中）与 `ItemTable.Chip` 转碎片并**严禁再发 `diff_num: '0'`**；同类 `elvesBead` 须逐颗发带 `pb_elves_bead` `new_bin` 的独立变更，`skin` 与 `fantasyEquip` 须在 `change.extra` 传 `pb_skin` / `pb_fantasy_equip`；任何 `mergeChanges` 均不得丢弃 `new_bin`/`extra`。[PL2](pet-elves-live-sync-20261208.md)
 - `snapshot_val` 按客户端 `CalcItemState` 的语义填写，不能把当前 `mission_id` 直接当快照值。[linear-task-snapshot.md](linear-task-snapshot.md)
 - 登录模块 90 在传输时是 ETF 列表，顺序为线性任务、普通组 `1201/1602/1202/9001`；SQLite 顺序不同。必须用非空 `receive_tid` 和各组位图验证真实重登回包，不能从全空抓包推断槽序或拿存储下标验回包。[LT1](main-linear-task-relogin-20261118.md)
 

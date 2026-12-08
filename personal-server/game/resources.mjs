@@ -468,22 +468,140 @@ function grantArtifact(model, modules, id, amount, gameTables, codec) {
   };
 }
 
+const PET_QUALITY_CONVERT_CHIP = new Map([
+  [30, 60],
+  [40, 60],
+  [50, 80],
+  [60, 100],
+  [70, 100]
+]);
+
+function petChipConversion(id, item, tables) {
+  const fromChipTable = pointItemChipConversion(id, tables);
+  if (fromChipTable) return fromChipTable;
+  // PetTable.Pet.chip is tid + 1 (res_type=14 PetChip); ItemTable.Chip does
+  // not list pet chips, while PetTable.Quality.convert_chip defines the
+  // duplicate-pet conversion pieces (30->60, 40->60, 50->80, 60->100, 70->100).
+  const chipTid = Number(id) + 1;
+  const chipItem = tables?.Item?.get?.(chipTid);
+  const chipType = chipItem ? tables?.Type?.get?.(Number(chipItem.type)) : null;
+  if (!chipItem || Number(chipType?.res_type) !== 14) return null;
+  const quality = Number(item?.quality ?? chipItem.quality ?? 0);
+  const piecesPerCopy = PET_QUALITY_CONVERT_CHIP.get(quality) ?? 0;
+  if (!(piecesPerCopy > 0)) return null;
+  return { chipTid, piecesPerCopy };
+}
+
+function defaultPetRecord(id, item) {
+  const quality = Number(item?.quality ?? 0) >= 30 ? Number(item.quality) : 30;
+  // PetTable.Pet.init_star: R/SR/SSR (30/40/50) start at 0, UR/SP (60/70) start at 5.
+  const star = quality >= 60 ? 5 : 0;
+  return {
+    tid: String(id),
+    star,
+    level: 1,
+    break_level: 0,
+    book_level: 0,
+    quality,
+    book_quality: quality,
+    is_mutant: false,
+    promote_lv: 0,
+    equip_items: [],
+    equips: []
+  };
+}
+
+function defaultElvesRecord(id, item) {
+  const quality = Number(item?.quality ?? 0) >= 30 ? Number(item.quality) : 30;
+  // ElvesTable.Elves.init_star: R/SR/SSR (30/40/50) start at 0, UR/SP (60/70) start at 5.
+  const star = quality >= 60 ? 5 : 0;
+  return {
+    tid: String(id),
+    star,
+    book_level: 0,
+    quality,
+    book_quality: quality,
+    is_mutant: false,
+    break_lv: 0,
+    talent_pages: [],
+    beads_slots: []
+  };
+}
+
+export function repairLegacyPetAndElvesInitStats(model, tables, codec = codecFor()) {
+  const modules = new Map(model?.state?.modules?.value ?? []);
+  const repairedPets = [];
+  const repairedElves = [];
+
+  const mod158 = modules.get(158)?.value?.[0];
+  if (mod158 && rawBinary(mod158).length) {
+    const data = codec.unpack('pb_pet_develop_data', rawBinary(mod158));
+    let dirty = false;
+    for (const pet of data.pets ?? []) {
+      const tid = Number(pet?.tid);
+      const item = tables?.Item?.get?.(tid);
+      if (!item) continue;
+      const baseQuality = Number(item.quality ?? 0) >= 30 ? Number(item.quality) : 30;
+      const initStar = baseQuality >= 60 ? 5 : 0;
+      const before = { quality: Number(pet.quality ?? 0), book_quality: Number(pet.book_quality ?? 0), star: Number(pet.star ?? 0) };
+      if (before.quality < baseQuality) { pet.quality = baseQuality; dirty = true; }
+      if (before.book_quality < baseQuality) { pet.book_quality = baseQuality; dirty = true; }
+      if (before.star < initStar) { pet.star = initStar; dirty = true; }
+      if (Number(pet.level ?? 0) < 1) { pet.level = 1; dirty = true; }
+      if (dirty && (pet.quality !== before.quality || pet.book_quality !== before.book_quality || pet.star !== before.star)) {
+        repairedPets.push({ tid, before, after: { quality: pet.quality, book_quality: pet.book_quality, star: pet.star } });
+      }
+    }
+    if (dirty) writeSerialized(modules, 158, 0, 'pb_pet_develop_data', data, codec);
+  }
+
+  const mod538 = modules.get(538);
+  if (mod538 && rawBinary(mod538).length) {
+    const data = codec.unpack('pb_elves_develop', rawBinary(mod538));
+    let dirty = false;
+    for (const elf of data.elves ?? []) {
+      const tid = Number(elf?.tid);
+      const item = tables?.Item?.get?.(tid);
+      if (!item) continue;
+      const baseQuality = Number(item.quality ?? 0) >= 30 ? Number(item.quality) : 30;
+      const initStar = baseQuality >= 60 ? 5 : 0;
+      const before = { quality: Number(elf.quality ?? 0), book_quality: Number(elf.book_quality ?? 0), star: Number(elf.star ?? 0) };
+      if (before.quality < baseQuality) { elf.quality = baseQuality; dirty = true; }
+      if (before.book_quality < baseQuality) { elf.book_quality = baseQuality; dirty = true; }
+      if (before.star < initStar) { elf.star = initStar; dirty = true; }
+      if (dirty && (elf.quality !== before.quality || elf.book_quality !== before.book_quality || elf.star !== before.star)) {
+        repairedElves.push({ tid, before, after: { quality: elf.quality, book_quality: elf.book_quality, star: elf.star } });
+      }
+    }
+    if (dirty) writeSerialized(modules, 538, null, 'pb_elves_develop', data, codec);
+  }
+
+  const changed = repairedPets.length > 0 || repairedElves.length > 0;
+  if (changed) model.state.modules.value = [...modules];
+  return { changed, repairedPets, repairedElves };
+}
+
 function grantSkin(modules, id, amount, codec) {
   const data = readSerialized(modules, 65, 0, 'pb_skin_info', { skin_list: [] }, codec);
   data.skin_list ??= [];
   let row = data.skin_list.find(entry => Number(entry.id) === id);
-  if (!row) { row = { id: String(id), num: 0 }; data.skin_list.push(row); }
+  if (!row) { row = { id: String(id), num: 0, increase_level: 0 }; data.skin_list.push(row); }
   row.num = Number(checkedQuantity(row.num, amount, INT32_MAX));
   writeSerialized(modules, 65, 0, 'pb_skin_info', data, codec);
-  return String(row.num);
+  // Client SkinRes:ResChange decodes `change.extra` as `pb_skin`.
+  return { newNum: String(row.num), extra: codec.pack('pb_skin', row) };
 }
 
 function grantUniqueEntity(modules, moduleId, index, schema, listField, id, fallback, codec, create) {
   const data = readSerialized(modules, moduleId, index, schema, fallback, codec);
   data[listField] ??= [];
-  if (!data[listField].some(entry => Number(entry.tid) === id)) data[listField].push(create(id));
+  let row = data[listField].find(entry => Number(entry.tid) === id);
+  if (!row) {
+    row = create(id);
+    data[listField].push(row);
+  }
   writeSerialized(modules, moduleId, index, schema, data, codec);
-  return String(data[listField].filter(entry => Number(entry.tid) === id).length);
+  return { newNum: String(data[listField].filter(entry => Number(entry.tid) === id).length), entity: row };
 }
 
 function grantTreasure(modules, id, amount, quality, codec) {
@@ -500,14 +618,26 @@ function grantTreasure(modules, id, amount, quality, codec) {
   return { newNum: String(card.chip_num ?? 1), newBin: codec.pack('pb_treasure_card', card) };
 }
 
-function grantFantasyEquip(modules, id, amount, codec) {
+function grantFantasyEquip(modules, id, amount, quality, codec) {
   const data = readSerialized(modules, 518, 0, 'pb_fantasy_equip_res', { equips: [], raw_equips: [] }, codec);
   data.raw_equips ??= [];
   let row = data.raw_equips.find(entry => Number(entry.tid) === id);
   if (!row) { row = { tid: id, num: 0 }; data.raw_equips.push(row); }
   row.num = Number(checkedQuantity(row.num, amount, INT32_MAX));
   writeSerialized(modules, 518, 0, 'pb_fantasy_equip_res', data, codec);
-  return String(row.num);
+  // Client FantasyEquipRes:ResChange decodes `change.extra` as `pb_fantasy_equip`.
+  const extra = codec.pack('pb_fantasy_equip', {
+    tid: String(id),
+    uid: '0',
+    level: '1',
+    star: '0',
+    star_node: '0',
+    break_level: '0',
+    quality: String(Number(quality ?? 0)),
+    bless: [],
+    level_exp: '0'
+  });
+  return { newNum: String(row.num), extra };
 }
 
 function grantElvesBead(modules, id, amount, codec) {
@@ -515,13 +645,16 @@ function grantElvesBead(modules, id, amount, codec) {
   data.elves_beads ??= [];
   let nextUid = BigInt(data.max_uid ?? 0);
   checkedQuantity(nextUid, amount);
+  const created = [];
   for (let index = 0; index < amount; index++) {
     nextUid += 1n;
-    data.elves_beads.push({ tid: String(id), uid: nextUid.toString(), level: 1 });
+    const bead = { tid: String(id), uid: nextUid.toString(), level: 1, star: 0, gulp_elves_beads: [] };
+    data.elves_beads.push(bead);
+    created.push(bead);
   }
   data.max_uid = nextUid.toString();
   writeSerialized(modules, 539, null, 'pb_elves_bead_data', data, codec);
-  return String(data.elves_beads.filter(entry => Number(entry.tid) === id).length);
+  return { newNum: String(data.elves_beads.filter(entry => Number(entry.tid) === id).length), created };
 }
 
 function grantHouseAssistant(modules, id, amount, codec) {
@@ -629,19 +762,33 @@ export function grantResources(model, awards, tables, options = {}) {
         for (const extraChange of result.extraChanges) changes.push(extraChange);
         continue;
       }
-      case 'skin': newNum = grantSkin(modules, id, amount, codec); break;
+      case 'skin': {
+        const result = grantSkin(modules, id, amount, codec);
+        newNum = result.newNum;
+        changeExtra = { extra: result.extra };
+        break;
+      }
       case 'pet': {
         const data = readSerialized(modules, 158, 0, 'pb_pet_develop_data', { pets: [], slots: [] }, codec);
         const alreadyOwned = (data.pets ?? []).some(entry => Number(entry.tid) === id);
-        newNum = grantUniqueEntity(modules, 158, 0, 'pb_pet_develop_data', 'pets', id,
-          { pets: [], slots: [] }, codec, tid => ({ tid: String(tid), level: 1 }));
+        const granted = grantUniqueEntity(modules, 158, 0, 'pb_pet_develop_data', 'pets', id,
+          { pets: [], slots: [] }, codec, tid => defaultPetRecord(tid, item));
+        newNum = granted.newNum;
         const extraCopies = alreadyOwned ? Number(amount) : Math.max(0, Number(amount) - 1);
-        const conversion = extraCopies > 0 ? pointItemChipConversion(id, tables) : null;
+        const conversion = extraCopies > 0 ? petChipConversion(id, item, tables) : null;
         const chipChange = conversion
           ? grantConvertedChips(model, modules, conversion.chipTid, extraCopies * conversion.piecesPerCopy, tables, codec)
           : null;
-        if (!alreadyOwned || !chipChange) {
-          changes.push({ tid: String(id), new_num: String(newNum), diff_num: alreadyOwned ? '0' : '1' });
+        // Client PetRes:ResChange decodes `change.new_bin` as `pb_pet` when
+        // diff_num > 0 and REMOVES the pet from `_ownPetDic`/`_ownPetList` when
+        // diff_num <= 0. Never emit diff_num='0' for an already-owned pet.
+        if (!alreadyOwned) {
+          changes.push({
+            tid: String(id),
+            new_num: String(newNum),
+            diff_num: '1',
+            new_bin: codec.pack('pb_pet', granted.entity)
+          });
         }
         if (chipChange) changes.push(chipChange);
         continue;
@@ -652,24 +799,50 @@ export function grantResources(model, awards, tables, options = {}) {
         changeExtra = { new_bin: result.newBin };
         break;
       }
-      case 'fantasyEquip': newNum = grantFantasyEquip(modules, id, amount, codec); break;
+      case 'fantasyEquip': {
+        const result = grantFantasyEquip(modules, id, amount, Number(item.quality ?? 0), codec);
+        newNum = result.newNum;
+        changeExtra = { extra: result.extra };
+        break;
+      }
       case 'elves': {
         const data = readSerialized(modules, 538, null, 'pb_elves_develop', { elves: [], help_slots: [] }, codec);
         const alreadyOwned = (data.elves ?? []).some(entry => Number(entry.tid) === id);
-        newNum = grantUniqueEntity(modules, 538, null, 'pb_elves_develop', 'elves', id,
-          { elves: [], help_slots: [] }, codec, tid => ({ tid: String(tid) }));
+        const granted = grantUniqueEntity(modules, 538, null, 'pb_elves_develop', 'elves', id,
+          { elves: [], help_slots: [] }, codec, tid => defaultElvesRecord(tid, item));
+        newNum = granted.newNum;
         const extraCopies = alreadyOwned ? Number(amount) : Math.max(0, Number(amount) - 1);
         const conversion = extraCopies > 0 ? pointItemChipConversion(id, tables) : null;
         const chipChange = conversion
           ? grantConvertedChips(model, modules, conversion.chipTid, extraCopies * conversion.piecesPerCopy, tables, codec)
           : null;
-        if (!alreadyOwned || !chipChange) {
-          changes.push({ tid: String(id), new_num: String(newNum), diff_num: alreadyOwned ? '0' : '1' });
+        // Client ElvesRes:ResChange decodes `change.new_bin` as `pb_elves` when
+        // diff_num > 0 and REMOVES the elf when diff_num <= 0.
+        if (!alreadyOwned) {
+          changes.push({
+            tid: String(id),
+            new_num: String(newNum),
+            diff_num: '1',
+            new_bin: codec.pack('pb_elves', granted.entity)
+          });
         }
         if (chipChange) changes.push(chipChange);
         continue;
       }
-      case 'elvesBead': newNum = grantElvesBead(modules, id, amount, codec); break;
+      case 'elvesBead': {
+        const result = grantElvesBead(modules, id, amount, codec);
+        // Client ElvesBeadRes:ResChange decodes each `change.new_bin` as a
+        // single `pb_elves_bead` keyed by `uid`, so emit one entry per bead.
+        for (const bead of result.created) {
+          changes.push({
+            tid: String(id),
+            new_num: String(result.newNum),
+            diff_num: '1',
+            new_bin: codec.pack('pb_elves_bead', bead)
+          });
+        }
+        continue;
+      }
       case 'houseAssistant': newNum = grantHouseAssistant(modules, id, amount, codec); break;
       default: throw new GameError(5, `Reward handler is invalid: ${handler.key}`);
     }

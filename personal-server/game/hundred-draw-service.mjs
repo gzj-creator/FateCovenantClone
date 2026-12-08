@@ -425,7 +425,7 @@ export function createHundredDrawService({
         }
         drawn += 1;
       }
-      const granted = grantResources(model, awards, tables);
+      const granted = grantResources(model, awards, tables, { codec });
       saveState(db, state, at);
       const changes = [...spent.changes, ...granted.changes];
       const value = { act_data: actData(state, config, db), res: { changes, is_overflow: false } };
@@ -461,7 +461,7 @@ export function createHundredDrawService({
         claimed.add(tid);
         if (Number(row.is_big_node) === 1) recordMarquee(db, roleId, actId, 102, 1, target, at);
       }
-      const granted = grantResources(model, awards, tables);
+      const granted = grantResources(model, awards, tables, { codec });
       state.received_process_tid_list_json = JSON.stringify([...claimed].sort((left, right) => left - right));
       saveState(db, state, at);
       const value = { act_data: actData(state, config, db), res: { changes: granted.changes, is_overflow: false } };
@@ -538,7 +538,7 @@ export function createHundredDrawService({
         awards.push(...awardsForParts(awardParts(row), config, target));
         claimed.add(tid);
       }
-      const granted = grantResources(model, awards, tables);
+      const granted = grantResources(model, awards, tables, { codec });
       state.received_star_tid_list_json = JSON.stringify([...claimed].sort((left, right) => left - right));
       saveState(db, state, at);
       const value = { act_data: actData(state, config, db), res: { changes: granted.changes, is_overflow: false } };

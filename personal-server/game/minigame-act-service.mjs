@@ -46,6 +46,8 @@ function mergeChanges(changes) {
     if (existing) {
       existing.new_num = String(change.new_num);
       existing.diff_num = String(BigInt(existing.diff_num) + BigInt(change.diff_num));
+      if (change.new_bin !== undefined) existing.new_bin = change.new_bin;
+      if (change.extra !== undefined) existing.extra = change.extra;
     } else {
       merged.set(key, { ...change });
     }

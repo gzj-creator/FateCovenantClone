@@ -380,8 +380,12 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
     const merged = new Map();
     for (const change of changes) {
       const existing = merged.get(change.tid);
-      if (existing) { existing.new_num = change.new_num; existing.diff_num = String(BigInt(existing.diff_num) + BigInt(change.diff_num)); }
-      else merged.set(change.tid, { ...change });
+      if (existing) {
+        existing.new_num = change.new_num;
+        existing.diff_num = String(BigInt(existing.diff_num) + BigInt(change.diff_num));
+        if (change.new_bin !== undefined) existing.new_bin = change.new_bin;
+        if (change.extra !== undefined) existing.extra = change.extra;
+      } else merged.set(change.tid, { ...change });
     }
     return [...merged.values()];
   }
