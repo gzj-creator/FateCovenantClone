@@ -9,6 +9,10 @@ import {
 import { encodeEtf } from '../protocol/game-codec.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
 import { INT64_MAX, int64 } from './develop-support.mjs';
+import { buildFightReport, rosterFor, simulatePvpBattle } from './pvp-battle.mjs';
+import { readHeroTables } from '../config/hero-tables.mjs';
+import { readAttributeTables } from '../config/attribute-tables.mjs';
+import { RANK_IDS } from '../config/rank-tables.mjs';
 
 // HunterArenaCmd.lua (module 121, ModuleTable name HunterArenaReqMgr) declares the
 // eleven commands below in this order; HunterArenaReqMgr wires one Send() per
@@ -134,6 +138,7 @@ function ensureTables(db) {
 export function createHunterArenaService({
   store,
   codec,
+  ranks = null,
   tables = readHunterArenaTables(),
   gameTables = null,
   serverOpenedAt = null,
@@ -270,10 +275,9 @@ export function createHunterArenaService({
     return { season, closeStamp: close, openStamp: close - SEASON_SECONDS };
   }
 
-  // This deployment serves one role, so the ladder has a single entry and the
-  // role is rank 1. HunterArenaTable.Rank then selects the season award row.
-  function selfRank() {
-    return 1;
+  function selfRank(db = null, score = null) {
+    if (!db || !Number.isFinite(Number(score))) return 1;
+    return Number(db.prepare('SELECT COUNT(*) AS c FROM hunter_arena_state WHERE score > ?').get(Number(score))?.c ?? 0) + 1;
   }
 
   function roleData(db, state) {
@@ -313,7 +317,7 @@ export function createHunterArenaService({
       return codec.pack('pb_hunter_arena_login', {
         hunter_arena: roleData(db, state),
         score: state.score,
-        rank: selfRank(),
+        rank: selfRank(db, state.score),
         season_state: {
           cur_season: state.season,
           cur_season_close_stamp: window.closeStamp,
@@ -424,12 +428,119 @@ export function createHunterArenaService({
     });
   }
 
-  // 84005 needs the enemy line-up of the matched ladder role. HunterArenaTable
-  // BotLib only stores fight_tid/score/power, and the referenced FightTable rows
-  // are not part of the recovered arena tables, so the fight stays closed until
-  // an authoritative opponent source exists.
+  // 84005 matches a ladder bot from HunterArenaTable.BotLib closest to the
+  // player's current score/power, simulates a real PvP battle via pvp-battle,
+  // records the battle report, score/rank delta, and leaderboard score, and
+  // returns a finished pb_fight_response so the client settles immediately.
   async function fight() {
-    fail(CODE_STATE, 'Hunter arena fight needs an enemy line-up that the recovered tables do not contain');
+    return store.transaction((model, db) => {
+      ensureTables(db);
+      const nowMs = now();
+      const nowSec = Math.floor(nowMs / 1000);
+      const state = readState(db, model.state.roleId);
+      const heroTables = readHeroTables();
+      const attributeTables = readAttributeTables();
+      let attacker;
+      try {
+        attacker = rosterFor({ model, lineupType: 43, heroTables, attributeTables, at: nowMs });
+      } catch {
+        attacker = rosterFor({ model, lineupType: 1, heroTables, attributeTables, at: nowMs });
+      }
+      const bots = [...(tables.botLib?.values?.() ?? [])];
+      const targetPower = Math.max(1, Number(attacker.totalPower ?? 100000));
+      let bot = bots[0] ?? { tid: 1, score: state.score, power: targetPower, fight_tid: 1400001, lv: 37 };
+      let bestDist = Infinity;
+      for (const candidate of bots) {
+        const dist = Math.abs(Number(candidate.score ?? state.score) - state.score) * 100
+          + Math.abs(Number(candidate.power ?? targetPower) - targetPower) / 1000;
+        if (dist < bestDist) { bestDist = dist; bot = candidate; }
+      }
+      const scale = Math.max(0.25, Math.min(1.15, (Number(bot.power ?? targetPower) * 0.85) / targetPower));
+      const defender = {
+        ...attacker,
+        totalPower: Math.max(1, Math.round(targetPower * scale)),
+        entries: attacker.entries.map(entry => ({
+          ...entry,
+          level: Math.max(1, Number(bot.lv ?? entry.level ?? 1)),
+          stats: {
+            ...entry.stats,
+            hp: Math.max(1, Math.round(Number(entry.stats?.hp ?? 1000) * scale)),
+            attack: Math.max(1, Math.round(Number(entry.stats?.attack ?? 100) * scale)),
+            physicalDefense: Math.max(0, Math.round(Number(entry.stats?.physicalDefense ?? 50) * scale)),
+            magicDefense: Math.max(0, Math.round(Number(entry.stats?.magicDefense ?? 50) * scale))
+          }
+        }))
+      };
+      const fightId = BigInt(nowSec) * 1000n + BigInt(state.fightTimes + 1);
+      const battleRes = simulatePvpBattle({
+        codec,
+        attacker,
+        defender,
+        heroTables,
+        seedText: `hunter:${model.state.roleId}:${state.season}:${state.fightTimes + 1}:${bot.tid}`
+      });
+      const won = Boolean(battleRes.won);
+      const oldScore = state.score;
+      const oldRank = selfRank(db, oldScore);
+      const delta = won ? 30 : -10;
+      const newScore = Math.max(minScore, oldScore + delta);
+      state.score = newScore;
+      state.maxScore = Math.max(state.maxScore, newScore);
+      state.scoreChange = delta;
+      state.fightTimes += 1;
+      if (won) {
+        state.winTimes += 1;
+        state.recentFightResult = state.recentFightResult >= 0 ? state.recentFightResult + 1 : 1;
+      } else {
+        state.recentFightResult = state.recentFightResult <= 0 ? state.recentFightResult - 1 : -1;
+      }
+      writeState(db, state, nowMs);
+      const newRank = selfRank(db, newScore);
+      for (const rankId of [RANK_IDS.HUNTER_ARENA_LOCAL, RANK_IDS.HUNTER_ARENA_CROSS, RANK_IDS.HUNTER_ARENA_DOUBLE_CROSS]) {
+        try { ranks?.recordScore?.(rankId, model.state.roleId, newScore, nowMs); } catch {}
+      }
+      const atkChange = { old_rank: oldRank, new_rank: newRank, old_score: oldScore, new_score: newScore };
+      const botScore = Number(bot.score ?? oldScore);
+      const defChange = { old_rank: oldRank + 1, new_rank: oldRank + 1, old_score: botScore, new_score: Math.max(0, botScore - delta) };
+      const enemyId = -Math.max(1, Number(bot.tid ?? 1));
+      db.prepare(`INSERT OR REPLACE INTO hunter_arena_reports
+        (role_id, fight_uid, score_change, fight_stamp, enemy_id, is_atk, is_win, locked, old_score, new_score)
+        VALUES (?,?,?,?,?,?,?,0,?,?)`).run(
+        model.state.roleId, fightId.toString(), delta, nowSec, String(enemyId), 1,
+        won ? 1 : 0, oldScore, newScore
+      );
+      const report = buildFightReport({
+        id: fightId.toString(),
+        fightTid: Number(bot.fight_tid ?? 1400001),
+        reportType: 43,
+        atkRoleId: model.state.roleId,
+        defRoleId: 0,
+        battle: battleRes.battle,
+        result: battleRes.simulation.result,
+        nowSeconds: nowSec
+      });
+      report.finish = true;
+      report.req = Buffer.from(String(enemyId));
+      const fightRsp = {
+        role_id: String(enemyId),
+        atk_change: atkChange,
+        def_change: defChange,
+        palace: { palaces: [] },
+        best_rank: [],
+        best_stage: []
+      };
+      const stm = {
+        result: battleRes.simulation.result,
+        stm_data: codec.pack('pb_hunter_arena_fight_rsp', fightRsp),
+        finish: true,
+        exception: false
+      };
+      log({ event: 'hunter_arena_fight_committed', botTid: bot.tid, won, oldScore, newScore, delta, oldRank, newRank });
+      return {
+        value: { botTid: bot.tid, won, oldScore, newScore, delta, oldRank, newRank },
+        data: codec.pack('pb_fight_response', { report, rsp: {}, stm })
+      };
+    });
   }
 
   async function setIgnore(input) {
@@ -464,11 +575,12 @@ export function createHunterArenaService({
       const nowMs = now();
       const state = readState(db, model.state.roleId);
       writeState(db, state, nowMs);
-      log({ event: 'hunter_arena_history_rank_served', season: state.season, rank: selfRank() });
+      const rank = selfRank(db, state.score);
+      log({ event: 'hunter_arena_history_rank_served', season: state.season, rank });
       return {
-        value: { rank: selfRank(), score: state.score, season: state.season },
+        value: { rank, score: state.score, season: state.season },
         data: codec.pack('pb_hunter_arena_history_rank_rsp', {
-          rank: selfRank(),
+          rank,
           score: state.score,
           season: state.season,
           hunter_arena: roleData(db, state)
@@ -521,8 +633,9 @@ export function createHunterArenaService({
       const nowMs = now();
       const state = readState(db, model.state.roleId);
       writeState(db, state, nowMs);
-      log({ event: 'hunter_arena_enter_form_served', season: state.season });
-      return { value: { season: state.season, rank: selfRank() }, data: codec.pack('pb_role_hunter_arena', roleData(db, state)) };
+      const rank = selfRank(db, state.score);
+      log({ event: 'hunter_arena_enter_form_served', season: state.season, rank });
+      return { value: { season: state.season, rank }, data: codec.pack('pb_role_hunter_arena', roleData(db, state)) };
     });
   }
 

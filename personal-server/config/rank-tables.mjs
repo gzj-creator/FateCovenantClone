@@ -22,10 +22,15 @@ export const RANK_IDS = Object.freeze({
   RELIC: 46,
   ARTIFACT_STAR: 47,
   SWAP_ARENA: 53,
+  HUNTER_ARENA_LOCAL: 60,
+  HUNTER_ARENA_CROSS: 61,
+  HUNTER_ARENA_DOUBLE_CROSS: 62,
   HERO_DEV: 97,
   CROSS_PEAK_TOWER: 108,
   PET_SCORE: 115,
-  TREASURE_SCORE: 119
+  TREASURE_SCORE: 119,
+  WORLD_BOSS: 187,
+  CROSS_WORLD_BOSS: 188
 });
 
 export function readRankTables(file = defaultPath) {

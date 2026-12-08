@@ -80,6 +80,7 @@
 - 客户端 `PetRes:ResChange` 与 `ElvesRes:ResChange` 在 `diff_num > 0` 时直接 `DecodePB("pb_pet"/"pb_elves", change.new_bin)` 注册到 `_ownPetDic`/`_ownElvesDic`，而在 **`diff_num <= 0`（含 `0`）时直接从字典和列表删除该本体**！`resources.mjs` 发放 `pet`/`elves` 首获必须带完整 `new_bin`（含 `quality`/`book_quality` 及 UR/SP `init_star=5`），重复获得必须按 `PetTable.Pet.chip`/`PetTable.Quality.convert_chip`（`30/40→60, 50→80, 60/70→100`，不在 `ItemTable.Chip` 中）与 `ItemTable.Chip` 转碎片并**严禁再发 `diff_num: '0'`**；同类 `elvesBead` 须逐颗发带 `pb_elves_bead` `new_bin` 的独立变更，`skin` 与 `fantasyEquip` 须在 `change.extra` 传 `pb_skin` / `pb_fantasy_equip`；任何 `mergeChanges` 均不得丢弃 `new_bin`/`extra`。[PL2](pet-elves-live-sync-20261208.md)
 - `snapshot_val` 按客户端 `CalcItemState` 的语义填写，不能把当前 `mission_id` 直接当快照值。[linear-task-snapshot.md](linear-task-snapshot.md)
 - 登录模块 90 在传输时是 ETF 列表，顺序为线性任务、普通组 `1201/1602/1202/9001`；SQLite 顺序不同。必须用非空 `receive_tid` 和各组位图验证真实重登回包，不能从全空抓包推断槽序或拿存储下标验回包。[LT1](main-linear-task-relogin-20261118.md)
+- `SwapArena`（`4031`）必须返回 15 槽 `match_list`（前 10 名 + 4 名可挑战对手 + 第 15 位自身 `role_id=String(selfRoleId)`），否则客户端 `SwapArenaForm` 不注册引导节点 `806`（导致引导 `213` 每次登录循环）且 `SwapArenaMgr` 不更新 `selfRank`；`pb_swap_arena_fight_toc.fight_award.award_index` 为 Lua 1-based 下标（须为 `1`，严禁发 `0` 导致胜利奖励弹窗为空），且 `report.req` 须保留 `pb_swap_arena_fight_req`。同步结算战斗（含 `HunterArena 84005`）必须显式置 `report.finish=true` 与 `report.req`，并同步 `RankTable 60/61/62` 榜单分数。`CommonMap 90601(1)`（魔灵大陆 `TID_PET_PLAY`）须初始化 `pb_pet_play_master`（`x=8, y=40`）并同步登录模块 `160`。[SA1 / HA1 / CM1](arena-guide-commonmap-20261208.md)
 
 ### 2. 事务与持久化
 

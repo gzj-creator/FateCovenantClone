@@ -749,6 +749,38 @@ export function createRankService({
     if (treasure > 0 && tables?.configs?.has?.(RANK_IDS.TREASURE_SCORE)) scores.set(RANK_IDS.TREASURE_SCORE, BigInt(treasure));
     const temple = timeTempleStars(db, model.state.roleId);
     if (temple > 0 && tables?.configs?.has?.(RANK_IDS.TIME_TEMPLE_STAR)) scores.set(RANK_IDS.TIME_TEMPLE_STAR, BigInt(temple));
+    try {
+      let wbDamage = 0n;
+      if (db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_boss_daily'").get()) {
+        for (const row of db.prepare('SELECT damage FROM world_boss_daily WHERE role_id=?').all(model.state.roleId)) {
+          const val = BigInt(String(row.damage ?? '0'));
+          if (val > wbDamage) wbDamage = val;
+        }
+      }
+      if (wbDamage === 0n && db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_boss_state'").get()) {
+        const row = db.prepare('SELECT state_json FROM world_boss_state WHERE role_id=?').get(model.state.roleId);
+        if (row?.state_json) {
+          const parsed = JSON.parse(row.state_json);
+          const best = BigInt(String(parsed.maxDamage ?? '0'));
+          if (best > wbDamage) wbDamage = best;
+        }
+      }
+      if (wbDamage > 0n) {
+        if (tables?.configs?.has?.(RANK_IDS.WORLD_BOSS)) scores.set(RANK_IDS.WORLD_BOSS, wbDamage);
+        if (tables?.configs?.has?.(RANK_IDS.CROSS_WORLD_BOSS)) scores.set(RANK_IDS.CROSS_WORLD_BOSS, wbDamage);
+      }
+    } catch {}
+    try {
+      if (db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hunter_arena_state'").get()) {
+        const row = db.prepare('SELECT score FROM hunter_arena_state WHERE role_id=?').get(model.state.roleId);
+        const hunterScore = Number(row?.score ?? 0);
+        if (Number.isSafeInteger(hunterScore) && hunterScore > 0) {
+          for (const rankId of [RANK_IDS.HUNTER_ARENA_LOCAL, RANK_IDS.HUNTER_ARENA_CROSS, RANK_IDS.HUNTER_ARENA_DOUBLE_CROSS]) {
+            if (tables?.configs?.has?.(rankId)) scores.set(rankId, BigInt(hunterScore));
+          }
+        }
+      }
+    } catch {}
     const heroDev = heroDevScore(model);
     if (heroDev > 0 && tables?.configs?.has?.(RANK_IDS.HERO_DEV)) scores.set(RANK_IDS.HERO_DEV, BigInt(heroDev));
     collectCampHeroPowers(model, heroTables, attributeTables, globalAttrsForModel, tables, scores);

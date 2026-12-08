@@ -1088,7 +1088,17 @@ export function createTaskService({ store, codec, tables, commonTasks = readComm
       const payload = module.value[slot];
       return payload == null ? Buffer.alloc(0) : rawBinary(payload);
     };
-    const payloads = [readSlot(commonSlotCount)];
+    let linearBytes = readSlot(commonSlotCount);
+    if (linearBytes.length) {
+      try {
+        const parsed = codec.unpack('pb_linear_task_data', linearBytes);
+        if (Array.isArray(parsed.task_list) && parsed.task_list.length && Number(parsed.data_version ?? 0) < 1) {
+          parsed.data_version = 1;
+          linearBytes = codec.pack('pb_linear_task_data', parsed);
+        }
+      } catch {}
+    }
+    const payloads = [linearBytes];
     for (let slot = 0; slot < commonSlotCount; slot++) payloads.push(readSlot(slot));
     return payloads;
   }
@@ -1158,6 +1168,7 @@ export function createTaskService({ store, codec, tables, commonTasks = readComm
         linearRepaired = true;
       }
       if (linearRepaired) {
+        linearData.data_version = Math.max(1, Number(linearData.data_version ?? 0));
         while (values.length <= linearSlot) values.push(serializedBinary(Buffer.alloc(0)));
         values[linearSlot] = serializedBinary(codec.pack('pb_linear_task_data', linearData));
       }
@@ -1279,6 +1290,7 @@ export function createTaskService({ store, codec, tables, commonTasks = readComm
             model.state.roleId, LINEAR_TASK_CLAIM, String(id), new Date(now()).toISOString()
           );
         }
+        taskData.data_version = Math.max(1, Number(taskData.data_version ?? 0));
         while (module.value.length <= moduleIndex) module.value.push(serializedBinary(Buffer.alloc(0)));
         module.value[moduleIndex] = serializedBinary(codec.pack('pb_linear_task_data', taskData));
         writeTaskModule(model, module);
@@ -1299,6 +1311,7 @@ export function createTaskService({ store, codec, tables, commonTasks = readComm
       db.prepare('INSERT INTO reward_claims VALUES (?,?,?,?)').run(model.state.roleId, LINEAR_TASK_CLAIM, String(id), new Date(now()).toISOString());
       const reward = grantResources(model, awards, tables);
       const res = { changes: reward.changes, is_overflow: false };
+      taskData.data_version = Math.max(1, Number(taskData.data_version ?? 0));
       while (module.value.length <= moduleIndex) module.value.push(serializedBinary(Buffer.alloc(0)));
       module.value[moduleIndex] = serializedBinary(codec.pack('pb_linear_task_data', taskData));
       writeTaskModule(model, module);

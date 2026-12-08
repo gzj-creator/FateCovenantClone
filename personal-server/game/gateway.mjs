@@ -175,6 +175,7 @@ import { createPitLordBattle } from './pit-lord-battle.mjs';
 import { createSoulTrialBattle } from './soul-trial-battle.mjs';
 import { createDreamTrialBattle } from './dream-trial-battle.mjs';
 import { createWorldBossBattle } from './world-boss-battle.mjs';
+import { createSwapArenaBattle } from './swap-arena-battle.mjs';
 import { createPeakTowerService, PEAK_TOWER_MODULE } from './peak-tower-service.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
 import { createSwapArenaService } from './swap-arena-service.mjs';
@@ -995,7 +996,7 @@ export function createLocalGame({
   // BATTLE-HUNTERARENA 84001-84011, BATTLE-ARENACONTEST 83301-83315,
   // BATTLE-PLAYMATCH 98900-98901 and BATTLE-OVERALLMATCH 120001.
   const swapArena = createSwapArenaService({ store, codec, tables: readSwapArenaTables(), gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, logger, now: clock });
-  const hunterArena = createHunterArenaService({ store, codec, tables: readHunterArenaTables(), gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, logger, now: clock });
+  const hunterArena = createHunterArenaService({ store, codec, ranks, tables: readHunterArenaTables(), gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, logger, now: clock });
   const arenaContest = createArenaContestService({ store, codec, tables: readArenaContestTables(), gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, logger, now: clock });
   const playMatch = createPlayMatchService({ store, codec, tables: readPlayMatchTables(), logger, now: clock });
   const overallMatch = createOverallMatchService({ store, codec, tables: readOverallMatchTables(), logger, now: clock });
@@ -1242,9 +1243,9 @@ export function createLocalGame({
   // dispatch branch, so the ordering constraints of recruit/heroCommandServices
   // and hundredDraw/activityRead stay untouched.
   const battleRecords = createBattleRecordService({ store, codec, logger, now: clock });
-  // CommonMap keeps no layout: the shipped table has system definitions only,
-  // so 90601-90603 fail closed inside the service.
-  const commonMap = createCommonMapService({ tables: readCommonMapTables(), logger });
+  // CommonMapCmd 90601-90603: PetPlay (map_tid=1, 魔灵大陆) persists state in
+  // SQLite and syncs login module 160; unsupported map_tids fail closed.
+  const commonMap = createCommonMapService({ store, codec, tables: readCommonMapTables(), gameTables: tables, now: clock, logger });
   // StarMission resolves an activity id to its version through ActivityTable
   // (func 81 family) and then reads chapters, thresholds, awards and skill costs
   // from the shipped StarMissionTable.
@@ -1275,6 +1276,7 @@ export function createLocalGame({
     heroExtra.ensureLoginState();
     artifact.ensureLoginState();
     if (guide.restoreTouchCheckpoint()) logger({ event: 'guide_touch_checkpoint_restored' });
+    if (guide.restoreSwapArenaGuideCheckpoint()) logger({ event: 'guide_swap_arena_checkpoint_restored' });
     for (const service of heroCommandServices) service.ensureLoginState?.();
     for (const service of itemCommandServices) service.ensureLoginState?.();
     teamSuggest.ensureLoginState();
@@ -1403,6 +1405,7 @@ export function createLocalGame({
     modules.set(109, binary(swapArena.loginPayload()));
     modules.set(113, arenaContest.loginPayloads().map((entry) => binary(entry)));
     modules.set(121, binary(hunterArena.loginPayload()));
+    modules.set(commonMap.moduleId, binary(commonMap.loginPayload(state.roleId)));
     modules.set(546, binary(bonusDraw.loginPayload(loginSeconds)));
     modules.set(553, binary(minigameAct.spiritLoginPayload(state.roleId)));
     modules.set(PIT_LORD_MODULE_ID, binary(pitLord.loginPayload(state.roleId)));
@@ -1922,6 +1925,7 @@ export function createLocalGame({
       soulTrialBattle: createSoulTrialBattle({ store, codec, soulTrial, logger: log, now: clock }),
       dreamTrialBattle: createDreamTrialBattle({ store, codec, rankService: ranks, gameTables: tables, logger: log, now: clock }),
       worldBossBattle: createWorldBossBattle({ store, codec, worldBoss, logger: log, now: clock }),
+      swapArenaBattle: createSwapArenaBattle({ store, codec, swapArena, ranks, logger: log, now: clock }),
       // BATTLE-REPORT: every committed journey win becomes the pass record that
       // ReportCmd 211 lists. pass_tid is the FightTable row the battle reported
       // (pb_fight_report.tid) and id is the cleared mission id.

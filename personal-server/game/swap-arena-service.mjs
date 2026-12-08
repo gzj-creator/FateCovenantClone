@@ -222,20 +222,70 @@ export function createSwapArenaService({
   }
 
   // pb_swap_arena_match.role_id = 0 means "robot": the shipped client renders a
-  // robot figure for those rows (SwapArenaMgr.GetRobotDataByRank). This single
-  // deployment has one role, so every opponent slot is a robot slot.
+  // robot figure for those rows (SwapArenaMgr.GetRobotDataByRank).
+  // SwapArenaForm lays out TOP_PLAYER_NUM (10) top ranks + BOTTOM_PLAYERS (5)
+  // around the player's own rank (15 total). SwapArenaForm P11 registers
+  // TID_SWAP_ARENA_FIRST_CHALLENGE_TARGET (guide 213 node 806) only at index
+  // `_trPlayer.Length - BOTTOM_PLAYERS + 1` (index 11), and SwapArenaMgr P83
+  // (SetPlayerData) updates selfRank only when it finds `entry.role_id ==
+  // RoleMgr.GetRoleId()` inside match_list.
   function buildOpponents(state) {
-    const opponents = [];
-    const limit = Math.max(0, state.rank - 1);
-    for (let offset = 1; offset <= topNum && offset <= limit; offset += 1) {
-      opponents.push({ rank: state.rank - offset, role_id: '0' });
+    const TOP_COUNT = 10;
+    const BOTTOM_COUNT = 5;
+    const selfRank = Math.max(1, Number(state.rank ?? initRank));
+    const ranks = [];
+    const seen = new Set();
+    const pushRank = (r) => {
+      if (!Number.isSafeInteger(r) || r < 1 || seen.has(r)) return;
+      seen.add(r);
+      ranks.push(r);
+    };
+    for (let r = 1; r <= TOP_COUNT; r += 1) pushRank(r);
+    if (selfRank <= TOP_COUNT + BOTTOM_COUNT) {
+      for (let r = TOP_COUNT + 1; r <= TOP_COUNT + BOTTOM_COUNT; r += 1) pushRank(r);
+    } else {
+      // Pick 4 challengable opponents strictly between TOP_COUNT and selfRank,
+      // then append selfRank at index 15 so SwapArenaForm renders 10 top + 5 bottom.
+      const span = selfRank - TOP_COUNT - 1;
+      const step = Math.max(1, Math.min(20, Math.floor(span / 4)));
+      const challengers = [];
+      for (let i = 4; i >= 1; i -= 1) {
+        const candidate = Math.max(TOP_COUNT + 1, selfRank - i * step);
+        if (candidate < selfRank && !seen.has(candidate)) {
+          seen.add(candidate);
+          challengers.push(candidate);
+        }
+      }
+      // Backfill adjacent ranks just ahead of selfRank if needed so we always have 4.
+      for (let r = selfRank - 1; r > TOP_COUNT && challengers.length < BOTTOM_COUNT - 1; r -= 1) {
+        if (!seen.has(r)) {
+          seen.add(r);
+          challengers.push(r);
+        }
+      }
+      challengers.sort((a, b) => a - b);
+      for (const r of challengers) ranks.push(r);
+      pushRank(selfRank);
     }
-    return opponents;
+    return ranks.map((rank) => ({
+      rank,
+      role_id: rank === selfRank ? String(state.roleId) : '0'
+    }));
   }
 
   function matchListOf(state) {
-    if (!state.matchList.length) return buildOpponents(state);
-    return state.matchList.map((rank) => ({ rank, role_id: '0' }));
+    const selfRank = Math.max(1, Number(state.rank ?? initRank));
+    if (
+      !state.matchList.length
+      || state.matchList.length < 15
+      || !state.matchList.includes(selfRank)
+    ) {
+      return buildOpponents(state);
+    }
+    return state.matchList.map((rank) => ({
+      rank,
+      role_id: Number(rank) === selfRank ? String(state.roleId) : '0'
+    }));
   }
 
   function refreshOpponents(state, nowMs) {
@@ -474,18 +524,19 @@ export function createSwapArenaService({
       let bits = Buffer.from(state.rankAward);
       for (const tid of tids) {
         if (!Number.isSafeInteger(tid) || tid <= 0) fail(CODE_INVALID, 'Invalid swap arena rank award id');
-        const row = tables.rankAward.find((candidate) => Number(candidate.tid) === tid);
+        const row = (tables.firstRankAward ?? []).find((candidate) => Number(candidate.tid) === tid);
         if (!row) fail(CODE_STATE, 'Swap arena rank award configuration is missing');
         if (Number(row.cross_stage) !== state.crossStage) fail(CODE_STATE, 'Swap arena rank award belongs to another cross stage');
-        const [from, to] = arenaRange(row.rank_range, 'Swap arena rank award');
-        if (state.rank < from || state.rank > to) fail(CODE_STATE, 'Swap arena rank award was not reached');
+        const targetRank = Number(row.rank ?? 0);
+        if (!Number.isSafeInteger(targetRank) || targetRank <= 0) fail(CODE_STATE, 'Swap arena rank award configuration is invalid');
+        if (state.historyRank > targetRank && state.rank > targetRank) fail(CODE_STATE, 'Swap arena rank award was not reached');
         if (hasBit(bits, tid) || claimed(db, state.roleId, CLAIM_RANK_AWARD, String(tid))) {
           fail(CODE_LIMIT, 'Swap arena rank award was already received');
         }
         pending.push({ tid, award: arenaAwardPairs(row.award, 'Swap arena rank award ' + tid) });
         bits = setBit(bits, tid);
       }
-      const reward = grantResources(model, pending.flatMap((entry) => entry.award), resourceTables());
+      const reward = grantResources(model, pending.flatMap((entry) => entry.award), resourceTables(), { codec });
       const createdAt = isoSeconds(nowMs);
       for (const entry of pending) recordClaim(db, state.roleId, CLAIM_RANK_AWARD, String(entry.tid), createdAt);
       state.rankAward = bits;
@@ -546,26 +597,73 @@ export function createSwapArenaService({
     });
   }
 
-  // Settlement seam for the arena battle pipeline. The battle command itself is
-  // not part of SwapArenaCmd 4031-4040, so difficulty results arrive here.
-  async function settleFight({ won, enemyRank, nowMs = now() } = {}) {
+  // Settlement seam for the arena battle pipeline (201/207 via swap-arena-battle.mjs).
+  function settleFight({ won, enemyRank, enemyRoleId = 0, fightId = null, nowMs = now() } = {}) {
     return store.transaction((model, db) => {
       ensureTables(db);
       const state = readState(db, model.state.roleId, nowMs);
       if (remainingFightTimes(state) <= 0) fail(CODE_LIMIT, 'Swap arena challenge attempts are exhausted');
+      const startRank = state.rank;
+      const target = integer(enemyRank, 1, Number.MAX_SAFE_INTEGER, 'Invalid swap arena enemy rank');
       state.fightTimes += 1;
       if (won) {
-        const target = integer(enemyRank, 1, Number.MAX_SAFE_INTEGER, 'Invalid swap arena enemy rank');
         if (target < state.rank) {
           state.lastRank = state.rank;
           state.rank = target;
           state.showRankChangeRed = true;
           if (target < state.historyRank) state.historyRank = target;
+          refreshOpponents(state, nowMs);
         }
         state.winTimes += 1;
       }
+      const nowSec = Math.floor(nowMs / 1000);
+      const reportFightId = fightId != null ? Number(fightId) : (nowSec * 1000 + state.fightTimes);
+      const selfFightResult = won ? 1 : 2;
+      db.prepare(`INSERT OR REPLACE INTO swap_arena_reports (
+        role_id, fight_id, before_rank, after_rank, fight_time, attack_role_id, def_role_id, self_fight_result, enemy_rank
+      ) VALUES (?,?,?,?,?,?,?,?,?)`).run(
+        state.roleId, reportFightId, startRank, state.rank, nowSec,
+        state.roleId, Number(enemyRoleId ?? 0), selfFightResult, target
+      );
+      const awardRow = (tables.awardLib ?? [])[0];
+      const awardGroup = [];
+      let awardPairs = [];
+      if (awardRow && Array.isArray(awardRow.award) && awardRow.award.length) {
+        for (const entry of awardRow.award) {
+          if (Array.isArray(entry) && entry.length >= 2 && Number(entry[0]) > 0 && Number(entry[1]) > 0) {
+            awardGroup.push({ tid: String(entry[0]), num: String(entry[1]) });
+          }
+        }
+        if (awardGroup.length) awardPairs = [[Number(awardGroup[0].tid), Number(awardGroup[0].num)]];
+      }
+      const reward = awardPairs.length ? grantResources(model, awardPairs, resourceTables(), { codec }) : { changes: [] };
       writeState(db, state, nowMs);
-      return { value: { rank: state.rank, fightTimes: state.fightTimes, won: !!won } };
+      const fightReport = {
+        fight_id: String(reportFightId),
+        before_fight_rank: startRank,
+        after_fight_rank: state.rank,
+        time: String(nowSec),
+        attack_role_id: String(state.roleId),
+        def_role_id: String(enemyRoleId ?? 0),
+        self_fight_result: selfFightResult,
+        enemy_rank: target
+      };
+      // SwapArenaMgr P75 indexes `fight_award.award_group[fight_award.award_index]`
+      // with Lua 1-based indexing; sending 0 yields nil and an empty reward popup.
+      const awardIndex = awardGroup.length ? 1 : 0;
+      return {
+        value: {
+          rank: state.rank,
+          startRank,
+          historyRank: state.historyRank,
+          fightTimes: state.fightTimes,
+          won: !!won,
+          matchList: matchListOf(state),
+          fightReport,
+          resChanges: reward.changes,
+          fightAward: { award_group: awardGroup, award_index: awardIndex }
+        }
+      };
     });
   }
 

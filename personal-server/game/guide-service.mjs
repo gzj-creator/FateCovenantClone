@@ -16,6 +16,7 @@ export const GUIDE_LOGIN_MODULE_ID = 16;
 const AWARD_ID_KEYS = ['award_tid', 'awardTid', 'award_id', 'awardId'];
 const MODULE_KEYS = ['module', 'module_id', 'moduleId', 'guide_module', 'guideModule'];
 const TOUCH_AWARD = { awardTid: 11, processId: 206, keyId: 206002, artifactTid: 200110 };
+const SWAP_ARENA_GUIDE = { processId: 213, finalKeyId: 213005 };
 
 export function guideProcessIsOver(processId, keyId, tables = readGuideTables()) {
   const keys = tables.Process.get(Number(processId))?.keys;
@@ -273,6 +274,30 @@ export function createGuideService({ store, codec, tables, awards = {}, guideTab
     });
   }
 
+  // Legacy swap_arena_state rows created before match_list included Top 10 + 5
+  // bottom slots prevented SwapArenaForm from registering guide node 806
+  // (TID_SWAP_ARENA_FIRST_CHALLENGE_TARGET), causing guide 213 to loop on every
+  // login even after the role already fought in SwapArena and claimed rank
+  // awards. Complete guide 213 idempotently for established roles that already
+  // have committed SwapArena fight + rank-award progress.
+  function restoreSwapArenaGuideCheckpoint() {
+    const { processId, finalKeyId } = SWAP_ARENA_GUIDE;
+    const roleId = store.currentRoleId();
+    const needsRestore = store.inspect(db => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='swap_arena_state'").get()) return false;
+      if (db.prepare('SELECT 1 FROM guides WHERE role_id=? AND process_id=?').get(roleId, processId)) return false;
+      const row = db.prepare('SELECT fight_times, rank_award FROM swap_arena_state WHERE role_id=?').get(roleId);
+      return Boolean(row && Number(row.fight_times ?? 0) > 0 && String(row.rank_award ?? '').length > 0);
+    });
+    if (!needsRestore) return false;
+    return store.transaction(model => {
+      const { login } = readLogin(model, codec);
+      if ((login.process_list ?? []).some(row => Number(row.process_id) === processId && row.is_over)) return false;
+      saveGuideProcesses({ model, codec, reqList: [{ process_id: processId, key_id: finalKeyId }], guideTables });
+      return true;
+    });
+  }
+
   function checkNet(input) {
     // GuideCmd:req_check_guide_net has no response schema and no c2s_back
     // registration; GuideMgr only uses its callback for NET_CONNECT_ERR, so the
@@ -289,5 +314,5 @@ export function createGuideService({ store, codec, tables, awards = {}, guideTab
     throw new GameError(1, 'Unsupported guide command');
   }
 
-  return { supports: type => supported.has(Number(type)), execute, award, checkNet, restoreTouchCheckpoint };
+  return { supports: type => supported.has(Number(type)), execute, award, checkNet, restoreTouchCheckpoint, restoreSwapArenaGuideCheckpoint };
 }
