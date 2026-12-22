@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createGameCodec, decodeEtf } from '../protocol/game-codec.mjs';
+import { createGameCodec, decodeEtf, E } from '../protocol/game-codec.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readExplorationActTables } from '../config/exploration-act-tables.mjs';
@@ -364,7 +364,7 @@ function loginModule(infoModules, moduleId) {
     if (value?.data != null) return Buffer.from(value.data);
     throw new Error('Unsupported ETF binary shape for module ' + moduleId);
   };
-  return values.map(bytesOf);
+  return values.map(value => value instanceof E.OtpErlangList ? value.value.map(bytesOf) : bytesOf(value));
 }
 
 test('G1 commands answer over the temporary gateway handshake', async t => {
@@ -398,7 +398,10 @@ test('G1 commands answer over the temporary gateway handshake', async t => {
   }
   const mod168 = loginModule(client.loginModules, 168);
   assert.equal(mod168.length, 2, 'login module 168 must carry 2 slots for CarnivalMgr.LoginParse');
-  assert.equal(mod168[0].length, 0);
+  assert.ok(Array.isArray(mod168[0]), 'CarnivalRes.ParseLogin requires an ETF list');
+  const dice = codec.unpack('pb_res_obj', mod168[0][0]);
+  assert.equal(Number(dice.tid), 402000);
+  assert.ok(Number(dice.num) > 0);
   const monopoly = codec.unpack('pb_monopoly', mod168[1]);
   assert.ok(Number(monopoly.open_time) > 0);
   assert.ok(Number(monopoly.last_daily_flush_time) >= 1_000_000_000);

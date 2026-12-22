@@ -28,7 +28,6 @@ const capture = JSON.parse(fs.readFileSync(new URL('../fixtures/login-modules.se
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-perm-raffle-abc-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
@@ -41,7 +40,10 @@ function setupStore(t) {
     guides: {}, lineups: null
   });
   const store = createGameStore({ databasePath: path.join(dir, 'game.sqlite'), seed, codec });
-  t.after(() => store.close());
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   return { dir, store };
 }
 

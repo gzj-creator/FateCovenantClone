@@ -3,7 +3,7 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "A3A8C70678EEC036A5FFCF998DBC22B71C4BA0BF7DD233952C17CD77151F21B0"
+      "sha256": "7EC2B6910AF8FEE1188BD23559BA9481DE2D9522BBD77F2EAB73E1F00DAFAC90"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",
@@ -17,10 +17,10 @@
   "method": "runtime supports() snapshot + ordered top-level gateway type conditions + static C2S metadata",
   "summary": {
     "total": 1407,
-    "serviceRoute": 1379,
+    "serviceRoute": 1381,
     "gatewayRoute": 18,
     "multiOwner": 8,
-    "unrouted": 2,
+    "unrouted": 0,
     "requestEncodingMismatch": 183,
     "requestEncodingUnverified": 936,
     "responseRuntimeUnverified": 1407,
@@ -2306,13 +2306,15 @@
       "module": "IntelliCmd",
       "task": "HERO-INTELLI",
       "access": "write",
-      "status": "unrouted",
-      "reachableOwner": null,
-      "owners": [],
+      "status": "service_route",
+      "reachableOwner": "intelli",
+      "owners": [
+        "intelli"
+      ],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_intelli_unlock_req",
-      "runtimeRequestEncoding": "unverified",
+      "runtimeRequestEncoding": "conditional",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "intelli_to_client",
@@ -2328,13 +2330,15 @@
       "module": "IntelliCmd",
       "task": "HERO-INTELLI",
       "access": "write",
-      "status": "unrouted",
-      "reachableOwner": null,
-      "owners": [],
+      "status": "service_route",
+      "reachableOwner": "intelli",
+      "owners": [
+        "intelli"
+      ],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_intelli_batch_handle",
-      "runtimeRequestEncoding": "unverified",
+      "runtimeRequestEncoding": "conditional",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "intelli_to_client",

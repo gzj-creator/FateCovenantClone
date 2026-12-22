@@ -22,7 +22,6 @@ const capture = JSON.parse(fs.readFileSync(new URL('../fixtures/login-modules.se
 
 function setupStore(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-fg-en-tw-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const seed = () => ({
     version: 1, roleId: 100001, serverId: 1, createdAt: 1700000000,
     modules: structuredClone(capture.privateFlows.find(x => x.messageId === 'game:tcp-69:s2c:103').decoded[2]),
@@ -30,7 +29,10 @@ function setupStore(t) {
     guides: {}, lineups: null
   });
   const store = createGameStore({ databasePath: path.join(dir, 'game.sqlite'), seed, codec });
-  t.after(() => store.close());
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
   return { dir, store };
 }
 

@@ -255,9 +255,11 @@ test('gateway serves mission fights, box opening and activity reads on a tempora
   assert.equal(composed.find(change => change.tid === '1030101').diff_num, '1');
   response = await request(158, 61, codec.pack('pb_one_key_compose', { one_key_compose: [{ tid: 21300104, num: 1 }] }));
   assert.equal(response.err, undefined);
-  assert.equal(codec.unpack('pb_res_to_client', Buffer.from(response.data, 'base64')).changes
-    .find(change => change.tid === '21300104').diff_num, '-60');
-  assert.equal(game.store.read().resources.get('21300104').num, '0');
+  // The second copy converts back to 60 chips. Proto3 omits the net zero delta.
+  const duplicateChip = codec.unpack('pb_res_to_client', Buffer.from(response.data, 'base64')).changes
+    .find(change => change.tid === '21300104');
+  assert.equal(Number(duplicateChip.diff_num ?? 0), 0);
+  assert.equal(game.store.read().resources.get('21300104').num, '60');
   addResource(game.store, 157002, 1, 0);
   response = await request(154, 62, await encodeEtf([157002]));
   assert.equal(response.err, undefined);
@@ -518,7 +520,7 @@ test('gateway serves mission fights, box opening and activity reads on a tempora
   response = await request(506, 14, await encodeEtf([1]));
   assert.equal(response.err, undefined);
   const boxClaim = codec.unpack('pb_mission_rsp', Buffer.from(response.data, 'base64'));
-  assert.deepEqual([...(await decodeEtf(Buffer.from(boxClaim.mission.box_award, 'base64'))).value], [0x40]);
+  assert.deepEqual([...Buffer.from(boxClaim.mission.box_award, 'base64')], [0x40]);
   assert.equal(boxClaim.res_change.changes.find(change => change.tid === '101500').diff_num, '30');
   assert.equal(BigInt(game.store.read().resources.get('101500').num), boxDiamonds + 30n);
   response = await request(506, 15, await encodeEtf([1]));

@@ -3046,6 +3046,10 @@ export function createExplorationActService({
 
       const carnival = readState(db, roleId, 'carnival', 1, carnivalState());
       carnivalRefreshDice(carnival);
+      syncCarnivalDiceResource(model, carnival);
+      const carnivalResources = carnival.dice > 0
+        ? [codec.pack('pb_res_obj', { tid: String(CARNIVAL_DICE_TID), num: String(carnival.dice) })]
+        : [];
       writeState(db, roleId, 'carnival', 1, carnival);
       const carnivalPayload = codec.pack('pb_monopoly', carnivalMonopoly(carnival));
 
@@ -3054,15 +3058,15 @@ export function createExplorationActService({
       writeState(db, roleId, 'dream', 1, dream);
       const dreamPayload = codec.pack('pb_dream_role', dreamRole(dream));
 
-      return { huntPayload, weekend, funcPayloads, journeyPayload, carnivalPayload, dreamPayload };
+      return { huntPayload, weekend, funcPayloads, journeyPayload, carnivalResources, carnivalPayload, dreamPayload };
     });
     modules.set(136, built.huntPayload);
     modules.set(145, [built.weekend, ...built.funcPayloads]);
     modules.set(155, built.journeyPayload);
     // CarnivalMgr.LoginParse expects a 2-slot ETF list:
-    //   slot 1 (Lua [1]): CarnivalRes:ParseLogin(data[1]) (empty binary when no items)
+    //   slot 1 (Lua [1]): CarnivalRes iterates a list of pb_res_obj binaries.
     //   slot 2 (Lua [2]): Codec.DecodePB('pb_monopoly', data[2])
-    modules.set(168, [Buffer.alloc(0), built.carnivalPayload]);
+    modules.set(168, [built.carnivalResources, built.carnivalPayload]);
     modules.set(519, [built.dreamPayload]);
 
     if (activityIds.length || modules.size) {

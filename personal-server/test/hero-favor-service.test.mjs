@@ -122,6 +122,26 @@ test('initializes module 10 slot 4, normalizes totals and survives SQLite reopen
   assert.equal(storedFavour(env).last_refresh_time, GAME_AT);
 });
 
+test('high combat breakthroughs cannot invalidate favour config on login or gift', t => {
+  const env = setup(t);
+  env.store.transaction(model => {
+    model.heroInfo.hero_list.find(hero => Number(hero.tid) === 2020601).breakthrough_level = 4;
+  });
+  setFavourState(env, [
+    { ...row(2020601, 500), break_level: 4 },
+    { ...row(2010101, 100), break_level: 1 }
+  ]);
+  env.service().ensureLoginState();
+  env.reopen();
+  const saved = storedFavour(env);
+  assert.equal(saved.all_favour, 600);
+  assert.deepEqual(saved.favours.map(item => item.break_level), [1, 1]);
+  grant(env.store, [[GIFT_TID, 1]]);
+  const gift = env.service().execute(646, { hero_tid: 2020601, gifts: [{ tid: GIFT_TID, num: 1 }] });
+  assert.equal(codec.unpack('pb_hero_favour_gift_rsp', gift.data).favour.break_level, 1);
+  assert.equal(env.store.read().heroInfo.hero_list.find(hero => Number(hero.tid) === 2020601).breakthrough_level, 4);
+});
+
 test('gifts consume inventory, aggregate favor and persist the client response shape', t => {
   const env = setup(t), service = env.service();
   grant(env.store, [[GIFT_TID, 8]]);

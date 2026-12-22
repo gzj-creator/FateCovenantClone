@@ -14,12 +14,12 @@ test('checked-in dispatch audit matches live supports and gateway routing', { ti
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.deepEqual(JSON.parse(result.stdout.trim()), {
     total: 1407,
-    serviceRoute: 1383,
+    serviceRoute: 1381,
     gatewayRoute: 18,
-    multiOwner: 6,
+    multiOwner: 8,
     unrouted: 0,
-    requestEncodingMismatch: 186,
-    requestEncodingUnverified: 933,
+    requestEncodingMismatch: 183,
+    requestEncodingUnverified: 936,
     responseRuntimeUnverified: 1407,
     responseSchemaMissing: 223
   });

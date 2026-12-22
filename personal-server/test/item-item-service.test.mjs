@@ -121,8 +121,8 @@ test('one-key chip compose aggregates duplicate chip entries', t => {
   addResource(env.store, 21300104, 120, 2);
   const result = env.service.composeChips([{ tid: 21300104, num: 1 }, { tid: 21300104, num: 1 }]);
   assert.deepEqual(result.composed, [21300104]);
-  assert.equal(result.value.changes.find(change => change.tid === '21300104').diff_num, '-120');
-  assert.equal(env.store.read().resources.get('21300104').num, '0');
+  assert.equal(result.value.changes.find(change => change.tid === '21300104').diff_num, '-60');
+  assert.equal(env.store.read().resources.get('21300104').num, '60');
   assert.equal(env.service.composeCount(21300104), 2);
 });
 

@@ -10,6 +10,8 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 
 | 编号 | 故障 | 本文档 | 本轮结论 |
 |---|---|---|---|
+| HF1 / RA3 | 招募页显示面包、页签无响应，兔兔助手高级版开始处理无反应 | [真机登录异常复盘](recruit-favour-carnival-login-20261222.md) | 模块 10 修复越界好感档，模块 168 首槽下发骰子资源列表。需重新登录验收 |
+| TS2 | 全量测试基线 23 项失败 | [回归记录](recruit-favour-carnival-login-20261222.md) | 修正 SQLite 清理顺序、过期协议断言和测试前置，补齐 701/702 审计归属 |
 | EL1 | 引导领取精灵球球（`100120`）后上阵背包里面没有（`FunOpen 1297` 缺初始精灵发放） | [elves-starter-grant-20261222.md](elves-starter-grant-20261222.md) | `elves-service.mjs` 新增幂等 `ensureStarterElf` 发放 `100120` 到模块 `538`，`gateway.mjs` 在 `extraForOpen(1297)` 与登录对账接入，补齐回归测试与审计快照，推送 `origin/main` 后部署命运一服，待 APK 真机复测 |
 | TS1 | 拉取 `origin/main@6336772` 后 `fast` 测试套件 10 项失败、`command-dispatch-audit` 过期，以及单向命令误发空帧、普通主线 `Fight.lineup=76` 丢圣器与 4 处裸时间偏移 | [test-suite-and-runtime-fixes-20261222.md](test-suite-and-runtime-fixes-20261222.md) | 修复 `gateway.mjs` 仅对非 `null/undefined` 的 `result.data` 回帧、普通主线显式传 `lineupType: 1` 保圣器、4 个业务文件改用 `game/time.mjs`、刷新 `command-dispatch-audit.json` 并同步 11 份过期测试断言；全部定向回归与 `check:command-dispatch` 通过，推送 `origin/main` 后部署命运一服 |
 | DR1 / CM2 | 命运梦境引导无条件引导低级号（`1155` 漏校 60 级）、周目剩余时间 0 且通关奖励为空（模块 `519` 裸二进制）、魔灵大陆 `90601` 进不去（`pb_pet_play_master` 缺 `new_play`） | [dream-funopen-module519-petplay-20261222.md](dream-funopen-module519-petplay-20261222.md) | 补回 `FunOpen 1155` 第二分支 `role_level >= 60`；`exploration-act-service` 模块 `519` 改为 1 元 ETF 列表 `[pb_dream_role]` 并登录落盘；`common-map-service` `loginPayload`/`initMap` 同时填 `old_play` 与 `new_play`；已合入 `main` 并推送部署命运一服，待 APK 真机验收 |
@@ -213,7 +215,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | HK1 / RA3 | 挂机收益 `78201/78202`、兔兔助手模块 `8/10/53` 与竞技场大赛 `83303` 配置出错 | [hook-and-assistant-custom-20261206.md](hook-and-assistant-custom-20261206.md) | 新增 `hook-service.mjs` 实现 `78201/78202/78203`（保留家园 `homelandHook` 优先分流，不覆写模块 `89`）；`assistant-service` 支持自定义模块并接入 `8/10/53`；`83303` 非报名期改返 `309`；已部署命运一服，APK 待验收 |
 | BB1 | 全服 6 处 protobuf `Core.BitBlock` 字段误包 ETF 头 | [bitblock-raw-bytes-all-20261206.md](bitblock-raw-bytes-all-20261206.md) | 新增 `rawBitBlock`/`readRawBitBlock` 并切换战力 802、主线宝箱/Boss、精英关、星级关、巅峰竞技场、锦标赛共 7 个文件为原始位图字节（同时修复巅峰/锦标赛漏 `await`）；本地合入 `main` 复测 |
 | CO1 | 巅峰币商店（FunOpen 1066）显示“-5天后开启”与模块 63 单服跨服组缺失 | [cross-login-funopen-1066-20261206.md](cross-login-funopen-1066-20261206.md) | 登录模块 `63`（`pb_cross_login`）改为按真实 `serverId`/`serverOpenedAt` 下发单服 `HUNTER`/`TOURNAMENT` 跨服组（`100000/200000+serverId`），并在 `fun-open-rules.json` 与 `feature-rules.mjs` 落地 `FunOpen 1066` 原版 `955132601066`/`187548001066` 条件；本地合入 `main` 复测 |
-| RA2 | 兔兔助手高级版点击“开始处理”无反应（模块 `168` 单槽格式） | [rabbit-assistant-carnival-mod168-20261206.md](rabbit-assistant-carnival-mod168-20261206.md) | 模块 `168` 改为 2 槽 `[Buffer(0), pb_monopoly]`，`last_daily_flush_time`/`daily_flush_time` 统一为 Unix 秒时间戳，`achieve_rev_states` 改为 `setBit`+`rawBitBlock`；本地合入 `main` 复测 |
+| RA2 | 兔兔助手高级版点击“开始处理”无反应（模块 `168` 单槽格式） | [rabbit-assistant-carnival-mod168-20261206.md](rabbit-assistant-carnival-mod168-20261206.md) | 两槽、Unix 秒时间戳和原始位图，首槽格式已由 RA3 修正 |
 | CD1 | 黄金小镇购买骰子 `43014` 无用（未发 `402000` 且日切时间戳滞留） | [carnival-buy-dice-res-sync-20261222.md](carnival-buy-dice-res-sync-20261222.md) | `43014/43016/43010/43006` 同步 `CarnivalRes` 骰子 `402000` 并在 `res.changes` 返回完整变更与 `new_bin`，同时修正 `carnivalRefreshDice` 滞留日切时间戳；26/26 通过，合入 `origin/main` 并部署命运一服，APK 待验收 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**

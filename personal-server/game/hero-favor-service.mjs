@@ -56,6 +56,7 @@ export function createHeroFavorService({ store, codec, heroTables, tables, now =
   const log = event => { try { logger(event); } catch {} };
   const heroLevels = sortedConfigs(heroTables.FavourLevel);
   const totalLevels = sortedConfigs(heroTables.AllFavourLevel);
+  const favourBreaks = sortedConfigs(heroTables.FavourBreak);
   const constant = heroTables.FavourConst?.get(1);
   if (!constant) throw new Error('Hero favour constant is missing');
 
@@ -65,7 +66,7 @@ export function createHeroFavorService({ store, codec, heroTables, tables, now =
     return value > 100000000000 ? Math.floor(value / 1000) : Math.floor(value);
   }
 
-  function normalizeHero(row, hero) {
+  function normalizeHero(row) {
     const tid = uint32(row?.hero_tid, 'hero_tid');
     if (tid === 0) fail(5, 'Hero favour hero_tid is invalid');
     return {
@@ -75,20 +76,16 @@ export function createHeroFavorService({ store, codec, heroTables, tables, now =
       all_gift_times: uint32(row?.all_gift_times, 'all_gift_times'),
       got_level_award: bytesField(row?.got_level_award),
       day_play_times: uint32(row?.day_play_times, 'day_play_times'),
-      // Hero breakthrough state is authoritative in the hero roster. Syncing
-      // it here repairs saves made before a breakthrough updated this slot.
-      break_level: uint32(hero?.breakthrough_level ?? hero?.break_level ?? row?.break_level, 'break_level')
+      break_level: uint32(row.break_level, 'break_level')
     };
   }
 
-  function normalizeState(value, heroInfo, at) {
+  function normalizeState(value, at) {
     const previousLastRefresh = uint32(value?.last_refresh_time, 'last_refresh_time');
     const sameDay = previousLastRefresh !== 0 && dayIndex(previousLastRefresh) === dayIndex(at);
     const rows = Array.isArray(value?.favours) ? value.favours : [];
     const favours = rows.map(row => {
-      const tid = uint32(row?.hero_tid, 'hero_tid');
-      const hero = (heroInfo.hero_list ?? []).find(candidate => Number(candidate.tid) === tid);
-      const normalized = normalizeHero(row, hero);
+      const normalized = normalizeHero(row);
       if (!sameDay) normalized.day_play_times = 0;
       return normalized;
     }).sort((left, right) => left.hero_tid - right.hero_tid);
@@ -98,12 +95,18 @@ export function createHeroFavorService({ store, codec, heroTables, tables, now =
     }
     const allFavour = favours.reduce((sum, row) => sum + row.favour, 0);
     if (allFavour > MAX_UINT32) fail(5, 'Hero favour total exceeds uint32');
+    const totalLevel = levelFor(allFavour, totalLevels);
+    // Older saves copied combat breakthrough into this independent table key.
+    const unlocked = favourBreaks.findLast(config => Number(config.need_all_favor_level) <= totalLevel);
+    for (const row of favours) {
+      if (!heroTables.FavourBreak.has(row.break_level)) row.break_level = Number(unlocked.tid);
+    }
     return {
       favours,
       all_favour: allFavour,
       last_refresh_time: sameDay ? previousLastRefresh : at,
       play_times: sameDay ? uint32(value?.play_times, 'play_times') : 0,
-      favour_level: levelFor(allFavour, totalLevels)
+      favour_level: totalLevel
     };
   }
 
@@ -114,7 +117,7 @@ export function createHeroFavorService({ store, codec, heroTables, tables, now =
     const target = module.value[FAVOR_SLOT];
     const bytes = target ? rawBinary(target) : Buffer.alloc(0);
     const previous = bytes.length ? codec.unpack('pb_role_hero_favour', bytes) : {};
-    return { modules, module, state: normalizeState(previous, model.heroInfo, at) };
+    return { modules, module, state: normalizeState(previous, at) };
   }
 
   function writeState(model, state) {
@@ -143,12 +146,11 @@ export function createHeroFavorService({ store, codec, heroTables, tables, now =
         all_gift_times: 0,
         got_level_award: '',
         day_play_times: 0,
-        break_level: uint32(hero.breakthrough_level ?? hero.break_level, 'break_level')
+        break_level: 0
       };
       state.favours.push(row);
       state.favours.sort((left, right) => left.hero_tid - right.hero_tid);
     }
-    row.break_level = uint32(hero.breakthrough_level ?? hero.break_level, 'break_level');
     return row;
   }
 

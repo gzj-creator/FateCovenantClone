@@ -1580,7 +1580,8 @@ export function createLocalGame({
     ]);
     modules.set(92, binary(pack('pb_act_login', activity)));
     for (const [moduleId, payload] of explorationLogin.modules) {
-      modules.set(moduleId, Array.isArray(payload) ? payload.map(binary) : binary(payload));
+      const slot = value => Array.isArray(value) ? new E.OtpErlangList(value.map(binary), false) : binary(value);
+      modules.set(moduleId, Array.isArray(payload) ? payload.map(slot) : binary(payload));
     }
     if (petLogin) modules.set(petActivity.moduleId, binary(petLogin.module));
     else modules.delete(petActivity.moduleId);
@@ -4325,6 +4326,7 @@ export function createLocalGame({
       artifact,
       artifactDrawAct,
       assistant,
+      intelli,
       battleRecords,
       benefitCommerce,
       buySkinAct,

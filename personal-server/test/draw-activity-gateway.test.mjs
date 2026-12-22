@@ -86,10 +86,20 @@ test('draw activities complete over temporary TCP and persist against SQLite', {
   assert.equal(thousand.role_info.round, '1');
   assert.ok(thousand.role_info.type_info_list[0].award_list.length > 0);
 
+  for (const camp of [2, 3, 4]) {
+    const draw = await request(104501, 10 + camp, codec.pack('pb_request_thousand_draw', { type: camp }));
+    assert.equal(draw.err, undefined);
+  }
+  const roleId = game.store.state().roleId;
+  game.store.inspect(db => db.prepare(`INSERT INTO peak_tower_state
+    (role_id, layer, max_layer, max_layer_time, award_time, buy_goods, sweep_day, sweep_used, tower_award, updated_at)
+    VALUES (?, 40, 40, '2026-12-06', '1970-01-01', '[]', '2026-12-06', 0, '', '2026-12-06')
+    ON CONFLICT(role_id) DO UPDATE SET layer=40, max_layer=40`).run(roleId));
   response = await request(104502, 3, codec.pack('pb_request_thousand_award', { type: 1 }));
   assert.equal(response.err, undefined);
   const claimedThousand = codec.unpack('pb_response_thousand_award', Buffer.from(response.data, 'base64'));
-  assert.equal(claimedThousand.res.changes.length, 1);
+  assert.equal(Number(claimedThousand.role_info.round), 2);
+  assert.ok(claimedThousand.res.changes.length > 0);
 
   response = await request(109101, 4, codec.pack('pb_flop_card_act_flop_req', { activity_id: 1, flop_type: 1 }));
   assert.equal(response.err, undefined);

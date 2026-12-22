@@ -231,7 +231,7 @@ test('509 one-key chapter rewards share the 506 box bitmap inside one transactio
   assert.deepEqual(response.res_change.changes.map(change => [change.tid, change.diff_num]), [
     ['25002', '5'], ['101500', '190'], ['201500', '200000']
   ]);
-  assert.deepEqual([...(await bitsOf(response.mission.box_award))], [0x78]);
+  assert.deepEqual([...Buffer.from(response.mission.box_award, 'base64')], [0x78]);
   assert.deepEqual(response.common_task.receive_list ?? [], []);
   assert.equal(amount(env.store, 101500), before['101500'] + 190n);
 
@@ -303,7 +303,7 @@ test('512 boss award requires a recorded clear, pays once and survives reopen', 
     ['2002', '5'], ['25002', '2'], ['101500', '100']
   ]);
   assert.equal(amount(env.store, 101500), before['101500'] + 100n);
-  assert.equal((await bitsOf(missionModule(env.store).boss_bin))[0], 0x20);
+  assert.equal(Buffer.from(missionModule(env.store).boss_bin, 'base64')[0], 0x20);
 
   await assert.rejects(async () => env.service.execute(512, await encodeEtf([2])), error => error.code === 310);
   env.reopen();

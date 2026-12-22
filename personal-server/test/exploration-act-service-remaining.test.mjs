@@ -474,10 +474,13 @@ test('G1 login synchronization publishes module 92 entries and dedicated modules
     assert.equal(Number(codec.unpack('pb_weekend_bonus', login.modules.get(145)[0]).func_tid), 2);
     assert.ok(codec.unpack('pb_grand_tourer', login.modules.get(145)[2]));
     assert.ok(codec.unpack('pb_magical_journey_login', login.modules.get(155)).country_info);
-    // Module 168 (CarnivalMgr.LoginParse) requires 2 slots: [CarnivalRes bytes, pb_monopoly]
+    // CarnivalRes iterates a list of individually encoded pb_res_obj values.
     const carnivalSlots = login.modules.get(168);
     assert.ok(Array.isArray(carnivalSlots) && carnivalSlots.length === 2, 'module 168 must be a 2-slot list');
-    assert.equal(carnivalSlots[0].length, 0);
+    assert.ok(Array.isArray(carnivalSlots[0]));
+    const dice = codec.unpack('pb_res_obj', carnivalSlots[0][0]);
+    assert.equal(Number(dice.tid), 402000);
+    assert.ok(Number(dice.num) > 0);
     const monopoly = codec.unpack('pb_monopoly', carnivalSlots[1]);
     assert.ok(monopoly.map_data);
     assert.ok(Number(monopoly.open_time) > 0, 'pb_monopoly.open_time must be positive for CarnivalMgr.LoginParse');

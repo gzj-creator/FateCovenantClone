@@ -1,6 +1,6 @@
 # Bug 记忆与防复发清单
 
-更新时间：2026-12-02（Asia/Singapore）
+更新时间：2026-12-22（Asia/Singapore）
 
 用户 2026-11-16 持久规则：**每个修过的 bug 都要记进持久记忆，之后不允许再犯同类错误。** 本文件是修复入口和防复发清单；逐项证据仍写在 `agent/workflow/fixes/` 下的单独文档里。
 
@@ -79,7 +79,9 @@
 - 圣器奖励的 `pb_res_change.new_bin` 需要能解出与模块 50 一致的 `pb_artifact`，用新号同连接的首次 `8001` 和其他圣器奖励入口覆盖。四柱引导恢复须同时核实 Award 11 账本、领取位和圣器存档，重登只补中间键 `206002`。 [G7](guide-light-touch-artifact-20261129.md)
 - `111` 成功回包须为 ETF 整数，空确认或布尔值不能替代；新手跳过只由 `112` 确认，服务端冻结档位、复核未通关，并原子写入进度和领取状态；用真实重登回包验证，禁止补写未取证的资源包。 [G8 / R15](tutorial-skip-popup-20261202.md)
 - `fun-open-rules.json` 中 `target=1` 且全部断言已证 `status='ready'` 的规则不得长期停留在 `assert_condition_mapping_not_enabled_for_business_rule`（否则 `reconcileModel` 永不自动开启）；`gateway.mjs` 的 `mission.progress` 须执行全量 `features.reconcileModel(model)` 并推送全部新增 `7201`，禁止硬编码 `{ only: LINE_FIRST_RECHARGE_FEATURE_ID }` 遗漏其他主线门槛功能。 [FO1](fun-open-mission-reconcile-20261222.md)
-- 登录模块 `168`（黄金小镇 `CarnivalMgr.LoginParse`）必须下发 2 槽 ETF 列表 `[Buffer.alloc(0), pb_monopoly]`（槽 0 对应 `CarnivalRes:ParseLogin(data[1])`、槽 1 对应 `pb_monopoly`），严禁写成单二进制；凡传给客户端 `FlushTime.IsSameDay` 的 `*_flush_time`（如 `last_daily_flush_time`）必须是 Unix 秒时间戳而非业务日序号；`achieve_rev_states` 须用 `setBit` + `rawBitBlock` 输出原始 `Core.BitBlock` 字节。[RA2](rabbit-assistant-carnival-mod168-20261206.md)
+- 招募顶栏显示面包、页签无提示且 `HeroDrawBtnNode:936` 报空时，先查模块 10 的首个 LoginParse 异常。好感 `break_level` 只允许 `FavourBreak` 表键，不能从战斗突破复制。回归必须包含突破 4、好感存档重登与赠礼。[HF1](recruit-favour-carnival-login-20261222.md)
+- 模块 `168` 两槽为 `[ETF 列表<pb_res_obj 二进制>, pb_monopoly]`，无资源也要传空列表。`ResContainer:97` 会调用 `ipairs`，禁止用空二进制或只断言长度。校验 `402000` 数量、Unix 秒 `last_daily_flush_time` 与原始位图。该结论覆盖 RA2 首槽假设。[RA3](recruit-favour-carnival-login-20261222.md)
+- 全量回归遇到历史断言冲突先在相同 Node 和干净基线复现。Windows 测试先关 SQLite 再删除目录，审计要登记实际 `supports` 服务，位图和角色 ID 按对应协议断言。[TS2](recruit-favour-carnival-login-20261222.md)
 - 登录模块 `519`（命运梦境）在真实抓包 `login-modules.seed.json` 中是 1 元 ETF 列表 `[pb_dream_role]`，严禁写入裸 `Buffer` 导致 `DreamMgr.LoginParse` 读空（周目剩余时间 0、通关奖励为空）；`FunOpen 1155` 第二分支须保留 `role_level >= 60`，否则开服第 24 天起会强制给低级号开启命运梦境引导；`pb_pet_play_master`（魔灵大陆模块 `160` 与 `90601`）同时含 `old_play` 与 `new_play`，不可只填 `old_play` 留空 `new_play`。 [DR1 / CM2](dream-funopen-module519-petplay-20261222.md)
 - `gateway.mjs` 派发 `roleService`/`storyService`/`skinService` 时，仅在 `result?.data !== null && result?.data !== undefined` 时发送回包（区分 `1310` 返回 `Buffer.alloc(0)` 与单向命令 `39001/304/305/98201/76004` 返回 `data: null`）；普通主线 `mission-fight-service` 须显式传 `lineupType: 1` 避免 `Fight.lineup=76` 丢失 `type=1` 阵容装备的圣器；所有业务日切/周切计算必须复用 `game/time.mjs`，禁止手写裸 `10800`/`8*3600`/`5*3600`。 [TS1](test-suite-and-runtime-fixes-20261222.md)
 - 精灵系统 `FunOpen 1297`（`sys=538`）配套引导 `351`（`351002 GuideElvesDisplayStep -> 100120` 球球）必须在 `extraForOpen(1297)` 与登录对账中通过 `elvesService.ensureStarterElf` 幂等发放 `100120` 到模块 `538`（`pb_elves_develop`），严禁留空包导致引导后上阵背包无球球。 [EL1](elves-starter-grant-20261222.md)

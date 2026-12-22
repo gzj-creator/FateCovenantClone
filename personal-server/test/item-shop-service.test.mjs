@@ -334,7 +334,9 @@ test('gateway serves shop info and purchases over the real TCP handshake', async
   assert.equal(Number(hookPreview.hook[0].type), 27);
 
   response = await request(78202, 8, codec.pack('pb_hook_gather_or_preview_req', { type_list: ['10'] }));
-  assert.equal(Number(response.err?.err), 5);
+  assert.equal(response.err, undefined);
+  const towerPreview = codec.unpack('pb_hook_preview_rsp', Buffer.from(response.data, 'base64'));
+  assert.equal(Number(towerPreview.hook[0].type), 10);
 });
 
 test('spirit courtyard manual refresh shop 301 supports free/paid refresh, shelf cell purchase, and auto-refresh', t => {

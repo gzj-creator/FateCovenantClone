@@ -2,6 +2,8 @@
 
 日期：2026-12-06
 
+2026-12-22 更正：真机 `ResContainer:97` 确认首槽要求 ETF 资源列表，本文所有空二进制首槽结论及对应断言已废止，见 [RA3](recruit-favour-carnival-login-20261222.md)。
+
 ## 现象与触发
 
 - 用户在兔兔助手高级版（`AssistantSettingForm` / `AssistantPage`）点击“开始处理”（`_ctnStart` → `_StartExecute`）时界面完全无反应，既不关闭设置弹窗也不打开 `AssistantExecuteForm`；连续点击仅重复发出 `88901`。

@@ -190,7 +190,8 @@ test('a clean personal-server copy boots and admits the first public account wit
   const codec = createGameCodec();
   const login = () => loginThroughGateway(codec, status.boundPorts.game, quickLogin.data);
   assert.equal(roleCount(), 0);
-  assert.equal((await login()).roleId, 1);
+  const firstRoleId = 100003; // Uid.Compose(1, 3)
+  assert.equal((await login()).roleId, firstRoleId);
   assert.equal(roleCount(), 1);
 
   const funId = 1054;
@@ -207,14 +208,14 @@ test('a clean personal-server copy boots and admits the first public account wit
   };
   await setOverride('force_open');
   const opened = await login();
-  assert.equal(opened.roleId, 1);
+  assert.equal(opened.roleId, firstRoleId);
   assert.ok(opened.features.has(funId));
   await setOverride('force_close');
   const closed = await login();
-  assert.equal(closed.roleId, 1);
+  assert.equal(closed.roleId, firstRoleId);
   assert.equal(closed.features.has(funId), false);
   assert.equal(roleCount(), 1);
-  const stored = inspect('SELECT payload_json FROM login_modules WHERE role_id=1 AND module_id=3');
+  const stored = inspect(`SELECT payload_json FROM login_modules WHERE role_id=${firstRoleId} AND module_id=3`);
   const storedFeatures = codec.unpack('res_fun_open_login', rawBinary(JSON.parse(stored.payload_json)));
   assert.ok(openFeatureIds(storedFeatures).has(funId));
 

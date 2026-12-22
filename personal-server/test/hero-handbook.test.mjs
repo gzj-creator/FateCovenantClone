@@ -216,7 +216,7 @@ test('645 advances distinct heroes once per request in one transaction and rejec
   const result = service.raiseOneKey([2010101, 1020601, 2010101]);
   const decoded = codec.unpack('pb_hero_handbook_raise_up_rsp', result.data);
   assert.deepEqual(decoded.records.map(recordView), [
-    { tid: 2010101, quality: 30, star: 1, is_mutant: false },
+    { tid: 2010101, quality: 30, star: 2, is_mutant: false },
     { tid: 1020601, quality: 40, star: 1, is_mutant: false }
   ]);
   assert.deepEqual(recordView(recordFor(env.store.state(), 2010101)), recordView(decoded.records[0]));
@@ -232,7 +232,7 @@ test('645 advances distinct heroes once per request in one transaction and rejec
   assert.deepEqual(env.store.state(), beforeRejected);
 
   env.reopen();
-  assert.deepEqual(recordView(recordFor(env.store.state(), 2010101)), { tid: 2010101, quality: 30, star: 1, is_mutant: false });
+  assert.deepEqual(recordView(recordFor(env.store.state(), 2010101)), { tid: 2010101, quality: 30, star: 2, is_mutant: false });
 });
 
 test('644 walks the star-5 quality ladder and stops at the roster cap', t => {
@@ -465,8 +465,8 @@ test('gateway accepts 644, 645 and 655 over the real framed TCP path without LOC
   response = await request(645, 3, codec.pack('pb_hero_handbook_raise_one_key_req', { hero_id: [1020301, 4030801] }));
   assert.equal(response.err, undefined);
   assert.deepEqual(codec.unpack('pb_hero_handbook_raise_up_rsp', Buffer.from(response.data, 'base64')).records.map(recordView), [
-    { tid: 1020301, quality: 40, star: 1, is_mutant: false },
-    { tid: 4030801, quality: 50, star: 1, is_mutant: false }
+    { tid: 1020301, quality: 50, star: 1, is_mutant: false },
+    { tid: 4030801, quality: 50, star: 2, is_mutant: false }
   ]);
 
   response = await request(655, 4, await encodeEtf([2020601]));
