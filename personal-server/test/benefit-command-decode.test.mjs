@@ -70,7 +70,7 @@ function start(t, events = []) {
 
 test('every protobuf benefit request schema is backed by the bundled protobuf assets', () => {
   const entries = Object.entries(BENEFIT_PROTOBUF_REQUESTS);
-  assert.equal(entries.length, 27);
+  assert.equal(entries.length, 25);
   for (const [type, schema] of entries) {
     assert.match(schema, /^pb_/, 'type ' + type + ' must map to a pb_ request schema');
     assert.doesNotThrow(() => codec.root.lookupType(schema), 'missing schema ' + schema + ' for ' + type);

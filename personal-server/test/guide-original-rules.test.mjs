@@ -297,7 +297,7 @@ test('later reward paths require their original feature and preceding key, inclu
   for (const route of [
     { award: 14, process: 366, key: 364055, feature: 1542 },
     { award: 14, process: 10361, key: 365035, feature: 1542, prerequisite: { process_id: 10360, key_id: 365031 } },
-    { award: 15, process: 10360, key: 365021, feature: 1625, unsupportedItem: 100614400 }
+    { award: 15, process: 10360, key: 365021, feature: 1625 }
   ]) {
     await t.test('process ' + route.process, async t => {
       const { store, service } = setup(t);

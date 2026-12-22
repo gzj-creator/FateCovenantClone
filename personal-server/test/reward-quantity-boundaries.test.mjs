@@ -50,13 +50,13 @@ test('artifact keeps num at 1 and converts duplicate copies into chips with over
   assert.equal(String(store.read().resources.get('428002')?.num), '60');
 });
 
-test('hero count cannot wrap the signed int32 count in the saved hero protocol', t => {
+test('duplicate hero grant converts to chips and never wraps the signed int32 hero count', t => {
   const { store } = createGameFixture(t, codec);
   const id = Number(store.read().heroInfo.hero_list[0].tid);
   store.transaction(model => { model.heroInfo.hero_list[0].count = I32_MAX; });
-  const before = store.state();
-  assert.throws(() => store.transaction(model => grantResources(model, [[id, 1]], tables, { codec })), error => error.code === 1);
-  assert.deepEqual(store.state(), before);
+  const result = store.transaction(model => grantResources(model, [[id, 1]], tables, { codec }));
+  assert.equal(store.read().heroInfo.hero_list[0].count, 1);
+  assert.ok(result.changes.some(change => Number(change.diff_num) > 0 && Number(change.tid) !== id));
 });
 
 test('elves bead int64 identifiers stay consecutive above Number.MAX_SAFE_INTEGER', t => {

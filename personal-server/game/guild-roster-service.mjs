@@ -1,5 +1,6 @@
 import { binary, rawBinary, serializedBinary, encodeEtf } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { gameDayIndex } from './time.mjs';
 
 export const GUILD_MODULE_ID = 24;
 export const GUILD_JOB = Object.freeze({ PRESIDENT: 1, OFFICER: 2, MEMBER: 6 });
@@ -109,7 +110,7 @@ export function encodeGuildFuncData(codec, { day, nowSec }) {
 
 function hydrateLoginSubfields(login, codec, nowSec) {
   const stamp = Math.max(1, Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000)));
-  const day = Math.max(1, Math.floor((stamp + 8 * 3600 - 5 * 3600) / 86400));
+  const day = Math.max(1, gameDayIndex(stamp));
   const next = { ...login };
   // GuildMgr.ReqCreateGuild indexes guildData.sundry.can_create_stamp directly
   // on line 1 (PROTO 14). If module 24 packs to 0 bytes or omits sundry, the

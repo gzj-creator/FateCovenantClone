@@ -465,7 +465,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   // preview even references a missing Fighter row (9110202). Keep the actual
   // requested/persisted heroes until a captured tutorial report proves the
   // fixed-ally contract; do not invent an NPC attack team from preview data.
-  const selected = requestedMembers(model, request, encounter ? (config.fight?.lineup ?? 1) : 1, config.atkTeamIndex ?? null);
+  const selected = requestedMembers(model, request, config.lineupType ?? (encounter ? (config.fight?.lineup ?? 1) : 1), config.atkTeamIndex ?? null);
   const defTeamIndex = Number.isSafeInteger(Number(config.defTeamIndex)) && Number(config.defTeamIndex) > 0
     ? Number(config.defTeamIndex)
     : 1;
@@ -1072,7 +1072,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     const encounter = missionBattleConfig(mission.missionId, undefined, fightTables);
     if (!encounter) throw new GameError(5, 'Mission enemy configuration missing');
     const reportBattleResult = reportBattle(codec, model, mission, request, combat?.attributeTables ?? attributeTables,
-      encounter, combat?.heroSkillMultipliers, now());
+      { ...encounter, lineupType: 1 }, combat?.heroSkillMultipliers, now());
     const { simulation, ...battle } = reportBattleResult;
     const fightTid = Number(encounter.mission.fight);
     const report = {

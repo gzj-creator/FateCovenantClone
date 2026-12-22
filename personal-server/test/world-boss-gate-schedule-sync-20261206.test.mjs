@@ -166,7 +166,7 @@ test('WorldBoss 91801/91802 succeed before 8-10 without 309, FunOpen 1224 opens 
   assert.equal(String(enterMap.cur_boss.refresh_day), '7');
   assert.equal(String(enterMap.cur_boss.alive_day), '2');
   assert.equal(Boolean(enterMap.is_close), false);
-  assert.deepEqual(enterMap.map_role_list.map(String), ['1']);
+  assert.deepEqual(enterMap.map_role_list.map(String), ['100001']);
 
   // Leave map (91802) is fire-and-forget (noReply) and must NOT send a 309 error frame!
   conn.send(91802, 4, await encodeEtf([]));
@@ -195,7 +195,7 @@ test('WorldBoss 91801/91802 succeed before 8-10 without 309, FunOpen 1224 opens 
   assert.equal(codec.unpack('pb_world_boss_server', Buffer.from(extra1224.data, 'base64')).cur_boss.tid, 3);
 
   // Now 91804/91805 are unlocked; record damage, claim achievement 1, verify raw BitBlock in module 164 on relogin
-  createWorldBossService({ store: game.store, codec, gameTables: tables, serverOpenedAt, now: () => day9Now }).recordDamage(1, 100000);
+  createWorldBossService({ store: game.store, codec, gameTables: tables, serverOpenedAt, now: () => day9Now }).recordDamage(100001, 100000);
   const hist = await conn.request(91804, 8, await encodeEtf([]));
   assert.equal(hist.err, undefined);
   assert.equal(codec.unpack('pb_world_boss_history_rank', Buffer.from(hist.data, 'base64')).rank_list.length, 1);

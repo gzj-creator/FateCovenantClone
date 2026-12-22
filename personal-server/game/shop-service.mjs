@@ -1,5 +1,12 @@
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
+import {
+  DEFAULT_RESET_HOUR,
+  DEFAULT_TIMEZONE_OFFSET_SECONDS,
+  gameDay,
+  gameDayIndex,
+  gameWeek
+} from './time.mjs';
 
 // Ordinary mall shops (ShopCmd type 1201-1208).
 //
@@ -13,34 +20,31 @@ import { consumeResources, grantResources } from './resources.mjs';
 // remaining digits address the cell. Each row carries the awarded item, its amount per purchase,
 // the currency tid, a price tier list [volume, unit price] and a per-cycle purchase limit.
 const DAY_SECONDS = 86400;
-const BEIJING_RESET_OFFSET = 10800; // UTC+8 05:00 == UTC 21:00 == epoch + 3h mod 86400
+const EIGHT_HOURS_SECONDS = 8 * 60 * 60;
 const MAX_PURCHASE_COUNT = 999;
 const PET_SHOP_IDS = new Set([5070005]);
 
 function beijingDayIndex(seconds) {
-  return Math.floor((Number(seconds) + BEIJING_RESET_OFFSET) / DAY_SECONDS);
+  return gameDayIndex(seconds);
 }
 
 function nextBeijingDailyReset(seconds) {
-  return (beijingDayIndex(seconds) + 1) * DAY_SECONDS - BEIJING_RESET_OFFSET;
+  return gameDay(seconds) + DAY_SECONDS;
 }
 
 function nextBeijingWeeklyReset(seconds) {
-  const day = beijingDayIndex(seconds);
-  // 1970-01-01 (day 0) is Thursday -> Monday is day % 7 === 4.
-  const daysSinceMonday = ((day - 4) % 7 + 7) % 7;
-  return (day + (7 - daysSinceMonday)) * DAY_SECONDS - BEIJING_RESET_OFFSET;
+  return gameWeek(seconds) + 7 * DAY_SECONDS;
 }
 
 function nextBeijingMonthlyReset(seconds) {
-  const bjMs = (Number(seconds) + 8 * 3600) * 1000;
+  const bjMs = (Number(seconds) + DEFAULT_TIMEZONE_OFFSET_SECONDS) * 1000;
   const dt = new Date(bjMs);
   const year = dt.getUTCFullYear();
   const month = dt.getUTCMonth();
-  const isBeforeFirstReset = dt.getUTCDate() === 1 && dt.getUTCHours() < 5;
+  const isBeforeFirstReset = dt.getUTCDate() === 1 && dt.getUTCHours() < DEFAULT_RESET_HOUR;
   const targetYear = isBeforeFirstReset ? year : (month === 11 ? year + 1 : year);
   const targetMonth = isBeforeFirstReset ? month : (month + 1) % 12;
-  return Math.floor(Date.UTC(targetYear, targetMonth, 1, 5 - 8, 0, 0) / 1000);
+  return Math.floor(Date.UTC(targetYear, targetMonth, 1, DEFAULT_RESET_HOUR, 0, 0) / 1000) - DEFAULT_TIMEZONE_OFFSET_SECONDS;
 }
 
 function nextCellRefreshTimestamp(refreshType, seconds) {
@@ -343,11 +347,12 @@ export function createShopService({
     const { manual, manualSetting } = configRow(shopId);
     if (!manual || !manualSetting) return null;
     const roleId = store.read().state.roleId;
-    const autoInterval = Math.max(1, Number(manualSetting.auto_refresh_time ?? 28800));
+    const autoInterval = Math.max(1, Number(manualSetting.auto_refresh_time ?? EIGHT_HOURS_SECONDS));
     const freeInterval = Math.max(1, Number(manualSetting.free_refresh_time ?? DAY_SECONDS));
     const maxFree = Math.max(0, Number(manualSetting.max_free_refresh_count ?? 1));
     const addFree = Math.max(1, Number(manualSetting.add_refresh_count ?? 1));
-    const offsetInSlot = (((nowSec + BEIJING_RESET_OFFSET) % autoInterval) + autoInterval) % autoInterval;
+    const dayStart = gameDay(nowSec);
+    const offsetInSlot = (((nowSec - dayStart) % autoInterval) + autoInterval) % autoInterval;
     const currentSlotStart = nowSec - offsetInSlot;
 
     const existing = db.prepare('SELECT * FROM shop_refresh_state WHERE role_id=? AND shop_id=?').get(roleId, Number(shopId));

@@ -7,6 +7,7 @@ import { currentTaskProgress } from './task-service.mjs';
 import { setBit } from './bit-block.mjs';
 import { INT64_MAX, int64 } from './develop-support.mjs';
 import { rechargeHandleForType } from './recharge-rules.mjs';
+import { gameDay, gameDayIndex } from './time.mjs';
 
 // G2 exploration / mini-game block. Commands keep authoritative state in
 // SQLite, spend and grant through resources.mjs, and answer with the response
@@ -16,14 +17,14 @@ import { rechargeHandleForType } from './recharge-rules.mjs';
 const LOGIN_MODULE = 92;
 const RUNNING_STATE_ID = 50;
 const DAY_SECONDS = 86400;
-const BEIJING_RESET_OFFSET = 10800; // UTC+8 05:00
+const EIGHT_HOURS_SECONDS = 8 * 60 * 60;
 
 function beijingDay(at) {
-  return Math.floor((Number(at) + BEIJING_RESET_OFFSET) / DAY_SECONDS);
+  return gameDayIndex(at);
 }
 
 function beijingDayStart(at) {
-  return beijingDay(at) * DAY_SECONDS - BEIJING_RESET_OFFSET;
+  return gameDay(at);
 }
 
 function etfIdList(request) {
@@ -1029,7 +1030,7 @@ export function createMinigameActService({
       .map(pair => [Number(pair.key ?? pair[0]), Number(pair.value ?? pair[1])])
       .filter(([tid, num]) => tid > 0 && num > 0);
     if (Number(crop.type) === 1) {
-      const totalDuration = Math.max(1, Number(output.total_duration ?? 28800));
+      const totalDuration = Math.max(1, Number(output.total_duration ?? EIGHT_HOURS_SECONDS));
       const interval = Math.max(1, Number(output.output_interval ?? 3600));
       const rawElapsed = Math.max(0, at - Number(land.update_time ?? at));
       const elapsed = Math.min(rawElapsed, totalDuration);
@@ -2624,7 +2625,7 @@ export function createMinigameActService({
   }
 
   function computeHomelandHookAccrual(hookState, homelandLevel, at) {
-    const maxPeriod = Math.max(1, Number(homelandHookTypeCfg?.max_fixed_period ?? 28800));
+    const maxPeriod = Math.max(1, Number(homelandHookTypeCfg?.max_fixed_period ?? EIGHT_HOURS_SECONDS));
     const { stageTid, fixedAward } = homelandHookStageForLevel(homelandLevel);
     const lastGather = Number(hookState.last_gather_time ?? at);
     const lastReap = Number(hookState.last_reap_time ?? lastGather);

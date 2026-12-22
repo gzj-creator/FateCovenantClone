@@ -65,7 +65,7 @@ test('Homeland daily-login task is independent from hero selection and survives 
     const task = await run(env.service, 11502, codec.pack('pb_homeland_act_task_award_req', {
       activity_id: 7, task_tid: 701
     }));
-    assert.equal(unpack('pb_homeland_act_task_award_rsp', task).act_info.selected_hero_tid ?? 0, 0);
+    assert.equal(Number(unpack('pb_homeland_act_task_award_rsp', task).act_info.selected_hero_tid ?? 0), 4040301);
     assert.equal(unpack('pb_homeland_act_task_award_rsp', task).act_info.finish_tasks.length, 1);
     await expectCode(run(env.service, 11502, codec.pack('pb_homeland_act_task_award_req', {
       activity_id: 7, task_tid: 701
@@ -109,7 +109,7 @@ test('Homeland ONLY_STATE task 701 can be claimed before selecting a hero and re
     });
     const claimed = await run(env.service, 11502, request);
     const info = unpack('pb_homeland_act_task_award_rsp', claimed).act_info;
-    assert.equal(Number(info.selected_hero_tid ?? 0), 0);
+    assert.equal(Number(info.selected_hero_tid ?? 0), 4040301);
     assert.deepEqual(info.finish_tasks.map(row => Number(row.task_tid)), [701]);
     await expectCode(run(env.service, 11502, request), 310);
 

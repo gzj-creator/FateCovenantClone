@@ -125,7 +125,10 @@ test('87301 permanent card award settles daily rewards and survives a database r
   const repeated = await request(87301, await encodeEtf([]));
   assert.equal(repeated.err.err, 310);
 
-  const malformed = await request(87301, await encodeEtf([1]));
+  const repeatedSingle = await request(87301, await encodeEtf([1]));
+  assert.equal(repeatedSingle.err.err, 310);
+
+  const malformed = await request(87301, await encodeEtf([1, 2]));
   assert.equal(malformed.err.err, 1);
 
   await instance.close();

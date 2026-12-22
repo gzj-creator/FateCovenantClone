@@ -318,7 +318,7 @@ test('multiple simultaneous gateway sessions resolve different starter accounts 
     login(SECOND_PHONE_ACCOUNT, 'second-phone-session')
   ]);
   assert.equal(legacy.roleId, 100002);
-  assert.deepEqual([phone.roleId, secondPhone.roleId].sort(), [100003, 100004]);
+  assert.deepEqual([phone.roleId, secondPhone.roleId].sort((a, b) => a - b), [200001, 300001]);
   assert.equal(legacy.role.level, 9);
   assert.equal(phone.role.level, 1);
   assert.equal(secondPhone.role.level, 1);

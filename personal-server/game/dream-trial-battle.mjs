@@ -6,6 +6,7 @@ import { readMinigameActTables } from '../config/minigame-act-tables.mjs';
 import { readDreamTrialFightTables } from '../config/dream-trial-fight-tables.mjs';
 import { grantResources } from './resources.mjs';
 import { reportBattle } from './mission-fight-service.mjs';
+import { gameDay } from './time.mjs';
 
 export const DREAM_TRIAL_REPORT_TYPE = 203;
 const STM_TYPE_SYNC = 1;
@@ -17,8 +18,7 @@ function bytesOf(value) {
 }
 
 function beijingDayStart(nowSec) {
-  const offset = 8 * 3600 - 5 * 3600;
-  return Math.floor((nowSec + offset) / 86400) * 86400 - offset;
+  return gameDay(nowSec);
 }
 
 function computeTurnDamage(simulation) {

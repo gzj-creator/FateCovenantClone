@@ -121,25 +121,29 @@ test('every HookTable type still carries the blockers that prevent production', 
   }
 });
 
-test('78201-78205 stay inside the R1 fail-closed command table', () => {
-  const types = [78201, 78202, 78203, 78204, 78205];
+test('78204-78205 stay inside the R1 fail-closed command table while 78201-78203 route to hookService', () => {
+  const failClosedTypes = [78204, 78205];
   const service = createR1FailClosedCommandService();
-  for (const type of types) {
+  for (const type of failClosedTypes) {
     assert.equal(HOOK_COMMAND_READINESS[type].status, 'fail-closed');
     assert.ok(String(R1_FAIL_CLOSED_COMMAND_REASONS[type]).includes('ITEM-HOOK'));
     assert.equal(service.supports(type), true);
     assert.throws(() => service.execute(type), error => error instanceof Error && Number(error.code) === 5);
   }
-  assert.deepEqual(service.commands.filter(type => types.includes(type)), types);
+  for (const type of [78201, 78202, 78203]) {
+    assert.equal(service.supports(type), false);
+  }
+  assert.deepEqual(service.commands.filter(type => [78201, 78202, 78203, 78204, 78205].includes(type)), failClosedTypes);
 });
 
-test('hook command audit keeps the same five types on the fail-closed owner', () => {
+test('hook command audit keeps 78201-78203 on hookService and 78204-78205 on r1FailClosed', () => {
   const entries = audit.commands.filter(entry => [78201, 78202, 78203, 78204, 78205].includes(entry.type));
   assert.equal(entries.length, 5);
   for (const entry of entries) {
     assert.equal(entry.task, 'ITEM-HOOK');
-    assert.equal(entry.reachableOwner, 'r1FailClosed');
-    assert.deepEqual(entry.owners, ['r1FailClosed']);
+    const expectedOwner = entry.type <= 78203 ? 'hookService' : 'r1FailClosed';
+    assert.equal(entry.reachableOwner, expectedOwner);
+    assert.deepEqual(entry.owners, [expectedOwner]);
     assert.equal(entry.status, 'service_route');
     assert.equal(entry.access, 'write');
   }
@@ -151,9 +155,7 @@ test('hook command audit keeps the same five types on the fail-closed owner', ()
   assert.equal(byType[78204].responseSchema, 'pb_hook_item_fast_rsp');
   assert.equal(byType[78205].requestSchema, null);
   assert.equal(byType[78205].responseSchema, 'pb_res_to_client');
-  for (const type of [78201, 78202, 78203, 78204]) {
-    assert.equal(byType[type].runtimeRequestEncoding, 'etf');
-    assert.equal(byType[type].requestEncodingDifference, true);
-  }
+  assert.equal(byType[78204].runtimeRequestEncoding, 'etf');
+  assert.equal(byType[78204].requestEncodingDifference, true);
 });
 

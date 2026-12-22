@@ -36,6 +36,11 @@ test('currentTaskProgress supports FirstWeekGoal hero count and chapter progress
       model.heroInfo.hero_list[1].star = 5;
       model.heroInfo.hero_list[1].quality = 50;
     }
+    model.heroInfo.cell_list ??= [];
+    for (let i = 0; i < 2; i += 1) {
+      if (!model.heroInfo.cell_list[i]) model.heroInfo.cell_list[i] = { index: i + 1, level: 20, break_level: 4 };
+      else { model.heroInfo.cell_list[i].level = 20; model.heroInfo.cell_list[i].break_level = 4; }
+    }
     assert.ok(currentTaskProgress(model, { task_type: 5801, task_param: 20 }, codec, tables) >= 2);
     assert.ok(currentTaskProgress(model, { task_type: 5802, task_param: 4 }, codec, tables) >= 2);
     assert.ok(currentTaskProgress(model, { task_type: 1114, task_param: 0 }, codec, tables) >= 2);

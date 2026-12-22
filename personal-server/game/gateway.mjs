@@ -2350,7 +2350,7 @@ export function createLocalGame({
             setFirstWeekActivityId(result.value.firstWeekActivityId);
           }
           if (result?.etfTerm !== undefined) send(seq, await encodeEtf(result.etfTerm));
-          else send(seq, result?.data ?? Buffer.alloc(0));
+          else if (result?.data !== null && result?.data !== undefined) send(seq, result.data);
           log({ event: 'role_support_command_committed', type, seq });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;
