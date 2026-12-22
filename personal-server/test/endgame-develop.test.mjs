@@ -326,9 +326,20 @@ test('pet 90740 handbook upgrade consumes no chips, jumps UR/SP to init_star=5 i
   const highStarRsp = codec.unpack('pb_pet_book_rsp', service.execute(90740, 400113).data);
   assert.equal(Number(highStarRsp.pet.book_level), 11);
 
+  // UR 1..5 stars (internal star 6..10): once pet is raised to star=10, each 90740 click lights 1 UR star (6..10)
+  editModule(env.store, 158, 'pb_pet_develop_data', data => {
+    const feiya = data.pets.find(p => Number(p.tid) === 500113);
+    feiya.star = 10;
+  });
+  for (let expected = 6; expected <= 10; expected += 1) {
+    const rsp = codec.unpack('pb_pet_book_rsp', service.execute(90740, 500113).data);
+    assert.equal(Number(rsp.pet.book_level), expected);
+  }
+  assert.throws(() => service.execute(90740, 500113), error => error.code === 305);
+
   const reopened = env.reopen();
   const pets = moduleData(reopened, 158, 'pb_pet_develop_data').pets;
-  assert.equal(Number(pets.find(p => Number(p.tid) === 500113).book_level), 5);
+  assert.equal(Number(pets.find(p => Number(p.tid) === 500113).book_level), 10);
   assert.equal(Number(pets.find(p => Number(p.tid) === 100113).book_quality), 60);
   assert.equal(Number(pets.find(p => Number(p.tid) === 100113).book_level), 6);
   assert.equal(Number(pets.find(p => Number(p.tid) === 400113).book_level), 11);

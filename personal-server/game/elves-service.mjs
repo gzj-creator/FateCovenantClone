@@ -186,13 +186,22 @@ export function createElvesService({ store, codec, tables = readGameTables(), no
     let granted = false;
     let dirty = false;
     for (const elf of data.elves) {
-      const baseQ = elfBaseQuality(numeric(elf.tid), tables);
+      const baseQ = elfBaseQuality(numeric(elf.tid), tables, elf);
+      const initStar = baseQ >= 60 ? BOOK_FIRST_STAGE_STAR : 0;
       if (numeric(elf.quality) < 30) {
         elf.quality = baseQ;
         dirty = true;
       }
       if (numeric(elf.book_quality) < 30) {
-        elf.book_quality = Math.max(baseQ, numeric(elf.quality));
+        elf.book_quality = baseQ;
+        dirty = true;
+      }
+      if (numeric(elf.star) < initStar) {
+        elf.star = initStar;
+        dirty = true;
+      }
+      if (numeric(elf.book_level) < initStar) {
+        elf.book_level = initStar;
         dirty = true;
       }
     }
@@ -200,10 +209,11 @@ export function createElvesService({ store, codec, tables = readGameTables(), no
       .get(roleId, String(ELVES_STARTER_TID));
     if (!claimed && !data.elves.some(entry => numeric(entry.tid) === ELVES_STARTER_TID)) {
       const baseQ = elfBaseQuality(ELVES_STARTER_TID, tables);
+      const initStar = baseQ >= 60 ? BOOK_FIRST_STAGE_STAR : 0;
       data.elves.push({
         tid: String(ELVES_STARTER_TID),
-        star: baseQ >= 60 ? 5 : 0,
-        book_level: 0,
+        star: initStar,
+        book_level: initStar,
         quality: baseQ,
         book_quality: baseQ,
         talent_pages: [],

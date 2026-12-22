@@ -494,14 +494,16 @@ function petChipConversion(id, item, tables) {
 
 function defaultPetRecord(id, item) {
   const quality = Number(item?.quality ?? 0) >= 30 ? Number(item.quality) : 30;
-  // PetTable.Pet.init_star: R/SR/SSR (30/40/50) start at 0, UR/SP (60/70) start at 5.
+  // PetTable.Pet.init_star: R/SR/SSR (30/40/50) start at 0, UR/SP (60/70) start at 5 (UR 0-star).
+  // Match HeroHandbook initialRecord: book_level starts at init_star so UR 0-star handbook base
+  // attributes are active on acquisition and no bogus upgrade prompt appears before star=6.
   const star = quality >= 60 ? 5 : 0;
   return {
     tid: String(id),
     star,
     level: 1,
     break_level: 0,
-    book_level: 0,
+    book_level: star,
     quality,
     book_quality: quality,
     is_mutant: false,
@@ -513,12 +515,12 @@ function defaultPetRecord(id, item) {
 
 function defaultElvesRecord(id, item) {
   const quality = Number(item?.quality ?? 0) >= 30 ? Number(item.quality) : 30;
-  // ElvesTable.Elves.init_star: R/SR/SSR (30/40/50) start at 0, UR/SP (60/70) start at 5.
+  // ElvesTable.Elves.init_star: R/SR/SSR (30/40/50) start at 0, UR/SP (60/70) start at 5 (UR 0-star).
   const star = quality >= 60 ? 5 : 0;
   return {
     tid: String(id),
     star,
-    book_level: 0,
+    book_level: star,
     quality,
     book_quality: quality,
     is_mutant: false,
@@ -543,13 +545,29 @@ export function repairLegacyPetAndElvesInitStats(model, tables, codec = codecFor
       if (!item) continue;
       const baseQuality = Number(item.quality ?? 0) >= 30 ? Number(item.quality) : 30;
       const initStar = baseQuality >= 60 ? 5 : 0;
-      const before = { quality: Number(pet.quality ?? 0), book_quality: Number(pet.book_quality ?? 0), star: Number(pet.star ?? 0) };
+      const before = {
+        quality: Number(pet.quality ?? 0),
+        book_quality: Number(pet.book_quality ?? 0),
+        star: Number(pet.star ?? 0),
+        book_level: Number(pet.book_level ?? 0)
+      };
       if (before.quality < baseQuality) { pet.quality = baseQuality; dirty = true; }
       if (before.book_quality < baseQuality) { pet.book_quality = baseQuality; dirty = true; }
       if (before.star < initStar) { pet.star = initStar; dirty = true; }
+      if (before.book_level < initStar) { pet.book_level = initStar; dirty = true; }
       if (Number(pet.level ?? 0) < 1) { pet.level = 1; dirty = true; }
-      if (dirty && (pet.quality !== before.quality || pet.book_quality !== before.book_quality || pet.star !== before.star)) {
-        repairedPets.push({ tid, before, after: { quality: pet.quality, book_quality: pet.book_quality, star: pet.star } });
+      if (
+        dirty &&
+        (pet.quality !== before.quality ||
+          pet.book_quality !== before.book_quality ||
+          pet.star !== before.star ||
+          pet.book_level !== before.book_level)
+      ) {
+        repairedPets.push({
+          tid,
+          before,
+          after: { quality: pet.quality, book_quality: pet.book_quality, star: pet.star, book_level: pet.book_level }
+        });
       }
     }
     if (dirty) writeSerialized(modules, 158, 0, 'pb_pet_develop_data', data, codec);
@@ -565,12 +583,28 @@ export function repairLegacyPetAndElvesInitStats(model, tables, codec = codecFor
       if (!item) continue;
       const baseQuality = Number(item.quality ?? 0) >= 30 ? Number(item.quality) : 30;
       const initStar = baseQuality >= 60 ? 5 : 0;
-      const before = { quality: Number(elf.quality ?? 0), book_quality: Number(elf.book_quality ?? 0), star: Number(elf.star ?? 0) };
+      const before = {
+        quality: Number(elf.quality ?? 0),
+        book_quality: Number(elf.book_quality ?? 0),
+        star: Number(elf.star ?? 0),
+        book_level: Number(elf.book_level ?? 0)
+      };
       if (before.quality < baseQuality) { elf.quality = baseQuality; dirty = true; }
       if (before.book_quality < baseQuality) { elf.book_quality = baseQuality; dirty = true; }
       if (before.star < initStar) { elf.star = initStar; dirty = true; }
-      if (dirty && (elf.quality !== before.quality || elf.book_quality !== before.book_quality || elf.star !== before.star)) {
-        repairedElves.push({ tid, before, after: { quality: elf.quality, book_quality: elf.book_quality, star: elf.star } });
+      if (before.book_level < initStar) { elf.book_level = initStar; dirty = true; }
+      if (
+        dirty &&
+        (elf.quality !== before.quality ||
+          elf.book_quality !== before.book_quality ||
+          elf.star !== before.star ||
+          elf.book_level !== before.book_level)
+      ) {
+        repairedElves.push({
+          tid,
+          before,
+          after: { quality: elf.quality, book_quality: elf.book_quality, star: elf.star, book_level: elf.book_level }
+        });
       }
     }
     if (dirty) writeSerialized(modules, 538, null, 'pb_elves_develop', data, codec);

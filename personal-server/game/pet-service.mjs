@@ -7,8 +7,8 @@ import { readGameTables } from '../config/game-tables.mjs';
 
 // PetCmd 90731-90748. The pet roster is the login container module 158
 // (pb_pet_develop_data) that resources.mjs already grants into; pet cores
-// (灵核) and the spirit-shrine help slots have no recovered protobuf container
-// in this build, so their uids and slots live in develop_module_state.
+// (灵核) and the spirit-shrine help slots sync into module 158 slots 1 and 2
+// from develop_module_state.
 export const PET_COMMANDS = Object.freeze({
   combine: 90731, raiseStar: 90732, lineup: 90733, upgrade: 90734,
   equipCombine: 90736, equipConvert: 90737, runeUpgrade: 90738, runeConvert: 90739,
@@ -16,14 +16,19 @@ export const PET_COMMANDS = Object.freeze({
   lineupHelp: 90744, break: 90745, wearEquip: 90746, mutant: 90747, upPromoteLevel: 90748
 });
 
+export const PET_FEATURE_ID = 1209;
+export const PET_STARTER_RABBIT_TID = 100113;
+
 const PET_MODULE = 158;
 const PET_SCHEMA = 'pb_pet_develop_data';
+const PET_EQUIP_CONTAINER_SCHEMA = 'pb_pet_equip_container';
+const PET_HELP_SLOTS_SCHEMA = 'pb_pet_help_slot_list';
 const PET_MUTANT_ITEM = 631002;
 const STAR_MAX = 15;
 const LEVEL_MAX = 100;
 const BREAK_MAX = 5;
 const PROMOTE_MAX = 10;
-const QUALITY_MAX = 5;
+const QUALITY_TIERS = [30, 40, 50, 60, 70];
 const RUNE_NODE_MAX = 30;
 const CORE_STAR_MAX = 5;
 const BOOK_FIRST_STAGE_STAR = 5;
@@ -32,11 +37,19 @@ const QUALITY_STEP = 10;
 
 const chipOf = petTid => petTid + 1; // ItemTable: Pet 100113 -> PetChip 100114
 
-function petBaseQuality(tid, pet, tables) {
+function petBaseQuality(tid, tables, pet = null) {
   const tableQ = Number(tables?.Item?.get?.(Number(tid))?.quality ?? 0);
   if (tableQ >= QUALITY_LADDER_MIN) return tableQ;
   const curQ = numeric(pet?.quality);
   return curQ >= QUALITY_LADDER_MIN ? curQ : QUALITY_LADDER_MIN;
+}
+
+function nextPetQuality(current) {
+  const q = Number(current ?? 0);
+  for (const tier of QUALITY_TIERS) {
+    if (tier > q) return tier;
+  }
+  return null;
 }
 
 function advanceBookProgress(pet, baseQ) {
@@ -46,8 +59,8 @@ function advanceBookProgress(pet, baseQ) {
   const bookLevel = Math.max(0, numeric(pet.book_level));
   const bookQuality = Math.max(0, numeric(pet.book_quality));
 
-  // UR/SP (quality >= 60) handbook rows start at star=5 (no 1..4 rows exist in
-  // PetTable). Activating or repairing a sub-initStar record jumps straight to 5.
+  // Match HeroHandbook (hero-handbook-service.mjs): UR/SP (quality >= 60) start
+  // at star=5 (UR 0-star) and advance 5->6->7->8->9->10 (UR 1..5 stars).
   if (bookLevel < initStar || bookQuality < baseQ) {
     if (star < initStar || quality < baseQ) {
       fail(305, 'Pet handbook requirement is not met');
@@ -74,6 +87,19 @@ function advanceBookProgress(pet, baseQ) {
     pet.book_level = bookLevel + 1;
   } else {
     pet.book_quality = Math.min(quality, bookQuality + QUALITY_STEP);
+  }
+}
+
+function syncPetLineupToRole(model, petTids) {
+  const list = petTids.filter(tid => Number.isSafeInteger(tid) && tid > 0);
+  const presets = model.lineups?.pre_lineups ?? [];
+  const curIdx = Number(model.lineups?.cur_pre_index ?? 1);
+  const current = presets.find(pre => Number(pre.index) === curIdx) ?? presets[0] ?? null;
+  if (current?.lineup) current.lineup.pet_list = [...list];
+  for (const lineup of model.playLineups ?? []) {
+    if (Array.isArray(lineup.team_list) && lineup.team_list.length === 1 && lineup.team_list[0]) {
+      lineup.team_list[0].pet_list = [...list];
+    }
   }
 }
 
@@ -106,14 +132,35 @@ export function createPetService({ store, codec, tables = readGameTables(), now 
       }
       if (BigInt(cores.maxUid) < highestCoreUid) fail(5, 'Pet core uid watermark is behind an existing core');
       const savePets = () => { writeModuleData(modules, PET_MODULE, 0, PET_SCHEMA, data, codec); model.state.modules.value = [...modules]; };
-      const saveCores = () => writeState(db, roleId, 'pet_equips', cores, now());
+      const saveCores = () => {
+        writeState(db, roleId, 'pet_equips', cores, now());
+        writeModuleData(modules, PET_MODULE, 1, PET_EQUIP_CONTAINER_SCHEMA, {
+          items: cores.items.map(item => ({ uid: String(item.uid), tid: String(item.tid), star: numeric(item.star) })),
+          max_uid: String(cores.maxUid ?? 0)
+        }, codec);
+        model.state.modules.value = [...modules];
+      };
       const command = Number(type);
 
       if (command === PET_COMMANDS.combine) {
         const tid = integer(input, 'pet tid', { min: 1 });
         if (data.pets.some(entry => numeric(entry.tid) === tid)) fail(1, 'Pet is already combined');
         const consumed = consumeResources(model, [[chipOf(tid), 1]]);
-        const pet = { tid, star: 0, level: 1, quality: 1, book_level: 0, break_level: 0, promote_lv: 0, equip_items: [], equips: [], is_mutant: false };
+        const baseQ = petBaseQuality(tid, tables);
+        const initStar = baseQ >= 60 ? BOOK_FIRST_STAGE_STAR : 0;
+        const pet = {
+          tid,
+          star: initStar,
+          level: 1,
+          quality: baseQ,
+          book_level: initStar,
+          book_quality: baseQ,
+          break_level: 0,
+          promote_lv: 0,
+          equip_items: [],
+          equips: [],
+          is_mutant: false
+        };
         data.pets.push(pet);
         savePets();
         const body = { pet, res_change: resourceChange(consumed.changes) };
@@ -133,10 +180,20 @@ export function createPetService({ store, codec, tables = readGameTables(), now 
       }
 
       if (command === PET_COMMANDS.lineup) {
-        const slots = input?.slots ?? input?.list;
-        if (!Array.isArray(slots)) fail(1, 'Pet lineup list is missing');
-        writeState(db, roleId, 'pet_lineup', { slots: slots.map(entry => ({ index: integer(entry?.index, 'slot index', { min: 1 }), pet_tid: integer(entry?.pet_tid ?? entry?.tid ?? 0, 'pet tid', { min: 0 }) })) }, now());
-        return { schema: null, value: {}, data: Buffer.alloc(0), valueForLog: { slots: slots.length } };
+        const raw = Array.isArray(input) ? input : (input?.slots ?? input?.list);
+        if (!Array.isArray(raw)) fail(1, 'Pet lineup list is missing');
+        const normalized = raw.map((entry, idx) => {
+          if (typeof entry === 'number' || typeof entry === 'string' || typeof entry === 'bigint') {
+            return { index: idx + 1, pet_tid: integer(entry, 'pet tid', { min: 0 }) };
+          }
+          return { index: integer(entry?.index ?? (idx + 1), 'slot index', { min: 1 }), pet_tid: integer(entry?.pet_tid ?? entry?.tid ?? 0, 'pet tid', { min: 0 }) };
+        });
+        for (const slot of normalized) {
+          if (slot.pet_tid > 0) findPet(data, slot.pet_tid);
+        }
+        writeState(db, roleId, 'pet_lineup', { slots: normalized }, now());
+        syncPetLineupToRole(model, normalized.map(slot => slot.pet_tid));
+        return { schema: null, value: {}, data: Buffer.alloc(0), valueForLog: { slots: normalized.length } };
       }
 
       if (command === PET_COMMANDS.upgrade) {
@@ -199,7 +256,7 @@ export function createPetService({ store, codec, tables = readGameTables(), now 
       if (command === PET_COMMANDS.bookUpgrade) {
         const tid = integer(input, 'pet tid', { min: 1 });
         const pet = findPet(data, tid);
-        advanceBookProgress(pet, petBaseQuality(tid, pet, tables));
+        advanceBookProgress(pet, petBaseQuality(tid, tables, pet));
         savePets();
         const body = { pet };
         return {
@@ -213,9 +270,11 @@ export function createPetService({ store, codec, tables = readGameTables(), now 
       if (command === PET_COMMANDS.upQuality) {
         const tid = integer(input, 'pet tid', { min: 1 });
         const pet = findPet(data, tid);
-        if (numeric(pet.quality) >= QUALITY_MAX) fail(305, 'Pet quality limit reached');
+        const currentQ = numeric(pet.quality) >= 30 ? numeric(pet.quality) : petBaseQuality(tid, tables, pet);
+        const nextQ = nextPetQuality(currentQ);
+        if (nextQ === null) fail(305, 'Pet quality limit reached');
         const consumed = consumeResources(model, [[chipOf(tid), 5]]);
-        pet.quality = numeric(pet.quality) + 1;
+        pet.quality = nextQ;
         savePets();
         const body = { pet, res: resourceChange(consumed.changes) };
         return { schema: 'pb_pet_up_quality_back', value: body, data: codec.pack('pb_pet_up_quality_back', body), valueForLog: { petTid: tid, quality: pet.quality } };
@@ -253,8 +312,11 @@ export function createPetService({ store, codec, tables = readGameTables(), now 
 
       if (command === PET_COMMANDS.lineupHelp) {
         const list = input?.list ?? [];
-        writeState(db, roleId, 'pet_help_slots', { list: list.map(entry => ({ index: integer(entry?.index, 'help index', { min: 1 }), pet_tid: integer(entry?.pet_tid ?? 0, 'pet tid', { min: 0 }) })) }, now());
-        return { schema: null, value: {}, data: Buffer.alloc(0), valueForLog: { slots: list.length } };
+        const normalized = list.map(entry => ({ index: integer(entry?.index, 'help index', { min: 1 }), pet_tid: integer(entry?.pet_tid ?? 0, 'pet tid', { min: 0 }) }));
+        writeState(db, roleId, 'pet_help_slots', { list: normalized }, now());
+        writeModuleData(modules, PET_MODULE, 2, PET_HELP_SLOTS_SCHEMA, { list: normalized.map(entry => ({ index: entry.index, pet_tid: String(entry.pet_tid) })) }, codec);
+        model.state.modules.value = [...modules];
+        return { schema: null, value: {}, data: Buffer.alloc(0), valueForLog: { slots: normalized.length } };
       }
 
       if (command === PET_COMMANDS.break) {
@@ -288,7 +350,7 @@ export function createPetService({ store, codec, tables = readGameTables(), now 
           changed.push(pet);
         }
         savePets();
-        const body = { pets: changed, res_changes: resourceChange([]), is_open_equip_up_star: true };
+        const body = { pet: changed, res_changes: resourceChange([]), is_open_equip_up_star: true };
         return { schema: 'pb_rsp_pet_wear_equip', value: body, data: codec.pack('pb_rsp_pet_wear_equip', body), valueForLog: { pets: changed.length } };
       }
 
@@ -328,6 +390,75 @@ export function createPetService({ store, codec, tables = readGameTables(), now 
     [PET_COMMANDS.wearEquip, 'pb_req_pet_slot_wear_equip_insert'],
     [PET_COMMANDS.upPromoteLevel, 'pb_pet_up_promote_lv_req']
   ]);
+
+  // Guide 341002 (GuidePetDisplayStep, ref_int_param=100113) + 341003 (FunOpen 1209)
+  // grants the starter Rabbit Pet (100113) when the Pet feature unlocks. Also sync
+  // module 158 slots 1 (pet cores) and 2 (help slots) from develop_module_state,
+  // and repair legacy UR/SP book_level floors just like HeroHandbook ensureLoginState.
+  function ensureStarterPet(model, db) {
+    ensureStateTable(db);
+    const roleId = model.state.roleId;
+    const modules = new Map(model.state.modules.value);
+    const data = readModuleData(modules, PET_MODULE, 0, PET_SCHEMA, { pets: [], slots: [] }, codec);
+    data.pets ??= [];
+    data.slots ??= [];
+    let granted = false;
+    let dirty = false;
+    for (const pet of data.pets) {
+      const baseQ = petBaseQuality(numeric(pet.tid), tables, pet);
+      const initStar = baseQ >= 60 ? BOOK_FIRST_STAGE_STAR : 0;
+      if (numeric(pet.quality) < 30) {
+        pet.quality = baseQ;
+        dirty = true;
+      }
+      if (numeric(pet.book_quality) < 30) {
+        pet.book_quality = baseQ;
+        dirty = true;
+      }
+      if (numeric(pet.star) < initStar) {
+        pet.star = initStar;
+        dirty = true;
+      }
+      if (numeric(pet.book_level) < initStar) {
+        pet.book_level = initStar;
+        dirty = true;
+      }
+    }
+    const claimed = db.prepare("SELECT 1 FROM reward_claims WHERE role_id=? AND claim_type='pet_starter_grant' AND claim_key=?")
+      .get(roleId, String(PET_STARTER_RABBIT_TID));
+    if (!claimed && !data.pets.some(entry => numeric(entry.tid) === PET_STARTER_RABBIT_TID)) {
+      const baseQ = petBaseQuality(PET_STARTER_RABBIT_TID, tables);
+      const initStar = baseQ >= 60 ? BOOK_FIRST_STAGE_STAR : 0;
+      data.pets.push({
+        tid: PET_STARTER_RABBIT_TID, star: initStar, level: 1, quality: baseQ,
+        book_level: initStar, book_quality: baseQ, break_level: 0, promote_lv: 0,
+        equip_items: [], equips: [], is_mutant: false
+      });
+      db.prepare("INSERT OR IGNORE INTO reward_claims(role_id,claim_type,claim_key,created_at) VALUES(?,'pet_starter_grant',?,?)")
+        .run(roleId, String(PET_STARTER_RABBIT_TID), new Date(now()).toISOString());
+      granted = true;
+      dirty = true;
+    }
+    if (dirty) {
+      writeModuleData(modules, PET_MODULE, 0, PET_SCHEMA, data, codec);
+    }
+    const cores = readState(db, roleId, 'pet_equips', null);
+    if (cores && Array.isArray(cores.items) && cores.items.length) {
+      writeModuleData(modules, PET_MODULE, 1, PET_EQUIP_CONTAINER_SCHEMA, {
+        items: cores.items.map(item => ({ uid: String(item.uid), tid: String(item.tid), star: numeric(item.star) })),
+        max_uid: String(cores.maxUid ?? 0)
+      }, codec);
+    }
+    const helpSlots = readState(db, roleId, 'pet_help_slots', null);
+    if (helpSlots && Array.isArray(helpSlots.list) && helpSlots.list.length) {
+      writeModuleData(modules, PET_MODULE, 2, PET_HELP_SLOTS_SCHEMA, {
+        list: helpSlots.list.map(entry => ({ index: numeric(entry.index), pet_tid: String(numeric(entry.pet_tid)) }))
+      }, codec);
+    }
+    model.state.modules.value = [...modules];
+    return { granted, data, bytes: codec.pack(PET_SCHEMA, data) };
+  }
+
   return {
     supports: type => Object.values(PET_COMMANDS).includes(Number(type)),
     decode(type, data) {
@@ -335,6 +466,7 @@ export function createPetService({ store, codec, tables = readGameTables(), now 
       if (!schema) return undefined;
       return data?.length ? codec.unpack(schema, data) : {};
     },
+    ensureStarterPet,
     execute
   };
 }

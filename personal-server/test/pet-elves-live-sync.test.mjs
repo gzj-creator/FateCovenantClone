@@ -48,6 +48,7 @@ test('PL2: first Feiya (500113) grant emits pb_pet new_bin with init_star=5/qual
   const decodedPet = codec.unpack('pb_pet', Buffer.isBuffer(petChange.new_bin) ? petChange.new_bin : Buffer.from(petChange.new_bin, 'base64'));
   assert.equal(String(decodedPet.tid), '500113');
   assert.equal(Number(decodedPet.star), 5);
+  assert.equal(Number(decodedPet.book_level), 5);
   assert.equal(Number(decodedPet.level), 1);
   assert.equal(Number(decodedPet.quality), 70);
   assert.equal(Number(decodedPet.book_quality), 70);
@@ -190,7 +191,7 @@ test('PL2: repairLegacyPetAndElvesInitStats upgrades legacy star=0 UR/SP pet and
       pets: [
         { tid: '100113', level: 1, quality: 30, book_quality: 30, star: 0 },
         { tid: '500113', level: 1, quality: 70, book_quality: 70, star: 0 },
-        { tid: '400113', level: 10, quality: 60, book_quality: 60, star: 8 }
+        { tid: '400113', level: 10, quality: 60, book_quality: 60, star: 8, book_level: 5 }
       ],
       slots: []
     }));
@@ -214,11 +215,14 @@ test('PL2: repairLegacyPetAndElvesInitStats upgrades legacy star=0 UR/SP pet and
   const modules = new Map(store.state().modules.value);
   const pets = codec.unpack('pb_pet_develop_data', rawBinary(modules.get(158).value[0])).pets;
   assert.equal(Number(pets.find(p => String(p.tid) === '500113').star), 5);
+  assert.equal(Number(pets.find(p => String(p.tid) === '500113').book_level), 5);
   assert.equal(Number(pets.find(p => String(p.tid) === '400113').star), 8);
+  assert.equal(Number(pets.find(p => String(p.tid) === '400113').book_level), 5);
   assert.equal(Number(pets.find(p => String(p.tid) === '100113').star ?? 0), 0);
 
   const elves = codec.unpack('pb_elves_develop', rawBinary(modules.get(538))).elves;
   assert.equal(Number(elves.find(e => String(e.tid) === '500120').star), 5);
+  assert.equal(Number(elves.find(e => String(e.tid) === '500120').book_level), 5);
   assert.equal(Number(elves.find(e => String(e.tid) === '500120').quality), 70);
 
   let second;

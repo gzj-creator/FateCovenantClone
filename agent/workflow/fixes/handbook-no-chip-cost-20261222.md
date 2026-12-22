@@ -30,12 +30,13 @@
 
 ## 4. 修复范围
 
-- `personal-server/game/pet-service.mjs`：移除 `90740` 的伪造 `consumeResources` 与硬编码上限 `10`，新增 `advanceBookProgress(pet, baseQ)` 对齐全游戏统一图鉴阶梯（`HeroTable.Handbook` / `ArtifactTable.HandbookAddition` / `FantasyEquipTable.SpAttr`）：
-  - UR/SP（`baseQuality >= 60`, `init_star=5`）在配置表中无 `1..4` 星图鉴行（首档即 `5` 星，此前逐 `+1` 写入 `book_level=1,2,3` 会命中 `nil` 导致界面星级不变），首次点击（或存量 `< 5`）直接一步推进至 `book_level=5, book_quality=baseQ`；
-  - R/SR/SSR（`baseQuality` `30/40/50`, `init_star=0`）先走 `0..5` 星，再在 `5` 星走品质 `30→40→50`，`50` 升 `60` 时同步推进至 `(60, 6)`（对应 `5005→6006` / `3005005→3006006`），随后走 `6..15` 星；已追平时返回 `305`。
-- `personal-server/game/elves-service.mjs`：移除 `93703` 的伪造 `consumeResources` 与硬编码 `BOOK_MAX=10`，`advanceElfBookProgress(elf, baseQ)` 同步采用同一 `init_star=5` 首档直达与 `(50,5)→(60,6)` 品质星级阶梯，返回空 `res_change: resourceChange([])`，已追平时返回 `305`。
-- `personal-server/game/develop-extra-service.mjs`：移除 `89001` 的伪造 `consumeResources(434002)`，读取模块 `518`（`pb_fantasy_equip_res`）校验该 `tid` 已拥有及星级上限，且对 `Item.quality >= 60` 的 UR/SP 幻武首档直接推进至 `init_star=5`（对齐 `FantasyEquipTable.SpAttr` `606005` 首档），未拥有拒 `5`，已追平拒 `305`。
-- `personal-server/test/endgame-develop.test.mjs`：新增 3 组专项回归，覆盖 0 碎片下 `90740`/`93703`/`89001` 的 UR/SP 单击直达 `5` 星、R/SR/SSR `(30,4)→(30,5)→(40,5)→(50,5)→(60,6)` 阶梯、超 10 星提升、未拥有拒绝 `5`、已追平拒绝 `305` 与 SQLite 重开持久化。
+- `personal-server/game/resources.mjs`：参照冒险者图鉴（`hero-handbook-service.mjs` `initialRecord` / `ensureLoginState`），`defaultPetRecord`、`defaultElvesRecord` 与 `repairLegacyPetAndElvesInitStats` 在首次获得与启动对账时统一将 `book_level` 初始化为 `init_star`（R/SR/SSR `0`；UR/SP `60/70` 为 `5`，即界面 **UR 0星** 基线，`6..10` 才对应界面 **UR 下 1..5 颗星**），既让首获 UR/SP 立即生效基础图鉴战力，又避免未升星的 UR 0星魔灵/精灵误亮虚假“提升”按钮。
+- `personal-server/game/pet-service.mjs`（同步对齐线上 `release` 差异）：
+  - 移除 `90740` 的伪造 `consumeResources` 与硬编码上限 `10`；`advanceBookProgress` 完全对齐冒险者图鉴阶梯（R/SR/SSR `0..5` → 品质 `30→40→50` → `(60,6)` → `6..15`；UR/SP 在本体升至 `star=6..10` 后逐次点亮 `book_level=6..10` 即 UR 下 1..5 星，兼容存量 `<5` 一步归位 `5`）。
+  - `90731 combine` 与 `ensureStarterPet` 统一按 `initStar` 初始化/修复 `star` 与 `book_level`；移除线上 `90741 upQuality` 误自动覆写 `pet.book_quality = nextQ` 的逻辑（留给 `90740` 图鉴提升处理）。
+- `personal-server/game/elves-service.mjs`：移除 `93703` 的伪造 `consumeResources` 与硬编码 `BOOK_MAX=10`，`advanceElfBookProgress` 与 `ensureStarterElf` 同步对齐冒险者 `init_star` 基线及 `(50,5)→(60,6)` 品质星级阶梯。
+- `personal-server/game/develop-extra-service.mjs`：移除 `89001` 的伪造 `consumeResources(434002)`，读取模块 `518`（`pb_fantasy_equip_res`）校验该 `tid` 已拥有及星级上限，且对 `Item.quality >= 60` 的 UR/SP 幻武首档对齐 `init_star=5`（`FantasyEquipTable.SpAttr` `606005`），未拥有拒 `5`，已追平拒 `305`。
+- `personal-server/test/endgame-develop.test.mjs`、`personal-server/test/pet-elves-live-sync.test.mjs`：覆盖首获与启动修复 `book_level=init_star`、0 碎片下 UR `6..10` 逐星提升、R/SR/SSR 品质星级阶梯、未拥有拒 `5`、已追平拒 `305` 与 SQLite 重开持久化。
 
 ## 5. 验证等级
 
