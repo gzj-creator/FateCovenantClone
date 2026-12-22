@@ -297,27 +297,29 @@ test('equip 1008 converts exchange rows and 1009 batch-refines module 12 equips'
   assert.equal(Number(batch.equips[0].refine), 1);
 });
 
-test('pet 90740 handbook upgrade consumes no chips and tracks pet star and quality', t => {
+test('pet 90740 handbook upgrade consumes no chips, jumps UR/SP to init_star=5 in one click, and tracks star/quality ladder', t => {
   const env = setup(t, 'fc-pet-book-');
   editModule(env.store, 158, 'pb_pet_develop_data', data => {
     data.pets = [
       { tid: '500113', star: 5, level: 1, quality: 70, book_level: 0, book_quality: 70, break_level: 0, promote_lv: 0, equip_items: [], equips: [], is_mutant: false },
-      { tid: '100113', star: 5, level: 1, quality: 40, book_level: 5, book_quality: 30, break_level: 0, promote_lv: 0, equip_items: [], equips: [], is_mutant: false },
+      { tid: '100113', star: 6, level: 1, quality: 60, book_level: 4, book_quality: 30, break_level: 0, promote_lv: 0, equip_items: [], equips: [], is_mutant: false },
       { tid: '400113', star: 12, level: 1, quality: 60, book_level: 10, book_quality: 60, break_level: 0, promote_lv: 0, equip_items: [], equips: [], is_mutant: false }
     ];
   });
   const service = createPetService({ store: env.store, codec });
-  // SP pet with 0 chips advances book_level 0 -> 5 without 301
-  for (let expected = 1; expected <= 5; expected += 1) {
-    const body = codec.unpack('pb_pet_book_rsp', service.execute(90740, 500113).data);
-    assert.equal(Number(body.pet.book_level), expected);
-    assert.equal(Number(body.pet.book_quality), 70);
-  }
+  // SP pet (quality=70, init_star=5) jumps book_level 0 -> 5 in a single click (no nonexistent 1..4 rows)
+  const spRsp = codec.unpack('pb_pet_book_rsp', service.execute(90740, 500113).data);
+  assert.equal(Number(spRsp.pet.book_level), 5);
+  assert.equal(Number(spRsp.pet.book_quality), 70);
   assert.throws(() => service.execute(90740, 500113), error => error.code === 305);
 
-  // Quality step advances book_quality 30 -> 40 with 0 chips
-  const qualityRsp = codec.unpack('pb_pet_book_rsp', service.execute(90740, 100113).data);
-  assert.equal(Number(qualityRsp.pet.book_quality), 40);
+  // R pet walks (30,4)->(30,5)->(40,5)->(50,5)->(60,6) with 0 chips
+  assert.equal(Number(codec.unpack('pb_pet_book_rsp', service.execute(90740, 100113).data).pet.book_level), 5);
+  assert.equal(Number(codec.unpack('pb_pet_book_rsp', service.execute(90740, 100113).data).pet.book_quality), 40);
+  assert.equal(Number(codec.unpack('pb_pet_book_rsp', service.execute(90740, 100113).data).pet.book_quality), 50);
+  const urJump = codec.unpack('pb_pet_book_rsp', service.execute(90740, 100113).data).pet;
+  assert.equal(Number(urJump.book_quality), 60);
+  assert.equal(Number(urJump.book_level), 6);
   assert.throws(() => service.execute(90740, 100113), error => error.code === 305);
 
   // Star > 10 is no longer artificially capped at 10
@@ -327,11 +329,12 @@ test('pet 90740 handbook upgrade consumes no chips and tracks pet star and quali
   const reopened = env.reopen();
   const pets = moduleData(reopened, 158, 'pb_pet_develop_data').pets;
   assert.equal(Number(pets.find(p => Number(p.tid) === 500113).book_level), 5);
-  assert.equal(Number(pets.find(p => Number(p.tid) === 100113).book_quality), 40);
+  assert.equal(Number(pets.find(p => Number(p.tid) === 100113).book_quality), 60);
+  assert.equal(Number(pets.find(p => Number(p.tid) === 100113).book_level), 6);
   assert.equal(Number(pets.find(p => Number(p.tid) === 400113).book_level), 11);
 });
 
-test('elves 93703 handbook upgrade consumes no chips and tracks elf star and quality', t => {
+test('elves 93703 handbook upgrade consumes no chips, jumps UR/SP to init_star=5 in one click, and tracks star/quality ladder', t => {
   const env = setup(t, 'fc-elves-book-');
   editModule(env.store, 538, 'pb_elves_develop', data => {
     data.elves = [
@@ -340,12 +343,10 @@ test('elves 93703 handbook upgrade consumes no chips and tracks elf star and qua
     ];
   });
   const service = createElvesService({ store: env.store, codec });
-  for (let expected = 1; expected <= 5; expected += 1) {
-    const body = codec.unpack('pb_elves_develop_rsp', service.execute(93703, { elves_tid: 500120 }).data);
-    assert.equal(Number(body.elves.book_level), expected);
-    assert.equal(Number(body.elves.book_quality), 70);
-    assert.equal(body.res_change?.changes?.length ?? 0, 0);
-  }
+  const spBody = codec.unpack('pb_elves_develop_rsp', service.execute(93703, { elves_tid: 500120 }).data);
+  assert.equal(Number(spBody.elves.book_level), 5);
+  assert.equal(Number(spBody.elves.book_quality), 70);
+  assert.equal(spBody.res_change?.changes?.length ?? 0, 0);
   assert.throws(() => service.execute(93703, { elves_tid: 500120 }), error => error.code === 305);
 
   const qualityRsp = codec.unpack('pb_elves_develop_rsp', service.execute(93703, { elves_tid: 100120 }).data);

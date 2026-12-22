@@ -3,6 +3,7 @@ import {
   writeModuleData, writeState
 } from './develop-support.mjs';
 import { consumeResources } from './resources.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 
 // PetCmd 90731-90748. The pet roster is the login container module 158
 // (pb_pet_develop_data) that resources.mjs already grants into; pet cores
@@ -31,23 +32,48 @@ const QUALITY_STEP = 10;
 
 const chipOf = petTid => petTid + 1; // ItemTable: Pet 100113 -> PetChip 100114
 
-function advanceBookProgress(pet) {
+function petBaseQuality(tid, pet, tables) {
+  const tableQ = Number(tables?.Item?.get?.(Number(tid))?.quality ?? 0);
+  if (tableQ >= QUALITY_LADDER_MIN) return tableQ;
+  const curQ = numeric(pet?.quality);
+  return curQ >= QUALITY_LADDER_MIN ? curQ : QUALITY_LADDER_MIN;
+}
+
+function advanceBookProgress(pet, baseQ) {
+  const initStar = baseQ >= 60 ? BOOK_FIRST_STAGE_STAR : 0;
   const star = Math.min(STAR_MAX, Math.max(0, numeric(pet.star)));
-  const quality = Math.max(0, numeric(pet.quality));
+  const quality = Math.max(baseQ, numeric(pet.quality));
   const bookLevel = Math.max(0, numeric(pet.book_level));
   const bookQuality = Math.max(0, numeric(pet.book_quality));
+
+  // UR/SP (quality >= 60) handbook rows start at star=5 (no 1..4 rows exist in
+  // PetTable). Activating or repairing a sub-initStar record jumps straight to 5.
+  if (bookLevel < initStar || bookQuality < baseQ) {
+    if (star < initStar || quality < baseQ) {
+      fail(305, 'Pet handbook requirement is not met');
+    }
+    pet.book_level = Math.max(bookLevel, initStar);
+    pet.book_quality = Math.max(bookQuality, baseQ);
+    return;
+  }
+
   if (bookLevel >= star && bookQuality >= quality) {
     fail(305, 'Pet handbook is already up to date');
   }
-  const firstStageTarget = Math.min(BOOK_FIRST_STAGE_STAR, star);
-  if (bookLevel < firstStageTarget) {
+  if (bookLevel < BOOK_FIRST_STAGE_STAR) {
+    if (bookLevel < star) pet.book_level = bookLevel + 1;
+    else pet.book_quality = Math.min(quality, bookQuality + QUALITY_STEP);
+  } else if (bookLevel === BOOK_FIRST_STAGE_STAR && bookQuality < quality) {
+    if (bookQuality === 50) {
+      pet.book_quality = Math.min(quality, 60);
+      if (pet.book_quality > bookQuality && bookLevel < star) pet.book_level = bookLevel + 1;
+    } else {
+      pet.book_quality = Math.min(quality, bookQuality + QUALITY_STEP);
+    }
+  } else if (bookLevel < star) {
     pet.book_level = bookLevel + 1;
-  } else if (bookQuality < quality) {
-    pet.book_quality = bookQuality < QUALITY_LADDER_MIN
-      ? (quality >= QUALITY_LADDER_MIN ? QUALITY_LADDER_MIN : Math.min(quality, bookQuality + 1))
-      : Math.min(quality, bookQuality + QUALITY_STEP);
   } else {
-    pet.book_level = bookLevel + 1;
+    pet.book_quality = Math.min(quality, bookQuality + QUALITY_STEP);
   }
 }
 
@@ -57,7 +83,7 @@ function findPet(data, tid) {
   return pet;
 }
 
-export function createPetService({ store, codec, now = () => Date.now() }) {
+export function createPetService({ store, codec, tables = readGameTables(), now = () => Date.now() }) {
   function execute(type, input) {
     return store.transaction((model, db) => {
       ensureStateTable(db);
@@ -173,7 +199,7 @@ export function createPetService({ store, codec, now = () => Date.now() }) {
       if (command === PET_COMMANDS.bookUpgrade) {
         const tid = integer(input, 'pet tid', { min: 1 });
         const pet = findPet(data, tid);
-        advanceBookProgress(pet);
+        advanceBookProgress(pet, petBaseQuality(tid, pet, tables));
         savePets();
         const body = { pet };
         return {

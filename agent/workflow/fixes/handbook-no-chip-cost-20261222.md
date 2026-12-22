@@ -30,10 +30,12 @@
 
 ## 4. 修复范围
 
-- `personal-server/game/pet-service.mjs`：移除 `90740` 的伪造 `consumeResources` 与硬编码上限 `10`，新增 `advanceBookProgress` 按魔灵真实 `star`（上限 `STAR_MAX=15`）与 `quality` 单步推进 `book_level` / `book_quality`（前 5 星 → 品质阶梯 → 5 星后星级），已追平时返回 `305`。
-- `personal-server/game/elves-service.mjs`：移除 `93703` 的伪造 `consumeResources` 与硬编码 `BOOK_MAX=10`，新增 `advanceElfBookProgress` 按精灵真实 `star` / `quality` 单步推进 `book_level` / `book_quality`，返回空 `res_change: resourceChange([])`，已追平时返回 `305`。
-- `personal-server/game/develop-extra-service.mjs`：移除 `89001` 的伪造 `consumeResources(434002)`，改为读取模块 `518`（`pb_fantasy_equip_res`）校验该 `tid` 已拥有（`equips` 或 `raw_equips`）及星级上限 `Math.max(1, maxOwnedStar)`，未拥有拒 `5`，已追平拒 `305`。
-- `personal-server/test/endgame-develop.test.mjs`：新增 3 组专项回归，覆盖 0 碎片下 `90740`/`93703`/`89001` 提升、品质阶梯、超 10 星提升、未拥有拒绝 `5`、已追平拒绝 `305` 与 SQLite 重开持久化。
+- `personal-server/game/pet-service.mjs`：移除 `90740` 的伪造 `consumeResources` 与硬编码上限 `10`，新增 `advanceBookProgress(pet, baseQ)` 对齐全游戏统一图鉴阶梯（`HeroTable.Handbook` / `ArtifactTable.HandbookAddition` / `FantasyEquipTable.SpAttr`）：
+  - UR/SP（`baseQuality >= 60`, `init_star=5`）在配置表中无 `1..4` 星图鉴行（首档即 `5` 星，此前逐 `+1` 写入 `book_level=1,2,3` 会命中 `nil` 导致界面星级不变），首次点击（或存量 `< 5`）直接一步推进至 `book_level=5, book_quality=baseQ`；
+  - R/SR/SSR（`baseQuality` `30/40/50`, `init_star=0`）先走 `0..5` 星，再在 `5` 星走品质 `30→40→50`，`50` 升 `60` 时同步推进至 `(60, 6)`（对应 `5005→6006` / `3005005→3006006`），随后走 `6..15` 星；已追平时返回 `305`。
+- `personal-server/game/elves-service.mjs`：移除 `93703` 的伪造 `consumeResources` 与硬编码 `BOOK_MAX=10`，`advanceElfBookProgress(elf, baseQ)` 同步采用同一 `init_star=5` 首档直达与 `(50,5)→(60,6)` 品质星级阶梯，返回空 `res_change: resourceChange([])`，已追平时返回 `305`。
+- `personal-server/game/develop-extra-service.mjs`：移除 `89001` 的伪造 `consumeResources(434002)`，读取模块 `518`（`pb_fantasy_equip_res`）校验该 `tid` 已拥有及星级上限，且对 `Item.quality >= 60` 的 UR/SP 幻武首档直接推进至 `init_star=5`（对齐 `FantasyEquipTable.SpAttr` `606005` 首档），未拥有拒 `5`，已追平拒 `305`。
+- `personal-server/test/endgame-develop.test.mjs`：新增 3 组专项回归，覆盖 0 碎片下 `90740`/`93703`/`89001` 的 UR/SP 单击直达 `5` 星、R/SR/SSR `(30,4)→(30,5)→(40,5)→(50,5)→(60,6)` 阶梯、超 10 星提升、未拥有拒绝 `5`、已追平拒绝 `305` 与 SQLite 重开持久化。
 
 ## 5. 验证等级
 

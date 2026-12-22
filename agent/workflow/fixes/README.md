@@ -10,7 +10,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 
 | 编号 | 故障 | 本文档 | 本轮结论 |
 |---|---|---|---|
-| HB1 | 魔灵图鉴提升（`90740`）报 `{0}不足，请稍后重试` 及精灵（`93703`）/幻武（`89001`）图鉴同类伪造扣碎片 | [handbook-no-chip-cost-20261222.md](handbook-no-chip-cost-20261222.md) | 移除 `pet-service` `90740`、`elves-service` `93703`、`develop-extra-service` `89001` 的伪造 `consumeResources`，改为按真实拥有 `star`/`quality`（模块 `158`/`538`/`518`）推进图鉴且已追平拒 `305`；其余 6 类图鉴复核无同类问题；定向回归 45/45 与 `check:command-dispatch` 通过，推送 `origin/main` 后部署一服，待 APK 真机验收 |
+| HB1 | 魔灵图鉴提升（`90740`）报 `{0}不足，请稍后重试`、UR/SP 点击不升星及精灵（`93703`）/幻武（`89001`）图鉴同类问题 | [handbook-no-chip-cost-20261222.md](handbook-no-chip-cost-20261222.md) | 移除 `pet-service` `90740`、`elves-service` `93703`、`develop-extra-service` `89001` 的伪造 `consumeResources`，改为按真实拥有 `star`/`quality`（模块 `158`/`538`/`518`）推进图鉴，且 UR/SP（`quality >= 60`）首档直接推进至 `init_star=5`、R/SR/SSR `(50,5)→(60,6)` 对齐原表阶梯；其余 6 类图鉴复核无同类问题；定向回归 45/45 与 `check:command-dispatch` 通过，推送 `origin/main` 后部署一服，待 APK 真机验收 |
 | HF1 / RA3 | 招募页显示面包、页签无响应，兔兔助手高级版开始处理无反应 | [真机登录异常复盘](recruit-favour-carnival-login-20261222.md) | 模块 10 修复越界好感档，模块 168 首槽下发骰子资源列表。需重新登录验收 |
 | TS2 | 全量测试基线 23 项失败 | [回归记录](recruit-favour-carnival-login-20261222.md) | 修正 SQLite 清理顺序、过期协议断言和测试前置，补齐 701/702 审计归属 |
 | EL1 | 引导领取精灵球球（`100120`）后上阵背包里面没有（`FunOpen 1297` 缺初始精灵发放） | [elves-starter-grant-20261222.md](elves-starter-grant-20261222.md) | `elves-service.mjs` 新增幂等 `ensureStarterElf` 发放 `100120` 到模块 `538`，`gateway.mjs` 在 `extraForOpen(1297)` 与登录对账接入，补齐回归测试与审计快照，推送 `origin/main` 后部署命运一服，待 APK 真机复测 |

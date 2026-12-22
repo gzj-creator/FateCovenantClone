@@ -30,29 +30,47 @@ const QUALITY_STEP = 10;
 
 const chipOf = tid => tid + 1;
 
-function advanceElfBookProgress(elf) {
+function advanceElfBookProgress(elf, baseQ) {
+  const initStar = baseQ >= 60 ? BOOK_FIRST_STAGE_STAR : 0;
   const star = Math.min(STAR_MAX, Math.max(0, numeric(elf.star)));
-  const quality = Math.max(0, numeric(elf.quality));
+  const quality = Math.max(baseQ, numeric(elf.quality));
   const bookLevel = Math.max(0, numeric(elf.book_level));
   const bookQuality = Math.max(0, numeric(elf.book_quality));
+
+  if (bookLevel < initStar || bookQuality < baseQ) {
+    if (star < initStar || quality < baseQ) {
+      fail(305, 'Elf handbook requirement is not met');
+    }
+    elf.book_level = Math.max(bookLevel, initStar);
+    elf.book_quality = Math.max(bookQuality, baseQ);
+    return;
+  }
+
   if (bookLevel >= star && bookQuality >= quality) {
     fail(305, 'Elf handbook is already up to date');
   }
-  const firstStageTarget = Math.min(BOOK_FIRST_STAGE_STAR, star);
-  if (bookLevel < firstStageTarget) {
+  if (bookLevel < BOOK_FIRST_STAGE_STAR) {
+    if (bookLevel < star) elf.book_level = bookLevel + 1;
+    else elf.book_quality = Math.min(quality, bookQuality + QUALITY_STEP);
+  } else if (bookLevel === BOOK_FIRST_STAGE_STAR && bookQuality < quality) {
+    if (bookQuality === 50) {
+      elf.book_quality = Math.min(quality, 60);
+      if (elf.book_quality > bookQuality && bookLevel < star) elf.book_level = bookLevel + 1;
+    } else {
+      elf.book_quality = Math.min(quality, bookQuality + QUALITY_STEP);
+    }
+  } else if (bookLevel < star) {
     elf.book_level = bookLevel + 1;
-  } else if (bookQuality < quality) {
-    elf.book_quality = bookQuality < QUALITY_LADDER_MIN
-      ? (quality >= QUALITY_LADDER_MIN ? QUALITY_LADDER_MIN : Math.min(quality, bookQuality + 1))
-      : Math.min(quality, bookQuality + QUALITY_STEP);
   } else {
-    elf.book_level = bookLevel + 1;
+    elf.book_quality = Math.min(quality, bookQuality + QUALITY_STEP);
   }
 }
 
-function elfBaseQuality(tid, tables) {
+function elfBaseQuality(tid, tables, elf = null) {
   const q = Number(tables?.Item?.get?.(Number(tid))?.quality ?? 0);
-  return q >= 30 ? q : 30;
+  if (q >= 30) return q;
+  const curQ = numeric(elf?.quality);
+  return curQ >= 30 ? curQ : 30;
 }
 
 export function createElvesService({ store, codec, tables = readGameTables(), now = () => Date.now() }) {
@@ -105,7 +123,7 @@ export function createElvesService({ store, codec, tables = readGameTables(), no
       if (command === ELVES_COMMANDS.upBook) {
         const tid = integer(input?.elves_tid, 'elf tid', { min: 1 });
         const elf = elfOf(tid);
-        advanceElfBookProgress(elf);
+        advanceElfBookProgress(elf, elfBaseQuality(tid, tables, elf));
         save();
         const body = { elves: elf, res_change: resourceChange([]) };
         return {

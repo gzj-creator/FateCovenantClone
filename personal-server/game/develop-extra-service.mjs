@@ -2,6 +2,7 @@ import {
   ensureStateTable, fail, integer, numeric, readModuleData, readState, resourceChange, writeState
 } from './develop-support.mjs';
 import { consumeResources } from './resources.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 
 // Single-command endgame modules whose table generation is still blocked:
 // FantasyHandbookCmd 89001, PetPlayCmd 90901/90902, EnergyBurstCmd 91001,
@@ -37,7 +38,7 @@ function periodOf(seconds) {
   return Math.floor((seconds - PET_PLAY_EPOCH) / WEEK);
 }
 
-export function createDevelopExtraService({ store, codec, now = () => Date.now() }) {
+export function createDevelopExtraService({ store, codec, tables = readGameTables(), now = () => Date.now() }) {
   const seconds = () => Math.floor(now() / 1000);
 
   function execute(type, input) {
@@ -62,13 +63,17 @@ export function createDevelopExtraService({ store, codec, now = () => Date.now()
         const ownedEquips = (fantasyData.equips ?? []).filter(row => numeric(row.tid) === tid);
         const ownedRaw = (fantasyData.raw_equips ?? []).some(row => numeric(row.tid) === tid && numeric(row.num) > 0);
         if (!ownedEquips.length && !ownedRaw) fail(5, 'Fantasy equipment is not owned');
+        const itemQ = Number(tables?.Item?.get?.(tid)?.quality ?? 0);
+        const maxEquipQ = ownedEquips.reduce((best, row) => Math.max(best, numeric(row.quality)), 0);
+        const baseQ = itemQ >= 30 ? itemQ : (maxEquipQ >= 30 ? maxEquipQ : 30);
+        const initStar = baseQ >= 60 ? 5 : 1;
         const maxOwnedStar = ownedEquips.reduce((best, row) => Math.max(best, numeric(row.star)), 0);
-        const maxHandbookStar = Math.min(FANTASY_HANDBOOK_STAR_MAX, Math.max(1, maxOwnedStar));
+        const maxHandbookStar = Math.min(FANTASY_HANDBOOK_STAR_MAX, Math.max(initStar, maxOwnedStar));
         const state = load('fantasy_handbook', states.handbook);
         state.stars ??= [];
         const entry = state.stars.find(row => numeric(row.tid) === tid) ?? { tid, star: 0 };
         if (entry.star >= maxHandbookStar) fail(305, 'Fantasy handbook star is already up to date');
-        entry.star += 1;
+        entry.star = entry.star < initStar ? initStar : entry.star + 1;
         if (!state.stars.includes(entry)) state.stars.push(entry);
         save('fantasy_handbook', state);
         const body = { tid, star: entry.star };
