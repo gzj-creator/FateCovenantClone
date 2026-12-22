@@ -25,12 +25,12 @@
 
 - `personal-server/config/fun-open-rules.json` & `personal-server/test/fun-open-rules.test.mjs`：为 `FunOpen 1155`（及断言 `955132601155`）第二分支补回 `role_level >= 60`，低级号重登后 `reconcileModel` 自动清除陈旧 `1155` 位图。
 - `personal-server/game/exploration-act-service.mjs` & `personal-server/test/exploration-act-service-remaining.test.mjs`：模块 `519` 改为 `[built.dreamPayload]`（1 元 ETF 列表）并在登录时持久化 `dream` 状态。
-- `common-map-service.mjs`（位于 `origin/main@32b5fc4` 分支，待确认合入策略后一并落地）：`loginPayload()` 与 `initMap()` 均同时填充 `{ old_play: play, new_play: play }`。
+- `personal-server/game/common-map-service.mjs` & `personal-server/test/arena-guide-commonmap-20261208.test.mjs`：`loginPayload()` 与 `initMap()` 均同时填充 `{ old_play: play, new_play: play }` 并补齐 `new_play` 断言。
 
 ## 验证等级
 
-- **组件**：`fun-open-rules.test.mjs` 与 `exploration-act-service-remaining.test.mjs` 通过。
-- **部署与 APK 真机**：待确认 `origin/main` 分叉合并策略后，连同 `CM2`（`new_play`）一并推送 `origin/main` 并部署命运一服后由用户真机验收。
+- **组件与临时 TCP**：`fun-open-rules`、`command-fun-open-gates`、`feature-rules`、`feature-overrides`、`line-first-recharge-gateway`、`tutorial-skip`、`sdk-service`、`arena-guide-commonmap-20261208`、`exploration-act-service-remaining` 回归验证（见本轮运行结果）。
+- **部署与 APK 真机**：合并并推送 `origin/main` 后备份上线命运一服，重启校验服务、五端口与 SQLite；真机待用户验收。
 
 ## 防复发措施
 

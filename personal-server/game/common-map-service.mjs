@@ -124,7 +124,8 @@ export function createCommonMapService({
       if (!targetRoleId) return Buffer.alloc(0);
       const state = readPetPlayState(db, targetRoleId);
       if (!state) return Buffer.alloc(0);
-      return codec.pack('pb_pet_play_master', { old_play: toPbPetPlay(state) });
+      const play = toPbPetPlay(state);
+      return codec.pack('pb_pet_play_master', { old_play: play, new_play: play });
     });
   }
 
@@ -164,7 +165,8 @@ export function createCommonMapService({
           new Date(nowMs).toISOString()
         );
       }
-      const funBin = codec.pack('pb_pet_play_master', { old_play: toPbPetPlay(state) });
+      const play = toPbPetPlay(state);
+      const funBin = codec.pack('pb_pet_play_master', { old_play: play, new_play: play });
       log({
         event: 'common_map_pet_play_initialized',
         mapTid,

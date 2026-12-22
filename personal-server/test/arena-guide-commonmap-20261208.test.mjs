@@ -230,9 +230,13 @@ test('CommonMap 90601/90602/90603 initializes PetPlay (map_tid=1), syncs module 
   const initBack = codec.unpack('pb_common_map_init_back', payloadOf(initReply));
   const master = codec.unpack('pb_pet_play_master', Buffer.from(initBack.fun_bin, 'base64'));
   assert.equal(Number(master.old_play.period), 1);
+  assert.equal(Number(master.new_play.period), 1);
   assert.equal(Number(master.old_play.map_index), 1);
+  assert.equal(Number(master.new_play.map_index), 1);
   assert.equal(Number(master.old_play.map.x), 8);
   assert.equal(Number(master.old_play.map.y), 40);
+  assert.equal(Number(master.new_play.map.x), 8);
+  assert.equal(Number(master.new_play.map.y), 40);
   assert.equal(initBack.res.changes.length, 1);
 
   // Repeat 90601(1) in same week is idempotent and does not re-grant award.
@@ -265,5 +269,8 @@ test('CommonMap 90601/90602/90603 initializes PetPlay (map_tid=1), syncs module 
   assert.equal(Number(mod160.old_play.period), 1);
   assert.equal(Number(mod160.old_play.map.x), 8);
   assert.equal(Number(mod160.old_play.map.y), 39);
+  assert.equal(Number(mod160.new_play.period), 1);
+  assert.equal(Number(mod160.new_play.map.x), 8);
+  assert.equal(Number(mod160.new_play.map.y), 39);
   close2();
 });
