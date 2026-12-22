@@ -97,6 +97,7 @@ test('bytecode-proven row conditions retain their exact comparator and threshold
         { type: 'server_open_time', operator: '<=', args: { openTime: 107266 } }
       ] },
       { type: 'all', conditions: [
+        { type: 'role_level', operator: '>=', args: { level: 60 } },
         { type: 'server_day', operator: '>=', args: { day: 24 } },
         { type: 'server_open_time', operator: '>=', args: { openTime: 1757451600 } }
       ] }

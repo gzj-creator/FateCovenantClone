@@ -2391,6 +2391,13 @@
             "type": "all",
             "conditions": [
               {
+                "type": "role_level",
+                "operator": ">=",
+                "args": {
+                  "level": 60
+                }
+              },
+              {
                 "type": "server_day",
                 "operator": ">=",
                 "args": {
@@ -11296,6 +11303,13 @@
             {
               "type": "all",
               "conditions": [
+                {
+                  "type": "role_level",
+                  "operator": ">=",
+                  "args": {
+                    "level": 60
+                  }
+                },
                 {
                   "type": "server_day",
                   "operator": ">=",

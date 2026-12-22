@@ -3002,6 +3002,8 @@ export function createExplorationActService({
       const carnivalPayload = codec.pack('pb_monopoly', carnivalMonopoly(carnival));
 
       const dream = readState(db, roleId, 'dream', 1, dreamState());
+      if (!Number(dream.start_stamp)) dream.start_stamp = at();
+      writeState(db, roleId, 'dream', 1, dream);
       const dreamPayload = codec.pack('pb_dream_role', dreamRole(dream));
 
       return { huntPayload, weekend, funcPayloads, journeyPayload, carnivalPayload, dreamPayload };
@@ -3010,7 +3012,7 @@ export function createExplorationActService({
     modules.set(145, [built.weekend, ...built.funcPayloads]);
     modules.set(155, built.journeyPayload);
     modules.set(168, built.carnivalPayload);
-    modules.set(519, built.dreamPayload);
+    modules.set(519, [built.dreamPayload]);
 
     if (activityIds.length || modules.size) {
       log({ event: 'exploration_login_synchronized', actIds: activityIds, modules: [...modules.keys()] });

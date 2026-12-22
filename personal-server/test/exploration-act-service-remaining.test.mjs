@@ -467,7 +467,9 @@ test('G1 login synchronization publishes module 92 entries and dedicated modules
     assert.ok(codec.unpack('pb_grand_tourer', login.modules.get(145)[2]));
     assert.ok(codec.unpack('pb_magical_journey_login', login.modules.get(155)).country_info);
     assert.ok(codec.unpack('pb_monopoly', login.modules.get(168)).map_data);
-    assert.ok(codec.unpack('pb_dream_role', login.modules.get(519)).group_events.length > 0);
+    assert.ok(Array.isArray(login.modules.get(519)));
+    assert.equal(login.modules.get(519).length, 1);
+    assert.ok(codec.unpack('pb_dream_role', login.modules.get(519)[0]).group_events.length > 0);
 
     env.service.synchronizeLogin(activity, Math.floor(START / 1000));
     assert.equal(activity.act_list.length, 5);
