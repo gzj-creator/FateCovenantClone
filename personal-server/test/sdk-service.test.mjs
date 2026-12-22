@@ -220,6 +220,25 @@ test('HTTP SDK IP address discovery succeeds without an unimplemented-route log'
   assert(f.events.some(event => event.route === 'ipAddress' && event.statusCode === 200));
 });
 
+test('HTTP SDK role-update and tracker-log routes acknowledge POST without unimplemented-route logs', async t => {
+  const f = await fixture(t, { quickSdk: { productCode: 'fc-local', productKey: 'fclocal1' } });
+  const roleRes = await f.raw('/v1/users/updateGameRoleInfo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'product_code=fc-local'
+  });
+  assert.equal(roleRes.status, 200);
+  assert.deepEqual(roleRes.body, { result: true, message: 'ok', data: {} });
+  const trackerRes = await f.raw('/sdk/tracker/log', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+    body: 'event=login'
+  });
+  assert.equal(trackerRes.status, 200);
+  assert.deepEqual(trackerRes.body, { rcode: 0, rdesc: 'ok', result: {} });
+  assert.equal(f.events.some(event => event.event === 'unimplemented_route'), false);
+});
+
 test('HTTP form parser rejects duplicate, missing, extra, wrong content type, and oversized data', async t => {
   const f = await fixture(t);
   const valid = new URLSearchParams({ ...f.loginFields, sign: signSdkParameters(f.loginFields, configuration.appKey) }).toString();

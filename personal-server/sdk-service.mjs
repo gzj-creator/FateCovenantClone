@@ -319,6 +319,8 @@ export function createSdkService(options = {}) {
       const otpRoutes = { '/user/phoneAccountCheck': 'phoneAccountCheck', '/sms/send': 'localSms', '/user/phoneLogin': 'localPhoneLogin', '/user/loginReg': 'localPhoneLogin', '/user/phoneRegist': 'localPhoneRegister' };
       if (localTestOtp && Object.hasOwn(otpRoutes, url.pathname)) route = otpRoutes[url.pathname];
       if (quickSdk && url.pathname === '/v2/users/checkLogin') route = 'quickLogin';
+      if (quickSdk && url.pathname === '/v1/users/updateGameRoleInfo') route = 'updateGameRoleInfo';
+      if (url.pathname === '/sdk/tracker/log') route = 'trackerLog';
       if (localTestOtp && quickSdk && wallet && url.pathname === '/v1/order/orderpay') route = 'quickOrderPay';
       if (quickSdk && url.pathname === `/${quickSdk.productCode}-1088.html`) route = 'quickServers';
       if (localTestOtp && platform && url.pathname === '/user/userStatus') route = 'userStatus';
@@ -326,11 +328,21 @@ export function createSdkService(options = {}) {
       if(localTestOtp && wallet && url.pathname==='/pay/recharge/order')route='walletOrder';
       if (route === 'unknown') log({ event: 'unimplemented_route', method: request.method, pathSha256: createHash('sha256').update(url.pathname).digest('hex') });
       if (route === 'unknown') throw new RequestError(404, 404, 'Route not implemented');
-      if (url.search) throw new RequestError(400, 400, 'Use form fields without a query string');
+      if (url.search && route !== 'trackerLog') throw new RequestError(400, 400, 'Use form fields without a query string');
       if (request.method !== (['banner', 'quickServers', 'ipAddress'].includes(route) ? 'GET' : 'POST')) throw new RequestError(405, 405, 'Method not allowed');
       if (route === 'banner') { send(200, {}); return; }
       if (route === 'quickServers') { send(200, [quickServerUrl]); return; }
       if (route === 'ipAddress') { send(200, { ip: '127.0.0.1' }); return; }
+      if (route === 'updateGameRoleInfo') {
+        request.resume();
+        send(200, { result: true, message: 'ok', data: {} });
+        return;
+      }
+      if (route === 'trackerLog') {
+        request.resume();
+        send(200, { rcode: 0, rdesc: 'ok', result: {} });
+        return;
+      }
       if(route==='walletPaytips'){
         const fields=await readForm(request,['appid','userid','sign']);
         const signature=fields.get('sign');fields.delete('sign');

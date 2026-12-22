@@ -13,7 +13,10 @@ const VETERAN = 1;
 const QUICK_START = 2;
 const MISSION_MODULE = 8;
 const DESTINY_MODULE = 107;
-const EARLY_PROCESSES = [102, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 115];
+// Alias processes (113/114) share final keys 106008/110008 with canonical
+// processes 104/108; write aliases first so guides keeps 104/108 (which own
+// GuideAward 1 and 2) while module 16 still marks all processes over.
+const EARLY_PROCESSES = [102, 113, 104, 105, 106, 107, 114, 108, 109, 110, 115, 111];
 const VETERAN_PROCESSES = [112, 235, 206];
 
 function readOffer(db, roleId) {
