@@ -8,6 +8,7 @@ import { createGameStore } from '../storage/game-store.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { grantResources, repairLegacyPetAndElvesInitStats } from '../game/resources.mjs';
+import { createElvesService, ELVES_STARTER_TID } from '../game/elves-service.mjs';
 import { createHundredDrawService } from '../game/hundred-draw-service.mjs';
 import { readHundredDrawTables } from '../config/hundred-draw-tables.mjs';
 
@@ -225,4 +226,31 @@ test('PL2: repairLegacyPetAndElvesInitStats upgrades legacy star=0 UR/SP pet and
     second = repairLegacyPetAndElvesInitStats(model, tables, codec);
   });
   assert.equal(second.changed, false);
+});
+
+test('EL1: ensureStarterElf grants starter elf 100120 (球球) idempotently into module 538', t => {
+  const { store } = setupStore(t);
+  const service = createElvesService({ store, codec, tables });
+
+  let first;
+  store.transaction((model, db) => {
+    first = service.ensureStarterElf(model, db);
+  });
+  assert.equal(first.granted, true);
+  const decoded = codec.unpack('pb_elves_develop', first.bytes);
+  assert.equal(decoded.elves.length, 1);
+  assert.equal(String(decoded.elves[0].tid), String(ELVES_STARTER_TID));
+  assert.equal(Number(decoded.elves[0].quality), 30);
+  assert.equal(Number(decoded.elves[0].book_quality), 30);
+  assert.equal(Number(decoded.elves[0].star ?? 0), 0);
+
+  const persisted = codec.unpack('pb_elves_develop', rawBinary(new Map(store.state().modules.value).get(538)));
+  assert.equal(persisted.elves.some(e => String(e.tid) === String(ELVES_STARTER_TID)), true);
+
+  let second;
+  store.transaction((model, db) => {
+    second = service.ensureStarterElf(model, db);
+  });
+  assert.equal(second.granted, false);
+  assert.equal(codec.unpack('pb_elves_develop', second.bytes).elves.length, 1);
 });

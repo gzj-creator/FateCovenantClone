@@ -27,7 +27,7 @@ import { createWarRuneService } from './war-rune-service.mjs';
 import { createMuseumService } from './museum-service.mjs';
 import { createPetService } from './pet-service.mjs';
 import { createTreasureService } from './treasure-service.mjs';
-import { createElvesService } from './elves-service.mjs';
+import { createElvesService, ELVES_FEATURE_ID } from './elves-service.mjs';
 import { createElvesBeadService } from './elves-bead-service.mjs';
 import { createDevelopExtraService } from './develop-extra-service.mjs';
 import { createRelicService } from './relic-service.mjs';
@@ -762,13 +762,14 @@ export function createLocalGame({
   // Block C endgame development: the leader-equipment develop commands share
   // module 175 with the wear command; the remaining families keep their state in
   // login modules 158/534/538/539 or in develop_module_state.
+  const elvesService = createElvesService({ store, codec, tables, now: clock });
   const endgameDevelopServices = [
     createLeaderEquipDevelopService({ store, codec, tables: leaderEquipTables }),
     createWarRuneService({ store, codec, now: clock, random }),
     createMuseumService({ store, codec, now: clock }),
     createPetService({ store, codec, now: clock }),
     createTreasureService({ store, codec }),
-    createElvesService({ store, codec }),
+    elvesService,
     createElvesBeadService({ store, codec, now: clock }),
     createDevelopExtraService({ store, codec, now: clock })
   ];
@@ -895,6 +896,10 @@ export function createLocalGame({
       if (funId === WORLD_BOSS_FEATURE_ID) {
         const synced = worldBoss.synchronizeModel(model, db);
         return synced?.serverBytes?.length ? [{ flag: funId, data: synced.serverBytes }] : [];
+      }
+      if (funId === ELVES_FEATURE_ID) {
+        const synced = elvesService.ensureStarterElf(model, db);
+        return synced?.bytes?.length ? [{ flag: funId, data: synced.bytes }] : [];
       }
       if (funId !== LINE_FIRST_RECHARGE_FEATURE_ID) return [];
       const { info, group } = lineFirstRecharge.synchronizeModel(model, db);
@@ -1313,6 +1318,7 @@ export function createLocalGame({
       const openIds = funOpenRaw ? openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(funOpenRaw))) : new Set();
       fameHall.synchronizeModel(model, db, { ensureInitialized: openIds.has(1105) || openIds.has(1218) });
       worldBoss.synchronizeModel(model, db);
+      if (openIds.has(ELVES_FEATURE_ID)) elvesService.ensureStarterElf(model, db);
     });
     const state = store.state();
     const storedModules = new Map(state.modules.value);

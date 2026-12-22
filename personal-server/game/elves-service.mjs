@@ -2,6 +2,7 @@ import {
   fail, integer, numeric, readModuleData, resourceChange, writeModuleData
 } from './develop-support.mjs';
 import { consumeResources } from './resources.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 
 // ElvesCmd 93701-93707. The elf roster is login module 538 (pb_elves_develop)
 // that resources.mjs already grants into; star/book/break costs use the shipped
@@ -10,6 +11,12 @@ export const ELVES_COMMANDS = Object.freeze({
   upStar: 93701, upTalent: 93702, upBook: 93703, lineupHelp: 93704,
   wearSkin: 93705, mutant: 93706, upBreakLevel: 93707
 });
+
+// Guide process 351 (step 351002 GuideElvesDisplayStep -> 100120, step 351004
+// GuideFunOpenStep -> 1297) introduces the Elves system (module 538) and
+// presents starter elf 100120 (球球 / Icon_Elves_xiaoboqi.png) for deployment.
+export const ELVES_FEATURE_ID = 1297;
+export const ELVES_STARTER_TID = 100120;
 
 const ELVES_MODULE = 538;
 const ELVES_SCHEMA = 'pb_elves_develop';
@@ -21,7 +28,12 @@ const BREAK_MAX = 5;
 
 const chipOf = tid => tid + 1;
 
-export function createElvesService({ store, codec }) {
+function elfBaseQuality(tid, tables) {
+  const q = Number(tables?.Item?.get?.(Number(tid))?.quality ?? 0);
+  return q >= 30 ? q : 30;
+}
+
+export function createElvesService({ store, codec, tables = readGameTables(), now = () => Date.now() }) {
   function execute(type, input) {
     return store.transaction(model => {
       const modules = new Map(model.state.modules.value);
@@ -122,6 +134,53 @@ export function createElvesService({ store, codec }) {
     });
   }
 
+  function ensureStarterElf(model, db) {
+    const roleId = model.state.roleId;
+    const modules = new Map(model.state.modules.value);
+    const data = readModuleData(modules, ELVES_MODULE, null, ELVES_SCHEMA, { elves: [], help_slots: [] }, codec);
+    data.elves ??= [];
+    data.help_slots ??= [];
+    let granted = false;
+    let dirty = false;
+    for (const elf of data.elves) {
+      const baseQ = elfBaseQuality(numeric(elf.tid), tables);
+      if (numeric(elf.quality) < 30) {
+        elf.quality = baseQ;
+        dirty = true;
+      }
+      if (numeric(elf.book_quality) < 30) {
+        elf.book_quality = Math.max(baseQ, numeric(elf.quality));
+        dirty = true;
+      }
+    }
+    const claimed = db.prepare("SELECT 1 FROM reward_claims WHERE role_id=? AND claim_type='elves_starter_grant' AND claim_key=?")
+      .get(roleId, String(ELVES_STARTER_TID));
+    if (!claimed && !data.elves.some(entry => numeric(entry.tid) === ELVES_STARTER_TID)) {
+      const baseQ = elfBaseQuality(ELVES_STARTER_TID, tables);
+      data.elves.push({
+        tid: String(ELVES_STARTER_TID),
+        star: baseQ >= 60 ? 5 : 0,
+        book_level: 0,
+        quality: baseQ,
+        book_quality: baseQ,
+        talent_pages: [],
+        beads_slots: [],
+        skin_tid: '0',
+        is_mutant: false,
+        break_lv: 0
+      });
+      db.prepare("INSERT OR IGNORE INTO reward_claims(role_id,claim_type,claim_key,created_at) VALUES(?,'elves_starter_grant',?,?)")
+        .run(roleId, String(ELVES_STARTER_TID), new Date(now()).toISOString());
+      granted = true;
+      dirty = true;
+    }
+    if (dirty) {
+      writeModuleData(modules, ELVES_MODULE, null, ELVES_SCHEMA, data, codec);
+      model.state.modules.value = [...modules];
+    }
+    return { granted, data, bytes: codec.pack(ELVES_SCHEMA, data) };
+  }
+
   const protobuf = new Map([
     [ELVES_COMMANDS.upStar, 'pb_elves_up_star_req'],
     [ELVES_COMMANDS.upTalent, 'pb_elves_up_talent_req'],
@@ -137,6 +196,7 @@ export function createElvesService({ store, codec }) {
       if (!schema) return undefined;
       return data?.length ? codec.unpack(schema, data) : {};
     },
+    ensureStarterElf,
     execute
   };
 }
