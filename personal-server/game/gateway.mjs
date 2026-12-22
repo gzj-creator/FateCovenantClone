@@ -1099,9 +1099,10 @@ export function createLocalGame({
     logger({ event: 'role_level_up_reconciled', roleId: event.roleId, from: event.from, to: event.to, source: event.source, funOpenIds: added });
   });
   eventBus.on('mission.progress', ({ roleId, previous, completed }) => {
-    if (previous >= LINE_FIRST_RECHARGE_SECTION || completed < LINE_FIRST_RECHARGE_SECTION) return;
+    if (completed <= previous) return;
     const model = eventBus.currentModel();
-    const added = features.reconcileModel(model, { only: LINE_FIRST_RECHARGE_FEATURE_ID });
+    const added = features.reconcileModel(model);
+    if (!added.length) return;
     const notifications = store.inspect(db => features.onlineNotificationsForIds(added, model, db));
     eventBus.afterCommit(() => {
       for (const notification of notifications) publish(notification.type, notification.data, { kind: 'role', roleId });

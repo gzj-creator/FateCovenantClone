@@ -21,8 +21,8 @@
   },
   "summary": {
     "rules": 523,
-    "ready": 186,
-    "evidenceGap": 337,
+    "ready": 242,
+    "evidenceGap": 281,
     "uniqueAsserts": 271,
     "mappedAsserts": 271,
     "readyAsserts": 97,
@@ -8939,16 +8939,18 @@
       "switch": 0,
       "sysSwitch": 4,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 20205
+          }
+        }
+      ],
       "asserts": [
         955132601005
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601005,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -8989,16 +8991,18 @@
       "switch": 0,
       "sysSwitch": 14,
       "funName": 6020,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9007,16 +9011,18 @@
       "switch": 0,
       "sysSwitch": 19,
       "funName": 2447,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9025,16 +9031,18 @@
       "switch": 0,
       "sysSwitch": 92041,
       "funName": 6547,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9043,16 +9051,18 @@
       "switch": 0,
       "sysSwitch": 26,
       "funName": 8975,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9061,16 +9071,18 @@
       "switch": 0,
       "sysSwitch": 26,
       "funName": 23809,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9079,16 +9091,18 @@
       "switch": 0,
       "sysSwitch": 20,
       "funName": 23001,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9097,16 +9111,18 @@
       "switch": 0,
       "sysSwitch": 25001,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9115,16 +9131,18 @@
       "switch": 0,
       "sysSwitch": 22,
       "funName": 53348,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9193,16 +9211,18 @@
       "switch": 0,
       "sysSwitch": 14,
       "funName": 8427,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9231,16 +9251,18 @@
       "switch": 0,
       "sysSwitch": 2,
       "funName": 8111,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9249,16 +9271,18 @@
       "switch": 0,
       "sysSwitch": 2,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9287,16 +9311,18 @@
       "switch": 0,
       "sysSwitch": 50,
       "funName": 6137,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30204
+          }
+        }
+      ],
       "asserts": [
         955132601022
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601022,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9305,16 +9331,18 @@
       "switch": 0,
       "sysSwitch": 86,
       "funName": 20026,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30205
+          }
+        }
+      ],
       "asserts": [
         498792000701
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 498792000701,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9323,16 +9351,18 @@
       "switch": 0,
       "sysSwitch": 93,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9361,16 +9391,18 @@
       "switch": 0,
       "sysSwitch": 110,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30205
+          }
+        }
+      ],
       "asserts": [
         498792000701
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 498792000701,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9473,16 +9505,18 @@
       "switch": 0,
       "sysSwitch": 92033,
       "funName": 6142,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9491,16 +9525,18 @@
       "switch": 0,
       "sysSwitch": 36,
       "funName": 6169,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9639,16 +9675,18 @@
       "switch": 0,
       "sysSwitch": 109,
       "funName": 6830,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9723,17 +9761,26 @@
       "switch": 0,
       "sysSwitch": 10001,
       "funName": 6021,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "role_level",
+          "operator": ">=",
+          "args": {
+            "level": 10
+          }
+        },
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601046,
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -9760,16 +9807,18 @@
       "switch": 0,
       "sysSwitch": 23,
       "funName": 20176,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -10008,18 +10057,34 @@
       "switch": 0,
       "sysSwitch": 113,
       "funName": 667379,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "server_day",
+          "operator": ">=",
+          "args": {
+            "day": 3
+          }
+        },
+        {
+          "type": "role_level",
+          "operator": ">=",
+          "args": {
+            "level": 25
+          }
+        },
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 80208
+          }
+        }
+      ],
       "asserts": [
         955132601064,
         186948600103,
         955132601017
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601017,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -10262,16 +10327,18 @@
       "switch": 0,
       "sysSwitch": 106,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30205
+          }
+        }
+      ],
       "asserts": [
         498792000701
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 498792000701,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -10280,16 +10347,18 @@
       "switch": 0,
       "sysSwitch": 106,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -10481,16 +10550,18 @@
       "switch": 0,
       "sysSwitch": 65,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -10499,16 +10570,18 @@
       "switch": 0,
       "sysSwitch": 509,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30205
+          }
+        }
+      ],
       "asserts": [
         498792000701
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 498792000701,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -10537,16 +10610,18 @@
       "switch": 1,
       "sysSwitch": 108,
       "funName": 9000,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -10651,16 +10726,18 @@
       "switch": 0,
       "sysSwitch": 126,
       "funName": 60813,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -10705,16 +10782,18 @@
       "switch": 0,
       "sysSwitch": 92039,
       "funName": 53884,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -10890,16 +10969,18 @@
       "switch": 0,
       "sysSwitch": 62,
       "funName": 53377,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -11020,16 +11101,18 @@
       "switch": 0,
       "sysSwitch": 148,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30201
+          }
+        }
+      ],
       "asserts": [
         548769500001
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 548769500001,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -11128,16 +11211,18 @@
       "switch": 2,
       "sysSwitch": 38,
       "funName": 15048,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -11930,16 +12015,18 @@
       "switch": 0,
       "sysSwitch": 154,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -12428,16 +12515,18 @@
       "switch": 0,
       "sysSwitch": 165,
       "funName": 9017,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -12507,16 +12596,18 @@
       "switch": 0,
       "sysSwitch": 14,
       "funName": 6518,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -12703,16 +12794,18 @@
       "switch": 0,
       "sysSwitch": 169,
       "funName": 56241,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30202
+          }
+        }
+      ],
       "asserts": [
         955132601242
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601242,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -12739,16 +12832,18 @@
       "switch": 0,
       "sysSwitch": 50,
       "funName": 669025,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30204
+          }
+        }
+      ],
       "asserts": [
         955132601022
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601022,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -12879,16 +12974,18 @@
       "switch": 0,
       "sysSwitch": 92062,
       "funName": 19595,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30204
+          }
+        }
+      ],
       "asserts": [
         955132601022
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601022,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -13153,16 +13250,18 @@
       "switch": 0,
       "sysSwitch": 92065,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 80210
+          }
+        }
+      ],
       "asserts": [
         955132601224
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601224,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -14650,16 +14749,18 @@
       "switch": 0,
       "sysSwitch": 92077,
       "funName": 666782,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -15297,16 +15398,18 @@
       "switch": 0,
       "sysSwitch": 93202,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30205
+          }
+        }
+      ],
       "asserts": [
         498792000701
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 498792000701,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -15315,16 +15418,18 @@
       "switch": 0,
       "sysSwitch": 93203,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30205
+          }
+        }
+      ],
       "asserts": [
         498792000701
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 498792000701,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17024,16 +17129,18 @@
       "switch": 0,
       "sysSwitch": 20,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17060,16 +17167,18 @@
       "switch": 0,
       "sysSwitch": 92100,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17114,16 +17223,18 @@
       "switch": 0,
       "sysSwitch": 92101,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17152,16 +17263,18 @@
       "switch": 0,
       "sysSwitch": 90,
       "funName": 679912,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17188,16 +17301,18 @@
       "switch": 0,
       "sysSwitch": 92102,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17358,16 +17473,18 @@
       "switch": 0,
       "sysSwitch": 92028,
       "funName": 53695,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17396,16 +17513,18 @@
       "switch": 0,
       "sysSwitch": 92106,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17414,16 +17533,18 @@
       "switch": 0,
       "sysSwitch": 92107,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17432,16 +17553,18 @@
       "switch": 0,
       "sysSwitch": 92108,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17524,16 +17647,18 @@
       "switch": 0,
       "sysSwitch": 92109,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17700,16 +17825,18 @@
       "switch": 0,
       "sysSwitch": 92117,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17718,16 +17845,18 @@
       "switch": 0,
       "sysSwitch": 555,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17872,16 +18001,18 @@
       "switch": 0,
       "sysSwitch": 110,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30205
+          }
+        }
+      ],
       "asserts": [
         498792000701
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 498792000701,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {
@@ -17910,16 +18041,18 @@
       "switch": 0,
       "sysSwitch": 92125,
       "funName": 0,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "mission",
+          "operator": ">=",
+          "args": {
+            "missionId": 30203
+          }
+        }
+      ],
       "asserts": [
         955132601007
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601007,
-          "reason": "assert_condition_mapping_not_enabled_for_business_rule"
-        }
       ]
     },
     {

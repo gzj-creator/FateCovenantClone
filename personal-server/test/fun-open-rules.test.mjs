@@ -17,8 +17,8 @@ test('the exported FunOpen table covers all client rows with source hashes', () 
   assert.equal(new Set(config.rules.map(rule => rule.funId)).size, 523);
   assert.deepEqual(config.summary, {
     rules: 523,
-    ready: 186,
-    evidenceGap: 337,
+    ready: 242,
+    evidenceGap: 281,
     uniqueAsserts: 271,
     mappedAsserts: 271,
     readyAsserts: 97,
@@ -105,8 +105,18 @@ test('bytecode-proven row conditions retain their exact comparator and threshold
 });
 
 test('unproven expressions, dynamic Show lists, empty asserts and non-client targets stay evidence gaps', () => {
-  assert.equal(byId.get(1005).status, 'evidence_gap');
-  assert.equal(byId.get(1005).evidenceGap[0].reason,
+  assert.equal(byId.get(1005).status, 'ready');
+  assert.deepEqual(byId.get(1005).conditions, [
+    { type: 'mission', operator: '>=', args: { missionId: 20205 } }
+  ]);
+  for (const id of [1007, 1020, 1021]) {
+    assert.equal(byId.get(id).status, 'ready');
+    assert.deepEqual(byId.get(id).conditions, [
+      { type: 'mission', operator: '>=', args: { missionId: 30203 } }
+    ]);
+  }
+  assert.equal(byId.get(1130).status, 'evidence_gap');
+  assert.equal(byId.get(1130).evidenceGap[0].reason,
     'assert_condition_mapping_not_enabled_for_business_rule');
   assert.equal(byId.get(1215).status, 'evidence_gap');
   assert.equal(byId.get(1215).evidenceGap[0].reason, 'assert_list_missing_or_table_empty');
@@ -153,4 +163,15 @@ test('seven-day guide 1030 uses the original mission gate on either side of the 
   ]) {
     assert.equal(evaluateFunOpen({ missionId }, [rule], { serverOpenTime }).open.has(1030), expected);
   }
+});
+
+test('enabled mission-gated rules unlock at their exact original section thresholds', () => {
+  const rules = [1005, 1007, 1020, 1021, 1023, 1024, 1142, 1242].map(id => byId.get(id));
+  assert.equal(evaluateFunOpen({ missionId: 20204 }, rules).open.size, 0);
+  assert.deepEqual([...evaluateFunOpen({ missionId: 20205 }, rules).open], [1005]);
+  assert.deepEqual([...evaluateFunOpen({ missionId: 30201 }, rules).open].sort((a, b) => a - b), [1005, 1142]);
+  assert.deepEqual([...evaluateFunOpen({ missionId: 30202 }, rules).open].sort((a, b) => a - b), [1005, 1142, 1242]);
+  assert.deepEqual([...evaluateFunOpen({ missionId: 30203 }, rules).open].sort((a, b) => a - b), [1005, 1007, 1020, 1021, 1142, 1242]);
+  assert.deepEqual([...evaluateFunOpen({ missionId: 30204 }, rules).open].sort((a, b) => a - b), [1005, 1007, 1020, 1021, 1023, 1142, 1242]);
+  assert.deepEqual([...evaluateFunOpen({ missionId: 30205 }, rules).open].sort((a, b) => a - b), [1005, 1007, 1020, 1021, 1023, 1024, 1142, 1242]);
 });
