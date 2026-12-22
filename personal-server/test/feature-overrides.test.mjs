@@ -76,3 +76,33 @@ test('client-confirmed target 1 requests commit even with an evidence gap; force
   service.maskLogin(restored);
   assert.ok(openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(restored.get(3)))).has(1054));
 });
+
+test('sprintPreview keeps feature 1537 open when reconciling before mission 30203', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-feature-sprint-'));
+  const databasePath = path.join(directory, 'game.sqlite');
+  const seed = () => ({
+    version: 1, roleId: 100001, serverId: 1, createdAt: 1_700_000_000,
+    modules: structuredClone(capture.privateFlows.find(flow => flow.messageId === 'game:tcp-69:s2c:103').decoded[2]),
+    rolePb: codec.pack('to_client_role_info', { level: 8 }).toString('base64'), guides: {}, lineups: null
+  });
+  const store = createGameStore({ databasePath, seed, codec });
+  t.after(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const overrideStore = createFeatureOverrideStore({ store });
+  const service = createFeatureService({
+    store, codec, sprintPreview: true,
+    rules: [{
+      funId: 1537,
+      status: 'ready',
+      conditions: [{ type: 'mission', operator: '>=', args: { missionId: 30203 } }]
+    }],
+    overrides: serverId => overrideStore.activeFor(serverId)
+  });
+
+  assert.equal(service.openIds().has(1537), true);
+  service.reconcile();
+  assert.equal(service.openIds().has(1537), true);
+
+  overrideStore.set({ serverId: 1, funId: 1537, mode: 'force_close', reason: 'test', operator: 'ops' });
+  service.reconcile();
+  assert.equal(service.openIds().has(1537), false);
+});

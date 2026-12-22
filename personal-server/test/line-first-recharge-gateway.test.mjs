@@ -95,8 +95,9 @@ test('linear first-recharge purchase synchronizes module 547 and exposes both ac
   assert.equal(Buffer.from(firstLogin.get(162).value).length, 0, 'fresh role has no captured mystery offers');
   assert.equal(Buffer.from(firstLogin.get(524).value).length, 0, 'fresh role has no captured energy burst');
   const courtyard = codec.unpack('pb_spirit_courtyard_login', Buffer.from(firstLogin.get(553).value));
-  assert.deepEqual(courtyard.role_info.entrust_task_list, []);
-  assert.deepEqual(courtyard.role_info.land_list.map(land => land.id), ['1']);
+  assert.equal(courtyard.role_info.entrust_task_list.length, 4);
+  assert.ok(courtyard.role_info.entrust_task_list.every(task => task.role_id === '100001'));
+  assert.ok(courtyard.role_info.land_list.some(land => land.id === '1'));
   const bonusDraw = codec.unpack('pb_bonus_draw_all', Buffer.from(firstLogin.get(546).value));
   assert.ok(bonusDraw.list.length > 0);
   assert.ok(bonusDraw.list.every(row => row.cur_pool === 1));

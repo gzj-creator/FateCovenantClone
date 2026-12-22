@@ -155,6 +155,12 @@ export function createFeatureService({
     const leaderEquipVisible = (sprintPreview || current.has(1322) || current.has(1348) || add.includes(1322) || add.includes(1348))
       && forced.get(1319) !== 'force_close';
     if (leaderEquipVisible && !current.has(1319) && !add.includes(1319)) add.push(1319);
+    // Keep sprintPreview's explicit feature 1537 open when reconciling before 3-3
+    // unless a force_close override explicitly closes it.
+    if (sprintPreview && forced.get(1537) !== 'force_close') {
+      remove = remove.filter(id => id !== 1537);
+      if (!current.has(1537) && !add.includes(1537)) add.push(1537);
+    }
     if (only !== undefined) {
       add = add.filter(funId => funId === only);
       remove = remove.filter(funId => funId === only);
