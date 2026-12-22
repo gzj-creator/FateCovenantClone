@@ -3,6 +3,7 @@ import { readMinigameActTables } from '../config/minigame-act-tables.mjs';
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { wrapEtfBinary } from './etf-binary.mjs';
+import { rawBitBlock, setBit } from './bit-block.mjs';
 import { gameDayIndex } from './time.mjs';
 import { INT64_MAX, int64 } from './develop-support.mjs';
 import { isDailyLoginTask } from './task-statistics.mjs';
@@ -1966,12 +1967,30 @@ export function createExplorationActService({
   const carnivalLevels = carnivalTables.Level ?? new Map();
 
   function carnivalState() {
+    const nowSec = at();
     return {
-      open_time: at(), dice: Number(carnivalConst?.init_dice_count ?? 10),
-      last_dice_flush: at(), daily_buy: 0, last_daily_flush: dayOf(at()),
+      open_time: nowSec, dice: Number(carnivalConst?.init_dice_count ?? 10),
+      last_dice_flush: nowSec, daily_buy: 0, last_daily_flush: dayOf(nowSec), last_daily_flush_time: nowSec,
       total_throw: 0, cur_index: 0, events: {}, builds: [], next_build_id: 1,
       techs: [], achievements: [], boxes_earned: 0, boxes_left: 0, use_items: [], version: 1
     };
+  }
+
+  function carnivalDailyFlushTime(state) {
+    const ts = Number(state.last_daily_flush_time ?? 0);
+    if (Number.isFinite(ts) && ts >= 1_000_000) return ts;
+    const legacy = Number(state.last_daily_flush ?? 0);
+    if (Number.isFinite(legacy) && legacy >= 1_000_000) return legacy;
+    return at();
+  }
+
+  function carnivalAchieveBits(indices) {
+    let bits = Buffer.alloc(1);
+    for (const index of indices ?? []) {
+      const bit = Number(index);
+      if (Number.isSafeInteger(bit) && bit >= 0) bits = setBit(bits, bit);
+    }
+    return rawBitBlock(bits);
   }
 
   function carnivalPath(version = 1) {
@@ -2006,7 +2025,7 @@ export function createExplorationActService({
     return {
       open_time: Number(state.open_time ?? 0), use_item_list: state.use_items ?? [],
       last_dice_flush_time: Number(state.last_dice_flush ?? 0),
-      last_daily_flush_time: Number(state.last_daily_flush ?? 0),
+      last_daily_flush_time: carnivalDailyFlushTime(state),
       daily_dice_buy_num: Number(state.daily_buy ?? 0), total_throw_dice_num: Number(state.total_throw ?? 0),
       reset_time: Number(state.open_time ?? 0) + Number(carnivalConst?.act_duration ?? 0),
       map_data: {
@@ -2014,7 +2033,7 @@ export function createExplorationActService({
         is_custom: false, normal_events: path.map(row => Number(row.cell_id))
       },
       build_data: { builds: carnivalBuildList(state) },
-      achieve_data: { week_throw_dice_num: Number(state.total_throw ?? 0), achieve_rev_states: idBytes(state.achievements ?? []) },
+      achieve_data: { week_throw_dice_num: Number(state.total_throw ?? 0), achieve_rev_states: carnivalAchieveBits(state.achievements) },
       tech_list: (state.techs ?? []).map(tech => ({ tid: Number(tech.tid), start_time: Number(tech.start_time ?? 0) })),
       box_award_num: Number(state.boxes_earned ?? 0), left_box_num: Number(state.boxes_left ?? 0),
       version: Number(state.version ?? 1)
@@ -2022,15 +2041,19 @@ export function createExplorationActService({
   }
 
   function carnivalRefreshDice(state) {
-    const day = dayOf(at());
+    const nowSec = at();
+    const day = dayOf(nowSec);
     if (Number(state.last_daily_flush ?? 0) !== day) {
       state.last_daily_flush = day;
+      state.last_daily_flush_time = nowSec;
       state.daily_buy = 0;
+    } else if (!(Number(state.last_daily_flush_time ?? 0) >= 1_000_000)) {
+      state.last_daily_flush_time = nowSec;
     }
     const flush = Number(carnivalConst?.dice_flush_time ?? 86400);
-    if (!state.last_dice_flush || at() >= Number(state.last_dice_flush) + flush) {
+    if (!state.last_dice_flush || nowSec >= Number(state.last_dice_flush) + flush) {
       state.dice = Math.max(Number(state.dice ?? 0), Number(carnivalConst?.init_dice_count ?? 10));
-      state.last_dice_flush = at();
+      state.last_dice_flush = nowSec;
     }
   }
 
@@ -2163,7 +2186,7 @@ export function createExplorationActService({
       writeState(db, roleId, 'carnival', 1, state);
       log({ event: 'carnival_buy_dice', count });
       return { value: { count }, data: codec.pack('pb_mono_buy_dice_back', {
-        res: { changes: [], is_overflow: false }, daily_flush_time: Number(state.last_daily_flush ?? 0),
+        res: { changes: [], is_overflow: false }, daily_flush_time: carnivalDailyFlushTime(state),
         today_buy_num: Number(state.daily_buy ?? 0)
       }) };
     });
@@ -2185,7 +2208,7 @@ export function createExplorationActService({
       markClaim(db, roleId, 'carnival_achieve', '1:' + index);
       writeState(db, roleId, 'carnival', 1, state);
       return { value: { index }, data: codec.pack('pb_mono_rev_achieve_back', {
-        res: resOf(granted), achieve_data: { week_throw_dice_num: Number(state.total_throw ?? 0), achieve_rev_states: idBytes(state.achievements) }
+        res: resOf(granted), achieve_data: { week_throw_dice_num: Number(state.total_throw ?? 0), achieve_rev_states: carnivalAchieveBits(state.achievements) }
       }) };
     });
   }
@@ -3011,7 +3034,10 @@ export function createExplorationActService({
     modules.set(136, built.huntPayload);
     modules.set(145, [built.weekend, ...built.funcPayloads]);
     modules.set(155, built.journeyPayload);
-    modules.set(168, built.carnivalPayload);
+    // CarnivalMgr.LoginParse expects a 2-slot ETF list:
+    //   slot 1 (Lua [1]): CarnivalRes:ParseLogin(data[1]) (empty binary when no items)
+    //   slot 2 (Lua [2]): Codec.DecodePB('pb_monopoly', data[2])
+    modules.set(168, [Buffer.alloc(0), built.carnivalPayload]);
     modules.set(519, [built.dreamPayload]);
 
     if (activityIds.length || modules.size) {
@@ -3148,10 +3174,19 @@ export function createExplorationActService({
   define(93801, 'experience_act', 'PLAY-EXPERIENCEACT', 'go', 'pb_experience_go_req', 'pb_experience_go_rsp', experienceGo);
   define(93802, 'experience_act', 'PLAY-EXPERIENCEACT', 'award', 'pb_experience_award_req', 'pb_experience_award_rsp', experienceAward);
 
+  function carnivalLoginPayload(model, db) {
+    const roleId = Number(model?.roleId ?? store.state().roleId);
+    const state = readState(db, roleId, 'carnival', 1, carnivalState());
+    carnivalRefreshDice(state);
+    writeState(db, roleId, 'carnival', 1, state);
+    return codec.pack('pb_monopoly', carnivalMonopoly(state));
+  }
+
   return {
     moduleId: 'G1',
     commands,
     synchronizeLogin,
+    carnivalLoginPayload,
     supports: type => commands.has(Number(type)),
     implemented: type => Boolean(commands.get(Number(type))?.run),
     async execute(type, data) {

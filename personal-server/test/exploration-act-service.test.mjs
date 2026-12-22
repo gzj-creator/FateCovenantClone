@@ -393,9 +393,15 @@ test('G1 commands answer over the temporary gateway handshake', async t => {
   for (const actId of [1080001, 1085001, 63001, 84001, 100001]) {
     assert.ok(activityIds.has(actId), 'module 92 carries G1 activity ' + actId);
   }
-  for (const moduleId of [136, 155, 168, 519]) {
+  for (const moduleId of [136, 155, 519]) {
     assert.ok(loginModule(client.loginModules, moduleId)[0]?.length > 0, 'login carries G1 module ' + moduleId);
   }
+  const mod168 = loginModule(client.loginModules, 168);
+  assert.equal(mod168.length, 2, 'login module 168 must carry 2 slots for CarnivalMgr.LoginParse');
+  assert.equal(mod168[0].length, 0);
+  const monopoly = codec.unpack('pb_monopoly', mod168[1]);
+  assert.ok(Number(monopoly.open_time) > 0);
+  assert.ok(Number(monopoly.last_daily_flush_time) >= 1_000_000_000);
   assert.equal(loginModule(client.loginModules, 145).length, 3);
   const enter = await client.request(83702, 2, codec.pack('pb_mini_game_enter_req', { tid: 4, custom_bin: Buffer.alloc(0) }));
   assert.equal(enter.err, undefined);

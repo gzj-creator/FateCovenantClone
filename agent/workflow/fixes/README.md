@@ -211,6 +211,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 | HK1 / RA3 | 挂机收益 `78201/78202`、兔兔助手模块 `8/10/53` 与竞技场大赛 `83303` 配置出错 | [hook-and-assistant-custom-20261206.md](hook-and-assistant-custom-20261206.md) | 新增 `hook-service.mjs` 实现 `78201/78202/78203`（保留家园 `homelandHook` 优先分流，不覆写模块 `89`）；`assistant-service` 支持自定义模块并接入 `8/10/53`；`83303` 非报名期改返 `309`；已部署命运一服，APK 待验收 |
 | BB1 | 全服 6 处 protobuf `Core.BitBlock` 字段误包 ETF 头 | [bitblock-raw-bytes-all-20261206.md](bitblock-raw-bytes-all-20261206.md) | 新增 `rawBitBlock`/`readRawBitBlock` 并切换战力 802、主线宝箱/Boss、精英关、星级关、巅峰竞技场、锦标赛共 7 个文件为原始位图字节（同时修复巅峰/锦标赛漏 `await`）；本地合入 `main` 复测 |
 | CO1 | 巅峰币商店（FunOpen 1066）显示“-5天后开启”与模块 63 单服跨服组缺失 | [cross-login-funopen-1066-20261206.md](cross-login-funopen-1066-20261206.md) | 登录模块 `63`（`pb_cross_login`）改为按真实 `serverId`/`serverOpenedAt` 下发单服 `HUNTER`/`TOURNAMENT` 跨服组（`100000/200000+serverId`），并在 `fun-open-rules.json` 与 `feature-rules.mjs` 落地 `FunOpen 1066` 原版 `955132601066`/`187548001066` 条件；本地合入 `main` 复测 |
+| RA2 | 兔兔助手高级版点击“开始处理”无反应（模块 `168` 单槽格式） | [rabbit-assistant-carnival-mod168-20261206.md](rabbit-assistant-carnival-mod168-20261206.md) | 模块 `168` 改为 2 槽 `[Buffer(0), pb_monopoly]`，`last_daily_flush_time`/`daily_flush_time` 统一为 Unix 秒时间戳，`achieve_rev_states` 改为 `setBit`+`rawBitBlock`；本地合入 `main` 复测 |
 
 验收级别定义见 `docs/07-private-server-feature-execution-plan.md`。活动修复逐项勾选见 `docs/08-activity-fix-checklist.md`。**2026-11-18 E1 在本机 `main@eb1e8ce` 加本轮修复的工作树部署并复验进服；D1/M1 具体玩法界面未在本轮验收。**
 
