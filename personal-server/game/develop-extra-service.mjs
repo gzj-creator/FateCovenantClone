@@ -1,5 +1,5 @@
 import {
-  ensureStateTable, fail, integer, numeric, readState, resourceChange, writeState
+  ensureStateTable, fail, integer, numeric, readModuleData, readState, resourceChange, writeState
 } from './develop-support.mjs';
 import { consumeResources } from './resources.mjs';
 
@@ -19,7 +19,9 @@ export const DEVELOP_EXTRA_COMMANDS = Object.freeze({
   badgeActive: 104201
 });
 
-const HANDBOOK_CHIP = 434002;
+const FANTASY_EQUIP_MODULE = 518;
+const FANTASY_EQUIP_SCHEMA = 'pb_fantasy_equip_res';
+const FANTASY_HANDBOOK_STAR_MAX = 15;
 const WEEK = 7 * 24 * 3600;
 const PET_PLAY_EPOCH = 1_600_000_000; // Monday 05:00 anchor is inferred from init_time semantics
 
@@ -48,17 +50,30 @@ export function createDevelopExtraService({ store, codec, now = () => Date.now()
 
       if (command === DEVELOP_EXTRA_COMMANDS.fantasyHandbookStar) {
         const tid = integer(input?.tid ?? input?.id ?? input, 'fantasy equip tid', { min: 1 });
+        const modules = new Map(model.state.modules.value);
+        const fantasyData = readModuleData(
+          modules,
+          FANTASY_EQUIP_MODULE,
+          0,
+          FANTASY_EQUIP_SCHEMA,
+          { equips: [], raw_equips: [] },
+          codec
+        );
+        const ownedEquips = (fantasyData.equips ?? []).filter(row => numeric(row.tid) === tid);
+        const ownedRaw = (fantasyData.raw_equips ?? []).some(row => numeric(row.tid) === tid && numeric(row.num) > 0);
+        if (!ownedEquips.length && !ownedRaw) fail(5, 'Fantasy equipment is not owned');
+        const maxOwnedStar = ownedEquips.reduce((best, row) => Math.max(best, numeric(row.star)), 0);
+        const maxHandbookStar = Math.min(FANTASY_HANDBOOK_STAR_MAX, Math.max(1, maxOwnedStar));
         const state = load('fantasy_handbook', states.handbook);
         state.stars ??= [];
         const entry = state.stars.find(row => numeric(row.tid) === tid) ?? { tid, star: 0 };
-        if (entry.star >= 10) fail(305, 'Fantasy handbook star limit reached');
-        const consumed = consumeResources(model, [[HANDBOOK_CHIP, 1]]);
+        if (entry.star >= maxHandbookStar) fail(305, 'Fantasy handbook star is already up to date');
         entry.star += 1;
         if (!state.stars.includes(entry)) state.stars.push(entry);
         save('fantasy_handbook', state);
         const body = { tid, star: entry.star };
         return { schema: 'pb_fantasy_handbook_equip', value: body, data: codec.pack('pb_fantasy_handbook_equip', body),
-          valueForLog: { tid, star: entry.star, changes: consumed.changes.length } };
+          valueForLog: { tid, star: entry.star } };
       }
 
       if (command === DEVELOP_EXTRA_COMMANDS.petPlayOverExplore) {

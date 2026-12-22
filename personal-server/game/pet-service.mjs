@@ -25,8 +25,31 @@ const PROMOTE_MAX = 10;
 const QUALITY_MAX = 5;
 const RUNE_NODE_MAX = 30;
 const CORE_STAR_MAX = 5;
+const BOOK_FIRST_STAGE_STAR = 5;
+const QUALITY_LADDER_MIN = 30;
+const QUALITY_STEP = 10;
 
 const chipOf = petTid => petTid + 1; // ItemTable: Pet 100113 -> PetChip 100114
+
+function advanceBookProgress(pet) {
+  const star = Math.min(STAR_MAX, Math.max(0, numeric(pet.star)));
+  const quality = Math.max(0, numeric(pet.quality));
+  const bookLevel = Math.max(0, numeric(pet.book_level));
+  const bookQuality = Math.max(0, numeric(pet.book_quality));
+  if (bookLevel >= star && bookQuality >= quality) {
+    fail(305, 'Pet handbook is already up to date');
+  }
+  const firstStageTarget = Math.min(BOOK_FIRST_STAGE_STAR, star);
+  if (bookLevel < firstStageTarget) {
+    pet.book_level = bookLevel + 1;
+  } else if (bookQuality < quality) {
+    pet.book_quality = bookQuality < QUALITY_LADDER_MIN
+      ? (quality >= QUALITY_LADDER_MIN ? QUALITY_LADDER_MIN : Math.min(quality, bookQuality + 1))
+      : Math.min(quality, bookQuality + QUALITY_STEP);
+  } else {
+    pet.book_level = bookLevel + 1;
+  }
+}
 
 function findPet(data, tid) {
   const pet = (data.pets ?? []).find(entry => numeric(entry.tid) === tid);
@@ -150,12 +173,15 @@ export function createPetService({ store, codec, now = () => Date.now() }) {
       if (command === PET_COMMANDS.bookUpgrade) {
         const tid = integer(input, 'pet tid', { min: 1 });
         const pet = findPet(data, tid);
-        if (numeric(pet.book_level) >= 10) fail(305, 'Pet handbook level limit reached');
-        const consumed = consumeResources(model, [[chipOf(tid), 2]]);
-        pet.book_level = numeric(pet.book_level) + 1;
+        advanceBookProgress(pet);
         savePets();
         const body = { pet };
-        return { schema: 'pb_pet_book_rsp', value: body, data: codec.pack('pb_pet_book_rsp', body), valueForLog: { petTid: tid, bookLevel: pet.book_level } };
+        return {
+          schema: 'pb_pet_book_rsp',
+          value: body,
+          data: codec.pack('pb_pet_book_rsp', body),
+          valueForLog: { petTid: tid, bookLevel: pet.book_level, bookQuality: pet.book_quality }
+        };
       }
 
       if (command === PET_COMMANDS.upQuality) {

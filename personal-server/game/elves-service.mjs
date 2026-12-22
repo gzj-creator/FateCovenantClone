@@ -23,10 +23,32 @@ const ELVES_SCHEMA = 'pb_elves_develop';
 const ELVES_MUTANT_ITEM = 633002;
 const STAR_MAX = 15;
 const TALENT_MAX = 10;
-const BOOK_MAX = 10;
 const BREAK_MAX = 5;
+const BOOK_FIRST_STAGE_STAR = 5;
+const QUALITY_LADDER_MIN = 30;
+const QUALITY_STEP = 10;
 
 const chipOf = tid => tid + 1;
+
+function advanceElfBookProgress(elf) {
+  const star = Math.min(STAR_MAX, Math.max(0, numeric(elf.star)));
+  const quality = Math.max(0, numeric(elf.quality));
+  const bookLevel = Math.max(0, numeric(elf.book_level));
+  const bookQuality = Math.max(0, numeric(elf.book_quality));
+  if (bookLevel >= star && bookQuality >= quality) {
+    fail(305, 'Elf handbook is already up to date');
+  }
+  const firstStageTarget = Math.min(BOOK_FIRST_STAGE_STAR, star);
+  if (bookLevel < firstStageTarget) {
+    elf.book_level = bookLevel + 1;
+  } else if (bookQuality < quality) {
+    elf.book_quality = bookQuality < QUALITY_LADDER_MIN
+      ? (quality >= QUALITY_LADDER_MIN ? QUALITY_LADDER_MIN : Math.min(quality, bookQuality + 1))
+      : Math.min(quality, bookQuality + QUALITY_STEP);
+  } else {
+    elf.book_level = bookLevel + 1;
+  }
+}
 
 function elfBaseQuality(tid, tables) {
   const q = Number(tables?.Item?.get?.(Number(tid))?.quality ?? 0);
@@ -83,12 +105,15 @@ export function createElvesService({ store, codec, tables = readGameTables(), no
       if (command === ELVES_COMMANDS.upBook) {
         const tid = integer(input?.elves_tid, 'elf tid', { min: 1 });
         const elf = elfOf(tid);
-        if (numeric(elf.book_level) >= BOOK_MAX) fail(305, 'Elf handbook level limit reached');
-        const consumed = consumeResources(model, [[chipOf(tid), 2]]);
-        elf.book_level = numeric(elf.book_level) + 1;
+        advanceElfBookProgress(elf);
         save();
-        const body = { elves: elf, res_change: resourceChange(consumed.changes) };
-        return { schema: 'pb_elves_develop_rsp', value: body, data: codec.pack('pb_elves_develop_rsp', body), valueForLog: { elfTid: tid, bookLevel: elf.book_level } };
+        const body = { elves: elf, res_change: resourceChange([]) };
+        return {
+          schema: 'pb_elves_develop_rsp',
+          value: body,
+          data: codec.pack('pb_elves_develop_rsp', body),
+          valueForLog: { elfTid: tid, bookLevel: elf.book_level, bookQuality: elf.book_quality }
+        };
       }
 
       if (command === ELVES_COMMANDS.lineupHelp) {
