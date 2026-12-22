@@ -2040,6 +2040,20 @@ export function createExplorationActService({
     };
   }
 
+  const CARNIVAL_DICE_TID = 402000;
+
+  function syncCarnivalDiceResource(model, state) {
+    const owned = Number(model.resources.get(String(CARNIVAL_DICE_TID))?.num ?? 0);
+    const target = Math.max(0, Number(state.dice ?? 0));
+    if (target <= owned) {
+      state.dice = owned;
+      return [];
+    }
+    const granted = grantResources(model, [[CARNIVAL_DICE_TID, target - owned]], tables, { codec, now: () => at() });
+    state.dice = Number(model.resources.get(String(CARNIVAL_DICE_TID))?.num ?? target);
+    return granted.changes ?? [];
+  }
+
   function carnivalRefreshDice(state) {
     const nowSec = at();
     const day = dayOf(nowSec);
@@ -2047,7 +2061,7 @@ export function createExplorationActService({
       state.last_daily_flush = day;
       state.last_daily_flush_time = nowSec;
       state.daily_buy = 0;
-    } else if (!(Number(state.last_daily_flush_time ?? 0) >= 1_000_000)) {
+    } else if (!(Number(state.last_daily_flush_time ?? 0) >= 1_000_000) || dayOf(Number(state.last_daily_flush_time)) !== day) {
       state.last_daily_flush_time = nowSec;
     }
     const flush = Number(carnivalConst?.dice_flush_time ?? 86400);
@@ -2062,9 +2076,10 @@ export function createExplorationActService({
     return store.transaction((model, db) => {
       const state = readState(db, roleId, 'carnival', 1, carnivalState());
       carnivalRefreshDice(state);
+      const changes = syncCarnivalDiceResource(model, state);
       writeState(db, roleId, 'carnival', 1, state);
       return { value: {}, data: codec.pack('pb_mono_req_data_back', {
-        res: { changes: [], is_overflow: false }, monopoly: carnivalMonopoly(state)
+        res: { changes, is_overflow: false }, monopoly: carnivalMonopoly(state)
       }) };
     });
   }
@@ -2075,9 +2090,11 @@ export function createExplorationActService({
     return store.transaction((model, db) => {
       const state = readState(db, roleId, 'carnival', 1, carnivalState());
       carnivalRefreshDice(state);
+      syncCarnivalDiceResource(model, state);
       if (Number(state.dice ?? 0) < count) throw new GameError(301, 'Carnival dice is not enough');
       const path = carnivalPath(state.version);
       if (!path.length) throw new GameError(5, 'Carnival path is not configured');
+      const consumed = consumeResources(model, [[CARNIVAL_DICE_TID, count]], 301, { codec, now: () => at() });
       const eventIds = [...carnivalEvents.keys()].map(Number).sort((a, b) => a - b);
       let curIndex = Number(state.cur_index ?? 0);
       state.events = {};
@@ -2088,12 +2105,12 @@ export function createExplorationActService({
         state.events[String(curIndex)] = { tid: eventTid, index: curIndex, is_finish: false, param: roll };
       }
       state.cur_index = curIndex;
-      state.dice = Number(state.dice ?? 0) - count;
+      state.dice = Number(model.resources.get(String(CARNIVAL_DICE_TID))?.num ?? Math.max(0, Number(state.dice ?? 0) - count));
       state.total_throw = Number(state.total_throw ?? 0) + count;
       writeState(db, roleId, 'carnival', 1, state);
       log({ event: 'carnival_throw_dice', count, curIndex });
       return { value: { count }, data: codec.pack('pb_mono_throw_dice_back', {
-        res: { changes: [], is_overflow: false }, monopoly: carnivalMonopoly(state),
+        res: { changes: consumed.changes ?? [], is_overflow: false }, monopoly: carnivalMonopoly(state),
         is_flush_map: false, dice_count: count, cur_index: curIndex,
         build_data_before_magnet: { builds: [] }
       }) };
@@ -2161,9 +2178,10 @@ export function createExplorationActService({
     return store.transaction((model, db) => {
       const state = readState(db, roleId, 'carnival', 1, carnivalState());
       carnivalRefreshDice(state);
+      const changes = syncCarnivalDiceResource(model, state);
       writeState(db, roleId, 'carnival', 1, state);
       return { value: {}, data: codec.pack('pb_mono_auto_flush_dice_back', {
-        res: { changes: [], is_overflow: false }, dice_flush_time: Number(state.last_dice_flush ?? 0)
+        res: { changes, is_overflow: false }, dice_flush_time: Number(state.last_dice_flush ?? 0)
       }) };
     });
   }
@@ -2180,13 +2198,20 @@ export function createExplorationActService({
       const costItem = Number(level?.item?.[0] ?? 0);
       const costNum = Number(level?.num?.[0] ?? 0);
       const gain = Number(level?.num?.[1] ?? 1);
-      if (costItem > 0 && costNum > 0) consumeResources(model, [[costItem, costNum * count]], 301, { codec, now: () => at() });
-      state.dice = Math.min(Number(carnivalConst?.dice_max_count ?? 60), Number(state.dice ?? 0) + gain * count);
+      const consumed = costItem > 0 && costNum > 0
+        ? consumeResources(model, [[costItem, costNum * count]], 301, { codec, now: () => at() })
+        : { changes: [] };
+      const ownedBefore = Number(model.resources.get(String(CARNIVAL_DICE_TID))?.num ?? 0);
+      const legacyDelta = Math.max(0, Number(state.dice ?? 0) - ownedBefore);
+      const granted = grantResources(model, [[CARNIVAL_DICE_TID, legacyDelta + gain * count]], tables, { codec, now: () => at() });
+      state.dice = Number(model.resources.get(String(CARNIVAL_DICE_TID))?.num ?? (Number(state.dice ?? 0) + gain * count));
       state.daily_buy = Number(state.daily_buy ?? 0) + count;
+      state.last_daily_flush_time = at();
       writeState(db, roleId, 'carnival', 1, state);
-      log({ event: 'carnival_buy_dice', count });
+      log({ event: 'carnival_buy_dice', count, dice: state.dice, dailyBuy: state.daily_buy });
       return { value: { count }, data: codec.pack('pb_mono_buy_dice_back', {
-        res: { changes: [], is_overflow: false }, daily_flush_time: carnivalDailyFlushTime(state),
+        res: { changes: [...(consumed.changes ?? []), ...(granted.changes ?? [])], is_overflow: false },
+        daily_flush_time: carnivalDailyFlushTime(state),
         today_buy_num: Number(state.daily_buy ?? 0)
       }) };
     });

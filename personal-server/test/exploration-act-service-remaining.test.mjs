@@ -155,10 +155,18 @@ test('Carnival dice, events, build, tech, dispatch and box award use local state
       dispatch: [{ index: 1, one_dispatch: { heroes: [] } }]
     }));
     assert.ok(unpack('pb_mono_build_data', dispatch));
-    await run(env.service, 43014, await encodeEtf([1]));
+    const bought = unpack('pb_mono_buy_dice_back', await run(env.service, 43014, await encodeEtf([1])));
+    assert.equal(bought.today_buy_num, 1);
+    assert.ok(Number(bought.daily_flush_time) >= 1_000_000_000, 'buy_dice daily_flush_time must be a Unix timestamp');
+    const diceGrant = bought.res.changes.find(c => String(c.tid) === '402000');
+    assert.ok(diceGrant && BigInt(diceGrant.diff_num) > 0n && diceGrant.new_bin?.length > 0, '43014 must grant CarnivalRes dice 402000 with pb_res_obj new_bin');
+    const diamondSpend = bought.res.changes.find(c => String(c.tid) === '101500');
+    assert.ok(diamondSpend && BigInt(diamondSpend.diff_num) < 0n, '43014 must return diamond cost change');
     await run(env.service, 43010);
 
-    await run(env.service, 43006, await encodeEtf([1]));
+    const thrownAfterBuy = unpack('pb_mono_throw_dice_back', await run(env.service, 43006, await encodeEtf([1])));
+    const diceSpend = thrownAfterBuy.res.changes.find(c => String(c.tid) === '402000');
+    assert.ok(diceSpend && BigInt(diceSpend.diff_num) === -1n, '43006 must deduct 402000 dice in res.changes');
     const boxEvent = await run(env.service, 43009, await encodeEtf([11]));
     assert.ok(unpack('pb_mono_finish_ev_back', boxEvent));
     const box = await run(env.service, 43023, await encodeEtf([1]));
