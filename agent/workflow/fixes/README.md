@@ -10,6 +10,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 
 | 编号 | 故障 | 本文档 | 本轮结论 |
 |---|---|---|---|
+| MF1 | 主线 10-10（`100210`）挑战报“配置出错”（双波 Boss `def_team=[1010,1011]` 未接多波/多队战斗，连带主线 87–350 章、爬塔 1151–9000 层、`elite-mission` 败北枚举及 `508` 剧情 `FunOpen` 推送） | [mission-multiteam-10-10-and-tower-20261223.md](mission-multiteam-10-10-and-tower-20261223.md) | `mission-fight-service` 新增通用 `effectiveFightLineupType`（保 `lineup=76/77/2` 主阵容圣器并支持 `92/93/143`、`28/29/145/146` 独立多队）与 `simulateMultiTeamEncounter`（校验队数下限与跨队英雄去重，覆盖 1v2 双波车轮战与 2v2..5v5 多队战），同步打通主线全 3,483 战斗关与爬塔全 9,000 层、修复 `elite-mission-battle` `BATTLE_RESULT.LOSS` 拼写及 `508` `passStory` 实时 `mission.progress`（`7201`）推送；新增全表不变量与 TCP 回归，推送 `origin/main` 后部署命运一服，待 APK 真机验收 |
 | HB1 | 魔灵图鉴提升（`90740`）报 `{0}不足，请稍后重试`、UR/SP 点击不升星及精灵（`93703`）/幻武（`89001`）图鉴同类问题 | [handbook-no-chip-cost-20261222.md](handbook-no-chip-cost-20261222.md) | 移除 `pet-service` `90740`、`elves-service` `93703`、`develop-extra-service` `89001` 的伪造 `consumeResources`，改为按真实拥有 `star`/`quality`（模块 `158`/`538`/`518`）推进图鉴，且 UR/SP（`quality >= 60`）首档直接推进至 `init_star=5`、R/SR/SSR `(50,5)→(60,6)` 对齐原表阶梯；其余 6 类图鉴复核无同类问题；定向回归 45/45 与 `check:command-dispatch` 通过，推送 `origin/main` 后部署一服，待 APK 真机验收 |
 | HF1 / RA3 | 招募页显示面包、页签无响应，兔兔助手高级版开始处理无反应 | [真机登录异常复盘](recruit-favour-carnival-login-20261222.md) | 模块 10 修复越界好感档，模块 168 首槽下发骰子资源列表。需重新登录验收 |
 | TS2 | 全量测试基线 23 项失败 | [回归记录](recruit-favour-carnival-login-20261222.md) | 修正 SQLite 清理顺序、过期协议断言和测试前置，补齐 701/702 审计归属 |

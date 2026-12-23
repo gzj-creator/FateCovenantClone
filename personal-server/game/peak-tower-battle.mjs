@@ -3,7 +3,7 @@ import { readMissionTables } from '../config/mission-tables.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { peakTowerLayer, readPeakTowerTables } from '../config/peak-tower-tables.mjs';
 import { readPeakTowerFightTables } from '../config/peak-tower-fight-tables.mjs';
-import { reportBattle } from './mission-fight-service.mjs';
+import { effectiveFightLineupType, simulateMultiTeamEncounter } from './mission-fight-service.mjs';
 
 export const PEAK_TOWER_REPORT_TYPE = 3;
 const STM_TYPE_SYNC = 1;
@@ -42,7 +42,8 @@ export function createPeakTowerBattle({
   attributeTables = readAttributeTables(),
   now = Date.now,
   logger = () => {},
-  enemyProvider = null
+  enemyProvider = null,
+  onWin = null
 }) {
   const log = event => { try { logger({ service: 'peak_tower_battle', ...event }); } catch {} };
   let pending = null;
@@ -91,8 +92,22 @@ export function createPeakTowerBattle({
     }
     const encounter = buildEncounter(target);
     const mission = { missionId: target.layer, bossTid: 0 };
-    const battle = reportBattle(codec, model, mission, request, fightAttributeTables, encounter, heroSkillMultipliers, now());
-    const { simulation, ...battleReport } = battle;
+    const lineupType = encounter.fight ? effectiveFightLineupType(encounter.fight) : 2;
+    const outcome = simulateMultiTeamEncounter({
+      codec,
+      model,
+      mission,
+      request,
+      attributeTables: fightAttributeTables,
+      encounter: { ...encounter, lineupType },
+      heroSkillMultipliers,
+      at: now()
+    });
+    const simulation = {
+      ...outcome.lastSimulation,
+      result: outcome.finalResult,
+      overRound: outcome.rounds
+    };
     const reportType = Number(encounter.fight?.type ?? PEAK_TOWER_REPORT_TYPE);
     const settleType = Number(request?.stm_type ?? 0);
     const syncSettlement = settleType === STM_TYPE_SYNC;
@@ -102,12 +117,12 @@ export function createPeakTowerBattle({
       type: reportType,
       atk_role_id: String(model.state.roleId),
       def_role_id: '0',
-      battle_list: [battleReport],
+      battle_list: outcome.battleList,
       time: String(Math.floor(now() / 1000)),
-      final_result: simulation.result,
+      final_result: outcome.finalResult,
       finish: syncSettlement,
       req: request.req,
-      team_count: 101
+      team_count: outcome.teamCount
     };
 
     if (syncSettlement) {
@@ -117,7 +132,7 @@ export function createPeakTowerBattle({
         grantPassAward: true
       })).then(settled => {
         const stm = {
-          result: simulation.result,
+          result: outcome.finalResult,
           stm_data: settled.data,
           exception: false
         };
@@ -126,6 +141,9 @@ export function createPeakTowerBattle({
           value: { stm, layer: target.layer, won: settled.value.won, changes: settled.value.changes ?? [] },
           data: codec.pack('pb_fight_settlement_response', { stm })
         };
+        if (settled.value.won && onWin) {
+          try { onWin({ layer: target.layer, fightTid: target.fightTid, rounds: outcome.rounds }); } catch {}
+        }
         log({
           event: 'peak_tower_fight_started',
           layer: target.layer,
@@ -133,11 +151,13 @@ export function createPeakTowerBattle({
           reportType: report.type,
           settleType,
           enemySource: encounter.fight ? 'Fight->Team->NpcAttr' : 'enemyProvider',
-          attackerCount: battleReport.atk_brief_lineup.team_list[0].fighter_list.length,
-          defenderCount: battleReport.def_brief_lineup.team_list[0].fighter_list.length,
-          actionCount: battleReport.action_list.length,
-          rounds: simulation.overRound,
-          result: simulation.result,
+          battleCount: outcome.battleList.length,
+          teamCount: outcome.teamCount,
+          attackerCount: outcome.attackerCount,
+          defenderCount: outcome.defenderCount,
+          actionCount: outcome.actionCount,
+          rounds: outcome.rounds,
+          result: outcome.finalResult,
           committed: true,
           changes: (settled.value.changes ?? []).length
         });
@@ -151,7 +171,7 @@ export function createPeakTowerBattle({
 
     const preview = peakTower.back(state, []);
     const stm = {
-      result: simulation.result,
+      result: outcome.finalResult,
       stm_data: codec.pack('peak_tower_back', preview),
       exception: false
     };
@@ -159,7 +179,7 @@ export function createPeakTowerBattle({
       layer: target.layer,
       fightTid: target.fightTid,
       simulation,
-      result: simulation.result,
+      result: outcome.finalResult,
       committed: false
     };
     lastSettlement = null;
@@ -170,11 +190,13 @@ export function createPeakTowerBattle({
       reportType: report.type,
       settleType,
       enemySource: encounter.fight ? 'Fight->Team->NpcAttr' : 'enemyProvider',
-      attackerCount: battleReport.atk_brief_lineup.team_list[0].fighter_list.length,
-      defenderCount: battleReport.def_brief_lineup.team_list[0].fighter_list.length,
-      actionCount: battleReport.action_list.length,
-      rounds: simulation.overRound,
-      result: simulation.result,
+      battleCount: outcome.battleList.length,
+      teamCount: outcome.teamCount,
+      attackerCount: outcome.attackerCount,
+      defenderCount: outcome.defenderCount,
+      actionCount: outcome.actionCount,
+      rounds: outcome.rounds,
+      result: outcome.finalResult,
       committed: false
     });
     return {
@@ -212,6 +234,9 @@ export function createPeakTowerBattle({
       value: { stm, layer: pending.layer, won: settled.value.won, changes: settled.value.changes ?? [] },
       data
     };
+    if (settled.value.won && onWin) {
+      try { onWin({ layer: pending.layer, fightTid: pending.fightTid, rounds: pending.simulation?.overRound ?? 0 }); } catch {}
+    }
     log({
       event: 'peak_tower_fight_settled',
       layer: pending.layer,

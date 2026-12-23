@@ -3,6 +3,7 @@ import { GameError } from './hero-progression.mjs';
 import { missionBattleConfig, readMissionTables } from '../config/mission-tables.mjs';
 import { readGuideTables } from '../config/guide-tables.mjs';
 import { readJourneyFightTables } from '../config/journey-fight-tables.mjs';
+import { readLineupTables } from '../config/lineup-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { BATTLE_RESULT, FIGHT_ATTR, FIGHT_ENERGY_MAX, FIGHT_INITIAL_ENERGY, simulateBattle } from './battle-engine.mjs';
@@ -32,6 +33,7 @@ import { initialArtifactAttributes } from './artifact-battle.mjs';
 // action stream that can be replayed by the client's FightParseCtxMgr before settlement.
 const MISSION_MODULE = 8;
 const RESULT_WIN = BATTLE_RESULT.WIN;
+const RESULT_LOSS = BATTLE_RESULT.LOSS;
 // FightTable.TypeClient ids are TID_FIGHT_TYPE_* values. FightTable.lua sets
 // TID_FIGHT_TYPE_MISSION = 1; id 3 is TID_FIGHT_TYPE_PEAK_TOWER and has
 // multi_fight_model = 1 (four teams x five battles). Journey missions must use 1.
@@ -657,6 +659,145 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   };
 }
 
+// Single-team modes whose LineupTable.Type row sets same_with_pre=true (e.g.
+// ordinary journey 76 including 10-10's 1v2 boss fight, elite 77, tower 2)
+// share preset lineup type 1 where player artifacts are equipped; independent
+// multi-team modes (e.g. journey 92/93/143, elite 94/95/144, tower 28/29/145/146)
+// keep their own playLineups type and per-team artifact/fetter slots.
+export function effectiveFightLineupType(fight, lineupTables = readLineupTables()) {
+  const raw = Number(fight?.lineup ?? 1);
+  if (!Number.isSafeInteger(raw) || raw <= 0 || raw === 1) return 1;
+  const row = lineupTables?.Type?.get?.(raw);
+  if (row?.same_with_pre === true && Number(row?.team_count ?? 1) === 1) return 1;
+  return raw;
+}
+
+export function simulateMultiTeamEncounter({
+  codec,
+  model,
+  mission,
+  request,
+  attributeTables,
+  encounter,
+  heroSkillMultipliers,
+  at = Date.now(),
+  lineupTables = readLineupTables()
+}) {
+  const defTeams = Array.isArray(encounter?.fight?.def_team) ? encounter.fight.def_team : [];
+  if (defTeams.length <= 1) {
+    const battle = reportBattle(codec, model, mission, request, attributeTables, encounter, heroSkillMultipliers, at);
+    const { simulation, ...battleReport } = battle;
+    return {
+      battleList: [battleReport],
+      finalResult: simulation.result,
+      teamCount: 101,
+      rounds: simulation.overRound,
+      actionCount: battleReport.action_list.length,
+      attackerCount: battleReport.atk_brief_lineup.team_list[0].fighter_list.length,
+      defenderCount: battleReport.def_brief_lineup.team_list[0].fighter_list.length,
+      pendingRevives: simulation.pendingRevives ?? [],
+      lastSimulation: simulation
+    };
+  }
+
+  const rawFightLineup = Number(encounter?.fight?.lineup ?? 1);
+  const lineupRow = lineupTables?.Type?.get?.(rawFightLineup);
+  const lineupType = encounter?.lineupType ?? effectiveFightLineupType(encounter?.fight, lineupTables);
+  const requiredTeams = Math.max(1, Number(lineupRow?.fight_team_count ?? lineupRow?.team_count ?? 1));
+  const atkTeamIds = requestedTeamIndices(model, request, lineupType);
+  if (!atkTeamIds.length) throw new GameError(5, 'Journey lineup is missing');
+  if (requiredTeams > 1 && atkTeamIds.length < requiredTeams) {
+    throw new GameError(5, `Multi-team battle requires ${requiredTeams} attacker teams (received ${atkTeamIds.length})`);
+  }
+  if (atkTeamIds.length > 1) {
+    const seenCrossTeamHeroes = new Set();
+    for (const teamIndex of atkTeamIds) {
+      const selection = requestedMembers(model, request, lineupType, teamIndex);
+      for (const member of selection.members) {
+        if (seenCrossTeamHeroes.has(member.heroId)) {
+          throw new GameError(5, 'Journey multi-team lineup hero is duplicated across teams');
+        }
+        seenCrossTeamHeroes.add(member.heroId);
+      }
+    }
+  }
+
+  const atkCount = atkTeamIds.length;
+  const defCount = defTeams.length;
+  const baseSeedKey = encounter?.seedKey ?? mission.missionId;
+  const battleList = [];
+  let rounds = 0;
+  let actionCount = 0;
+  let finalResult = RESULT_LOSS;
+  let lastSimulation = null;
+  const pendingRevives = [];
+
+  if (atkCount === defCount) {
+    finalResult = RESULT_WIN;
+    for (let i = 0; i < defCount; i += 1) {
+      const atkTeamIndex = atkTeamIds[i];
+      const defTeamIndex = i + 1;
+      const battle = reportBattle(codec, model, mission, request, attributeTables, {
+        ...encounter,
+        lineupType,
+        atkTeamIndex,
+        defTeamIndex,
+        seedKey: `${baseSeedKey}:${atkTeamIndex}:${defTeamIndex}`
+      }, heroSkillMultipliers, at);
+      const { simulation, ...battleReport } = battle;
+      battleList.push(battleReport);
+      rounds += simulation.overRound;
+      actionCount += battleReport.action_list.length;
+      if (Array.isArray(simulation.pendingRevives) && simulation.pendingRevives.length) {
+        pendingRevives.push(...simulation.pendingRevives);
+      }
+      lastSimulation = simulation;
+      if (simulation.result !== RESULT_WIN) {
+        finalResult = simulation.result;
+        break;
+      }
+    }
+  } else {
+    let ai = 0, di = 0;
+    while (ai < atkCount && di < defCount) {
+      const atkTeamIndex = atkTeamIds[ai];
+      const defTeamIndex = di + 1;
+      const battle = reportBattle(codec, model, mission, request, attributeTables, {
+        ...encounter,
+        lineupType,
+        atkTeamIndex,
+        defTeamIndex,
+        seedKey: `${baseSeedKey}:${atkTeamIndex}:${defTeamIndex}`
+      }, heroSkillMultipliers, at);
+      const { simulation, ...battleReport } = battle;
+      battleList.push(battleReport);
+      rounds += simulation.overRound;
+      actionCount += battleReport.action_list.length;
+      if (Array.isArray(simulation.pendingRevives) && simulation.pendingRevives.length) {
+        pendingRevives.push(...simulation.pendingRevives);
+      }
+      lastSimulation = simulation;
+      if (simulation.result === RESULT_WIN) di += 1;
+      else ai += 1;
+    }
+    finalResult = di === defCount
+      ? RESULT_WIN
+      : (lastSimulation?.result && lastSimulation.result !== RESULT_WIN ? lastSimulation.result : RESULT_LOSS);
+  }
+
+  return {
+    battleList,
+    finalResult,
+    teamCount: atkCount * 100 + defCount,
+    rounds,
+    actionCount,
+    attackerCount: battleList[0]?.atk_brief_lineup?.team_list?.[0]?.fighter_list?.length ?? 0,
+    defenderCount: battleList[0]?.def_brief_lineup?.team_list?.[0]?.fighter_list?.length ?? 0,
+    pendingRevives,
+    lastSimulation
+  };
+}
+
 export function reportGuideDemoBattle(codec, model, fightTid, attributeTables, fightTables = readJourneyFightTables(), guideTables = readGuideTables()) {
   const config = guideDemoBattleConfig(fightTid, fightTables, guideTables);
   if (!config) throw new GameError(5, 'Guide demo fight configuration missing');
@@ -1071,9 +1212,17 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     }
     const encounter = missionBattleConfig(mission.missionId, undefined, fightTables);
     if (!encounter) throw new GameError(5, 'Mission enemy configuration missing');
-    const reportBattleResult = reportBattle(codec, model, mission, request, combat?.attributeTables ?? attributeTables,
-      { ...encounter, lineupType: 1 }, combat?.heroSkillMultipliers, now());
-    const { simulation, ...battle } = reportBattleResult;
+    const lineupType = effectiveFightLineupType(encounter.fight);
+    const outcome = simulateMultiTeamEncounter({
+      codec,
+      model,
+      mission,
+      request,
+      attributeTables: combat?.attributeTables ?? attributeTables,
+      encounter: { ...encounter, lineupType },
+      heroSkillMultipliers: combat?.heroSkillMultipliers,
+      at: now()
+    });
     const fightTid = Number(encounter.mission.fight);
     const report = {
       id: String(++fightIds),
@@ -1081,27 +1230,27 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       type: REPORT_TYPE_CLIENT,
       atk_role_id: String(model.state.roleId),
       def_role_id: '0',
-      battle_list: [battle],
+      battle_list: outcome.battleList,
       time: String(Math.floor(Date.now() / 1000)),
-      final_result: simulation.result,
+      final_result: outcome.finalResult,
       // FightMgr only requests pb_fight_settlement_request (207) when
       // report.finish is false. The normal journey contract is 201 -> 207;
       // advance the mission and consume stamina only in the 207 transaction.
       finish: false,
       req: request.req,
-      team_count: 101
+      team_count: outcome.teamCount
     };
-    const previewValue = missionValue(current, mission, simulation.result, { changes: [], is_overflow: false });
-    const stm = { result: simulation.result, stm_data: codec.pack('mission_to_client', previewValue), exception: false };
+    const previewValue = missionValue(current, mission, outcome.finalResult, { changes: [], is_overflow: false });
+    const stm = { result: outcome.finalResult, stm_data: codec.pack('mission_to_client', previewValue), exception: false };
     const response = { value: { stm, mission: previewValue }, data: codec.pack('pb_fight_response', { report, rsp: {}, stm }) };
     pending = {
-      stm, report, mission, result: simulation.result, committed: false, fightTid, rounds: simulation.overRound,
+      stm, report, mission, result: outcome.finalResult, committed: false, fightTid, rounds: outcome.rounds,
       canExit: encounter.fight.exit !== false, previousMissionId: currentMissionId,
       startRequest: Buffer.from(bytes), startResponse: response
     };
     lastReport = report;
     lastSettlement = null;
-    log({ event: 'mission_fight_started', missionId: mission.missionId, fightTid, reportType: report.type, previousMissionId: Number(current.mission_id ?? 0), settleType: request.stm_type, isAssistant: mission.isAssistant, bossTid: mission.bossTid, enemySource: 'Fight->Team->NpcAttr', attackerCount: battle.atk_brief_lineup.team_list[0].fighter_list.length, defenderCount: battle.def_brief_lineup.team_list[0].fighter_list.length, actionCount: battle.action_list.length, rounds: simulation.overRound, result: simulation.result, pendingRevives: simulation.pendingRevives, committed: false, reportFinish: report.finish, heroNumberVersion: combat?.version });
+    log({ event: 'mission_fight_started', missionId: mission.missionId, fightTid, reportType: report.type, previousMissionId: Number(current.mission_id ?? 0), settleType: request.stm_type, isAssistant: mission.isAssistant, bossTid: mission.bossTid, enemySource: 'Fight->Team->NpcAttr', battleCount: outcome.battleList.length, teamCount: outcome.teamCount, attackerCount: outcome.attackerCount, defenderCount: outcome.defenderCount, actionCount: outcome.actionCount, rounds: outcome.rounds, result: outcome.finalResult, pendingRevives: outcome.pendingRevives, committed: false, reportFinish: report.finish, heroNumberVersion: combat?.version });
     return response;
   }
 
@@ -1382,6 +1531,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       let res = { changes: [], is_overflow: false };
       if (requestedIndex > previousIndex) {
         current.mission_id = String(id);
+        emitModelEvent(model, 'mission.progress', { previous, completed: id });
         res = firstClearReward(model, db, section, gameTables, now);
       }
       module.value[0] = serializedBinary(codec.pack('pb_mission', current));

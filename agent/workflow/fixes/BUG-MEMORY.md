@@ -1,6 +1,6 @@
 # Bug 记忆与防复发清单
 
-更新时间：2026-12-22（Asia/Singapore）
+更新时间：2026-12-23（Asia/Singapore）
 
 用户 2026-11-16 持久规则：**每个修过的 bug 都要记进持久记忆，之后不允许再犯同类错误。** 本文件是修复入口和防复发清单；逐项证据仍写在 `agent/workflow/fixes/` 下的单独文档里。
 
@@ -83,7 +83,7 @@
 - 模块 `168` 两槽为 `[ETF 列表<pb_res_obj 二进制>, pb_monopoly]`，无资源也要传空列表。`ResContainer:97` 会调用 `ipairs`，禁止用空二进制或只断言长度。校验 `402000` 数量、Unix 秒 `last_daily_flush_time` 与原始位图。该结论覆盖 RA2 首槽假设。[RA3](recruit-favour-carnival-login-20261222.md)
 - 全量回归遇到历史断言冲突先在相同 Node 和干净基线复现。Windows 测试先关 SQLite 再删除目录，审计要登记实际 `supports` 服务，位图和角色 ID 按对应协议断言。[TS2](recruit-favour-carnival-login-20261222.md)
 - 登录模块 `519`（命运梦境）在真实抓包 `login-modules.seed.json` 中是 1 元 ETF 列表 `[pb_dream_role]`，严禁写入裸 `Buffer` 导致 `DreamMgr.LoginParse` 读空（周目剩余时间 0、通关奖励为空）；`FunOpen 1155` 第二分支须保留 `role_level >= 60`，否则开服第 24 天起会强制给低级号开启命运梦境引导；`pb_pet_play_master`（魔灵大陆模块 `160` 与 `90601`）同时含 `old_play` 与 `new_play`，不可只填 `old_play` 留空 `new_play`。 [DR1 / CM2](dream-funopen-module519-petplay-20261222.md)
-- `gateway.mjs` 派发 `roleService`/`storyService`/`skinService` 时，仅在 `result?.data !== null && result?.data !== undefined` 时发送回包（区分 `1310` 返回 `Buffer.alloc(0)` 与单向命令 `39001/304/305/98201/76004` 返回 `data: null`）；普通主线 `mission-fight-service` 须显式传 `lineupType: 1` 避免 `Fight.lineup=76` 丢失 `type=1` 阵容装备的圣器；所有业务日切/周切计算必须复用 `game/time.mjs`，禁止手写裸 `10800`/`8*3600`/`5*3600`。 [TS1](test-suite-and-runtime-fixes-20261222.md)
+- `gateway.mjs` 派发 `roleService`/`storyService`/`skinService` 时，仅在 `result?.data !== null && result?.data !== undefined` 时发送回包（区分 `1310` 返回 `Buffer.alloc(0)` 与单向命令 `39001/304/305/98201/76004` 返回 `data: null`）；战斗阵容类型必须经 `effectiveFightLineupType` 按 `LineupTable.Type` 区分 `same_with_pre && team_count===1`（如 `76/77/2` 映射 `type=1` 保主阵容圣器）与独立多队（如主线 `92/93/143`、噩梦 `94/95/144`、爬塔 `28/29/145/146`），且主线（含 10-10 `100210` 1v2 双波 Boss 与 87–350 章 2–4 队）、噩梦之旅、勇士之塔（含 1151–9000 层 2–5 队）统一走 `simulateMultiTeamEncounter`（校验 `fight_team_count` 队数下限、跨队英雄 UID 唯一性，战败统一用 `BATTLE_RESULT.LOSS=2` 严禁误写不存在的 `BATTLE_RESULT.LOSE`），`508` `passStory` 推进纯剧情关（如 `30205`、`100211`）时必须同步触发 `mission.progress` 以实时推送 `7201`；所有业务日切/周切计算必须复用 `game/time.mjs`，禁止手写裸 `10800`/`8*3600`/`5*3600`。 [TS1](test-suite-and-runtime-fixes-20261222.md)、[MF1](mission-multiteam-10-10-and-tower-20261223.md)
 - 精灵系统 `FunOpen 1297`（`sys=538`）配套引导 `351`（`351002 GuideElvesDisplayStep -> 100120` 球球）必须在 `extraForOpen(1297)` 与登录对账中通过 `elvesService.ensureStarterElf` 幂等发放 `100120` 到模块 `538`（`pb_elves_develop`），严禁留空包导致引导后上阵背包无球球。 [EL1](elves-starter-grant-20261222.md)
 - 黄金小镇骰子在客户端由 `CarnivalRes` 管理（`Item 402000`, `type=71, res_type=2000`）；`43014`（购骰）、`43016`（拉取）、`43010`（自动刷新）与 `43006`（掷骰）必须同步 `model.resources[402000]` 并在 `res.changes` 返回含 `pb_res_obj` `new_bin` 的变更（`43014` 同时返回扣钻变更），且 `carnivalRefreshDice` 须校验 `dayOf(last_daily_flush_time) === day`，严禁只改 `state.dice` 返回空 `res.changes`。 [CD1](carnival-buy-dice-res-sync-20261222.md)
 - 图鉴激活/提升命令（如魔灵 `90740` `pb_pet_book_rsp`、精灵 `93703` `upBook`、幻武 `89001` `pb_fantasy_handbook_equip`）本身不消耗碎片道具，严禁在无原表证据时伪造 `consumeResources` 扣碎片，否则客户端因无 `{0}` 道具占位会把 `301` 渲染为 `{0}不足，请稍后重试`；必须参照冒险者图鉴（`hero-handbook-service.mjs`）：**在品质 `60/70`（UR/超凡）下，内部 `star=5 / book_level=5` 对应界面「UR 0颗星」，`6..10` 才对应「UR 下 1..5 颗星」**，因此首获与启动对账必须将 `book_level` 初始化为 `init_star`（UR/SP 为 `5`，避免未升星 UR 0星本体误出“提升”按钮），且升品命令（`90741`）不得自动覆写 `book_quality`。[HB1](handbook-no-chip-cost-20261222.md)

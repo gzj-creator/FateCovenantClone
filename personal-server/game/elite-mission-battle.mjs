@@ -3,7 +3,7 @@ import { readGameTables } from '../config/game-tables.mjs';
 import { readMissionTables } from '../config/mission-tables.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { readEliteMissionFightTables } from '../config/elite-mission-fight-tables.mjs';
-import { reportBattle, requestedTeamIndices } from './mission-fight-service.mjs';
+import { effectiveFightLineupType, simulateMultiTeamEncounter } from './mission-fight-service.mjs';
 import { configuredAwards, ensureTables, readModule, writeModule } from './elite-mission-service.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { energyMaxForRole, refreshEnergyResources } from './energy.mjs';
@@ -18,7 +18,7 @@ import { BATTLE_RESULT } from './battle-engine.mjs';
 // and commit on 207; instant-kill battles use STM_TYPE_SYNC (1) and commit on
 // 201 with report.finish = true.
 const WIN = BATTLE_RESULT.WIN;
-const LOSE = BATTLE_RESULT.LOSE;
+const LOSE = BATTLE_RESULT.LOSS;
 const STM_TYPE_SYNC = 1;
 
 // FightTable.Fight rows for elite stages ship as type 6; bosses 1..10 ship as
@@ -190,87 +190,25 @@ export function createEliteMissionBattle({
   }
 
   function simulateEncounter(model, resolved, mission, request, fightAttributeTables, encounter, heroSkillMultipliers, at) {
-    const defTeams = Array.isArray(encounter.fight?.def_team) ? encounter.fight.def_team : [];
-    if (defTeams.length <= 1) {
-      const battle = reportBattle(codec, model, mission, request, fightAttributeTables, encounter, heroSkillMultipliers, at);
-      const { simulation, ...battleReport } = battle;
-      return {
-        battleList: [battleReport],
-        finalResult: simulation.result,
-        teamCount: 101,
-        rounds: simulation.overRound,
-        actionCount: battleReport.action_list.length,
-        attackerCount: battleReport.atk_brief_lineup.team_list[0].fighter_list.length,
-        enemyCount: battleReport.def_brief_lineup.team_list[0].fighter_list.length
-      };
-    }
-
-    // MULTI_FIGHT_ORDER (multi_fight_model = 0):
-    // - When attacker team count equals defender team count (2v2, 3v3, 4v4
-    //   chapters and bosses 11..30), pair team i vs wave i and require every
-    //   pair to win (stop on first loss so FightReportKit.GetFailTeamIdx points
-    //   to the failing team).
-    // - When counts differ (e.g. bosses 1..10: 1 player team vs 2 boss waves;
-    //   bosses 31..90: 3 player teams vs 4 boss waves), run a sequential
-    //   gauntlet advancing defIdx on win and atkIdx on loss.
-    const atkTeamIds = requestedTeamIndices(model, request, encounter.fight?.lineup ?? 1);
-    if (!atkTeamIds.length) throw new GameError(5, 'Journey lineup is missing');
-    const atkCount = atkTeamIds.length;
-    const defCount = defTeams.length;
-    const battleList = [];
-    let rounds = 0;
-    let actionCount = 0;
-    let finalResult = LOSE;
-
-    if (atkCount === defCount) {
-      finalResult = WIN;
-      for (let i = 0; i < defCount; i += 1) {
-        const atkTeamIndex = atkTeamIds[i];
-        const defTeamIndex = i + 1;
-        const battle = reportBattle(codec, model, mission, request, fightAttributeTables, {
-          ...encounter,
-          atkTeamIndex,
-          defTeamIndex,
-          seedKey: `${resolved.missionId}:${atkTeamIndex}:${defTeamIndex}`
-        }, heroSkillMultipliers, at);
-        const { simulation, ...battleReport } = battle;
-        battleList.push(battleReport);
-        rounds += simulation.overRound;
-        actionCount += battleReport.action_list.length;
-        if (simulation.result !== WIN) {
-          finalResult = simulation.result;
-          break;
-        }
-      }
-    } else {
-      let ai = 0, di = 0;
-      while (ai < atkCount && di < defCount) {
-        const atkTeamIndex = atkTeamIds[ai];
-        const defTeamIndex = di + 1;
-        const battle = reportBattle(codec, model, mission, request, fightAttributeTables, {
-          ...encounter,
-          atkTeamIndex,
-          defTeamIndex,
-          seedKey: `${resolved.missionId}:${atkTeamIndex}:${defTeamIndex}`
-        }, heroSkillMultipliers, at);
-        const { simulation, ...battleReport } = battle;
-        battleList.push(battleReport);
-        rounds += simulation.overRound;
-        actionCount += battleReport.action_list.length;
-        if (simulation.result === WIN) di += 1;
-        else ai += 1;
-      }
-      finalResult = di === defCount ? WIN : LOSE;
-    }
-
+    const lineupType = encounter.fight ? effectiveFightLineupType(encounter.fight) : 1;
+    const outcome = simulateMultiTeamEncounter({
+      codec,
+      model,
+      mission,
+      request,
+      attributeTables: fightAttributeTables,
+      encounter: { ...encounter, lineupType, seedKey: resolved.missionId },
+      heroSkillMultipliers,
+      at
+    });
     return {
-      battleList,
-      finalResult,
-      teamCount: atkCount * 100 + defCount,
-      rounds,
-      actionCount,
-      attackerCount: battleList[0]?.atk_brief_lineup?.team_list?.[0]?.fighter_list?.length ?? 0,
-      enemyCount: battleList[0]?.def_brief_lineup?.team_list?.[0]?.fighter_list?.length ?? 0
+      battleList: outcome.battleList,
+      finalResult: outcome.finalResult,
+      teamCount: outcome.teamCount,
+      rounds: outcome.rounds,
+      actionCount: outcome.actionCount,
+      attackerCount: outcome.attackerCount,
+      enemyCount: outcome.defenderCount
     };
   }
 
