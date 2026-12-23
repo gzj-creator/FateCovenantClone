@@ -14,7 +14,7 @@ const outputPath = path.join(serverRoot, 'config', 'command-dispatch-audit.json'
 const checkOnly = process.argv.includes('--check');
 
 function sha256(bytes) {
-  return crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase();
+  return crypto.createHash('sha256').update(bytes.toString('utf8').replaceAll('\r\n', '\n')).digest('hex').toUpperCase();
 }
 
 function numericLiterals(text) {

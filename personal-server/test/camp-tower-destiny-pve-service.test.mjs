@@ -280,6 +280,14 @@ test('gateway routes 93602, 93603, 104702 and the renewed 104701 on a temporary 
   const info = await request(104702, 4, codec.pack('pb_destiny_pve_layer_info_req', { layer_list: [layer] }));
   assert.equal(info.err, undefined);
   assert.equal(codec.unpack('pb_destiny_pve_layer_info_rsq', Buffer.from(info.data, 'base64')).layer_info_list[0].layer, String(layer));
+  game.store.transaction(model => { model.state.rolePower = { ...model.state.rolePower, power: 123456 }; });
+  const empty = await request(104702, 40, codec.pack('pb_destiny_pve_layer_info_req', { layer_list: [] }));
+  assert.equal(empty.err, undefined);
+  const update = codec.unpack('pb_s2c', await next());
+  assert.equal(update.type, 10301);
+  const server = codec.unpack('pb_destiny_pve_server', Buffer.from(update.data, 'base64'));
+  assert.equal(Number(server.power), 123456);
+  assert.deepEqual(server.layer_info_list, []);
   const fight = await request(104701, 5, codec.pack('pb_destiny_pve_fight_req', { activity_id: 1 }));
   assert.equal(fight.err.err, 5);
   const valid = await request(104701, 6, codec.pack('pb_destiny_pve_fight_req', { activity_id: 181028 }));

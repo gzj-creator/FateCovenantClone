@@ -137,6 +137,7 @@ test('mail IDs above Number.MAX_SAFE_INTEGER remain exact through issue, selecti
   assert.notEqual(first.mail_id, second.mail_id);
 
   e.mail.readOneKey([second.mail_id]);
+  e.mail.read(second.mail_id);
   let login = codec.unpack('pb_rev_login_mail_info', e.mail.loginPayload()).mail_list;
   assert.deepEqual(login.map(row => [row.id, Boolean(row.read)]), [
     ['9007199254740993', true],
@@ -159,6 +160,8 @@ test('mail IDs above Number.MAX_SAFE_INTEGER remain exact through issue, selecti
   }));
   assert.equal(String(voucherMail.mail_id), '9007199254740994');
   e.mail.claim(voucherMail.mail_id);
+  e.mail.deleteOneKey([first.mail_id]);
+  assert.ok(!codec.unpack('pb_rev_login_mail_info', e.mail.loginPayload()).mail_list.some(row => row.id === String(first.mail_id)));
   let snapshot = e.voucher.snapshot();
   assert.equal(snapshot.mails.length, 1);
   assert.equal(String(snapshot.mails[0].mail_id), '9007199254740994');

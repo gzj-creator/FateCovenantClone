@@ -127,9 +127,11 @@ test('guild explore, trial, vote and expedition modules decode to neutral login 
 
   const expedition = codec.unpack('pb_guild_expedition_login', modules.get(GUILD_EXPEDITION_LOGIN_MODULE_ID));
   assert.ok(expedition.server_info, 'server_info is a decoded object');
-  assert.equal(expedition.server_info.version, '1');
-  assert.equal(expedition.server_info.version_start_time, '1');
-  assert.equal(expedition.server_info.version_end_time, '1');
+  const schedule = expedition.server_info;
+  assert.ok(Number(schedule.version_start_time) > 1);
+  assert.equal(Number(schedule.version_end_time) - Number(schedule.version_start_time), 604800);
+  assert.equal(schedule.round_list.reduce((sum, row) => sum + Number(row.duration), 0), 604800);
+  assert.deepEqual(schedule.round_list.map(row => Number(row.round_tid)), [1,2,3,4,5,6,7,8,9,10,11]);
   assert.ok(expedition.role_info, 'role_info is a decoded object');
   assert.ok(expedition.guild_info, 'guild_info is a decoded object');
 });

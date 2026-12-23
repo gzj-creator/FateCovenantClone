@@ -1,6 +1,8 @@
 # Bug 记忆与防复发清单
 
-更新时间：2026-12-23（Asia/Singapore）
+更新时间：2026-12-24（Asia/Singapore）
+
+- [LT3/G24/DP5/M24](login-task-guild-20261224.md)：重登主线必须先验证 140 单 binary，再验 90 首槽；公会 24 的 func_data 第 1/8/13 项和独立模块分别验，远征 11 阶段合计七日。回廊 104702 空列表首战前要同步 10301 战力；邮件 UPDATE 同样须保护连接上次大 rowid，不能只保护 INSERT。
 
 - [RA4](arena-contest-signup-post-finals-20261223.md) 竞技场大赛 `ArenaContestTable.State` 仅覆盖 `0..75600`（`00:00–21:00`），`21:00–24:00` 赛后休赛期 `is_act_running=false` 必须同步开放 `signUpOpen=true`（仅 `12:30–21:00` 进行中拒 `309`），否则兔兔助手在 21:00 后发 `83303` 会弹“仅显示物品不可操作”中断；`83303` 回包须为 `pb_arena_contest_role` 且换期保留累计 `sign_up_num`。
 

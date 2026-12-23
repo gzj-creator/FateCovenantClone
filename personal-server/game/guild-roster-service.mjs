@@ -1,6 +1,7 @@
 import { binary, rawBinary, serializedBinary, encodeEtf } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
 import { gameDayIndex } from './time.mjs';
+import { expeditionLogin } from './guild-expedition-schedule.mjs';
 
 export const GUILD_MODULE_ID = 24;
 export const GUILD_JOB = Object.freeze({ PRESIDENT: 1, OFFICER: 2, MEMBER: 6 });
@@ -48,20 +49,20 @@ function etfListTerm(termBuffers) {
   return Buffer.concat([header, ...termBuffers, Buffer.from([106])]);
 }
 
-// Positional Erlang ETF list aligned 1-to-1 with GuildTable.FuncByIndex(1..11):
+// Positional Erlang ETF list aligned 1-to-1 with GuildTable.FuncByIndex(1..13):
 //   1: GuildRedEnvelopeMgr (tid 7)   -> single pb_client_red_envelope_login binary
 //   2: GuildActiveMgr      (tid 12)  -> [pb_role_guild_active binary]
 //   3: GuildEmployMgr      (tid 15)  -> []
 //   4: GuildExploreMgr     (tid 16)  -> single pb_guild_explore_login binary
-//   5..10: War/Trial/Duel/Racing/Boss/Joint (tid 18..23) -> []
+//   5..10: War/Trial/Duel/Racing/Boss/Joint (tid 18..23); Racing uses a binary
 //   11: GuildVoteMgr       (tid 24)  -> [pb_guild_vote_list binary]
 export function encodeGuildFuncData(codec, { day, nowSec }) {
   const d = Math.max(1, Math.floor(Number(day) || 1));
   const sec = Math.max(1, Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000)));
   const redEnvBin = codec.pack('pb_client_red_envelope_login', {
     active_red_envelopes: [],
-    fetched_red_envelopes: [],
-    inactive_envelope: []
+    info: { inactive_envelope: [], create_end_times: [], type_fetch_list: [] },
+    chat_list: { chat_list: [] }
   });
   const activeBin = codec.pack('pb_role_guild_active', {
     got_award: Buffer.alloc(0),
@@ -100,12 +101,20 @@ export function encodeGuildFuncData(codec, { day, nowSec }) {
     etfListTerm([]),                         // 5: GuildWarMgr
     etfListTerm([]),                         // 6: GuildExploreTrialMgr
     etfListTerm([]),                         // 7: GuildDuelData
-    etfListTerm([]),                         // 8: GuildRacingMgr
+    etfBinaryTerm(codec.pack('pb_guild_racing_login', { is_arrive: false, award_tid: 0, score_mark: false })),
     etfListTerm([]),                         // 9: GuildBossMgr
     etfListTerm([]),                         // 10: GuildJointMissionData
-    etfListTerm([etfBinaryTerm(voteBin)])    // 11: GuildVoteMgr
+    etfListTerm([etfBinaryTerm(voteBin)]),
+    etfBinaryTerm(guildNationLogin(codec)),
+    etfBinaryTerm(expeditionLogin(codec, sec))
   ];
   return Buffer.concat([Buffer.from([131]), etfListTerm(entries)]);
+}
+
+export function guildNationLogin(codec) {
+  return codec.pack('pb_guild_nation_login', {
+    season_info: {}, role_info: {}, guild_info: {}, count_statistics: {}, stronghold_guild: {}, stronghold_role: {}
+  });
 }
 
 function hydrateLoginSubfields(login, codec, nowSec) {

@@ -193,7 +193,12 @@ test('guildless login hydrates module 24 sundry and 21001 creates a guild over t
   const funcDataBytes = Buffer.from(back.func_data ?? '', 'base64');
   assert.ok(funcDataBytes.length > 0, '21001 create must include ETF func_data for guild sub-managers');
   const decodedFunc = (await decodeEtf(funcDataBytes)).value;
-  assert.equal(decodedFunc.length, 11);
+  assert.ok(decodedFunc.length >= 13);
+  const expedition = codec.unpack('pb_guild_expedition_login', decodedFunc[12].value);
+  assert.equal(expedition.server_info.round_list.length, 11);
+  assert.ok(codec.unpack('pb_client_red_envelope_login', Buffer.from(decodedFunc[0].value)).info);
+  assert.ok(Buffer.isBuffer(decodedFunc[7].value));
+  assert.ok(codec.unpack('pb_guild_racing_login', decodedFunc[7].value));
   const activeEntry = codec.unpack('pb_role_guild_active', Buffer.from(decodedFunc[1].value[0].value));
   assert.ok(Number(activeEntry.active_refresh_day) > 0);
   const exploreEntry = codec.unpack('pb_guild_explore_login', Buffer.from(decodedFunc[3].value));

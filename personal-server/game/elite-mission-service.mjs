@@ -61,11 +61,7 @@ export function writeModule(model, codec, info) {
     box_award_bin: info.box_award_bin ?? Buffer.alloc(0),
     difficulty: info.difficulty ?? undefined
   }));
-  const existing = modules.get(ELITE_MISSION_MODULE);
-  const next = Array.isArray(existing && existing.value)
-    ? { ...existing, value: [bytes] }
-    : { value: [bytes], improper: false };
-  modules.set(ELITE_MISSION_MODULE, next);
+  modules.set(ELITE_MISSION_MODULE, bytes);
   model.state.modules.value = [...modules];
   return info;
 }

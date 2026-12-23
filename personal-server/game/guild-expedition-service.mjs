@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { expeditionSchedule } from './guild-expedition-schedule.mjs';
 import {
   ensureCoopTables, guildContext, readDoc, writeDoc, claimOnce, appendEvent, toSeconds,
   resOf, grantAwards, spendResources, asInteger, etfArgs, decodeCoopRequest,
@@ -72,10 +73,7 @@ export function createGuildExpeditionService({ store, codec, tables, heroTables,
 
   function serverView(world, context) {
     return {
-      version: Math.floor(world.period.start / config.periodSeconds) + 1,
-      version_start_time: world.period.start,
-      version_end_time: world.period.end,
-      round_list: [{ round_tid: world.round, duration: config.roundSeconds }],
+      ...expeditionSchedule(world.period.start),
       settled_round: Math.max(0, Number(world.round) - 1),
       pos_list: positions(world), city_list: cityList(world, context),
       guess_role_list: [], support_times: 0, fit_list: []

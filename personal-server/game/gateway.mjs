@@ -145,10 +145,11 @@ import { createMonthlyCardService } from './monthly-card-service.mjs';
 import { createMailService } from './mail-service.mjs';
 import { createRecruitService, GUIDE_FIRST_RECRUIT_HERO_TID } from './recruit-service.mjs';
 import { createHeroHandbookService } from './hero-handbook-service.mjs';
-import { createGuildRosterService } from './guild-roster-service.mjs';
+import { createGuildRosterService, guildNationLogin } from './guild-roster-service.mjs';
 import { createGuildSocietyService } from './guild-society-service.mjs';
 import { createSocialCommunityService } from './social-community-service.mjs';
-import { createGuildActivityService, GUILD_WAR_LOGIN_MODULE_ID, GUILD_EXPLORE_LOGIN_MODULE_ID } from './guild-activity-service.mjs';
+import { createGuildActivityService, GUILD_WAR_LOGIN_MODULE_ID, GUILD_EXPLORE_LOGIN_MODULE_ID,
+  GUILD_RACING_LOGIN_MODULE_ID, GUILD_RED_ENVELOPE_LOGIN_MODULE_ID, GUILD_EXPEDITION_LOGIN_MODULE_ID } from './guild-activity-service.mjs';
 import { createHeroFavorService } from './hero-favor-service.mjs';
 import { createHeroLeaseService } from './hero-lease-service.mjs';
 import { createLeaserStarUpService } from './leaser-starup-service.mjs';
@@ -1382,6 +1383,10 @@ export function createLocalGame({
           logger({ event: 'fashion_login_levels_projected', roleId: state.roleId });
         }
       }
+      const elite = storedModules.get(140);
+      if (Array.isArray(elite?.value)) {
+        modules.set(140, binary(elite.value.length ? rawBinary(elite.value[0]) : Buffer.alloc(0)));
+      }
       const taskPayloads = tasks.loginPayloads(storedModules.get(tasks.moduleId));
       modules.set(tasks.moduleId, new E.OtpErlangList(taskPayloads.map(binary), false));
       const ptState = peakTower.state(state.roleId);
@@ -1433,7 +1438,13 @@ export function createLocalGame({
     if (Number(guildLogin.guildId) && guildLogin.func_data?.length) {
       const functions = await decodeEtf(Buffer.from(guildLogin.func_data, 'base64'));
       if (Array.isArray(functions.value) && functions.value.length >= 4) {
+        functions.value[0] = binary(guildModules.get(GUILD_RED_ENVELOPE_LOGIN_MODULE_ID));
         functions.value[3] = binary(guildModules.get(GUILD_EXPLORE_LOGIN_MODULE_ID));
+        if (functions.value.length >= 8) functions.value[7] = binary(guildModules.get(GUILD_RACING_LOGIN_MODULE_ID));
+        if (functions.value.length >= 11) {
+          functions.value[11] ??= binary(guildNationLogin(codec));
+          functions.value[12] = binary(guildModules.get(GUILD_EXPEDITION_LOGIN_MODULE_ID));
+        }
         guildLogin.func_data = await encodeEtf(functions);
       }
     }
@@ -3649,6 +3660,7 @@ export function createLocalGame({
           const input = type === 104702 ? unpack('pb_destiny_pve_layer_info_req', request.data) : unpack('pb_destiny_pve_fight_req', request.data);
           const result = await destinyPve.execute(type, input);
           send(seq, result.data);
+          if (result.serverUpdate) push(10301, result.serverUpdate);
           log({ event: 'destiny_pve_command_committed', type, seq, ...result.value });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;

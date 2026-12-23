@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { expeditionLogin } from './guild-expedition-schedule.mjs';
 import { exploreAction, exploreState, prePerson, guildMapData, buildClaims } from './guild-explore-map.mjs';
 import { rawBinary } from '../protocol/game-codec.mjs';
 import { serverDayNumber } from './activity-calendar.mjs';
@@ -961,15 +962,7 @@ export function createGuildActivityService({
       ]],
       // GuildExpeditionMgr.LoginParse(isReconnect, bin) passes arg1 directly to
       // Codec.DecodePB("pb_guild_expedition_login", bin), NOT bin[1].
-      [GUILD_EXPEDITION_LOGIN_MODULE_ID, codec.pack('pb_guild_expedition_login', {
-        server_info: {
-          version: '1',
-          version_start_time: '1',
-          version_end_time: '1'
-        },
-        role_info: {},
-        guild_info: {}
-      })]
+      [GUILD_EXPEDITION_LOGIN_MODULE_ID, expeditionLogin(codec, nowSeconds())]
     ]);
   }
 

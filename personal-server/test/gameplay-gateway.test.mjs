@@ -763,8 +763,16 @@ test('gateway restores the claimed 3-4 linear task on a fresh TCP login without 
   assert.equal(countClaims(), 1);
   assert.deepEqual(storedLinearTask(env.game.store).task_list, [claimed.task]);
 
+  env.game.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(140, { improper: false, value: [serializedBinary(codec.pack('pb_elite_mission', { mission_id: '101' }))] });
+    model.state.modules.value = [...modules];
+  });
   await env.reopen();
   client = await connectGameClient(env.game);
+  const elite = client.login[2].value.find(([moduleId]) => Number(moduleId) === 140)[1];
+  assert.ok(elite instanceof E.OtpErlangBinary);
+  assert.equal(codec.unpack('pb_elite_mission', Buffer.from(elite.value)).mission_id, '101');
   assert.deepEqual(codec.unpack('pb_linear_task_data', loginModuleBytes(client.login, 90)).task_list, [claimed.task]);
   const [, taskModule] = client.login[2].value.find(([moduleId]) => Number(moduleId) === 90);
   assert.ok(taskModule instanceof E.OtpErlangList);

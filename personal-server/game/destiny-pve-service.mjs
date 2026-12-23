@@ -404,7 +404,10 @@ export function createDestinyPveService({
       return [...byLayer.values()];
     });
     log({ event: 'destiny_pve_layer_info_read', layers: requested.length, entries: rows.length });
+    const power = Number(store.state().rolePower?.power ?? 0);
     return {
+      serverUpdate: period && !requested.length && power > 0
+        ? codec.pack('pb_destiny_pve_server', { power, layer_info_list: rows }) : null,
       value: { layers: requested.length },
       data: codec.pack('pb_destiny_pve_layer_info_rsq', {
         layer_info_list: rows.map(entry => ({

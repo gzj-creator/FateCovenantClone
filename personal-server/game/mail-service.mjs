@@ -354,11 +354,17 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
     return codec.pack('pb_rev_login_mail_info', { mail_list: rows.map(row => brief(row, current)) });
   }
 
+  function mailUpdate(db, sql) {
+    const statement = db.prepare(sql);
+    statement.setReadBigInts(true);
+    return statement;
+  }
+
   function read(mailId) {
     const roleId = store.read().state.roleId;
     store.transaction((model, db) => {
       const row = mailRow(db, roleId, mailId);
-      db.prepare('UPDATE game_mails SET read=1 WHERE mail_id=?').run(row.mail_id);
+      mailUpdate(db, 'UPDATE game_mails SET read=1 WHERE mail_id=?').run(row.mail_id);
     });
     return { mail_id: mailIdValue(mailId) };
   }
@@ -368,7 +374,7 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
     const selected = Array.isArray(ids) && ids.length ? new Set(ids.map(value => mailIdText(value))) : null;
     store.transaction((model, db) => {
       const rows = db.prepare('SELECT CAST(mail_id AS TEXT) AS mail_id FROM game_mails WHERE role_id=? AND deleted=0 AND read=0').all(roleId);
-      const update = db.prepare('UPDATE game_mails SET read=1 WHERE mail_id=?');
+      const update = mailUpdate(db, 'UPDATE game_mails SET read=1 WHERE mail_id=?');
       for (const row of rows) if (!selected || selected.has(String(row.mail_id))) update.run(row.mail_id);
     });
     return {};
@@ -383,8 +389,8 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
       const award = JSON.parse(row.award_json);
       if (!award.length) fail(5, 'Mail has no awards');
       const result = grantResources(model, award.map(item => [item.tid, item.count]), tables, { codec, db, now: () => now() * 1000 });
-      db.prepare('UPDATE game_mails SET received=1,read=1 WHERE mail_id=?').run(row.mail_id);
-      db.prepare('UPDATE voucher_grants SET claimed_at=? WHERE mail_id=? AND claimed_at IS NULL').run(new Date().toISOString(), row.mail_id);
+      mailUpdate(db, 'UPDATE game_mails SET received=1,read=1 WHERE mail_id=?').run(row.mail_id);
+      mailUpdate(db, 'UPDATE voucher_grants SET claimed_at=? WHERE mail_id=? AND claimed_at IS NULL').run(new Date().toISOString(), row.mail_id);
       const value = { res: result, award: awardMessage(award) };
       return { data: codec.pack('pb_rev_award_mail', value), value };
     });
@@ -404,8 +410,8 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
       const result = grantResources(model, [...totals].map(([tid, count]) => [Number(tid), count]), tables, { codec, db, now: () => now() * 1000 });
       const timestamp = new Date().toISOString(), current = now(), claimed = [];
       for (const row of rows) {
-        db.prepare('UPDATE game_mails SET received=1,read=1 WHERE mail_id=?').run(row.mail_id);
-        db.prepare('UPDATE voucher_grants SET claimed_at=? WHERE mail_id=? AND claimed_at IS NULL').run(timestamp, row.mail_id);
+        mailUpdate(db, 'UPDATE game_mails SET received=1,read=1 WHERE mail_id=?').run(row.mail_id);
+        mailUpdate(db, 'UPDATE voucher_grants SET claimed_at=? WHERE mail_id=? AND claimed_at IS NULL').run(timestamp, row.mail_id);
         claimed.push(brief({ ...row, received: 1, read: 1 }, current));
       }
       const revIdList = rows.map(row => row.mail_id);
@@ -421,7 +427,7 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
       const award = JSON.parse(row.award_json);
       const expired = row.expire_at > 0 && now() > row.expire_at;
       if (award.length && !row.received && !expired) fail(5, 'Mail award has not been received');
-      db.prepare('UPDATE game_mails SET deleted=1 WHERE mail_id=?').run(row.mail_id);
+      mailUpdate(db, 'UPDATE game_mails SET deleted=1 WHERE mail_id=?').run(row.mail_id);
     });
     return {};
   }
@@ -432,7 +438,7 @@ export function createMailService({ store, codec, tables, voucher, publish = () 
     store.transaction((model, db) => {
       const rows = db.prepare(`SELECT CAST(mail_id AS TEXT) AS mail_id, received, award_json, expire_at
         FROM game_mails WHERE role_id=? AND deleted=0`).all(roleId);
-      const update = db.prepare('UPDATE game_mails SET deleted=1 WHERE mail_id=?');
+      const update = mailUpdate(db, 'UPDATE game_mails SET deleted=1 WHERE mail_id=?');
       for (const row of rows) {
         if (selected && !selected.has(String(row.mail_id))) continue;
         const expired = row.expire_at > 0 && now() > row.expire_at;
