@@ -17,6 +17,7 @@ const source = readTableAsset('DestinyPveFightTable');
 const fightTables = { Fight: byTid(rowsOf(source, 'Fight')), Team: byTid(rowsOf(source, 'Team')) };
 const cycleIds = [181028, 181029, 181030];
 const isCorridor = id => Number(id) >= 181001 && Number(id) <= 181030;
+const DESTINY_PVE_LINEUP_TYPE = 159;
 
 export function corridorWindow(seconds, openedAt) {
   const last = readGameTables().Activity.get(181030);
@@ -81,6 +82,37 @@ export function createDestinyPveService({
       state.failures = state.since = state.cooldown = 0;
     }
     return state;
+  }
+
+  function ensureLoginState(seconds = unixSeconds(now())) {
+    const period = windowAt(seconds);
+    if (!period) return false;
+    return store.transaction(model => {
+      const lineups = Array.isArray(model.playLineups) ? model.playLineups : [];
+      const existing = lineups.find(row => Number(row?.type) === DESTINY_PVE_LINEUP_TYPE);
+      if (existing && (existing.team_list ?? []).some(team => (team?.fighter_list ?? []).length > 0)) {
+        return false;
+      }
+      const curIndex = Number(model.lineups?.cur_pre_index ?? 1) || 1;
+      const preset = (model.lineups?.pre_lineups ?? []).find(entry => Number(entry?.index) === curIndex)
+        ?? model.lineups?.pre_lineups?.[0]
+        ?? null;
+      const mainTeam = lineups.find(row => Number(row?.type) === 1)?.team_list?.[0] ?? null;
+      const sourceTeam = preset?.lineup?.fighter_list?.length
+        ? preset.lineup
+        : (mainTeam?.fighter_list?.length ? mainTeam : null);
+      if (!sourceTeam) return false;
+      const team1 = structuredClone(sourceTeam);
+      team1.team_id = 1;
+      if (existing) {
+        existing.team_list = [team1];
+      } else {
+        lineups.push({ type: DESTINY_PVE_LINEUP_TYPE, team_list: [team1], custom_attr: [] });
+        model.playLineups = lineups;
+      }
+      log({ event: 'destiny_pve_lineup_seeded', type: DESTINY_PVE_LINEUP_TYPE, fighters: team1.fighter_list.length });
+      return true;
+    });
   }
 
   function synchronizeLogin(activity, seconds) {
@@ -266,5 +298,5 @@ export function createDestinyPveService({
     fail(CODE_INVALID, 'Unsupported destiny PvE command');
   }
 
-  return { supports, execute, fight, layerInfo, recordPass, synchronizeLogin, synchronizeFrame };
+  return { supports, execute, fight, layerInfo, recordPass, ensureLoginState, synchronizeLogin, synchronizeFrame };
 }

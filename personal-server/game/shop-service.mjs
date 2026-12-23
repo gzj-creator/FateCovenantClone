@@ -136,7 +136,8 @@ export function createShopService({
   random = Math.random,
   logger = () => {},
   fallbackShopInfo = shopId => ({ id: Number(shopId), version: 0, items_groups: [] }),
-  refreshRules = null
+  refreshRules = null,
+  periodResolver = null
 }) {
   const log = event => { try { logger(event); } catch {} };
   const currentSeconds = () => Math.floor(Number(now()) / 1000);
@@ -200,8 +201,12 @@ export function createShopService({
     rows.sort((left, right) => Number(left.tid) - Number(right.tid));
   }
 
+  function itemPeriodOf(tid) {
+    return Math.floor((Number(tid) % 10000000) / 100000);
+  }
+
   function configRow(shopId) {
-    const id = Number(shopId);
+    const id = resolveCatalogueShopId(shopId) || Number(shopId);
     return {
       auto: tables.ShopAutoRefresh?.get(id) ?? null,
       period: tables.ShopPeriod?.get(id) ?? null,
@@ -210,6 +215,31 @@ export function createShopService({
       manualSetting: tables.ShopManualRefreshSetting?.get(id) ?? null,
       cellAuto: tables.ShopCellAutoRefresh?.get(id) ?? null
     };
+  }
+
+  function resolveShopPeriod(shopId, nowSec = currentSeconds()) {
+    const resolvedId = resolveCatalogueShopId(shopId) || Number(shopId);
+    const { period } = configRow(resolvedId);
+    if (!period) return null;
+    const allRows = catalogue.get(resolvedId) ?? [];
+    const configuredPeriods = [...new Set(allRows.map(row => itemPeriodOf(row.tid)))].sort((a, b) => a - b);
+    const custom = periodResolver?.(resolvedId, nowSec) ?? null;
+    const defaultPeriod = configuredPeriods.includes(1) ? 1 : (configuredPeriods[0] ?? 1);
+    const chosenPeriod = custom?.period != null && configuredPeriods.includes(Number(custom.period))
+      ? Number(custom.period)
+      : defaultPeriod;
+    const weekStart = gameWeek(nowSec);
+    const deadlineTime = Number(custom?.deadlineTime) > nowSec
+      ? Number(custom.deadlineTime)
+      : (weekStart + 7 * DAY_SECONDS);
+    const actId = Number(custom?.actId ?? 0) || 0;
+    const cycleKey = Number(custom?.cycleKey) > 0 ? Number(custom.cycleKey) : weekStart;
+    return { period: chosenPeriod, deadlineTime, actId, cycleKey, configuredPeriods };
+  }
+
+  function cycleKeyForShop(shopId, nowSec = currentSeconds()) {
+    const resolvedPeriod = resolveShopPeriod(shopId, nowSec);
+    return resolvedPeriod ? resolvedPeriod.cycleKey : dayKey(nowSec);
   }
 
   function weightedPickItem(rows) {
@@ -260,9 +290,14 @@ export function createShopService({
     return resolveCatalogueShopId(shopId) > 0;
   }
 
-  function rowsOf(shopId) {
+  function rowsOf(shopId, nowSec = currentSeconds()) {
     const resolved = resolveCatalogueShopId(shopId);
-    return resolved > 0 ? (catalogue.get(resolved) ?? []) : [];
+    if (resolved <= 0) return [];
+    const rows = catalogue.get(resolved) ?? [];
+    const periodState = resolveShopPeriod(resolved, nowSec);
+    if (!periodState || periodState.configuredPeriods.length <= 1) return rows;
+    const filtered = rows.filter(row => itemPeriodOf(row.tid) === periodState.period);
+    return filtered.length ? filtered : rows;
   }
 
   function rowOf(shopItemId) {
@@ -449,12 +484,20 @@ export function createShopService({
       });
     }
     if (cellAuto) {
-      const cellList = cells ?? rowsOf(shopId);
+      const cellList = cells ?? rowsOf(shopId, nowSec);
       const nextTimes = cellList.map((_, index) => {
         const refreshRow = tables.ShopCellRefresh?.get(Number(shopId) * 100 + (index + 1));
         return String(nextCellRefreshTimestamp(refreshRow?.refresh_type ?? 0, nowSec));
       });
       return codec.pack('pb_shop_cell_auto_refresh', { next_refresh_time: nextTimes });
+    }
+    const periodState = resolveShopPeriod(shopId, nowSec);
+    if (periodState) {
+      return codec.pack('pb_shop_period', {
+        period: periodState.period,
+        deadline_time: String(periodState.deadlineTime),
+        act_id: String(periodState.actId)
+      });
     }
     if (!auto) return Buffer.alloc(0);
     const day = dayKey(nowSec);
@@ -471,12 +514,12 @@ export function createShopService({
   function shopInfo(shopId, db = null) {
     const id = Number(shopId);
     const nowSec = currentSeconds();
-    const day = dayKey(nowSec);
+    const cycleKey = cycleKeyForShop(id, nowSec);
     const run = database => {
       ensureManualRefreshState(id, database, nowSec);
-      const counts = buyCounts(id, day, database);
+      const counts = buyCounts(id, cycleKey, database);
       const shelves = shelfOf(id, database);
-      const configured = rowsOf(id);
+      const configured = rowsOf(id, nowSec);
       const cells = hasShelf(id, database)
         ? shelves.map(cell => configured.find(row => Number(row.tid) === Number(cell.shop_item_id))).filter(Boolean)
         : configured;
@@ -557,7 +600,9 @@ export function createShopService({
     if (!Array.isArray(records) || !records.length) throw new GameError(1, 'Empty shop purchase');
     const requests = records.map(record => resolveRequest(record));
     const key = requestKey('shop' + type, context);
-    const day = Number.isSafeInteger(Number(requestedDay)) && Number(requestedDay) > 0 ? Number(requestedDay) : dayKey(currentSeconds());
+    const nowSec = currentSeconds();
+    const explicitDay = Number.isSafeInteger(Number(requestedDay)) && Number(requestedDay) > 0 ? Number(requestedDay) : null;
+    const cycleFor = targetShopId => explicitDay ?? cycleKeyForShop(targetShopId, nowSec);
     const result = store.transaction((model, db) => {
       const previous = db.prepare(
         'SELECT shop_id,shop_item_id,payload_json FROM shop_purchases WHERE role_id=? AND request_id=? ORDER BY rowid LIMIT 1'
@@ -570,14 +615,15 @@ export function createShopService({
       let totalCost = 0;
       const stored = [];
       for (const request of requests) {
+        const shopCycle = cycleFor(request.shopId);
         const totalKey = request.shopId + ':' + request.shopItemId;
-        const boughtSoFar = totals.get(totalKey) ?? (buyCounts(request.shopId, day, db).get(request.shopItemId) ?? 0);
+        const boughtSoFar = totals.get(totalKey) ?? (buyCounts(request.shopId, shopCycle, db).get(request.shopItemId) ?? 0);
         if (request.limit > 0 && boughtSoFar + request.count > request.limit) throw new GameError(307, 'Shop purchase limit reached');
         totals.set(totalKey, boughtSoFar + request.count);
         const currency = String(request.row.currency_type);
         consumed.set(currency, (consumed.get(currency) ?? 0) + request.unitPrice * request.count);
         totalCost += request.unitPrice * request.count;
-        stored.push(request);
+        stored.push({ ...request, shopCycle });
       }
       const deduct = consumeResources(model, [...consumed.entries()].map(([tid, amount]) => [Number(tid), amount]));
       const awards = [];
@@ -590,16 +636,16 @@ export function createShopService({
       const insertTotal = db.prepare(`INSERT INTO shop_buy_totals (role_id,shop_id,shop_item_id,day,buy_count) VALUES (?,?,?,?,?)
         ON CONFLICT(role_id,shop_id,shop_item_id,day) DO UPDATE SET buy_count=buy_count+excluded.buy_count`);
       for (const request of stored) {
-        insertTotal.run(model.state.roleId, request.shopId, request.shopItemId, day, request.count);
+        insertTotal.run(model.state.roleId, request.shopId, request.shopItemId, request.shopCycle, request.count);
         inserted.push({ shopId: request.shopId, shopItemId: request.shopItemId });
       }
       const purchaseInsert = db.prepare(`INSERT INTO shop_purchases
         (role_id,request_id,shop_id,shop_item_id,day,count,unit_price,currency_tid,source,payload_json,settled,created_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,0,?)`);
       for (const request of stored) {
-        purchaseInsert.run(model.state.roleId, key, request.shopId, request.shopItemId, day, request.count,
+        purchaseInsert.run(model.state.roleId, key, request.shopId, request.shopItemId, request.shopCycle, request.count,
           request.unitPrice, Number(request.row.currency_type), source,
-          JSON.stringify({ value, records: inserted }), new Date(currentSeconds() * 1000).toISOString());
+          JSON.stringify({ value, records: inserted }), new Date(nowSec * 1000).toISOString());
       }
       return { value, data: packRes(value), duplicate: false, items: inserted, totalCost };
     });

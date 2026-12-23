@@ -312,18 +312,39 @@ export function createMinigameActService({
 
   function refreshStoredLogin(ctx, actId, builder) {
     const modules = new Map(ctx.model.state.modules.value);
+    const payload = builder();
+    const wrappedBase64 = wrapEtfBinary(payload).toString('base64');
+    let changed = false;
     const stored = modules.get(LOGIN_MODULE);
-    if (!stored) return;
-    const bytes = rawBinary(stored);
-    if (!bytes.length) return;
-    try {
-      const activity = codec.unpack('pb_act_login', bytes);
-      applyLoginEntry(activity, actId, builder(), ctx.at);
-      modules.set(LOGIN_MODULE, serializedBinary(codec.pack('pb_act_login', activity)));
-      ctx.model.state.modules.value = [...modules];
-    } catch (error) {
-      log({ event: 'minigame_login_refresh_skipped', actId, error: error?.message ?? String(error) });
+    if (stored) {
+      const bytes = rawBinary(stored);
+      if (bytes.length) {
+        try {
+          const activity = codec.unpack('pb_act_login', bytes);
+          applyLoginEntry(activity, actId, payload, ctx.at);
+          modules.set(LOGIN_MODULE, serializedBinary(codec.pack('pb_act_login', activity)));
+          changed = true;
+        } catch (error) {
+          log({ event: 'minigame_login_refresh_skipped', actId, error: error?.message ?? String(error) });
+        }
+      }
     }
+    const storedFrame = modules.get(183);
+    if (storedFrame && Array.isArray(storedFrame.value) && storedFrame.value[0]) {
+      try {
+        const player = codec.unpack('pb_act_role_login', rawBinary(storedFrame.value[0]));
+        const row = (player.data_list ?? []).find(entry => Number(entry?.act_stage?.act_id) === Number(actId));
+        if (row) {
+          row.module_login_data = wrappedBase64;
+          storedFrame.value[0] = serializedBinary(codec.pack('pb_act_role_login', player));
+          modules.set(183, storedFrame);
+          changed = true;
+        }
+      } catch (error) {
+        log({ event: 'minigame_module183_refresh_skipped', actId, error: error?.message ?? String(error) });
+      }
+    }
+    if (changed) ctx.model.state.modules.value = [...modules];
   }
 
   function runningActIds(types, at) {
@@ -2067,38 +2088,151 @@ export function createMinigameActService({
   const DIAMOND_TYPES = [1051, 1052, 1053, 1054, 1063, 1088];
   function diamondCtx(ctx, actId) {
     const { version } = assertActivity(actId, DIAMOND_TYPES, 'diamond vein');
+    const versionRow = requireRow(t.diamondVein.Version, version, 'Diamond vein version');
     const consts = requireRow(t.diamondVein.Const, 1, 'Diamond vein constants');
     const key = 'diamond:' + actId;
     const state = loadState(ctx.db, ctx.roleId, key);
     state.action_point = Number(state.action_point ?? consts.energy_max);
+    state.action_point_update_time = Number(state.action_point_update_time ?? ctx.at) || ctx.at;
     state.attack_point = Number(state.attack_point ?? consts.attack_order_initial);
+    state.move_point = Number(state.move_point ?? 0);
+    state.move_point_update_time = Number(state.move_point_update_time ?? ctx.at) || ctx.at;
     state.merit = Number(state.merit ?? 0);
     state.map_id = Number(state.map_id ?? 0);
+    state.lode_time = Number(state.lode_time ?? 0);
+    state.award_time = Number(state.award_time ?? 0);
+    state.keep_kill_num = Number(state.keep_kill_num ?? 0);
+    state.has_counted = Boolean(state.has_counted);
     state.day_buy_attack = Number(state.day ?? ctx.day) === Number(ctx.day) ? Number(state.day_buy_attack ?? 0) : 0;
     state.day = Number(ctx.day);
     state.focus_map_id = Number(state.focus_map_id ?? 0);
     state.reports = Array.isArray(state.reports) ? state.reports : [];
-    return { key, state, consts, version };
+    return { key, state, consts, version, versionRow };
   }
-  function diamondRole(state, actId) {
+  function diamondBuilds(versionRow) {
+    const buildType = Number(versionRow?.build_type ?? 0);
+    return [...(t.diamondVein.Build?.byTid?.values?.() ?? [])]
+      .filter(row => Number(row.type) === buildType)
+      .sort((left, right) => Number(left.tid) - Number(right.tid));
+  }
+  function diamondActivityDay(actId, at) {
+    const window = calendar?.windowFor?.(Number(actId), null, at);
+    const start = Number(window?.start ?? 0);
+    if (!(start > 0 && at >= start)) return 1;
+    return Math.min(3, Math.max(1, Math.floor((at - start) / DAY_SECONDS) + 1));
+  }
+  function diamondHighRateByMap(actId, versionRow, builds, actDayIndex) {
+    const drawType = Number(versionRow?.high_rate_draw_type ?? 0);
+    const draws = [...(t.diamondVein.HighRateDraw?.byTid?.values?.() ?? [])]
+      .filter(row => Number(row.type) === drawType && Number(row.day) === actDayIndex)
+      .sort((left, right) => Number(left.tid) - Number(right.tid));
+    const highByMap = new Map();
+    for (const draw of draws) {
+      const candidates = builds.filter(row => Number(row.rich_tab) === Number(draw.pull_tab) && !highByMap.has(Number(row.tid)));
+      if (!candidates.length) continue;
+      const pullCount = Math.min(candidates.length, Math.max(0, Number(draw.pull_num ?? 0)));
+      const offset = (Number(actId) + actDayIndex + Number(draw.tid)) % candidates.length;
+      for (let i = 0; i < pullCount; i++) {
+        const picked = candidates[(offset + i) % candidates.length];
+        highByMap.set(Number(picked.tid), { high_day_index: actDayIndex, high_rate: Number(draw.rate ?? 1) });
+      }
+    }
+    return highByMap;
+  }
+  function diamondGuildInfo(ctx) {
+    try {
+      const entry = new Map(ctx.model?.state?.modules?.value ?? []).get(24);
+      if (!entry) return { guildId: 0, guildName: '', guildBadge: 0 };
+      const parsed = codec.unpack('pb_res_guild_login', rawBinary(entry));
+      const guildId = Number(parsed?.guildId ?? parsed?.guild?.id ?? 0) || 0;
+      if (guildId <= 0) return { guildId: 0, guildName: '', guildBadge: 0 };
+      return {
+        guildId,
+        guildName: String(parsed?.guild?.name ?? ''),
+        guildBadge: Number(parsed?.guild?.badge ?? 0) || 0
+      };
+    } catch {
+      return { guildId: 0, guildName: '', guildBadge: 0 };
+    }
+  }
+  function diamondRolePower(ctx) {
+    const power = Number(ctx.model?.state?.rolePower?.power ?? ctx.model?.role?.power ?? 0);
+    return Number.isFinite(power) && power > 0 ? Math.floor(power) : 0;
+  }
+  function diamondRole(state, actId, at = 0) {
+    const timestamp = Number(at) > 0 ? Number(at) : 0;
     return {
       act_tid: actId,
       action_point: state.action_point,
-      action_point_update_time: String(0),
+      action_point_update_time: String(Number(state.action_point_update_time || timestamp)),
       attack_point: state.attack_point,
-      move_point: 0,
-      move_point_update_time: String(0),
-      day_update_time: String(0),
+      move_point: Number(state.move_point ?? 0),
+      move_point_update_time: String(Number(state.move_point_update_time || timestamp)),
+      day_update_time: String(timestamp > 0 ? beijingDayStart(timestamp) : 0),
       reports: state.reports,
       map_id: state.map_id,
-      keep_kill_num: 0,
+      keep_kill_num: Number(state.keep_kill_num ?? 0),
       merit: state.merit,
       day_buy_attack: state.day_buy_attack,
-      has_counted: false
+      has_counted: Boolean(state.has_counted)
     };
   }
-  function diamondMap(state) {
-    return { map_id: state.map_id, role_list: [], owner_guild_id: 0, high_day_index: 0, high_rate: 0 };
+  function diamondMapEntry(ctx, state, mapId, highInfo = null) {
+    const guild = diamondGuildInfo(ctx);
+    const occupied = Number(state.map_id) === Number(mapId) && Number(mapId) > 0;
+    return {
+      map_id: Number(mapId),
+      role_list: occupied ? [{
+        role_id: String(ctx.roleId),
+        lode_time: String(Number(state.lode_time || ctx.at)),
+        award_time: String(Number(state.award_time || ctx.at)),
+        action_point: String(state.action_point),
+        power: String(diamondRolePower(ctx)),
+        guild_id: String(guild.guildId),
+        fix_award_list: []
+      }] : [],
+      owner_guild_id: occupied ? guild.guildId : 0,
+      high_day_index: Number(highInfo?.high_day_index ?? 0),
+      high_rate: Number(highInfo?.high_rate ?? 0)
+    };
+  }
+  function diamondMapList(ctx, actId, versionRow, state) {
+    const builds = diamondBuilds(versionRow);
+    const actDayIndex = diamondActivityDay(actId, ctx.at);
+    const highByMap = diamondHighRateByMap(actId, versionRow, builds, actDayIndex);
+    return builds.map(row => diamondMapEntry(ctx, state, Number(row.tid), highByMap.get(Number(row.tid)) ?? null));
+  }
+  function diamondMapFor(ctx, actId, versionRow, state, requestedMapId) {
+    const builds = diamondBuilds(versionRow);
+    const fallbackId = Number(state.map_id) > 0 ? Number(state.map_id) : Number(builds[0]?.tid ?? 0);
+    const mapId = Number(requestedMapId) > 0 ? Number(requestedMapId) : fallbackId;
+    if (!Number.isSafeInteger(mapId) || mapId <= 0 || !builds.some(row => Number(row.tid) === mapId)) {
+      throw new GameError(1, 'Invalid diamond vein map id');
+    }
+    const actDayIndex = diamondActivityDay(actId, ctx.at);
+    const highByMap = diamondHighRateByMap(actId, versionRow, builds, actDayIndex);
+    return diamondMapEntry(ctx, state, mapId, highByMap.get(mapId) ?? null);
+  }
+  function diamondGuildData(ctx, actId, state) {
+    return {
+      act_tid: actId,
+      focus_map_id: state.focus_map_id,
+      merit_total: state.merit,
+      merit_list: state.merit > 0 ? [{ key: String(ctx.roleId), value: String(state.merit) }] : []
+    };
+  }
+  function diamondLoginObject(ctx, actId, versionRow, state) {
+    const actDayIndex = diamondActivityDay(actId, ctx.at);
+    return {
+      role_data: diamondRole(state, actId, ctx.at),
+      server_data: {
+        act_tid: actId,
+        map_list: diamondMapList(ctx, actId, versionRow, state),
+        handle_high_day_index: actDayIndex,
+        is_settle: false
+      },
+      guild_data: diamondGuildData(ctx, actId, state)
+    };
   }
 
   register(109001, {
@@ -2106,8 +2240,12 @@ export function createMinigameActService({
     handler: request => run('diamond_vein', ctx => {
       const actId = Number(request.act_id);
       assertRunning(actId, ctx.at, 'Diamond vein');
-      const { key, state } = diamondCtx(ctx, actId);
-      return { schema: 'pb_diamond_vein_act_map_data', actKey: key, value: diamondMap(state) };
+      const { key, state, versionRow } = diamondCtx(ctx, actId);
+      return {
+        schema: 'pb_diamond_vein_act_map_data',
+        actKey: key,
+        value: diamondMapFor(ctx, actId, versionRow, state, request.value)
+      };
     })
   });
 
@@ -2116,15 +2254,25 @@ export function createMinigameActService({
     handler: request => run('diamond_vein', ctx => {
       const actId = Number(request.act_id);
       assertRunning(actId, ctx.at, 'Diamond vein');
-      const { key, state } = diamondCtx(ctx, actId);
+      const { key, state, versionRow } = diamondCtx(ctx, actId);
+      const builds = diamondBuilds(versionRow);
       const mapId = Number(request.value);
-      if (!Number.isSafeInteger(mapId) || mapId <= 0) throw new GameError(1, 'Invalid diamond vein map id');
+      if (!Number.isSafeInteger(mapId) || mapId <= 0 || !builds.some(row => Number(row.tid) === mapId)) {
+        throw new GameError(1, 'Invalid diamond vein map id');
+      }
       if (state.action_point <= 0) throw new GameError(311, 'Diamond vein action point is exhausted');
       state.map_id = mapId;
+      state.lode_time = ctx.at;
+      state.award_time = ctx.at;
+      state.has_counted = true;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
+      refreshStoredLogin(ctx, actId, () => codec.pack('pb_diamond_vein_act_login', diamondLoginObject(ctx, actId, versionRow, state)));
       return {
         schema: 'pb_diamond_vein_act_enter_rsp', actKey: key,
-        value: { map_data: diamondMap(state), role_data: diamondRole(state, actId) }
+        value: {
+          map_data: diamondMapFor(ctx, actId, versionRow, state, mapId),
+          role_data: diamondRole(state, actId, ctx.at)
+        }
       };
     })
   });
@@ -2134,7 +2282,7 @@ export function createMinigameActService({
     handler: request => run('diamond_vein', ctx => {
       const actId = Number(request.act_id);
       assertRunning(actId, ctx.at, 'Diamond vein');
-      const { key, state, consts } = diamondCtx(ctx, actId);
+      const { key, state, consts, versionRow } = diamondCtx(ctx, actId);
       const interval = Number(consts.energy_plaque_time);
       if (!(interval > 0)) throw new GameError(5, 'Diamond vein plaque interval is not configured');
       state.plaque_time = Number(state.plaque_time ?? ctx.at);
@@ -2144,10 +2292,13 @@ export function createMinigameActService({
         state.action_point += Number(consts.energy_plaque_num);
         gained += Number(consts.energy_plaque_num);
       }
+      state.action_point_update_time = ctx.at;
+      state.award_time = state.plaque_time;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
+      refreshStoredLogin(ctx, actId, () => codec.pack('pb_diamond_vein_act_login', diamondLoginObject(ctx, actId, versionRow, state)));
       return {
         schema: 'pb_diamond_vein_act_get_award_rsp', actKey: key,
-        value: { res: resOf({ changes: [] }), role_data: diamondRole(state, actId), award_time: String(state.plaque_time) },
+        value: { res: resOf({ changes: [] }), role_data: diamondRole(state, actId, ctx.at), award_time: String(state.plaque_time) },
         meta: { gained }
       };
     })
@@ -2158,13 +2309,14 @@ export function createMinigameActService({
     handler: request => run('diamond_vein', ctx => {
       const actId = Number(request.act_id);
       assertRunning(actId, ctx.at, 'Diamond vein');
-      const { key, state, consts } = diamondCtx(ctx, actId);
+      const { key, state, consts, versionRow } = diamondCtx(ctx, actId);
       if (state.day_buy_attack >= Number(consts.attack_order_buy_num)) throw new GameError(311, 'Diamond vein attack purchase limit is reached');
       const spent = spend(ctx, [[Number(consts.attack_order_buy_cost), Number(consts.attack_order_buy_cost_num)]], 'Diamond vein attack');
       state.attack_point += Number(consts.attack_order_buy_num);
       state.day_buy_attack += 1;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_diamond_vein_act_role_res_rsp', actKey: key, value: { res: resOf(spent), role_data: diamondRole(state, actId) } };
+      refreshStoredLogin(ctx, actId, () => codec.pack('pb_diamond_vein_act_login', diamondLoginObject(ctx, actId, versionRow, state)));
+      return { schema: 'pb_diamond_vein_act_role_res_rsp', actKey: key, value: { res: resOf(spent), role_data: diamondRole(state, actId, ctx.at) } };
     })
   });
 
@@ -2173,7 +2325,7 @@ export function createMinigameActService({
     handler: request => run('diamond_vein', ctx => {
       const actId = Number(request.act_id);
       assertRunning(actId, ctx.at, 'Diamond vein');
-      const { key, state, consts } = diamondCtx(ctx, actId);
+      const { key, state, consts, versionRow } = diamondCtx(ctx, actId);
       const points = Number(request.value);
       if (!Number.isSafeInteger(points) || points <= 0) throw new GameError(1, 'Invalid diamond vein action-point amount');
       if (state.action_point + points > Number(consts.energy_max)) throw new GameError(311, 'Diamond vein action point is already full');
@@ -2183,15 +2335,12 @@ export function createMinigameActService({
       );
       const spent = spend(ctx, [[Number(consts.energy_buy_item), cost]], 'Diamond vein action point');
       state.action_point += points;
+      state.action_point_update_time = ctx.at;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      refreshStoredLogin(ctx, actId, () => codec.pack('pb_diamond_vein_act_login', {
-        role_data: diamondRole(state, actId),
-        server_data: { act_tid: actId, map_list: [], handle_high_day_index: 0, is_settle: false },
-        guild_data: { act_tid: actId, focus_map_id: state.focus_map_id, merit_total: state.merit, merit_list: [] }
-      }));
+      refreshStoredLogin(ctx, actId, () => codec.pack('pb_diamond_vein_act_login', diamondLoginObject(ctx, actId, versionRow, state)));
       return {
         schema: 'pb_diamond_vein_act_role_res_rsp', actKey: key,
-        value: { res: resOf(spent), role_data: diamondRole(state, actId) }
+        value: { res: resOf(spent), role_data: diamondRole(state, actId, ctx.at) }
       };
     })
   });
@@ -2201,10 +2350,16 @@ export function createMinigameActService({
     handler: request => run('diamond_vein', ctx => {
       const actId = Number(request.act_id);
       assertRunning(actId, ctx.at, 'Diamond vein');
-      const { key, state } = diamondCtx(ctx, actId);
-      state.focus_map_id = Number(request.map_id);
+      const { key, state, versionRow } = diamondCtx(ctx, actId);
+      const builds = diamondBuilds(versionRow);
+      const mapId = Number(request.map_id);
+      if (mapId !== 0 && (!Number.isSafeInteger(mapId) || mapId < 0 || !builds.some(row => Number(row.tid) === mapId))) {
+        throw new GameError(1, 'Invalid diamond vein focus map id');
+      }
+      state.focus_map_id = mapId;
       saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-      return { schema: 'pb_diamond_vein_act_guild_rsp', actKey: key, value: { guild_data: { act_tid: actId, focus_map_id: state.focus_map_id, merit_total: state.merit, merit_list: [] } } };
+      refreshStoredLogin(ctx, actId, () => codec.pack('pb_diamond_vein_act_login', diamondLoginObject(ctx, actId, versionRow, state)));
+      return { schema: 'pb_diamond_vein_act_guild_rsp', actKey: key, value: { guild_data: diamondGuildData(ctx, actId, state) } };
     })
   });
 
@@ -2214,7 +2369,29 @@ export function createMinigameActService({
       const actId = runningActIds(DIAMOND_TYPES, ctx.at).at(-1);
       if (!actId) throw new GameError(309, 'Diamond vein activity is not running');
       const { key, state } = diamondCtx(ctx, actId);
-      return { schema: 'pb_diamond_vein_act_guild_rank_player_info', actKey: key, value: { player_info_list: [], my_guild_rank: 0, my_guild_merit: state.merit } };
+      const guild = diamondGuildInfo(ctx);
+      const hasRankedGuild = guild.guildId > 0 && state.merit > 0;
+      const roleName = String(ctx.model?.role?.name ?? '');
+      return {
+        schema: 'pb_diamond_vein_act_guild_rank_player_info',
+        actKey: key,
+        value: {
+          player_info_list: hasRankedGuild ? [{
+            player_info: {
+              id: String(ctx.roleId),
+              server_id: Number(ctx.model?.state?.serverId ?? 1),
+              name: Buffer.from(roleName, 'utf8'),
+              level: Number(ctx.model?.role?.level ?? 1)
+            },
+            guild_id: String(guild.guildId),
+            guild_name: guild.guildName,
+            guild_badge: String(guild.guildBadge),
+            merit: String(state.merit)
+          }] : [],
+          my_guild_rank: hasRankedGuild ? 1 : 0,
+          my_guild_merit: state.merit
+        }
+      };
     })
   });
 
@@ -2234,7 +2411,7 @@ export function createMinigameActService({
       const actId = runningActIds(DIAMOND_TYPES, ctx.at).at(-1);
       if (!actId) throw new GameError(309, 'Diamond vein activity is not running');
       const { key, state } = diamondCtx(ctx, actId);
-      return { schema: 'pb_diamond_vein_act_guild_data', actKey: key, value: { act_tid: actId, focus_map_id: state.focus_map_id, merit_total: state.merit, merit_list: [] } };
+      return { schema: 'pb_diamond_vein_act_guild_data', actKey: key, value: diamondGuildData(ctx, actId, state) };
     })
   });
 
@@ -3739,13 +3916,9 @@ export function createMinigameActService({
     {
       types: DIAMOND_TYPES,
       login: (ctx, actId) => {
-        const { key, state } = diamondCtx(ctx, actId);
+        const { key, state, versionRow } = diamondCtx(ctx, actId);
         saveState(ctx.db, ctx.roleId, key, state, ctx.at);
-        return codec.pack('pb_diamond_vein_act_login', {
-          role_data: diamondRole(state, actId),
-          server_data: { act_tid: actId, map_list: [], handle_high_day_index: 0, is_settle: false },
-          guild_data: { act_tid: actId, focus_map_id: state.focus_map_id, merit_total: state.merit, merit_list: [] }
-        });
+        return codec.pack('pb_diamond_vein_act_login', diamondLoginObject(ctx, actId, versionRow, state));
       }
     },
     {

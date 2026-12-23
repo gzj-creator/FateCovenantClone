@@ -214,7 +214,7 @@ import { createSoulTrialService, SOUL_TRIAL_MODULE_ID } from './soul-trial-servi
 import { createScarletTrialService } from './scarlet-trial-service.mjs';
 import { readSoulTrialTables, readScarletTrialTables } from '../config/dungeon-activity-tables.mjs';
 import { createCampTowerService } from './camp-tower-service.mjs';
-import { createDestinyPveService } from './destiny-pve-service.mjs';
+import { createDestinyPveService, corridorWindow } from './destiny-pve-service.mjs';
 import { exploreFight, isExploreFight } from './guild-explore-map.mjs';
 import { readCampTowerTables, readDestinyPveTables } from '../config/dungeon-activity-tables.mjs';
 import { createTriMatchFightService } from './trimatch-fight-service.mjs';
@@ -678,7 +678,16 @@ export function createLocalGame({
     tables,
     now: clock,
     logger,
-    fallbackShopInfo: shopId => petActivity.queryShops([shopId])[0]
+    fallbackShopInfo: shopId => petActivity.queryShops([shopId])[0],
+    periodResolver: (shopId, nowSec) => {
+      if (Number(shopId) === 534) {
+        const period = corridorWindow(nowSec, calendar.serverOpenedAt);
+        if (period) {
+          return { period: 1, deadlineTime: period.end, actId: period.id, cycleKey: period.start };
+        }
+      }
+      return null;
+    }
   });
   const wishTreasure = createWishTreasureService({ store, codec, tables, calendar, now: clock, logger });
   const wishTree = createWishTreeService({ store, codec, tables, now: clock, logger });
@@ -1295,6 +1304,7 @@ export function createLocalGame({
     wishTree.ensureLoginState();
     weekHunt.ensureLoginState();
     destiny.ensureLoginState();
+    destinyPve.ensureLoginState(Math.floor(clock() / 1000));
     magicCircle.ensureLoginState();
     guildRoster.ensureLoginState();
     norseRune.ensureLoginState();
@@ -1709,6 +1719,23 @@ export function createLocalGame({
       actFrameNormalization = merged.normalization;
       modules.set(RELIC_ACTIVITY_LOGIN_MODULE_ID, revive({ value: merged.values, improper: false }));
     }
+    const activeCrossTypes = new Set([1, 2]);
+    for (const actId of [...afterActivityIds, ...(actFrameNormalization?.activityIds ?? [])]) {
+      const frame = tables.ActFrameAct?.get?.(Number(actId));
+      const crossType = frame ? Number(tables.ActFrameType?.get?.(Number(frame.type))?.cross_type ?? 0) : 0;
+      if (Number.isSafeInteger(crossType) && crossType > 0) activeCrossTypes.add(crossType);
+    }
+    modules.set(63, binary(pack('pb_cross_login', {
+      cross_infos: [...activeCrossTypes].sort((left, right) => left - right).map(crossType =>
+        pack('pb_cross_to_client', {
+          cross_id: crossType * 100000 + state.serverId,
+          servers: [singleServerEntry],
+          stage: crossType === 7 ? 2 : (crossType === 9 ? 3 : 1),
+          create_day: crossCreateDay
+        })
+      ),
+      role_info: pack('pb_cross_role', {})
+    })));
     logger({
       event: 'activity_login_calendar_applied',
       activityMode: calendar.mode,
