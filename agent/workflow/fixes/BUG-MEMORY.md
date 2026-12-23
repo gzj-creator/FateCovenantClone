@@ -2,6 +2,8 @@
 
 更新时间：2026-12-23（Asia/Singapore）
 
+- [LT2](linear-task-guild-join-20261223.md) `pb_res_guild_login`（模块 `24`）的公会 ID 字段为驼峰 `guildId`（及 `guild.id`），不是 `guild_info.guild_id`/`guild_id`；`task-service.mjs` 的 `guildJoinedProgress`（`progress_fun=54`，如主线 `10061`）必须读取 `guildId`/`guild.id`，且模块 `164` 双槽 `[pb_world_boss_server, pb_world_boss_person]` 的个人伤害回退须读槽 `1`。
+
 - [GE2 / DP2](explore-corridor-entry-20261223.md) 点挑战先查 `FightMgr.Start` 和 `Settlement`。回廊用 `201` 内嵌 `pb_destiny_pve_fight_req`，龙息怪物和建筑用 ETF 节点号。回归须解码 `207.stm_data`，重发不重扣，首通阵容随首次胜利保存。继承系数按敌队序号核对。客户端时间修补须在双 ABI 实际 bundle 和签名包内验证。
 
 - [GE1 / DP1](guild-explore-destiny-20261223.md) `75001` 尾号 14 按 `pb_guild_explore_enter_pre_back` 解码，尾号 10 按 `pb_guild_explore_enter_map_back` 解码。模块 24 第四项与 24045 同步，前置图私有节点由客户端从 `func_data` 创建。`181028..181030` 复用期号时按起始秒隔离存档，验证 `104701` 编码失败回滚、冷却和 `104702` 首通。网关变动后重建 dispatch audit，原客户端宝物表需单独核验。

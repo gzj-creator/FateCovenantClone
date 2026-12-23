@@ -10,6 +10,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 
 | 编号 | 故障 | 本文档 | 本轮结论 |
 |---|---|---|---|
+| LT2 | 主线任务 `10061`（加入公会）领取报配置出错（`guildJoinedProgress` 读错 `pb_res_guild_login.guildId`）与重登 `10001` 红点排查 | [linear-task-guild-join-20261223.md](linear-task-guild-join-20261223.md) | `task-service.mjs` 修复 `guildJoinedProgress` 读取 `pb_res_guild_login.guildId`/`guild.id`（并顺带修复模块 `164` 双槽 `pb_world_boss_person` 槽 1 回退）；重登 `9010(10001)` 回放已确认自 `2026-12-06T12:34Z` 起复现而服务端模块 `90` 首槽未变，待客户端 `Info_*.txt` 日志定位；定向与网关 67/67 及审计通过，推送 `origin/main` 后部署命运一服，待真机验收 |
 | DV1 / DP3 / SH2 | 星钻矿脉 `命能{0}/{1}` 等占位符与战令提示已结束、命运回廊缺初始阵容且布阵无响应、命运回廊商店 `534` 空白重刷 | [diamond-vein-corridor-shop-period-20261223.md](diamond-vein-corridor-shop-period-20261223.md) | 模块 `63` 动态补齐运行中 `ActFrame` 的单服跨服组（含 `1051013` 四极 `700001`），星钻矿脉按 `Version.build_type` 与 `HighRateDraw` 下发完整 `map_list` 并修 `109001/109002/109007`（原表 `0904新服` 第 25 天 `1051013` 的 `permit_version=0` 无配套 `NewPermitAct` 属原配置）；回廊登录为缺 `type=159` 角色初始化第 1 队使旧包可直接挑战（主界面布阵按钮需装 `ge-dp-20261223` 候选包修本地 `TreasureCfg[30]`）；`shop-service` 实现 `ShopPeriod` `pb_shop_period` 编码与回廊 14 天周期限购；连同 `5523219` 合入推送 `origin/main` 后部署命运一服，待 APK 真机重登验收。 |
 | GE2 / DP2 | 龙息怪物缺镜像与战斗、建筑和豺狼人交互缺失，回廊客户端战斗入口及宝物时间过期 | [explore-corridor-entry-20261223.md](explore-corridor-entry-20261223.md) | 201/207 临时 TCP、300 层结算链、双 ABI 离线签名候选，保留推定与待真机项。 |
 | GE1 / DP1 | 龙息之地 75001 空图、命运回廊 181030 后断档 | [guild-explore-destiny-20261223.md](guild-explore-destiny-20261223.md) | 区分前置图 14 和主图 10，按角色持久化私有节点。接入 14 天续期、登录和 104701/104702，客户端展示表待更新。 |

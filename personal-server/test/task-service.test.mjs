@@ -572,3 +572,42 @@ test('T3: all FirstWeekGoal, GrowthTarget, and GrowthRoad task rows evaluate wit
     assert.equal(currentTaskProgress(model, { task_type: 1, task_param: 0 }, codec, tables, db), 0);
   });
 });
+
+test('LT2: LinearTask 10061 (pf=54 join guild) reads pb_res_guild_login.guildId and claims 101500x20', t => {
+  const env = setup(t);
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(24, serializedBinary(codec.pack('pb_res_guild_login', { guildId: '0', guild_applies: [] })));
+    model.state.modules.value = [...modules];
+  });
+  assert.throws(
+    () => env.service.execute(9010, 10061),
+    error => error.code === 5 && /not complete/i.test(error.message)
+  );
+
+  const beforeDiamond = Number(env.store.read().resources.get('101500')?.num ?? 0);
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(24, serializedBinary(codec.pack('pb_res_guild_login', { guildId: '900001', guild_applies: [] })));
+    model.state.modules.value = [...modules];
+  });
+  const claimed = env.service.execute(9010, 10061);
+  const response = codec.unpack('pb_linear_task_receive_back', claimed.data);
+  assert.equal(Number(response.task.receive_tid), 10061);
+  assert.equal(response.res_change.changes.length, 1);
+  assert.equal(Number(env.store.read().resources.get('101500')?.num ?? 0), beforeDiamond + 20);
+
+  // Also verify worldBossHistoryMaxDamageProgress reads slot 1 (pb_world_boss_person) of 2-slot module 164.
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(164, {
+      value: [
+        serializedBinary(codec.pack('pb_world_boss_server', {})),
+        serializedBinary(codec.pack('pb_world_boss_person', { history_max_damage: '777000' }))
+      ],
+      improper: false
+    });
+    model.state.modules.value = [...modules];
+  });
+  assert.equal(currentTaskProgress(env.store.read(), { task_type: 13501, task_param: 0 }, codec, tables, null), 777000);
+});

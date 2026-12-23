@@ -304,7 +304,7 @@ function guildJoinedProgress(model, codec) {
     const bytes = rawBinary(rawSlot);
     if (!bytes.length) return 0;
     const login = codec.unpack('pb_res_guild_login', bytes);
-    const guildId = Number(login?.guild_info?.guild_id ?? login?.guild_id ?? 0);
+    const guildId = Number(login?.guildId ?? login?.guild?.id ?? login?.guild_info?.guild_id ?? login?.guild_id ?? 0);
     return guildId > 0 ? 1 : 0;
   } catch {
     return 0;
@@ -629,7 +629,8 @@ function worldBossHistoryMaxDamageProgress(model, codec, db) {
       }
     } catch {}
   }
-  const person = unpackModuleSlot(model, WORLD_BOSS_MODULE, 'pb_world_boss_person', codec, 0);
+  const person = unpackModuleSlot(model, WORLD_BOSS_MODULE, 'pb_world_boss_person', codec, 1)
+    ?? unpackModuleSlot(model, WORLD_BOSS_MODULE, 'pb_world_boss_person', codec, 0);
   return Math.max(0, Number(person?.history_max_damage ?? person?.max_damage ?? 0));
 }
 
