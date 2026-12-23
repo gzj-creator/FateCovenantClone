@@ -12,6 +12,8 @@ DP5 复盘：DP4 只断言 159 三队，未模拟开窗 `104702` 空列表后、
 
 ## 修复与验证
 
+部署：`d8b76eb` 推送 origin/main 后，命运一服备份 `/data/game/realms/1/backups/pre-lt3-d8b76eb`（原文件、baseline、SQLite 在线备份完整性 ok）。线上 gateway 与 6b597b9 已有差异，保留宠物、公会 Boss、塔战等既有逻辑，只应用本提交网关增量；网关全文摘要与 main 审计基线不同。隔离副本初次缺 admin，补齐后 `smoke2.log` 5/5。2026-12-24 00:35 UTC+8 重启，active、五端口（18883 仅回环）、SQLite integrity_check ok、local_server_ready，未做 APK 真机验收。
+
 140 新写使用单 binary，网关兼容存量单槽，不改 9010 发奖。模块 24 对新建和旧 11 槽登录补齐红包、赛车、国度基础结构、远征；远征沿用本服原周锚点，101601 与登录共用分段。回廊仅在窗口内空层请求且角色战力正数时追加 10301，采用与战斗回包相同的角色战力来源，不声称恢复原服计算公式。邮件更新启用 BigInt，审计摘要统一 LF。
 
 组件及临时 TCP：先复现 140 容器和公会创建失败；`analysis/tmp/lt3-focused.local-only.log` 47/47，邮件专项 10/10，`analysis/tmp/lt3-after.local-only.log` 全量 2532、通过 2528、跳过 4、失败 0。部署单独核验，APK 待用户冷启动及挑战验收。
