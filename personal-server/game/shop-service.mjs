@@ -201,7 +201,7 @@ export function createShopService({
     rows.sort((left, right) => Number(left.tid) - Number(right.tid));
   }
 
-  function itemPeriodOf(tid) {
+  function itemLibOf(tid) {
     return Math.floor((Number(tid) % 10000000) / 100000);
   }
 
@@ -222,19 +222,27 @@ export function createShopService({
     const { period } = configRow(resolvedId);
     if (!period) return null;
     const allRows = catalogue.get(resolvedId) ?? [];
-    const configuredPeriods = [...new Set(allRows.map(row => itemPeriodOf(row.tid)))].sort((a, b) => a - b);
+    const configuredLibs = [...new Set(allRows.map(row => itemLibOf(row.tid)))].sort((a, b) => a - b);
     const custom = periodResolver?.(resolvedId, nowSec) ?? null;
-    const defaultPeriod = configuredPeriods.includes(1) ? 1 : (configuredPeriods[0] ?? 1);
-    const chosenPeriod = custom?.period != null && configuredPeriods.includes(Number(custom.period))
+    if (custom?.inactive) {
+      return { inactive: true, period: 0, itemLib: 0, deadlineTime: 0, actId: 0, cycleKey: 0, configuredLibs };
+    }
+    const defaultLib = configuredLibs.includes(1) ? 1 : (configuredLibs[0] ?? 1);
+    const chosenPeriod = Number.isSafeInteger(Number(custom?.period)) && Number(custom.period) > 0
       ? Number(custom.period)
-      : defaultPeriod;
+      : defaultLib;
+    const chosenItemLib = custom?.itemLib != null && configuredLibs.includes(Number(custom.itemLib))
+      ? Number(custom.itemLib)
+      : (configuredLibs.includes(chosenPeriod) ? chosenPeriod : defaultLib);
     const weekStart = gameWeek(nowSec);
     const deadlineTime = Number(custom?.deadlineTime) > nowSec
       ? Number(custom.deadlineTime)
       : (weekStart + 7 * DAY_SECONDS);
-    const actId = Number(custom?.actId ?? 0) || 0;
+    const actId = Number.isSafeInteger(Number(custom?.actId)) && Number(custom.actId) > 0
+      ? Number(custom.actId)
+      : 0;
     const cycleKey = Number(custom?.cycleKey) > 0 ? Number(custom.cycleKey) : weekStart;
-    return { period: chosenPeriod, deadlineTime, actId, cycleKey, configuredPeriods };
+    return { inactive: false, period: chosenPeriod, itemLib: chosenItemLib, deadlineTime, actId, cycleKey, configuredLibs };
   }
 
   function cycleKeyForShop(shopId, nowSec = currentSeconds()) {
@@ -295,8 +303,10 @@ export function createShopService({
     if (resolved <= 0) return [];
     const rows = catalogue.get(resolved) ?? [];
     const periodState = resolveShopPeriod(resolved, nowSec);
-    if (!periodState || periodState.configuredPeriods.length <= 1) return rows;
-    const filtered = rows.filter(row => itemPeriodOf(row.tid) === periodState.period);
+    if (!periodState) return rows;
+    if (periodState.inactive) return [];
+    if (periodState.configuredLibs.length <= 1) return rows;
+    const filtered = rows.filter(row => itemLibOf(row.tid) === periodState.itemLib);
     return filtered.length ? filtered : rows;
   }
 
@@ -493,11 +503,13 @@ export function createShopService({
     }
     const periodState = resolveShopPeriod(shopId, nowSec);
     if (periodState) {
-      return codec.pack('pb_shop_period', {
+      if (periodState.inactive) return Buffer.alloc(0);
+      const periodPayload = {
         period: periodState.period,
-        deadline_time: String(periodState.deadlineTime),
-        act_id: String(periodState.actId)
-      });
+        deadline_time: String(periodState.deadlineTime)
+      };
+      if (periodState.actId > 0) periodPayload.act_id = String(periodState.actId);
+      return codec.pack('pb_shop_period', periodPayload);
     }
     if (!auto) return Buffer.alloc(0);
     const day = dayKey(nowSec);
@@ -514,6 +526,10 @@ export function createShopService({
   function shopInfo(shopId, db = null) {
     const id = Number(shopId);
     const nowSec = currentSeconds();
+    const periodState = resolveShopPeriod(id, nowSec);
+    if (periodState?.inactive) {
+      return { id, version: versionOf(id), items_groups: [] };
+    }
     const cycleKey = cycleKeyForShop(id, nowSec);
     const run = database => {
       ensureManualRefreshState(id, database, nowSec);

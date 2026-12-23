@@ -672,6 +672,7 @@ export function createLocalGame({
   // closed-activity checks and recharge flags use the same live state.
   const groupBuyAct=createGroupBuyActService({store,codec,tables,groupBuyTables:readGroupBuyActTables(),calendar,now:clock,logger});
   const buySkinAct=createBuySkinActService({store,codec,tables,calendar,now:clock,logger});
+  const destinyPveTables = readDestinyPveTables();
   const shop = createShopService({
     store,
     codec,
@@ -682,9 +683,11 @@ export function createLocalGame({
     periodResolver: (shopId, nowSec) => {
       if (Number(shopId) === 534) {
         const period = corridorWindow(nowSec, calendar.serverOpenedAt);
-        if (period) {
-          return { period: 1, deadlineTime: period.end, actId: period.id, cycleKey: period.start };
-        }
+        if (!period) return { inactive: true };
+        const version = Number(tables.Activity?.get?.(Number(period.id))?.version ?? 4) || 4;
+        const shopLib = Number(destinyPveTables.acts?.get?.(version)?.shop_lib ?? 5340001);
+        const itemLib = shopLib >= 5340000 ? (shopLib % 10000) : 1;
+        return { period: version, itemLib, deadlineTime: period.end, actId: 0, cycleKey: period.start };
       }
       return null;
     }
@@ -1057,7 +1060,7 @@ export function createLocalGame({
   const scarletTrial = createScarletTrialService({ store, codec, tables: readScarletTrialTables(), gameTables: tables, logger, now: clock });
   const campTower = createCampTowerService({ store, codec, tables: readCampTowerTables(), gameTables: tables, logger, now: clock });
   const destinyPve = createDestinyPveService({
-    store, codec, tables: readDestinyPveTables(), logger, now: clock,
+    store, codec, tables: destinyPveTables, logger, now: clock,
     serverOpenedAt: calendar.serverOpenedAt
   });
   // BATTLE-TRIPLEMATCHFIGHT (115001-115006), BATTLE-TRIMATCHTOWER
@@ -1601,6 +1604,25 @@ export function createLocalGame({
       logger({ event: 'recharge_rebate_reset_login_hidden', ...removal });
     }
     const corridor = destinyPve.synchronizeLogin(activity, loginSeconds);
+    const existingShopModule = modules.get(14);
+    const rawShopSlots = Array.isArray(existingShopModule)
+      ? existingShopModule
+      : (Array.isArray(existingShopModule?.value) ? existingShopModule.value : null);
+    if (rawShopSlots && rawShopSlots.length >= 1) {
+      const quickSlot = rawShopSlots[0];
+      const keptShopSlots = rawShopSlots.slice(1).filter(slot => {
+        try {
+          const bytes = slot instanceof E.OtpErlangBinary ? slot.value : rawBinary(slot);
+          return Number(unpack('pb_shop_info', bytes)?.id) !== 534;
+        } catch {
+          return true;
+        }
+      });
+      if (corridor) {
+        keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(534))));
+      }
+      modules.set(14, new E.OtpErlangList([quickSlot, ...keptShopSlots], false));
+    }
     const afterActivityIds = new Set([
       ...(activity.act_list ?? []).map(entry => Number(entry.state_data?.act_id)),
       ...(activity.act_parallel_list ?? []).flatMap(group => (group.states_data ?? []).map(entry => Number(entry.act_id)))
@@ -1722,8 +1744,11 @@ export function createLocalGame({
     const activeCrossTypes = new Set([1, 2]);
     for (const actId of [...afterActivityIds, ...(actFrameNormalization?.activityIds ?? [])]) {
       const frame = tables.ActFrameAct?.get?.(Number(actId));
-      const crossType = frame ? Number(tables.ActFrameType?.get?.(Number(frame.type))?.cross_type ?? 0) : 0;
-      if (Number.isSafeInteger(crossType) && crossType > 0) activeCrossTypes.add(crossType);
+      const frameCrossType = frame ? Number(tables.ActFrameType?.get?.(Number(frame.type))?.cross_type ?? 0) : 0;
+      if (Number.isSafeInteger(frameCrossType) && frameCrossType > 0) activeCrossTypes.add(frameCrossType);
+      const act = tables.Activity?.get?.(Number(actId));
+      const actCrossType = act ? Number(tables.ActivityFunc?.get?.(Number(act.func))?.cross_type ?? 0) : 0;
+      if (Number.isSafeInteger(actCrossType) && actCrossType > 0) activeCrossTypes.add(actCrossType);
     }
     modules.set(63, binary(pack('pb_cross_login', {
       cross_infos: [...activeCrossTypes].sort((left, right) => left - right).map(crossType =>

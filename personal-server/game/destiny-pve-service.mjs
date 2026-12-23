@@ -18,6 +18,7 @@ const fightTables = { Fight: byTid(rowsOf(source, 'Fight')), Team: byTid(rowsOf(
 const cycleIds = [181028, 181029, 181030];
 const isCorridor = id => Number(id) >= 181001 && Number(id) <= 181030;
 const DESTINY_PVE_LINEUP_TYPE = 159;
+const DESTINY_PVE_REQUIRED_TEAMS = 3;
 
 export function corridorWindow(seconds, openedAt) {
   const last = readGameTables().Activity.get(181030);
@@ -88,11 +89,30 @@ export function createDestinyPveService({
     const period = windowAt(seconds);
     if (!period) return false;
     return store.transaction(model => {
+      const heroList = (Array.isArray(model.heroInfo?.hero_list) ? model.heroInfo.hero_list : [])
+        .filter(hero => Number(hero?.tid) > 0 && Number(hero?.tid) < 9000000);
+      const ownedByUid = new Map(heroList.map(hero => [String(hero.uid), hero]));
+      if (ownedByUid.size < DESTINY_PVE_REQUIRED_TEAMS) return false;
+
       const lineups = Array.isArray(model.playLineups) ? model.playLineups : [];
       const existing = lineups.find(row => Number(row?.type) === DESTINY_PVE_LINEUP_TYPE);
-      if (existing && (existing.team_list ?? []).some(team => (team?.fighter_list ?? []).length > 0)) {
-        return false;
-      }
+      const isCompleteThreeTeam = (() => {
+        const teams = Array.isArray(existing?.team_list) ? existing.team_list : [];
+        const seen = new Set();
+        for (let teamId = 1; teamId <= DESTINY_PVE_REQUIRED_TEAMS; teamId += 1) {
+          const team = teams.find(entry => Number(entry?.team_id) === teamId);
+          const fighters = Array.isArray(team?.fighter_list) ? team.fighter_list : [];
+          if (!fighters.length) return false;
+          for (const fighter of fighters) {
+            const uid = String(fighter?.hero_id ?? '');
+            if (!ownedByUid.has(uid) || seen.has(uid)) return false;
+            seen.add(uid);
+          }
+        }
+        return true;
+      })();
+      if (isCompleteThreeTeam) return false;
+
       const curIndex = Number(model.lineups?.cur_pre_index ?? 1) || 1;
       const preset = (model.lineups?.pre_lineups ?? []).find(entry => Number(entry?.index) === curIndex)
         ?? model.lineups?.pre_lineups?.[0]
@@ -102,15 +122,147 @@ export function createDestinyPveService({
         ? preset.lineup
         : (mainTeam?.fighter_list?.length ? mainTeam : null);
       if (!sourceTeam) return false;
-      const team1 = structuredClone(sourceTeam);
-      team1.team_id = 1;
+
+      const validCells = new Set(
+        (model.heroInfo?.cell_list ?? []).map(cell => Number(cell?.index)).filter(idx => Number.isSafeInteger(idx) && idx > 0)
+      );
+      const slotTemplates = [];
+      const usedTemplateLocs = new Set();
+      const usedTemplateCells = new Set();
+      for (const fighter of sourceTeam.fighter_list ?? []) {
+        const loc = Number(fighter?.loc);
+        const idx = Number(fighter?.index);
+        if (
+          loc >= 1 && loc <= 6 && !usedTemplateLocs.has(loc)
+          && (!validCells.size || validCells.has(idx))
+          && !usedTemplateCells.has(idx)
+        ) {
+          const cellIndex = idx || loc;
+          usedTemplateLocs.add(loc);
+          usedTemplateCells.add(cellIndex);
+          slotTemplates.push({
+            loc,
+            index: cellIndex,
+            equip_ids: Array.isArray(fighter?.equip_ids) && fighter.equip_ids.length
+              ? [...fighter.equip_ids]
+              : [1, 2, 3, 4].map(offset => (cellIndex - 1) * 4 + offset)
+          });
+        }
+      }
+      for (const idx of validCells) {
+        if (slotTemplates.length >= 6 || usedTemplateCells.has(idx)) continue;
+        let loc = 1;
+        while (loc <= 6 && usedTemplateLocs.has(loc)) loc += 1;
+        if (loc > 6) break;
+        usedTemplateLocs.add(loc);
+        usedTemplateCells.add(idx);
+        slotTemplates.push({
+          loc,
+          index: idx,
+          equip_ids: [1, 2, 3, 4].map(offset => (idx - 1) * 4 + offset)
+        });
+      }
+      if (!slotTemplates.length) {
+        for (let i = 1; i <= 6; i += 1) {
+          slotTemplates.push({ loc: i, index: i, equip_ids: [1, 2, 3, 4].map(offset => (i - 1) * 4 + offset) });
+        }
+      }
+
+      const rankedHeroes = [...heroList].sort((a, b) =>
+        (Number(b?.level ?? 1) - Number(a?.level ?? 1))
+        || (Number(b?.star ?? 0) - Number(a?.star ?? 0))
+        || (Number(b?.quality ?? 0) - Number(a?.quality ?? 0))
+        || (Number(b?.breakthrough_level ?? 0) - Number(a?.breakthrough_level ?? 0))
+        || (Number(b?.uid ?? 0) - Number(a?.uid ?? 0))
+      );
+
+      const multiTwoTeam = lineups.find(row => Number(row?.type) === 103)?.team_list ?? [];
+      const usedHeroIds = new Set();
+      const builtTeams = [];
+
+      for (let teamId = 1; teamId <= DESTINY_PVE_REQUIRED_TEAMS; teamId += 1) {
+        const reserveForLater = DESTINY_PVE_REQUIRED_TEAMS - teamId;
+        const maxFighters = Math.max(1, Math.min(slotTemplates.length, ownedByUid.size - usedHeroIds.size - reserveForLater));
+        const existingTeam = (existing?.team_list ?? []).find(entry => Number(entry?.team_id) === teamId);
+        const fallbackCandidate = teamId === 1
+          ? sourceTeam
+          : (teamId === 2 ? multiTwoTeam.find(entry => Number(entry?.team_id) === 2) ?? null : null);
+        const candidate = (existingTeam?.fighter_list?.length ? existingTeam : fallbackCandidate) ?? null;
+
+        const fighters = [];
+        const teamLocs = new Set();
+        const teamCells = new Set();
+        if (candidate?.fighter_list?.length) {
+          for (const rawFighter of candidate.fighter_list) {
+            if (fighters.length >= maxFighters) break;
+            const uid = String(rawFighter?.hero_id ?? '');
+            const loc = Number(rawFighter?.loc);
+            const idx = Number(rawFighter?.index);
+            if (!ownedByUid.has(uid) || usedHeroIds.has(uid)) continue;
+            if (!(loc >= 1 && loc <= 6) || teamLocs.has(loc)) continue;
+            if ((validCells.size && !validCells.has(idx)) || teamCells.has(idx)) continue;
+            usedHeroIds.add(uid);
+            teamLocs.add(loc);
+            teamCells.add(idx);
+            const cloned = structuredClone(rawFighter);
+            if (teamId !== 1) delete cloned.fetter_tid;
+            fighters.push(cloned);
+          }
+        }
+
+        for (const template of slotTemplates) {
+          if (fighters.length >= maxFighters) break;
+          if (teamLocs.has(template.loc) || teamCells.has(template.index)) continue;
+          const pick = rankedHeroes.find(hero => !usedHeroIds.has(String(hero.uid)));
+          if (!pick) break;
+          const uid = String(pick.uid);
+          usedHeroIds.add(uid);
+          teamLocs.add(template.loc);
+          teamCells.add(template.index);
+          fighters.push({
+            equip_ids: [...template.equip_ids],
+            relic_ids: ['0', '0', '0', '0'],
+            loc: template.loc,
+            index: template.index,
+            hero_id: uid
+          });
+        }
+
+        if (!fighters.length) return false;
+        const teamHeroTids = new Set(fighters.map(f => Number(ownedByUid.get(String(f.hero_id))?.tid ?? 0)));
+        for (const fighter of fighters) {
+          if (fighter.fetter_tid && teamHeroTids.has(Number(fighter.fetter_tid))) {
+            delete fighter.fetter_tid;
+          }
+        }
+
+        const baseShell = teamId === 1 && candidate
+          ? structuredClone(candidate)
+          : {
+              artifact_list: [],
+              lease_fighter_list: [],
+              pet_list: [],
+              elves_list: [],
+              lease_pet: [],
+              lease_elves: [],
+              lease_artifact: []
+            };
+        baseShell.team_id = teamId;
+        baseShell.fighter_list = fighters;
+        builtTeams.push(baseShell);
+      }
+
       if (existing) {
-        existing.team_list = [team1];
+        existing.team_list = builtTeams;
       } else {
-        lineups.push({ type: DESTINY_PVE_LINEUP_TYPE, team_list: [team1], custom_attr: [] });
+        lineups.push({ type: DESTINY_PVE_LINEUP_TYPE, team_list: builtTeams, custom_attr: [] });
         model.playLineups = lineups;
       }
-      log({ event: 'destiny_pve_lineup_seeded', type: DESTINY_PVE_LINEUP_TYPE, fighters: team1.fighter_list.length });
+      log({
+        event: 'destiny_pve_lineup_seeded',
+        type: DESTINY_PVE_LINEUP_TYPE,
+        teams: builtTeams.map(team => ({ teamId: team.team_id, fighters: team.fighter_list.length }))
+      });
       return true;
     });
   }

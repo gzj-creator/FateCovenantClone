@@ -1,8 +1,8 @@
-# DV1 / DP3 / SH2：星钻矿脉界面占位符与战令提示、命运回廊缺初始阵容与布阵无响应、命运回廊商店 534 空白修复
+# DV1 / DP3 / DP4 / SH2 / SH3：星钻矿脉界面占位符与战令提示、命运回廊三队初始阵容与布阵无响应、命运回廊商店 534 周期版本号匹配修复
 
-- **编号**：DV1 / DP3 / SH2
+- **编号**：DV1 / DP3 / DP4 / SH2 / SH3
 - **日期**：2026-12-23
-- **状态**：组件测试、临时 TCP、`check:command-dispatch` 及命运一服部署通过；APK 真机待用户重登验收（回廊主界面布阵按钮另需更新含 `TreasureCfg[30].end_time=0` 补丁的候选 APK）
+- **状态**：组件测试、临时 TCP、`check:command-dispatch` 及命运一服部署验证通过；APK 真机待用户重登验收
 
 ## 复发复盘（关联 CO1：登录模块 63 单服跨服组）
 
@@ -58,4 +58,56 @@
   - 既有 `minigame-act-service`、`camp-tower-destiny-pve-service`（含 300 层全通）、`guild-activity-service`、`item-shop-service`、`dup-hero-rank-shop-actshop`、`cross-login-funopen-1066` 全部通过。
   - `npm --prefix personal-server run check:command-dispatch` 通过（`unrouted: 0`）。
 - **部署**：连同 `5523219`（`GE2/DP2`）一并先推送 `origin/main` 再备份并发布至命运一服（保留线上独有钩子与技能扩展文件）。
-- **APK 真机**：待用户重新登录命运一服验收；命运回廊主界面“布阵”按钮完整交互另需安装已生成的 `ge-dp-20261223` 离线候选 APK（修复客户端本地表 `TreasureCfg[30].end_time`）。
+- **APK 真机**：2026-12-23 21:48 用户重登命运一服实测反馈：星钻矿脉已恢复，但**命运回廊点“开始挑战”仍提示“没有阵容数据，请先布阵”（点“布阵”仍无响应）**，且**命运回廊商店 `534` 仍为空**，触发下方 `DP4 / SH3` 复发复盘。
+
+---
+
+## DP4 / SH3 复发复盘（2026-12-23 21:55：三队完整非重阵容、`ShopPeriod.period = Activity.version` 与模块 14 / 63 同步）
+
+### 1. 复发线上证据与官方抓包对照
+
+- **命运一服实时日志 `/data/game/realms/1/data/events.jsonl`（`13:42:15Z`–`13:48:38Z`，连接 `1962eb6d-17a7-41a4-bb80-3861e9629053`，角色 `100001`）与只读库核对**：
+  - `13:42:15Z` 登录时 `destinyPve.ensureLoginState` 已执行，库内 `play_lineups(role_id=100001, lineup_type=159)` 与模块 `9` 均写入了 `type=159`，但**只有 `team_id=1` 单队（6 人）**，缺少 `team_id=2` 与 `team_id=3`（对比该角色通过客户端真实保存的双队玩法 `lineup_type=103` 同时含 `team_id=1` 与 `team_id=2` 各 6 名不重复英雄）。`13:48:32Z` 用户发 `104702` 进入回廊后点击“开始挑战”，客户端本地直接拦截报“没有阵容数据，请先布阵”，未发出 `104701` 或 `201`。
+  - `13:48:38.175Z` 用户点击回廊商店打开 `ShopMainForm`（`group=103, shop_id=534`），因登录模块 `14`（`ShopMgr`）未预载 `534`，客户端同一帧内触发 4 次缓存未命中 `1202 [534]`（`seq 39, 40, 42, 43`，`queueMs` 依次为 `0.09 / 11.86 / 20.85 / 29.69ms`）；服务端回包 `162` 字节（`pb_shop_period { period: 1, deadline_time: 1798423200, act_id: 181028 }`），客户端收到后货架仍渲染为空。
+- **官方原服抓包铁证 `personal-server/fixtures/login-modules.seed.json` 模块 `14`（`ShopMgr`）槽 `7..13` 与模块 `92` 对照**：
+  - 槽 7 `Shop 502`：商品 `5020501001`（第 4–5 位库号 `05`），`pb_shop_period = { period: 33, deadline_time: '1792962000' }` ↔ 模块 92 运行活动 `102033`（`func=102, version=33`）；
+  - 槽 9 `Shop 504`：商品 `5042305001`（库号 `23`，对应 `NewHeroExclusiveShopVersion[73].shop=5040023`），`pb_shop_period = { period: 73, deadline_time: '1792962000' }` ↔ 运行活动 `77066`（`func=77, version=73`）；
+  - 槽 10 `Shop 507`：商品 `5070121001..`（库号 `01`），`pb_shop_period = { period: 28, deadline_time: '1792962000' }` ↔ 运行活动 `83028`（`func=83, version=28`）；
+  - 槽 11 `Shop 510`：商品 `5100205001..`（库号 `02`，对应 `ElvesExclusiveShop[22].shop=5100002`），`pb_shop_period = { period: 22, deadline_time: '1792962000' }` ↔ 运行活动 `99022`（`func=99, version=22`）；
+  - 全部 7 个官方 `ShopPeriod` 实例中，`act_id` 均为 `0`（proto3 省略 tag 3）。
+
+### 2. 上一条记录（`DP3 / SH2`）为什么没拦住
+
+1. **`SH2` 未解码核对 `login-modules.seed.json` 模块 `14` 的真实官方 `ShopPeriod` 样本，混淆了“货架商品库号 `itemLib`”与“周期号 `pb_shop_period.period`”**：
+   - `ShopTable.Main[17]`（`shop_id=534`）与 `Main[16]`（`shop_id=514`）是全表仅有的两行 `ShopPeriod` 主商城页签，且均显式配置了 `get_extra_func = DestinyPveActMgr.GetVersion` / `StockUpActMgr.GetVersion`。当 `181028` 运行时，`DestinyPveActMgr.GetVersion()` 返回 `Activity[181028].version = 4`，客户端 `ShopMainForm` 以 `extra = 4` 在 `Shop 534` 的 `items_groups` 中查找 `pb_shop_period.period == 4` 的分组。
+   - 商品 `tid` 第 4–5 位（`53401xx001` 的 `01`）并非 `pb_shop_period.period`，而是服务端选货用的 `DestinyPveTable.Act[4].shop_lib % 10000`（`5340001 % 10000 = 1`）。`SH2` 不仅在 `gateway.mjs` 误传了 `period: 1, actId: 181028`，还在 `shop-service.mjs` 用 `configuredPeriods.includes(Number(custom.period))` 把 `period` 强行钳制在商品 `tid` 第 4–5 位集合 `[1]` 内，且未在登录模块 `14` 预载运行中的 `Shop 534`。
+2. **`DP3` 忽略了 `LineupTable.Type[159]` 的 `fight_team_count = 3` 三队硬门槛**：
+   - `LineupTable.Type[159]` 配置为 `team_count = 3, fight_team_count = 3, edit_lineup_type = 2, same_with_pre = false, need_copy_when_empty = false`，且 `DestinyPveFightTable` 全 300 层 `def_team` 均为 3 支守军。客户端开战前校验 `1..3` 三队全部非空且英雄跨队不重复；`DP3` 只种子化了 `team_id = 1` 单队，测试也只断言了 `team_list[0]` 非空，导致线上 `team_id = 2/3` 为空继续触发“没有阵容数据，请先布阵”。
+3. **`DV1` 模块 `63` 跨服组扫描漏掉了 `ActivityTable.Func.cross_type`**：
+   - `096f2a7` 只扫描了 `ActFrameAct -> ActFrameType.cross_type`，漏掉了传统活动 `Activity -> ActivityFunc.cross_type`（命运回廊 `181028` 对应 `ActivityFunc[181].cross_type = 11` 战区跨服组 `1100001`）。
+4. **客户端主界面“布阵”按钮无响应的物理边界说明**：
+   - 手机已安装的旧 APK（`2026-12-05` 包）内嵌字节码表 `DestinyPveTable.data.lua` 中 `TreasureCfg[30].end_time = 1797181200`（`2026-12-14 01:00`），`2026-12-14` 之后打开 `DestinyPveActMainForm` 会在原型 21 索引空 `show_treasure` 抛 Lua 异常，中断主界面“布阵”按钮绑定；该本地表固化在 APK 内，无法通过服务端回包热改。但 `DestinyPveFightTable` 配置 `skip_lineup = false`，只要服务端补齐合法的 3 队非重 `type = 159` 阵容，旧 APK 点击“开始挑战”即可通过校验直接进入备战/三队战斗（若需回廊主界面“布阵”按钮本身及顶部秘宝预览恢复，仍需覆盖安装 `ge-dp-20261223` 候选 APK）。
+
+### 3. `DP4 / SH3` 修复与防复发措施
+
+- **先补防复发测试**（`personal-server/test/diamond-vein-corridor-shop-period.test.mjs`）：
+  1. 锁定 `Shop 534` 的 `pb_shop_period` 为 `{ period: 4, deadline_time: String(period.end) }`（`period` 等于 `Activity[period.id].version = 4`、`act_id` 为 `0`/省略，同时商品由 `itemLib = 5340001 % 10000 = 1` 选出全部 16 件 `5340101001..5340116001`），并新增 `Shop 504`（`period = 73, itemLib = 23`）对照官方模块 `14` 槽 `9` 抓包断言 `period` 不被 `itemLib` 错误钳制。
+  2. 锁定 `909103` 登录模块 `14`（`ShopMgr`）在回廊开放期自动预载 `Shop 534`（`period = 4`、16 件商品与持久化已购次数），且模块 `63` 同时包含 `700001`（`ActFrame` `1051013` `cross_type=7`）与 `1100001`（`Activity` `181028` `ActivityFunc[181].cross_type=11`）。
+  3. 锁定 `destinyPve.ensureLoginState` 在角色拥有 `>= 3` 名英雄时不仅为缺 `type = 159` 的账号生成完整 `team_id = 1, 2, 3` 三支跨队无重复英雄队伍，还能**幂等升级 `096f2a7` 遗留的仅含 `team_id = 1` 的残缺存档**（如线上 52 英雄角色自动补齐 3 队 × 6 人共 18 名不重复主力，优先复用 `type = 103` 第 2 队配置，且绝不覆盖已完整的 3 队手动阵容），并经真实 TCP `201 -> 207` 跑通 3 队回廊战斗结算。
+- **服务端代码修复**：
+  - `personal-server/game/shop-service.mjs`：拆分 `pb_shop_period.period`（活动 `version` / 周期 ID）与货架商品库号 `itemLib`（`floor((tid % 1e7) / 1e5)`），移除对 `custom.period` 的错误库号钳制；当 `actId === 0` 时不写非零 `act_id`，严格对齐官方模块 `14` 编码；当 `periodResolver` 标记活动未开放（`inactive: true`）时返回空 `items_groups: []`。
+  - `personal-server/game/destiny-pve-service.mjs`：重写 `ensureLoginState(seconds)`，对缺失或有效非空队数 `< 3`（或跨队重复/含不存在英雄）的 `type = 159` 存档，按角色预设/主队、已有双队阵容（如 `type = 103`）及剩余高练度英雄自动补齐 `team_id = 1, 2, 3` 三支无重复英雄队伍（英雄总数 `3..7` 时动态预留名额确保 3 队均非空，`>= 18` 时满编 3×6）。
+  - `personal-server/game/gateway.mjs`：
+    - `createShopService` 的 `periodResolver(534)` 按 `corridorWindow` 读取 `Activity.get(period.id).version`（`4`）与 `DestinyPveTable.Act.get(version).shop_lib`（`5340001 -> itemLib = 1`），未开放时返回 `{ inactive: true }`；
+    - 登录模块 `14` 在回廊开放期注入/更新 `Shop 534` 的 `pb_shop_info`（未开放时剔除）；
+    - 登录模块 `63` 同时汇总 `ActFrameAct -> ActFrameType.cross_type` 与 `Activity -> ActivityFunc.cross_type`（补齐 `181028` 战区 `1100001`）。
+
+### 4. `DP4 / SH3` 验证等级与未验证项
+
+- **已通过验证**：
+  - 组件与真实临时 TCP 测试（`test/diamond-vein-corridor-shop-period.test.mjs` 2/2）：覆盖 `Shop 534`（`period=4, itemLib=1`）与 `Shop 504`（`period=73, itemLib=23`）、模块 `14` 预载、模块 `63` `700001 + 1100001`、`type=159` 单队残缺存档升级为 3×6 跨队无重复阵容，以及 `201 -> 207` 三队回廊战斗结算。
+  - 关联回归测试套（86/86）：`account-isolation`、`camp-tower-destiny-pve-service`、`cross-login-funopen-1066`、`dup-hero-rank-shop-actshop`、`item-shop-service`、`minigame-act-service` 全部通过。
+  - 命令派发审计：`npm run audit:command-dispatch && npm run check:command-dispatch` 零未路由（`1407/1407`）。
+  - 线上命运一服部署前副本演练与部署后健康检查：在线一致性备份、角色 `100001` 真实存档副本登录演练（`type=159` 升级 `[6,6,6]`、模块 `14` 预载 `Shop 534 period=4`、模块 `63` 含 `1100001`）、服务五端口（`18883` 仅回环）、`NRestarts=0` 与 SQLite `quick_check=ok`。
+- **待用户验收 / 边界说明**：
+  - APK 真机需用户**完全重登（触发 `909103`）**后验收命运回廊“开始挑战”与命运回廊商店商品展示；旧 APK 回廊主界面“布阵”按钮本身受本地固化 `DestinyPveTable.data.lua` 影响，如需主界面直接点击“布阵”需安装离线候选包 `ge-dp-20261223`。
