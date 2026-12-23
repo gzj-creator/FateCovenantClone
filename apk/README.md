@@ -2,6 +2,16 @@
 
 2026-11-07 用户最终规则：**APK 只放在本目录，不进入 Git 历史，也不通过 Git LFS 提交**。每次修改前先保留上一版的独立备份并校验大小、SHA256，验收后再保存新版本。保留至少上一版，不覆盖唯一备份，不自动删除旧备份。只提交说明文档和代码；签名材料、密码和设备数据备份仍仅本地保存。
 
+## 2026-12-23 命运回廊离线候选
+
+| 项目 | 记录 |
+| --- | --- |
+| 原包与独立备份 | `private-http-20261205-voucher.local-only.data/com.jzyx.ps.signed.apk`、`release/com.jzyx.ps.before-ge-dp-20261223.apk`，均为 4,263,390,929 字节，SHA256 `3a9014a7272736ef6d3631effd7813fa9efc078cb4b9a7846ffe7670f014aa59` |
+| 候选 | `ge-dp-20261223.local-only.data/com.jzyx.ps.signed.apk`，4,263,390,929 字节，SHA256 `63f2d637f32fe93e8017228b6de1ce3b8c64870079ed620c90a594b6df48a6f4` |
+| 身份 | `com.jzyx.ps` 1.55.090365，versionCode 362155。原隔离证书签名，v1/v2/v3 与 16 KB 对齐通过 |
+| 内容 | 双 ABI `DestinyPveTable.data.lua` 的 `TreasureCfg[30].end_time` 设为 0，继续展示 141417，同步 `assets/update.txt` 两行 |
+| 验收与前置 | [GE2 / DP2 离线证据](../agent/workflow/fixes/explore-corridor-entry-20261223.md)。需要 `SubDownloadFinish=1`，升级后缓存优先级及设备表现待验收。仅本地保存候选，未安装。 |
+
 ## 当前快照
 
 | 项目 | 值 |

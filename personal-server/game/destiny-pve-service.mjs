@@ -6,6 +6,7 @@ import { requestedTeamIndices, simulateMultiTeamEncounter } from './mission-figh
 import { serverDayNumber } from './activity-calendar.mjs';
 import { wrapEtfBinary } from './etf-binary.mjs';
 import { grantResources } from './resources.mjs';
+import { activityFightResponse } from './activity-fight-response.mjs';
 import {
   CODE_INVALID, CODE_STATE, ensureTables, fail, integer, readActivityState, writeActivityState, unixSeconds
 } from './dungeon-activity-shared.mjs';
@@ -31,12 +32,25 @@ function roleData(state) {
   return { layer: state.layer, fight_count: state.failures, fight_time: state.since, cd_time: state.cooldown };
 }
 
-function layerHistory(db, key) {
-  return db.prepare(`SELECT layer, role_id, power, pass_time, count FROM (
+function layerHistory(db, key, codec) {
+  const rows = db.prepare(`SELECT layer, role_id, power, pass_time, count, snapshot FROM (
     SELECT *, count(*) OVER (PARTITION BY layer) AS count,
-      row_number() OVER (PARTITION BY layer ORDER BY pass_time,role_id) AS place
+      row_number() OVER (PARTITION BY layer ORDER BY pass_time,rowid) AS place
     FROM destiny_pve_pass WHERE period=?
   ) WHERE place=1 ORDER BY layer`).all(key);
+  return rows.map(({ snapshot, ...row }) => {
+    const lineup = snapshot ? codec.unpack('pb_destiny_pve_layer_info', snapshot) : { lineup_list: [{ team_list: [] }] };
+    return { ...row, ...lineup, update_time: row.pass_time };
+  });
+}
+
+function lineupSnapshot(model, codec, type) {
+  const saved = model.playLineups.find(row => Number(row.type) === type);
+  const lineup = saved?.team_list?.length ? saved : model.playLineups.find(row => Number(row.type) === 1);
+  const ids = new Set(lineup.team_list.flatMap(team => team.fighter_list.map(fighter => String(fighter.hero_id))));
+  return codec.pack('pb_destiny_pve_layer_info', {
+    lineup_list: [lineup], hero_list: model.heroInfo.hero_list.filter(hero => ids.has(String(hero.uid)))
+  });
 }
 
 export function createDestinyPveService({
@@ -56,6 +70,9 @@ export function createDestinyPveService({
     db.exec(`CREATE TABLE IF NOT EXISTS destiny_pve_pass (
       period TEXT NOT NULL, layer INTEGER NOT NULL, role_id INTEGER NOT NULL,
       pass_time INTEGER NOT NULL, power INTEGER NOT NULL, PRIMARY KEY(period,layer,role_id))`);
+    if (!db.prepare('PRAGMA table_info(destiny_pve_pass)').all().some(column => column.name === 'snapshot')) {
+      db.exec('ALTER TABLE destiny_pve_pass ADD COLUMN snapshot BLOB');
+    }
   });
 
   function progress(db, roleId, period, seconds) {
@@ -97,7 +114,7 @@ export function createDestinyPveService({
     });
   }
 
-  async function fight(input) {
+  async function fight(input, request = null) {
     const at = now();
     const seconds = unixSeconds(at);
     const period = windowAt(seconds);
@@ -109,23 +126,26 @@ export function createDestinyPveService({
       const layer = layers.get(state.layer + 1);
       if (!layer) fail(CODE_STATE, 'Destiny PvE final layer cleared');
       const config = fightTables.Fight.get(layer.fight_id);
+      if (request && Number(request.fight_tid) !== config.tid) fail(CODE_STATE, 'Corridor fight does not match the current layer');
       const teamCount = requestedTeamIndices(model, {}, config.lineup).length;
-      const ratio = [0, rules.one_team_ratio, rules.two_team_ratio, rules.three_team_ratio][teamCount];
-      if (!ratio) fail(CODE_STATE, 'Destiny PvE requires one to three teams');
+      const ratios = [rules.one_team_ratio, rules.two_team_ratio, rules.three_team_ratio];
+      if (teamCount < 1 || teamCount > ratios.length) fail(CODE_STATE, 'Destiny PvE requires one to three teams');
       const count = db.prepare('SELECT count(*) AS n FROM destiny_pve_pass WHERE period=? AND layer=?')
         .get(period.key, layer.layer).n;
       const reduction = Math.max(0, ...layer.count_weak_list.filter(([min]) => count >= min).map(([, rate]) => rate));
-      const npcValues = new Map(rules.fight_attr_list.map(([key, value]) => {
-        if (!layer.attr.includes(key) && ![1, 2, 24, 25].includes(key)) return [key, value];
+      // DestinyPveActFightMgr uses the ordinal of each opposing team.
+      const npcTeamValues = ratios.map(ratio => new Map(rules.fight_attr_list.map(([key, value]) => {
+        if (![1, 2, 24, 25].includes(key)) return [key, value];
         const weak = layer.attr.includes(key) ? reduction : 0;
-        return [key, Math.round(value * layer.custom_power_rate * (10000 - weak) / 1e8)];
-      }));
+        const base = Math.floor(value * layer.custom_power_rate * ratio / 1e8);
+        return [key, Math.floor(base * (10000 - weak) / 10000)];
+      })));
       const disabled = tables.press.get(layer.layer_press)?.disable_type ?? [];
       const outcome = simulateMultiTeamEncounter({
         codec, model, mission: { missionId: layer.tid }, request: {}, at, attributeTables: readAttributeTables(),
         encounter: {
           fight: config, fightTables, mission: { fight: config.tid }, tables: readMissionTables(),
-          minimumTeams: 1, inheritRatio: ratio, npcValues, disableArtifact: disabled.includes(1),
+          minimumTeams: 1, npcTeamValues, disableArtifact: disabled.includes(1),
           seedKey: `${period.start}:${layer.layer}:${seconds}`
         }
       });
@@ -134,7 +154,9 @@ export function createDestinyPveService({
       let changes = [];
       if (won) {
         const awards = [...layer.pass_award, ...layer.layer_award].filter(([tid, amount]) => tid > 0 && amount > 0);
-        db.prepare('INSERT INTO destiny_pve_pass VALUES (?,?,?,?,?)').run(period.key, layer.layer, role, seconds, power);
+        db.prepare(`INSERT INTO destiny_pve_pass(period,layer,role_id,pass_time,power,snapshot)
+          VALUES (?,?,?,?,?,?)`).run(period.key, layer.layer, role, seconds, power,
+          count === 0 ? lineupSnapshot(model, codec, config.lineup) : null);
         if (awards.length) changes = grantResources(model, awards, readGameTables()).changes;
         state.layer = layer.layer;
       } else {
@@ -150,8 +172,16 @@ export function createDestinyPveService({
       };
       const data = codec.pack('pb_destiny_pve_fight_rsp', {
         is_win: won, role_info: roleData(state), reports: [report], res: { changes },
-        server_info: { layer_info_list: layerHistory(db, period.key), power }
+        server_info: {
+          layer_info_list: layerHistory(db, period.key, codec), power,
+          npc_attr_list: config.def_team.flatMap((tid, index) => {
+            const team = fightTables.Team.get(tid);
+            const fixed_attr_list = [...npcTeamValues[index]].map(([key, value]) => ({ key, value }));
+            return team.loc.map((loc, i) => ({ team_index: index + 1, loc, npc_tid: team.npc[i], fixed_attr_list }));
+          })
+        }
       });
+      if (request) return activityFightResponse(codec, request, report, data);
       return { data, value: { layer: layer.layer, won, teamCount, activityId: period.id } };
     });
   }
@@ -164,7 +194,7 @@ export function createDestinyPveService({
     const rows = store.inspect(db => {
       ensureTables(db);
       if (period) {
-        const history = layerHistory(db, period.key);
+        const history = layerHistory(db, period.key, codec);
         if (!requested.length) return history;
         const byLayer = new Map(history.map(row => [row.layer, row]));
         return [...new Set(requested)].map(layer => byLayer.get(layer) ?? { layer, count: 0 });
@@ -196,8 +226,8 @@ export function createDestinyPveService({
         layer_info_list: rows.map(entry => ({
           layer: entry.layer,
           count: entry.count,
-          hero_list: [],
-          lineup_list: [],
+          hero_list: entry.hero_list ?? [],
+          lineup_list: entry.lineup_list ?? [],
           update_time: entry.update_time,
           role_id: entry.role_id,
           pass_time: entry.pass_time,

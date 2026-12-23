@@ -268,6 +268,7 @@ export function createSocialCommunityService({
         type: 1
       }));
     const value = { id: String(mapId), role_list: nodes, func_data: explore?.func_data ?? Buffer.alloc(0) };
+    if (explore?.dynamic_node_list) value.dynamic_node_list = explore.dynamic_node_list;
     return { data: codec.pack('pb_realtime_enter_map_back', value), value: { mapId, nodes: nodes.length } };
   }
 

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { once } from 'node:events';
-import { createGameCodec, decodeEtf } from '../protocol/game-codec.mjs';
+import { createGameCodec, decodeEtf, encodeEtfInteger } from '../protocol/game-codec.mjs';
 import { createCampTowerService } from '../game/camp-tower-service.mjs';
 import { createDestinyPveService, corridorWindow } from '../game/destiny-pve-service.mjs';
 import { readCampTowerTables, readDestinyPveTables } from '../config/dungeon-activity-tables.mjs';
@@ -177,7 +177,44 @@ test('corridor win commits rewards and first pass together, encoding failure rol
   assert.equal(response.role_info.layer, '1');
   assert.equal(response.res.changes.length, 3);
   const query = await service.layerInfo({ layer_list: [1] });
-  assert.equal(codec.unpack('pb_destiny_pve_layer_info_rsq', query.data).layer_info_list[0].count, '1');
+  const pass = codec.unpack('pb_destiny_pve_layer_info_rsq', query.data).layer_info_list[0];
+  assert.equal(pass.count, '1');
+  assert.ok(pass.lineup_list[0].team_list[0].fighter_list.length);
+  assert.ok(pass.hero_list.some(h => h.uid === pass.lineup_list[0].team_list[0].fighter_list[0].hero_id));
+});
+
+test('all 300 v4 layers resolve their three defender teams, rewards and first passes', async t => {
+  const serverOpenedAt = 1795208400;
+  const fixture = createGameFixture(t, codec, { serverOpenedAt });
+  const tables = structuredClone(destinyTables);
+  // Isolate the victory path from roster strength. Keep all original teams and rewards.
+  tables.const.fight_attr_list = [[1, 100], [2, 1], [24, 0], [25, 0]];
+  fixture.store.transaction(model => {
+    for (const hero of model.heroInfo.hero_list) {
+      hero.level = 500;
+      hero.star = 10;
+      hero.breakthrough_level = 5;
+    }
+  });
+  let at = 1798000000000;
+  const service = createDestinyPveService({ store: fixture.store, codec, tables, serverOpenedAt, now: () => at });
+  for (let layer = 1; layer <= 300; layer++) {
+    const row = tables.layers.get(400 + layer);
+    const reply = await service.execute(104701, { activity_id: 181028 });
+    const packet = codec.unpack('pb_destiny_pve_fight_rsp', reply.data);
+    assert.equal(Number(packet.role_info.layer), layer, `layer ${layer}`);
+    assert.equal(Number(packet.reports[0].tid), row.fight_id);
+    assert.equal(packet.reports[0].battle_list.length, 3);
+    const hp = [1, 2, 3].map(index => packet.server_info.npc_attr_list
+      .find(npc => npc.team_index === index).fixed_attr_list.find(attr => attr.key === 1).value);
+    assert.deepEqual(hp.map(Number), [10000, 8800, 7500].map(rate => Math.floor(100 * row.custom_power_rate * rate / 1e8)));
+    assert.equal(packet.res.changes.length, row.layer_award.filter(([id]) => id > 0).length);
+    at += 1000;
+  }
+  const all = codec.unpack('pb_destiny_pve_layer_info_rsq', (await service.layerInfo({})).data);
+  assert.equal(all.layer_info_list.length, 300);
+  assert.ok(all.layer_info_list.every(row => Number(row.count) === 1));
+  await assert.rejects(service.fight({ activity_id: 181028 }), /final layer/);
 });
 
 test('a SQLite failure rolls back the camp tower award and an encoding failure the state', async t => {
@@ -208,6 +245,7 @@ test('gateway routes 93602, 93603, 104702 and the renewed 104701 on a temporary 
     capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
     verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
     serverOpenedAt: 1792789200,
+    seedInitialGuild: true,
     now: () => Date.parse('2026-12-23T10:00:00+08:00'),
     random: () => 0
   });
@@ -247,4 +285,35 @@ test('gateway routes 93602, 93603, 104702 and the renewed 104701 on a temporary 
   const valid = await request(104701, 6, codec.pack('pb_destiny_pve_fight_req', { activity_id: 181028 }));
   assert.equal(valid.err, undefined);
   assert.ok(codec.unpack('pb_destiny_pve_fight_rsp', Buffer.from(valid.data, 'base64')).reports[0].battle_list.length);
+  const start = await request(201, 7, codec.pack('pb_fight_request', {
+    fight_tid: 12030001, req: codec.pack('pb_destiny_pve_fight_req', { activity_id: 181028 })
+  }));
+  assert.equal(start.err, undefined);
+  const report = codec.unpack('pb_fight_response', Buffer.from(start.data, 'base64')).report;
+  assert.equal(report.type, 137);
+  const finish = async seq => {
+    const result = await request(207, seq, codec.pack('pb_fight_settlement_request', { fight_type: 137 }));
+    assert.equal(result.err, undefined);
+    return codec.unpack('pb_fight_settlement_response', Buffer.from(result.data, 'base64')).stm;
+  };
+  const stm = await finish(8);
+  assert.deepEqual(await finish(9), stm);
+  const payload = codec.unpack('pb_destiny_pve_fight_rsp', Buffer.from(stm.stm_data, 'base64'));
+  assert.equal(payload.reports[0].id, report.id);
+  assert.equal(Number(payload.role_info.fight_count), 2);
+  const map = await request(75001, 10, codec.pack('pb_realtime_enter_map_req', { map_id: 90000114 }));
+  assert.equal(map.err, undefined);
+  const entry = codec.unpack('pb_realtime_enter_map_back', Buffer.from(map.data, 'base64'));
+  const pre = codec.unpack('pb_guild_explore_enter_pre_back', Buffer.from(entry.func_data, 'base64')).pre_person;
+  const node = pre.monster_list.find(row => row.map_node_id === 30017);
+  const challenge = codec.pack('pb_fight_request', { fight_tid: 8300004, req: encodeEtfInteger(node.map_node_id) });
+  const first = await request(201, 11, challenge);
+  assert.equal(first.err, undefined);
+  assert.equal((await request(201, 12, challenge)).data, first.data);
+  const settle = await request(207, 13, codec.pack('pb_fight_settlement_request', { fight_type: 81 }));
+  assert.equal(settle.err, undefined);
+  const guildStm = codec.unpack('pb_fight_settlement_response', Buffer.from(settle.data, 'base64')).stm;
+  const monster = codec.unpack('pb_guild_explore_atk_monster', Buffer.from(guildStm.stm_data, 'base64'));
+  assert.equal(monster.res.changes.find(row => Number(row.tid) === 100032900).diff_num, '-10');
+  assert.equal(game.store.read().resources.get('100032900').num, '40');
 });

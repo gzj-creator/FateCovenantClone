@@ -215,6 +215,7 @@ import { createScarletTrialService } from './scarlet-trial-service.mjs';
 import { readSoulTrialTables, readScarletTrialTables } from '../config/dungeon-activity-tables.mjs';
 import { createCampTowerService } from './camp-tower-service.mjs';
 import { createDestinyPveService } from './destiny-pve-service.mjs';
+import { exploreFight, isExploreFight } from './guild-explore-map.mjs';
 import { readCampTowerTables, readDestinyPveTables } from '../config/dungeon-activity-tables.mjs';
 import { createTriMatchFightService } from './trimatch-fight-service.mjs';
 import { createTriMatchTowerService } from './trimatch-tower-service.mjs';
@@ -1358,6 +1359,9 @@ export function createLocalGame({
     }
     const loginMilliseconds = clock();
     const loginSeconds = Math.floor(loginMilliseconds / 1000);
+    if (!storedModules.get(146)?.value?.data?.length) {
+      modules.set(146, binary(pack('pb_lineup_hero_server', { day: serverDayNumber(calendar.serverOpenedAt, loginSeconds) })));
+    }
     const loginTime = pack('pb_login_time', { last_login: loginSeconds, last_logout: loginSeconds - 1, day_count: roleLoginDayCount(state.createdAt, loginSeconds), create_time: state.createdAt, online_time: 0 });
     modules.set(1, [binary('local-sqlite-v1'), state.roleId, binary(loginTime), state.serverId, calendar.serverOpenedAt, binary(serverName), binary(''), 0]);
     modules.set(2, binary(Buffer.from(state.rolePb, 'base64')));
@@ -1947,6 +1951,41 @@ export function createLocalGame({
     // The elite stage/boss requests reuse FightCmd 201/207; the elite battle
     // module owns their progress, stamina and rewards. Enemy line-ups are not
     // part of the shipped client data, so the deployment injects them.
+    let activityFight = null;
+    async function routeActivityFight(type, bytes) {
+      if (type === 207 && activityFight) {
+        const { fight_type } = unpackRequest('pb_fight_settlement_request', bytes);
+        if (Number(fight_type) !== activityFight.reportType || String(store.currentRoleId()) !== activityFight.roleId) {
+          throw new GameError(5, 'Activity settlement does not match the battle');
+        }
+        activityFight.awaiting = false;
+        return { data: activityFight.settlement };
+      }
+      if (type === 202 && activityFight) {
+        activityFight.awaiting = false;
+        return { data: Buffer.alloc(0) };
+      }
+      if (type !== 201) return null;
+      if (activityFight?.awaiting && activityFight.roleId === String(store.currentRoleId()) && activityFight.start.equals(bytes)) {
+        return { data: activityFight.data };
+      }
+      const request = unpackRequest('pb_fight_request', bytes);
+      const tid = Number(request.fight_tid);
+      const inner = Buffer.from(request.req ?? '', 'base64');
+      if (tid >= 12030001 && tid <= 12030100) {
+        activityFight = await destinyPve.fight(unpackRequest('pb_destiny_pve_fight_req', inner), request);
+      } else if (isExploreFight(tid)) {
+        const nodeId = await singleIdArgument(inner, 'Invalid exploration node');
+        activityFight = exploreFight(store, codec, request, nodeId, clock(), tables);
+      } else {
+        activityFight = null;
+      }
+      if (activityFight) {
+        activityFight.start = Buffer.from(bytes);
+        activityFight.awaiting = Number(request.stm_type) !== 1;
+      }
+      return activityFight;
+    }
     const fight = createMissionFightService({
       store,
       codec,
@@ -2573,8 +2612,9 @@ export function createLocalGame({
       }
       if (fight.supports(type)) {
         try {
-          const result = await fight.execute(type, request.data);
+          const result = await routeActivityFight(type, request.data) ?? await fight.execute(type, request.data);
           if (result.data.length) send(seq, result.data); else send(seq);
+          publishResultPushes(result.pushes, { kind: 'guild', guildId: result.guildId });
           log({ event: 'fight_handled', type, seq, missionId: result.value?.mission?.mission_id });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;

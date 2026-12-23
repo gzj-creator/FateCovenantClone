@@ -1,5 +1,5 @@
 import { GameError } from './hero-progression.mjs';
-import { exploreAction, exploreState, prePerson } from './guild-explore-map.mjs';
+import { exploreAction, exploreState, prePerson, guildMapData, buildClaims } from './guild-explore-map.mjs';
 import { rawBinary } from '../protocol/game-codec.mjs';
 import { serverDayNumber } from './activity-calendar.mjs';
 import { rawBitBlock } from './bit-block.mjs';
@@ -624,8 +624,8 @@ export function createGuildActivityService({
   }
 
   function explore(model, db, command, input) {
-    if ([89302, 89303, 89304, 89317, 89319, 89320].includes(command)) {
-      return exploreAction(model, db, codec, command, input, clockMilliseconds(), resourceTables);
+    if ([89302, 89303, 89304, 89311, 89317, 89319, 89320, 89321, 89322].includes(command)) {
+      return exploreAction(model, db, codec, command, input, clockMilliseconds(), resourceTables, today());
     }
     const guildId = guildIdFor(model, db);
     const actor = Number(actorOf(model));
@@ -803,17 +803,14 @@ export function createGuildActivityService({
     [83405, 'GuildTrialTable pass award rows are not extracted'],
     [83406, 'GuildTrialTable box award rows are not extracted'],
     [83409, 'GuildTrialTable monster battle configuration is not extracted'],
-    [89301, 'GuildExploreTable box rows are not extracted'],
+    [89301, 'No shared chest placement or claim record for this node'],
     [89307, 'GuildExploreTable minigame configuration is not extracted'],
     [89308, 'GuildExploreTable minigame configuration is not extracted'],
     [89309, 'GuildExploreTable minigame award rows are not extracted'],
-    [89311, 'GuildExploreTable build award rows are not extracted'],
     [89312, 'GuildExploreTable boss configuration is not extracted'],
     [89313, 'GuildExploreTable handbook rows are not extracted'],
     [89314, 'GuildExploreTable handbook award rows are not extracted'],
     [89316, 'GuildExploreTable shop goods are not extracted'],
-    [89321, 'GuildExploreTable wolf event configuration is not extracted'],
-    [89322, 'GuildExploreTable wolf award rows are not extracted'],
     [89324, 'GuildExploreTable boss box rows are not extracted'],
     [89327, 'GuildExploreTable boss instance configuration is not extracted'],
     [89328, 'GuildExploreTable boss sweep rules are not extracted'],
@@ -865,20 +862,20 @@ export function createGuildActivityService({
   // a zero-byte protobuf, which the client treats as nil.
   async function guildLoginModulePayloads() {
     const role = store.state().roleId;
-    const mapState = store.inspect(db => exploreState(db, role));
+    const mapState = store.inspect(db => exploreState(db, role, clockMilliseconds()));
     // These fields are decoded by Core.BitBlock.New(rawBytes), not by the ETF
     // codec. A zero-length protobuf bytes field is omitted and becomes nil in
     // the client, while an ETF-wrapped buffer is interpreted as an invalid bit
     // block. One zero byte is the canonical non-nil empty BitBlock.
     const emptyTaskBits = Buffer.alloc(1);
-    const exploreGuild = codec.pack('pb_guild_explore_guild', {
-      boss: { open_time: '1', end_time: '1' },
-      flush_data: {},
-      stat_data: {},
-      active_data: {}
-    });
+    const loginState = store.state();
+    const guildModule = new Map(loginState.modules.value).get(24);
+    const guildId = guildModule ? Number(codec.unpack('pb_res_guild_login', rawBinary(guildModule)).guildId ?? 0) : 0;
+    const exploreGuild = codec.pack('pb_guild_explore_guild', store.inspect(db => guildMapData(db, guildId)));
     const explorePerson = codec.pack('pb_guild_explore_person', {
       portal_list: mapState.unlocked,
+      build_list: buildClaims(mapState),
+      wolf_count: mapState.wolfCount,
       map_person: { refresh_sec: '1' },
       task_data: {
         person_task: emptyTaskBits,

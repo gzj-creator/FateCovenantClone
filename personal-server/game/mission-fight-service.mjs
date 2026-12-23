@@ -413,7 +413,7 @@ function configuredNpcTeam(config, side, attributeTables) {
   return resolvedTeam.entries.map((entry, index) => {
     const cfg = unitConfig(config.tables, entry.npcTid, FIGHTER_ROLE_NPC);
     if (!cfg.npc) throw new GameError(5, 'Mission NPC configuration missing');
-    const values = config.npcValues ?? entry.values;
+    const values = config.npcTeamValues?.[selectedTeamIndex - 1] ?? entry.values;
     const maxHp = Math.max(1, Number(values.get(ACTOR_ATTR.HP) ?? 1));
     const attack = Math.max(1, Number(values.get(ACTOR_ATTR.ATTACK) ?? 1));
     const defense = defenseChannel({ physicalDefense: values.get(ACTOR_ATTR.PHYSICAL_DEFENSE), magicDefense: values.get(ACTOR_ATTR.MAGIC_DEFENSE) });
@@ -433,7 +433,7 @@ function configuredNpcTeam(config, side, attributeTables) {
       attack, defense, speed: compatibilitySpeed(cfg.hero), initialEnergy: FIGHT_INITIAL_ENERGY,
       ...combatCriticalStats({ critRate: values.get(ACTOR_ATTR.CRIT), critHarm: values.get(ACTOR_ATTR.CRIT_HARM) }),
       ...buildNpcSkillLoadout(abilities),
-      power: config.npcValues ? powerFromStats({
+      power: config.npcTeamValues ? powerFromStats({
         hp: maxHp, attack, physicalDefense: defense, magicDefense: defense
       }, attributeTables) : entry.calculatedPower
     };
@@ -596,15 +596,6 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     }
   }
   const defenders = rawDefenders;
-  if (config.inheritRatio) {
-    for (const unit of attackers) {
-      const scale = value => Math.round(value * config.inheritRatio / 10000);
-      unit.hp = unit.final_hp = unit.max_hp = Math.max(1, scale(unit.max_hp));
-      unit.attack = Math.max(1, scale(unit.attack));
-      unit.defense = scale(unit.defense);
-      unit.power = scale(unit.power);
-    }
-  }
   const fightTid = Number(config.mission.fight ?? 0);
   const seed = battleSeed(config.seedKey ?? mission.missionId, fightTid, model.state.roleId);
   applyLineupFetters(attackers, attributeTables);

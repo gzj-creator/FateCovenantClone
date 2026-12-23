@@ -4,6 +4,8 @@ import { createGameCodec, rawBinary, serializedBinary } from '../protocol/game-c
 import { createGuildActivityService, GUILD_ACTIVITY_COMMANDS as C } from '../game/guild-activity-service.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 import { createSocialCommunityService } from '../game/social-community-service.mjs';
+import { exploreFight } from '../game/guild-explore-map.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 
 const codec = createGameCodec();
 const serverOpenedAt = Date.parse('2026-10-24T05:00:00+08:00') / 1000;
@@ -45,8 +47,13 @@ function setup(t, options = {}) {
 const count = (store, sql, ...args) => Number(store.inspect(db => db.prepare(sql).get(...args).count));
 
 test('90000114 returns the private pre-map, persists pickup and transitions to 90000110', async t => {
-  const { store, service } = setup(t);
+  const { store, service, setNow } = setup(t);
   store.transaction(model => {
+    for (const hero of model.heroInfo.hero_list) {
+      hero.level = 500;
+      hero.star = 10;
+      hero.breakthrough_level = 5;
+    }
     const modules = new Map(model.state.modules.value);
     modules.set(24, serializedBinary(codec.pack('pb_res_guild_login', { guildId: GUILD, guild: { member_list: [{ role_id: ACTOR }] } })));
     model.state.modules.value = [...modules];
@@ -60,17 +67,40 @@ test('90000114 returns the private pre-map, persists pickup and transitions to 9
   const pre = () => enter(90000114, 'pb_guild_explore_enter_pre_back').pre_person;
   assert.throws(() => enter(90000214, 'pb_guild_explore_enter_pre_back'), /membership/);
   assert.equal(pre().monster_list.length, 5);
+  assert.ok(pre().monster_list.every(row => Number(row.snapshot_key.role_id) < 0));
   assert.equal(pre().box_list.length, 8);
   assert.ok(codec.unpack('pb_res_to_client', service.execute(89319, 20018).data).changes.length);
   assert.throws(() => service.execute(89319, 20018), /collected/);
   assert.equal(pre().box_list.length, 7);
+  const battle = (fight_tid, node) => exploreFight(store, codec, { fight_tid, stm_type: 1 }, node, fixedNow, readGameTables());
+  const monster = battle(8300004, 30017);
+  assert.equal(codec.unpack('pb_fight_response', monster.data).stm.result, 1);
+  assert.equal(pre().monster_list.length, 4);
+  assert.throws(() => battle(8300004, 30017), /monster/);
+  assert.equal(store.read().resources.get('100032900').num, '40');
   service.execute(89320);
   const login = codec.unpack('pb_guild_explore_login', (await service.loginModulePayloads()).get(24045));
   assert.equal(codec.unpack('pb_guild_explore_pre_person', Buffer.from(login.explore_pre_person, 'base64')).state, 2);
   const main = enter(90000110, 'pb_guild_explore_enter_map_back');
   assert.equal(main.map_person.box_list.length, 28);
-  service.execute(89302, [60029, 70028]);
+  assert.equal(main.guild_data.build_list.length, 2);
+  assert.ok(main.map_person.monster_list.length);
+  const build = main.guild_data.build_list[0].map_node_id;
+  const claim = () => service.execute(89311, { map_node_id: build, level: 1 });
+  assert.throws(claim, /unavailable/);
+  const upgraded = battle(8300101, build);
+  assert.equal(upgraded.pushes[0].type, 7405);
+  assert.throws(() => battle(8300101, build), /level/);
+  assert.ok(codec.unpack('pb_guild_explore_build_award_back', claim().data).res.changes.length);
+  assert.throws(claim, /unavailable/);
+  assert.equal(battle(8300002, 180033).reportType, 81);
+  assert.equal(service.execute(89302, [60029, 70028]).pushes[0].type, 4101);
   assert.throws(() => service.execute(89302, [60029]), /collected/);
+  assert.equal(service.execute(89321, 60029).pushes[0].type, 7406);
+  assert.throws(() => service.execute(89322, 60029), /unavailable/);
+  setNow(fixedNow + 18000000);
+  assert.ok(codec.unpack('pb_res_to_client', service.execute(89322, 60029).data).changes.length);
+  assert.throws(() => service.execute(89322, 60029), /unavailable/);
 });
 
 test('module 24 guild id scopes red envelope reads, thanks and fetch join', t => {
