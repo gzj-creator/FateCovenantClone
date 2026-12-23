@@ -11,4 +11,6 @@
 
 ## 验证与防复发
 
+`5172fd0` 已推送 `origin/main` 并部署命运一服。备份 `/data/game/realms/1/backups/ge-dp-5172fd0-20261223T032829` 含原文件和 SQLite 在线一致副本。网关逐段应用该提交增量，保留线上独有逻辑。远端语法、网关导入、前置图 PB 和续期冒烟通过。重启 PID 2694328，服务 active，18880/18881/18882/19090 公网监听，18883 仅 127.0.0.1，正式库及副本 integrity_check 均 ok。journal 未见启动错误。events.jsonl 仍有历史活动族结算处理器缺口，抽查近 4 MB 中 862 个 `activity_settle_failed`，涉及 181028 的为 0。
+
 `guild-activity-service.test.mjs` 锁定两图 PB、越权、领取防重、完成态及切换。`camp-tower-destiny-pve-service.test.mjs` 覆盖期界、期号复用、冷却、最后一层、弱化测试敌阵下胜利发奖和编码回滚、真实临时 TCP 登录及 104701。离线检查 48 个 NPC 全部有英雄和技能映射。首次全量发现网关审计摘要过期，重建 `config/command-dispatch-audit.json` 后全量 2524 项通过 2520、跳过 4、失败 0，追加胜利回滚专项后该文件 8/8。日志 `analysis/scratchpad/explore-corridor-final-20261223.local-only.log`。部署须保留线上网关独有的宠物、公会 Boss 和爬塔记录逻辑。APK 真机待验收。
