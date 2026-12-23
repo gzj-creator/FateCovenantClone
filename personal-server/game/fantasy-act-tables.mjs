@@ -190,6 +190,8 @@ export function buildFantasyActTables({ activity, fantasy, miniGame, demigod }) 
   };
 }
 
+let defaultFantasyActCache;
+
 /** M6 can pass alternate URLs or a reader for fixtures while production stays explicit. */
 export function loadFantasyActTables({
   readTables = readGeneratedTables,
@@ -199,11 +201,20 @@ export function loadFantasyActTables({
   demigodUrl = demigodTableUrl
 } = {}) {
   if (typeof readTables !== 'function') throw new Error('A generated-table reader is required');
+  const isDefault = !process.env.FC_ASSET_ROOT
+    && readTables === readGeneratedTables
+    && activityUrl === activityTableUrl
+    && fantasyUrl === fantasyTableUrl
+    && miniGameUrl === miniGameTableUrl
+    && demigodUrl === demigodTableUrl;
+  if (isDefault && defaultFantasyActCache) return defaultFantasyActCache;
   const activity = readTables(activityUrl, ['Activity']).Activity;
   const fantasy = readTables(fantasyUrl, fantasyTableNames);
   const miniGame = readTables(miniGameUrl, ['MarblesConst', 'Marbles']);
   const demigod = readTables(demigodUrl, demigodTableNames);
-  return buildFantasyActTables({ activity, fantasy, miniGame, demigod });
+  const built = buildFantasyActTables({ activity, fantasy, miniGame, demigod });
+  if (isDefault) defaultFantasyActCache = built;
+  return built;
 }
 
 export function resolveFantasyActVersion(tables, value) {

@@ -20,6 +20,19 @@ import { sanitizeRoleFigure } from '../game/figure-utils.mjs';
 
 const HERO_INFO_MODULE_ID = 10;
 const LINEUP_LOGIN_MODULE_ID = 9;
+const MODEL_BASELINE = Symbol('gameStoreModelBaseline');
+
+function heroRowSignature(hero, payloadJson) {
+  return `${String(hero.uid)}\0${String(hero.tid)}\0${hero.level ?? 1}\0${hero.star ?? 0}\0${hero.star_progress ?? 0}\0${hero.breakthrough_level ?? 0}\0${payloadJson}`;
+}
+
+function cellRowSignature(cell, payloadJson) {
+  return `${cell.index}\0${cell.level ?? 1}\0${cell.break_level ?? 0}\0${payloadJson}`;
+}
+
+function resourceRowSignature(num, locationJson, payloadJson) {
+  return `${num}\0${locationJson}\0${payloadJson}`;
+}
 
 function synchronizeLineupLoginModule(modules, codec, lineups, playLineups) {
   const module = modules.get(LINEUP_LOGIN_MODULE_ID);
@@ -74,9 +87,55 @@ function modelFromState(state, codec) {
     playLineups: login.lineups.map(bytes => codec.unpack('pb_lineup', Buffer.from(bytes, 'base64'))) };
 }
 
+function cloneModuleStructure(val) {
+  if (Array.isArray(val)) return val.map(cloneModuleStructure);
+  if (val && typeof val === 'object') {
+    if (val.bits === 8 && val.value?.type === 'Buffer') return val;
+    if (Array.isArray(val.value)) return { ...val, value: val.value.map(cloneModuleStructure) };
+    return { ...val };
+  }
+  return val;
+}
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function cloneStateFast(state) {
+  const modulesValue = state.modules?.value;
+  const clonedModules = Array.isArray(modulesValue)
+    ? modulesValue.map(([id, entry]) => [id, cloneModuleStructure(entry)])
+    : [];
+  return {
+    ...state,
+    guides: state.guides ? { ...state.guides } : {},
+    modules: { value: clonedModules, improper: Boolean(state.modules?.improper) }
+  };
+}
+
+function cloneResourcesMap(resources) {
+  const copy = new Map();
+  for (const [k, v] of resources) {
+    const loc = v.location;
+    copy.set(k, { ...v, location: Array.isArray(loc) ? [loc[0], loc[1], loc[2]] : cloneJson(loc) });
+  }
+  return copy;
+}
+
+function cloneModel(model) {
+  return {
+    state: cloneStateFast(model.state),
+    role: cloneJson(model.role),
+    heroInfo: cloneJson(model.heroInfo),
+    resources: cloneResourcesMap(model.resources),
+    lineups: cloneJson(model.lineups),
+    playLineups: cloneJson(model.playLineups)
+  };
+}
+
 // Snapshot modules retain unknown fields; authoritative mutable entities live in tables.
 export function materializeState(model, codec) {
-  return projectState(structuredClone(model.state), model, codec);
+  return projectState(cloneStateFast(model.state), model, codec);
 }
 
 function projectState(state, model, codec) {
@@ -190,7 +249,8 @@ function assertLaunchProfile(db, expected) {
 export function createGameStore({ databasePath, legacyStatePath, seed, codec, serverOpenedAt, launchProfile = null, eventBus = null, now = Date.now }) {
   fs.mkdirSync(path.dirname(databasePath), { recursive: true });
   const db = new DatabaseSync(databasePath);
-  db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;');
+  const syncMode = process.env.FC_TEST_SQLITE_SYNC === 'OFF' ? 'OFF' : 'FULL';
+  db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=${syncMode}; PRAGMA busy_timeout=5000;`);
   const clock = typeof now === 'function' ? now : () => now;
   const missionTables = readMissionTables();
   // Public realms may intentionally open with no player rows. The first SDK
@@ -307,38 +367,212 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
     CREATE INDEX IF NOT EXISTS battle_pass_records_lookup_idx ON battle_pass_records(pass_tid,business_id,pass_score);
   `);
   const selectModules = db.prepare('SELECT module_id,payload_json FROM login_modules WHERE role_id=? ORDER BY module_id');
+  const selectTotalChanges = db.prepare('SELECT total_changes() AS n');
   const writeRole = db.prepare('INSERT OR REPLACE INTO roles VALUES (?,?,?,?,?)');
   const writeModule = db.prepare('INSERT OR REPLACE INTO login_modules VALUES (?,?,?)');
   const writeLineup = db.prepare('INSERT OR REPLACE INTO lineups VALUES (?,?)');
-  const resetRoleRows = ['heroes', 'hero_cells', 'resources', 'guides', 'play_lineups']
-    .map(table => db.prepare('DELETE FROM ' + table + ' WHERE role_id=?'));
+  const deleteHeroes = db.prepare('DELETE FROM heroes WHERE role_id=?');
+  const deleteCells = db.prepare('DELETE FROM hero_cells WHERE role_id=?');
+  const deleteResources = db.prepare('DELETE FROM resources WHERE role_id=?');
+  const deleteOneResource = db.prepare('DELETE FROM resources WHERE role_id=? AND tid=?');
+  const deleteGuides = db.prepare('DELETE FROM guides WHERE role_id=?');
+  const deletePlayLineups = db.prepare('DELETE FROM play_lineups WHERE role_id=?');
   const heroInsert = db.prepare('INSERT INTO heroes VALUES (?,?,?,?,?,?,?,?)');
   const cellInsert = db.prepare('INSERT INTO hero_cells VALUES (?,?,?,?,?)');
-  const resourceInsert = db.prepare('INSERT INTO resources VALUES (?,?,?,?,?)');
+  const resourceUpsert = db.prepare('INSERT OR REPLACE INTO resources VALUES (?,?,?,?,?)');
   const playInsert = db.prepare('INSERT INTO play_lineups VALUES (?,?,?)');
   const guideInsert = db.prepare('INSERT INTO guides VALUES (?,?,?)');
 
-  const writeModel = model => {
+  const writeModel = (model, { directSqlChanged = true } = {}) => {
+    const baseline = model[MODEL_BASELINE] ?? null;
     const { state, role, heroInfo, resources, lineups, playLineups } = model;
     const { modules, rolePb, guides = {}, lineups: ignored, ...metadata } = state;
-    writeRole.run(state.roleId, state.serverId, state.createdAt, JSON.stringify(role), JSON.stringify(metadata));
-    const storedModules = new Map(modules.value);
-    synchronizeLineupLoginModule(storedModules, codec, lineups, playLineups);
-    synchronizeHeroInfoModule(storedModules, codec, heroInfo);
-    // Read the rows inside the write transaction so direct SQL from the
-    // action and updates to other roles never leave a stale comparison.
-    const previousModules = new Map(selectModules.all(state.roleId).map(row => [row.module_id, row.payload_json]));
-    for (const [key, value] of storedModules) {
-      const payload = JSON.stringify(value);
-      if (payload !== previousModules.get(Number(key))) writeModule.run(state.roleId, key, payload);
+    let changed = false;
+
+    const roleJson = JSON.stringify(role);
+    const metadataJson = JSON.stringify(metadata);
+    const roleChanged = !baseline
+      || state.roleId !== baseline.roleId
+      || state.serverId !== baseline.serverId
+      || state.createdAt !== baseline.createdAt
+      || roleJson !== baseline.roleJson
+      || metadataJson !== baseline.metadataJson;
+    if (roleChanged) {
+      writeRole.run(state.roleId, state.serverId, state.createdAt, roleJson, metadataJson);
+      changed = true;
     }
-    for (const reset of resetRoleRows) reset.run(state.roleId);
-    for (const hero of heroInfo.hero_list) heroInsert.run(state.roleId, String(hero.uid), String(hero.tid), hero.level ?? 1, hero.star ?? 0, hero.star_progress ?? 0, hero.breakthrough_level ?? 0, JSON.stringify(hero));
-    for (const cell of heroInfo.cell_list) cellInsert.run(state.roleId, cell.index, cell.level ?? 1, cell.break_level ?? 0, JSON.stringify(cell));
-    for (const { location, ...resource } of resources.values()) resourceInsert.run(state.roleId, String(resource.tid), String(resource.num), JSON.stringify(location), JSON.stringify(resource));
-    writeLineup.run(state.roleId, JSON.stringify(lineups));
-    for (const lineup of playLineups) playInsert.run(state.roleId, lineup.type, JSON.stringify(lineup));
-    for (const [key, process] of Object.entries(guides)) guideInsert.run(state.roleId, key, process);
+
+    const lineupJson = JSON.stringify(lineups);
+    const lineupsChanged = !baseline || lineupJson !== baseline.lineupJson;
+
+    const playPayloads = new Array(playLineups.length);
+    const nextPlaySigs = new Array(playLineups.length);
+    let playChanged = !baseline || playLineups.length !== baseline.playSigs.length;
+    for (let i = 0; i < playLineups.length; i++) {
+      const lineup = playLineups[i];
+      const payloadJson = JSON.stringify(lineup);
+      const sig = `${lineup.type}\0${payloadJson}`;
+      playPayloads[i] = [lineup.type, payloadJson];
+      nextPlaySigs[i] = sig;
+      if (!playChanged && sig !== baseline.playSigs[i]) playChanged = true;
+    }
+
+    const heroList = heroInfo.hero_list;
+    const heroPayloads = new Array(heroList.length);
+    const nextHeroSigs = new Array(heroList.length);
+    let heroesChanged = !baseline || heroList.length !== baseline.heroSigs.length;
+    for (let i = 0; i < heroList.length; i++) {
+      const hero = heroList[i];
+      const payloadJson = JSON.stringify(hero);
+      const sig = heroRowSignature(hero, payloadJson);
+      heroPayloads[i] = payloadJson;
+      nextHeroSigs[i] = sig;
+      if (!heroesChanged && sig !== baseline.heroSigs[i]) heroesChanged = true;
+    }
+
+    const cellList = heroInfo.cell_list;
+    const cellPayloads = new Array(cellList.length);
+    const nextCellSigs = new Array(cellList.length);
+    let cellsChanged = !baseline || cellList.length !== baseline.cellSigs.length;
+    for (let i = 0; i < cellList.length; i++) {
+      const cell = cellList[i];
+      const payloadJson = JSON.stringify(cell);
+      const sig = cellRowSignature(cell, payloadJson);
+      cellPayloads[i] = payloadJson;
+      nextCellSigs[i] = sig;
+      if (!cellsChanged && sig !== baseline.cellSigs[i]) cellsChanged = true;
+    }
+
+    const storedModules = new Map(modules.value);
+    if (!baseline || lineupsChanged || playChanged || !storedModules.has(LINEUP_LOGIN_MODULE_ID)) {
+      synchronizeLineupLoginModule(storedModules, codec, lineups, playLineups);
+      modules.value = [...storedModules];
+    }
+    if (!baseline || heroesChanged || cellsChanged || !storedModules.has(HERO_INFO_MODULE_ID)) {
+      synchronizeHeroInfoModule(storedModules, codec, heroInfo);
+      modules.value = [...storedModules];
+    }
+
+    // Read the rows inside the write transaction whenever direct SQL ran in the
+    // action so raw SQL updates to login_modules never hit a stale comparison.
+    const previousModules = baseline && !directSqlChanged
+      ? baseline.moduleJsonById
+      : new Map(selectModules.all(state.roleId).map(row => [Number(row.module_id), row.payload_json]));
+    const nextModuleJsonById = new Map(previousModules);
+    for (const [key, value] of storedModules) {
+      const moduleId = Number(key);
+      const payload = JSON.stringify(value);
+      if (payload !== previousModules.get(moduleId)) {
+        writeModule.run(state.roleId, key, payload);
+        nextModuleJsonById.set(moduleId, payload);
+        changed = true;
+      }
+    }
+
+    if (heroesChanged) {
+      deleteHeroes.run(state.roleId);
+      for (let i = 0; i < heroList.length; i++) {
+        const hero = heroList[i];
+        heroInsert.run(state.roleId, String(hero.uid), String(hero.tid), hero.level ?? 1, hero.star ?? 0, hero.star_progress ?? 0, hero.breakthrough_level ?? 0, heroPayloads[i]);
+      }
+      changed = true;
+    }
+
+    if (cellsChanged) {
+      deleteCells.run(state.roleId);
+      for (let i = 0; i < cellList.length; i++) {
+        const cell = cellList[i];
+        cellInsert.run(state.roleId, cell.index, cell.level ?? 1, cell.break_level ?? 0, cellPayloads[i]);
+      }
+      changed = true;
+    }
+
+    const nextResourceMap = new Map();
+    if (!baseline) {
+      deleteResources.run(state.roleId);
+      for (const { location, ...resource } of resources.values()) {
+        const tid = String(resource.tid);
+        const num = String(resource.num);
+        const locationJson = JSON.stringify(location);
+        const payloadJson = JSON.stringify(resource);
+        resourceUpsert.run(state.roleId, tid, num, locationJson, payloadJson);
+        nextResourceMap.set(tid, resourceRowSignature(num, locationJson, payloadJson));
+      }
+      changed = true;
+    } else {
+      for (const { location, ...resource } of resources.values()) {
+        const tid = String(resource.tid);
+        const num = String(resource.num);
+        const locationJson = JSON.stringify(location);
+        const payloadJson = JSON.stringify(resource);
+        const sig = resourceRowSignature(num, locationJson, payloadJson);
+        nextResourceMap.set(tid, sig);
+        if (baseline.resourceMap.get(tid) !== sig) {
+          resourceUpsert.run(state.roleId, tid, num, locationJson, payloadJson);
+          changed = true;
+        }
+      }
+      for (const oldTid of baseline.resourceMap.keys()) {
+        if (!nextResourceMap.has(oldTid)) {
+          deleteOneResource.run(state.roleId, oldTid);
+          changed = true;
+        }
+      }
+    }
+
+    if (lineupsChanged) {
+      writeLineup.run(state.roleId, lineupJson);
+      changed = true;
+    }
+
+    if (playChanged) {
+      deletePlayLineups.run(state.roleId);
+      for (let i = 0; i < playPayloads.length; i++) {
+        playInsert.run(state.roleId, playPayloads[i][0], playPayloads[i][1]);
+      }
+      changed = true;
+    }
+
+    const guideEntries = Object.entries(guides);
+    let guidesChanged = !baseline || guideEntries.length !== baseline.guideMap.size;
+    if (!guidesChanged) {
+      for (let i = 0; i < guideEntries.length; i++) {
+        const [k, v] = guideEntries[i];
+        if (baseline.guideMap.get(k) !== v) {
+          guidesChanged = true;
+          break;
+        }
+      }
+    }
+    const nextGuideMap = guidesChanged ? new Map(guideEntries) : baseline.guideMap;
+    if (guidesChanged) {
+      deleteGuides.run(state.roleId);
+      for (let i = 0; i < guideEntries.length; i++) {
+        guideInsert.run(state.roleId, guideEntries[i][0], guideEntries[i][1]);
+      }
+      changed = true;
+    }
+
+    Object.defineProperty(model, MODEL_BASELINE, {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: {
+        roleId: state.roleId,
+        serverId: state.serverId,
+        createdAt: state.createdAt,
+        roleJson,
+        metadataJson,
+        lineupJson,
+        playSigs: nextPlaySigs,
+        heroSigs: nextHeroSigs,
+        cellSigs: nextCellSigs,
+        resourceMap: nextResourceMap,
+        guideMap: nextGuideMap,
+        moduleJsonById: nextModuleJsonById
+      }
+    });
+    return changed;
   };
   try {
     if (!db.prepare('SELECT role_id FROM roles LIMIT 1').get()) {
@@ -907,20 +1141,118 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
     if (typeof accountId !== 'string' || accountId.length === 0) return null;
     return selectAccount.get(accountId) ?? null;
   }
-  function read(explicitRoleId) {
-    const id = activeRoleId(explicitRoleId);
+  let activeBatch = null;
+  function readFromDb(id, { withBaseline = false } = {}) {
     const row = selectRole.get(id);
     if (!row) throw new Error('Unknown role ' + id);
     const metadata = JSON.parse(row.metadata_json);
-    const state = { ...metadata, roleId: id, serverId: row.server_id, createdAt: row.created_at,
+    const moduleRows = selectModules.all(id);
+    const moduleJsonById = withBaseline ? new Map() : null;
+    const parsedModules = new Array(moduleRows.length);
+    for (let i = 0; i < moduleRows.length; i++) {
+      const m = moduleRows[i];
+      if (moduleJsonById) moduleJsonById.set(Number(m.module_id), m.payload_json);
+      parsedModules[i] = [m.module_id, JSON.parse(m.payload_json)];
+    }
+    const guideRows = selectGuides.all(id);
+    const guideMap = withBaseline ? new Map() : null;
+    const guides = {};
+    for (let i = 0; i < guideRows.length; i++) {
+      const g = guideRows[i];
+      guides[g.guide_key] = g.process_id;
+      if (guideMap) guideMap.set(g.guide_key, g.process_id);
+    }
+    const state = {
+      ...metadata,
+      roleId: id,
+      serverId: row.server_id,
+      createdAt: row.created_at,
       serverOpenedAt: Number(metadata.serverOpenedAt ?? row.created_at),
-      modules: { value: selectModules.all(id).map(module => [module.module_id, JSON.parse(module.payload_json)]), improper: false },
-      guides: Object.fromEntries(selectGuides.all(id).map(guide => [guide.guide_key, guide.process_id])) };
-    const hero_list = selectHeroes.all(id).map(hero => ({ ...JSON.parse(hero.payload_json), uid: hero.uid, tid: hero.tid, level: hero.level, star: hero.star, star_progress: hero.star_progress, breakthrough_level: hero.break_level }));
-    const cell_list = selectCells.all(id).map(cell => ({ ...JSON.parse(cell.payload_json), index: cell.cell_index, level: cell.level, break_level: cell.break_level }));
-    const resources = new Map(selectResources.all(id).map(resource => [resource.tid, { ...JSON.parse(resource.payload_json), tid: resource.tid, num: resource.amount, location: JSON.parse(resource.location_json) }]));
-    return { state, role: sanitizeRoleFigure(JSON.parse(row.profile_json)), heroInfo: { hero_list, cell_list }, resources, lineups: JSON.parse(selectLineup.get(id).payload_json),
-      playLineups: selectPlayLineups.all(id).map(row => JSON.parse(row.payload_json)) };
+      modules: { value: parsedModules, improper: false },
+      guides
+    };
+    const heroRows = selectHeroes.all(id);
+    const hero_list = new Array(heroRows.length);
+    const heroSigs = withBaseline ? new Array(heroRows.length) : null;
+    for (let i = 0; i < heroRows.length; i++) {
+      const h = heroRows[i];
+      const heroObj = {
+        ...JSON.parse(h.payload_json),
+        uid: h.uid,
+        tid: h.tid,
+        level: h.level,
+        star: h.star,
+        star_progress: h.star_progress,
+        breakthrough_level: h.break_level
+      };
+      hero_list[i] = heroObj;
+      if (heroSigs) heroSigs[i] = heroRowSignature(heroObj, JSON.stringify(heroObj));
+    }
+    const cellRows = selectCells.all(id);
+    const cell_list = new Array(cellRows.length);
+    const cellSigs = withBaseline ? new Array(cellRows.length) : null;
+    for (let i = 0; i < cellRows.length; i++) {
+      const c = cellRows[i];
+      const cellObj = {
+        ...JSON.parse(c.payload_json),
+        index: c.cell_index,
+        level: c.level,
+        break_level: c.break_level
+      };
+      cell_list[i] = cellObj;
+      if (cellSigs) cellSigs[i] = cellRowSignature(cellObj, JSON.stringify(cellObj));
+    }
+    const resourceRows = selectResources.all(id);
+    const resources = new Map();
+    const resourceMap = withBaseline ? new Map() : null;
+    for (let i = 0; i < resourceRows.length; i++) {
+      const r = resourceRows[i];
+      const parsedPayload = { ...JSON.parse(r.payload_json), tid: r.tid, num: r.amount };
+      const location = JSON.parse(r.location_json);
+      resources.set(r.tid, { ...parsedPayload, location });
+      if (resourceMap) resourceMap.set(String(r.tid), resourceRowSignature(String(r.amount), r.location_json, JSON.stringify(parsedPayload)));
+    }
+    const lineupRow = selectLineup.get(id);
+    const lineups = JSON.parse(lineupRow.payload_json);
+    const playRows = selectPlayLineups.all(id);
+    const playLineups = new Array(playRows.length);
+    const playSigs = withBaseline ? new Array(playRows.length) : null;
+    for (let i = 0; i < playRows.length; i++) {
+      const p = JSON.parse(playRows[i].payload_json);
+      playLineups[i] = p;
+      if (playSigs) playSigs[i] = `${p.type}\0${playRows[i].payload_json}`;
+    }
+    const role = sanitizeRoleFigure(JSON.parse(row.profile_json));
+    const model = { state, role, heroInfo: { hero_list, cell_list }, resources, lineups, playLineups };
+    if (withBaseline) {
+      Object.defineProperty(model, MODEL_BASELINE, {
+        configurable: true,
+        enumerable: false,
+        writable: true,
+        value: {
+          roleId: id,
+          serverId: row.server_id,
+          createdAt: row.created_at,
+          roleJson: JSON.stringify(role),
+          metadataJson: row.metadata_json,
+          lineupJson: lineupRow.payload_json,
+          playSigs,
+          heroSigs,
+          cellSigs,
+          resourceMap,
+          guideMap,
+          moduleJsonById
+        }
+      });
+    }
+    return model;
+  }
+  function read(explicitRoleId) {
+    const id = activeRoleId(explicitRoleId);
+    if (activeBatch && activeBatch.roleId === id) {
+      return cloneModel(activeBatch.model);
+    }
+    return readFromDb(id);
   }
   function resolveAccount(accountId, { loginCode = accountId, phone = '' } = {}) {
     if (typeof accountId !== 'string' || accountId.length === 0 || accountId.length > 512) {
@@ -1001,27 +1333,124 @@ export function createGameStore({ databasePath, legacyStatePath, seed, codec, se
     inspect(action) { return action(db); },
     readLoginModule(moduleId, roleId) {
       const id = activeRoleId(roleId);
+      if (activeBatch && activeBatch.roleId === id) {
+        const modules = new Map(activeBatch.model.state.modules.value);
+        const modId = Number(moduleId);
+        if (modId === LINEUP_LOGIN_MODULE_ID && activeBatch.dirty) {
+          synchronizeLineupLoginModule(modules, codec, activeBatch.model.lineups, activeBatch.model.playLineups);
+        } else if (modId === HERO_INFO_MODULE_ID && activeBatch.dirty) {
+          synchronizeHeroInfoModule(modules, codec, activeBatch.model.heroInfo);
+        }
+        const entry = modules.get(modId);
+        return {
+          serverId: activeBatch.model.state.serverId,
+          module: entry === undefined ? undefined : cloneModuleStructure(entry)
+        };
+      }
       const row = selectLoginModule.get(moduleId, id);
       if (!row) throw new Error('Unknown role ' + id);
       return { serverId: row.server_id, module: row.payload_json == null ? undefined : JSON.parse(row.payload_json) };
     },
     state(roleId) {
-      const model = read(roleId);
+      const id = activeRoleId(roleId);
+      if (activeBatch && activeBatch.roleId === id) {
+        const nowSec = Math.floor(Number(clock()) / 1000);
+        if (activeBatch.cachedState
+          && activeBatch.cachedState.version === activeBatch.version
+          && activeBatch.cachedState.nowSec === nowSec) {
+          return cloneStateFast(activeBatch.cachedState.value);
+        }
+        const modelCopy = cloneModel(activeBatch.model);
+        refreshEnergyResources(modelCopy, { missionTables, now: clock });
+        const projected = projectState(modelCopy.state, modelCopy, codec);
+        activeBatch.cachedState = { version: activeBatch.version, nowSec, value: projected };
+        return cloneStateFast(projected);
+      }
+      const model = readFromDb(id);
       refreshEnergyResources(model, { missionTables, now: clock });
-      // read() gives this call a fresh, private model assembled from SQLite.
+      // readFromDb() gives this call a fresh, private model assembled from SQLite.
       return projectState(model.state, model, codec);
+    },
+    batch(action, roleId) {
+      const id = activeRoleId(roleId);
+      if (activeBatch) {
+        if (activeBatch.roleId !== id) throw new Error('Cannot nest game batches for different roles');
+        const nested = action();
+        if (nested && typeof nested.then === 'function') throw new Error('Game batches must be synchronous');
+        return nested;
+      }
+      db.exec('BEGIN IMMEDIATE');
+      const batchCtx = {
+        roleId: id,
+        model: null,
+        dirty: false,
+        directSqlChanged: false,
+        poisonedError: null,
+        version: 0,
+        cachedState: null,
+        deferred: []
+      };
+      try {
+        batchCtx.model = readFromDb(id, { withBaseline: true });
+        activeBatch = batchCtx;
+        const result = action();
+        if (result && typeof result.then === 'function') throw new Error('Game batches must be synchronous');
+        if (batchCtx.poisonedError) throw batchCtx.poisonedError;
+        if (batchCtx.dirty) {
+          writeModel(batchCtx.model, { directSqlChanged: batchCtx.directSqlChanged });
+        }
+        activeBatch = null;
+        db.exec('COMMIT');
+        for (const callback of batchCtx.deferred) {
+          try { callback(); } catch {}
+        }
+        return result;
+      } catch (error) {
+        activeBatch = null;
+        db.exec('ROLLBACK');
+        throw error;
+      }
     },
     transaction(action, roleId) {
       const id = activeRoleId(roleId);
+      if (activeBatch && activeBatch.roleId === id) {
+        const batchCtx = activeBatch;
+        if (batchCtx.poisonedError) throw batchCtx.poisonedError;
+        const changesBefore = selectTotalChanges.get().n;
+        let eventScope = null;
+        try {
+          const model = batchCtx.model;
+          eventScope = eventBus?.begin(model) ?? null;
+          const result = action(model, db);
+          if (result && typeof result.then === 'function') throw new Error('Game transactions must be synchronous');
+          if (eventScope) eventBus.flush(eventScope);
+          if (selectTotalChanges.get().n !== changesBefore) batchCtx.directSqlChanged = true;
+          batchCtx.dirty = true;
+          batchCtx.version += 1;
+          batchCtx.cachedState = null;
+          if (eventScope) {
+            const deferred = eventScope.deferred.splice(0);
+            eventBus.commit(eventScope);
+            batchCtx.deferred.push(...deferred);
+          }
+          return result;
+        } catch (error) {
+          if (eventScope) eventBus.abort(eventScope);
+          batchCtx.poisonedError = error;
+          throw error;
+        }
+      }
       db.exec('BEGIN IMMEDIATE');
       let eventScope = null;
       try {
-        const model = read(id);
+        const model = readFromDb(id, { withBaseline: true });
+        const changesBefore = selectTotalChanges.get().n;
         eventScope = eventBus?.begin(model) ?? null;
         const result = action(model, db);
         if (result && typeof result.then === 'function') throw new Error('Game transactions must be synchronous');
         if (eventScope) eventBus.flush(eventScope);
-        writeModel(model);
+        const directSqlChanged = selectTotalChanges.get().n !== changesBefore;
+        writeModel(model, { directSqlChanged });
         db.exec('COMMIT');
         if (eventScope) eventBus.commit(eventScope);
         return result;

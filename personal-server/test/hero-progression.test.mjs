@@ -556,8 +556,10 @@ test('gateway authenticates locally and handles PB upgrades, ETF stars, business
   const preset = game.store.read().lineups.pre_lineups[0];
   response = await request(209, 7, codec.pack('pb_edit_pre_lineup_req', { pre_lineup_list: [preset], handle_types: [0] }));
   assert.equal(response.err, undefined);
-  response = await request(208, 9, codec.pack('pb_edit_lineup_req', { lineup_list: game.store.read().playLineups }));
-  assert.equal(codec.unpack('pb_edit_lineup_rsp', Buffer.from(response.data, 'base64')).lineup_list.length, 3);
+  const currentPlayLineups = game.store.read().playLineups;
+  assert.ok(currentPlayLineups.length >= 3);
+  response = await request(208, 9, codec.pack('pb_edit_lineup_req', { lineup_list: currentPlayLineups }));
+  assert.equal(codec.unpack('pb_edit_lineup_rsp', Buffer.from(response.data, 'base64')).lineup_list.length, currentPlayLineups.length);
   response = await request(636, 21, codec.pack('pb_hero_up_lv_req', { hero_uid: '2020601', cell_index: 4, up_lv_count: 1 }));
   assert.equal(response.seq, 21); assert.equal(response.err, undefined);
   assert.equal(codec.unpack('pb_hero_up_lv_ret', Buffer.from(response.data, 'base64')).new_lv, 9);

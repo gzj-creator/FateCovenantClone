@@ -295,6 +295,7 @@
 - 线上按同一连接和 seq 核对收到请求和准备回包的时间。记录排队与处理耗时，使用相同夹具、时钟和操作做基线与候选比较。临时 TCP 数据只覆盖测试机和服务端。 [PF1](server-latency-20261201.md)
 - 单商品支付只使用订单对应的商品和账户。共享命令门禁先确认条件，再读取角色的权威功能位。按活动快照复用查询结果时，每个新请求重新核对当前活动和账号。 [PF1](server-latency-20261201.md)
 - 登录模块只写发生变化的行，在事务内对照 SQLite 的当前值。回归覆盖模块更新、重开库、重复领取、限购和故障回滚。 [PF1](server-latency-20261201.md) 故障注入先确保本次操作确实会写目标模块，断言事务内其他写入一起回滚，撤掉触发器后操作正常。
+- 新增配置表或 JSON 规则加载函数必须在默认路径做模块级缓存（注意 `tableAsset()` 每次返回新 `URL` 实例，默认参数常量须提取到模块顶层才能用 `===` 命中缓存；大体积原始 LuaJIT AST 解码为子表 `Map` 后须在 `setImmediate` 释放原始 AST 防多进程 OOM），严禁在战斗/请求热路径内无缓存调用 `fs.readFileSync + JSON.parse`（如 `3.4 MB` `skill-database.json`）；`loginPayload()` 新增同步 `ensureLoginState`/`synchronizeLogin` 调用必须放入 `store.batch()` 块内共享单次 SQLite 事务与差量 `writeModel`，禁止在热路径对 `111 KB` 登录模块字节数组高频调用 `structuredClone`。改动存储或测试器后必跑 `login-and-store-perf.test.mjs`。 [PF2](login-latency-and-test-suite-perf-20261223.md)
 
 ## 记录索引
 

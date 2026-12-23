@@ -1,4 +1,6 @@
-import { readJsonAsset, tableAsset } from '../assets.mjs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readJsonAsset, serverRootPath, tableAsset } from '../assets.mjs';
 
 const defaultPath = tableAsset('HeroTable.data.lua.json');
 const defaultFantasyEquipPath = tableAsset('FantasyEquipTable.data.json');
@@ -63,7 +65,61 @@ export function readLeaderEquipTables(file = defaultLeaderEquipPath) {
   return tables;
 }
 
+const packagedAssetsPrefix = path.join(serverRootPath, 'assets') + path.sep;
+const MAX_RAW_DUMP_CACHE = 3;
+const rawDumpLru = new Map();
+let rawDumpFlushScheduled = false;
+const generatedSubtableCache = new Map();
+const prototypeConstructorsCache = new WeakMap();
+
+function scheduleRawDumpFlush() {
+  if (rawDumpFlushScheduled) return;
+  rawDumpFlushScheduled = true;
+  setImmediate(() => {
+    rawDumpFlushScheduled = false;
+    rawDumpLru.clear();
+  }).unref?.();
+}
+
+function readCachedRawDump(requestedPath, file) {
+  if (rawDumpLru.has(requestedPath)) {
+    const hit = rawDumpLru.get(requestedPath);
+    rawDumpLru.delete(requestedPath);
+    rawDumpLru.set(requestedPath, hit);
+    return hit;
+  }
+  const parsed = readJsonAsset(file);
+  rawDumpLru.set(requestedPath, parsed);
+  if (rawDumpLru.size > MAX_RAW_DUMP_CACHE) {
+    const oldest = rawDumpLru.keys().next().value;
+    rawDumpLru.delete(oldest);
+  }
+  scheduleRawDumpFlush();
+  return parsed;
+}
+
 export function readGeneratedTables(file, names) {
+  const requestedPath = file instanceof URL ? fileURLToPath(file) : path.resolve(String(file));
+  if (!process.env.FC_ASSET_ROOT && requestedPath.startsWith(packagedAssetsPrefix)) {
+    const canonicalKey = requestedPath.endsWith('.gz') ? requestedPath.slice(0, -3) : requestedPath;
+    let byName = generatedSubtableCache.get(canonicalKey);
+    if (!byName) {
+      byName = new Map();
+      generatedSubtableCache.set(canonicalKey, byName);
+    }
+    const missing = [];
+    for (const name of names) {
+      if (!byName.has(name)) missing.push(name);
+    }
+    if (missing.length) {
+      const parsed = readCachedRawDump(canonicalKey, file);
+      const decoded = readGeneratedDump(parsed, missing);
+      for (const name of missing) byName.set(name, decoded[name]);
+    }
+    const result = {};
+    for (const name of names) result[name] = byName.get(name);
+    return result;
+  }
   const parsed = readJsonAsset(file);
   return readGeneratedDump(parsed, names);
 }
@@ -82,27 +138,89 @@ export function readGeneratedDump(parsed, names) {
       const rows = Array.isArray(source) ? source : source?.rows;
       if (!Array.isArray(rows)) throw new Error('Missing generated configuration: ' + name);
       const fields = Array.isArray(source?.fields) ? source.fields : null;
-      tables[name] = new Map(rows.map((row, index) => {
-        const value = fields && Array.isArray(row)
-          ? Object.fromEntries(fields.map((field, position) => [field, row[position]]))
-          : row;
-        return [Number(value?.tid ?? index + 1), value];
-      }));
+      const map = new Map();
+      for (let index = 0; index < rows.length; index++) {
+        const row = rows[index];
+        let value = row;
+        if (fields && Array.isArray(row)) {
+          value = {};
+          for (let pos = 0; pos < fields.length; pos++) value[fields[pos]] = row[pos];
+        }
+        map.set(Number(value?.tid ?? index + 1), value);
+      }
+      tables[name] = map;
     }
     return tables;
   }
   const root = parsed.prototypes[parsed.rootPrototype];
-  const constructors = new Map();
-  for (let n = 0; n < root.instructions.length - 1; n++) {
-    const i = root.instructions[n], next = root.instructions[n + 1];
-    if (i.name === 'KSTR' && next.name === 'FNEW') constructors.set(root.constants[i.d].value, root.constants[next.d].prototype);
+  let constructors = prototypeConstructorsCache.get(root);
+  if (!constructors) {
+    constructors = new Map();
+    for (let n = 0; n < root.instructions.length - 1; n++) {
+      const i = root.instructions[n], next = root.instructions[n + 1];
+      if (i.name === 'KSTR' && next.name === 'FNEW') constructors.set(root.constants[i.d].value, root.constants[next.d].prototype);
+    }
+    prototypeConstructorsCache.set(root, constructors);
   }
+  const literal = c => {
+    const map = new Map();
+    const arr = c.array;
+    for (let idx = 0; idx < arr.length; idx++) {
+      const v = arr[idx];
+      if (v !== null) map.set(idx, v);
+    }
+    const hash = c.hash;
+    for (let idx = 0; idx < hash.length; idx++) {
+      const pair = hash[idx];
+      if (pair[1] !== null) map.set(pair[0], pair[1]);
+    }
+    return map;
+  };
+  const convert = value => {
+    if (!(value instanceof Map)) return value;
+    if (value.fieldIndices) {
+      const obj = {};
+      for (const [field, index] of value.fieldIndices) obj[field] = convert(value.get(index));
+      return obj;
+    }
+    let allNonNegInt = true;
+    let maxIntKey = 0;
+    let positiveCount = 0;
+    for (const k of value.keys()) {
+      if (!Number.isInteger(k) || k < 0) {
+        allNonNegInt = false;
+        break;
+      }
+      if (k > 0) {
+        positiveCount++;
+        if (k > maxIntKey) maxIntKey = k;
+      }
+    }
+    if (allNonNegInt) {
+      if (positiveCount === 0) return [];
+      if (maxIntKey === positiveCount) {
+        const out = new Array(positiveCount);
+        for (let k = 1; k <= positiveCount; k++) out[k - 1] = convert(value.get(k));
+        return out;
+      }
+      const pairs = [];
+      for (const [k, v] of value) {
+        if (k > 0) pairs.push([k, v]);
+      }
+      pairs.sort((a, b) => a[0] - b[0]);
+      const out = new Array(pairs.length);
+      for (let idx = 0; idx < pairs.length; idx++) out[idx] = convert(pairs[idx][1]);
+      return out;
+    }
+    const obj = {};
+    for (const [k, v] of value) obj[k] = convert(v);
+    return obj;
+  };
   const tables = {};
   for (const name of names) {
     const p = name === '$root' ? root : parsed.prototypes[constructors.get(name)];
     if (!p) throw new Error('Missing generated configuration: ' + name);
     const r = [];
-    const literal = c => new Map([...c.array.map((v, i) => [i, v]), ...c.hash].filter(([, v]) => v !== null));
     let result;
     for (const i of p.instructions) {
       const { a, b, c, d } = i;
@@ -162,13 +280,18 @@ export function readGeneratedDump(parsed, names) {
         default: throw new Error('Unsupported configuration instruction: ' + i.name);
       }
     }
-    const convert = value => {
-      if (!(value instanceof Map)) return value;
-      if (value.fieldIndices) return Object.fromEntries([...value.fieldIndices].map(([field, index]) => [field, convert(value.get(index))]));
-      if ([...value.keys()].every(k => Number.isInteger(k) && k >= 0)) return [...value].filter(([k]) => k > 0).sort(([a], [b]) => a - b).map(([, v]) => convert(v));
-      return Object.fromEntries([...value].map(([k, v]) => [k, convert(v)]));
-    };
-    tables[name] = new Map([...result].map(([key, value]) => [key, value instanceof Map && !value.fieldIndices ? Object.fromEntries([...r[0]].map(([field, index]) => [field, convert(value.get(index))])) : convert(value)]));
+    const tableMap = new Map();
+    const fallbackFields = r[0];
+    for (const [key, value] of result) {
+      if (value instanceof Map && !value.fieldIndices) {
+        const obj = {};
+        for (const [field, index] of fallbackFields) obj[field] = convert(value.get(index));
+        tableMap.set(key, obj);
+      } else {
+        tableMap.set(key, convert(value));
+      }
+    }
+    tables[name] = tableMap;
   }
   return tables;
 }

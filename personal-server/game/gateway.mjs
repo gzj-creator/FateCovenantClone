@@ -267,12 +267,37 @@ import { GameFrameDecoder, encodeGameFrame, isInitialVerifyPayload } from '../ga
 import { createServerHandshakeChallenge, LOCAL_AES_PROFILE } from '../game-handshake.mjs';
 import { parseActivityCalendarTimestamp } from '../config/activity-calendar-config.mjs';
 import { relocateLaunchActivityWindows } from './launch-profile.mjs';
+import { fileURLToPath } from 'node:url';
 import { readJsonAsset, tableAsset } from '../assets.mjs';
 import { createNewAccountModules, readStarterConfig, repairCapturedLoginModules } from './new-account-state.mjs';
 
 export { encodeEtf, decodeEtf, binary, revive, loadGameSchemas } from '../protocol/game-codec.mjs';
 export const DEFAULT_MAX_CONNECTIONS = 8;
 const responseTiming = channel('fate-covenant.gateway.response');
+let cachedDefaultStarterConfig;
+const capturedModulesTemplateCache = new Map();
+
+function getDefaultStarterConfig() {
+  if (!process.env.FC_ASSET_ROOT && cachedDefaultStarterConfig) return cachedDefaultStarterConfig;
+  const parsed = readStarterConfig(readJsonAsset(tableAsset('RoleTable.data.lua.json')).tables);
+  if (!process.env.FC_ASSET_ROOT) cachedDefaultStarterConfig = parsed;
+  return parsed;
+}
+
+function readCapturedModuleEntries(capturePath) {
+  const resolved = capturePath instanceof URL ? fileURLToPath(capturePath) : path.resolve(String(capturePath));
+  const stat = fs.statSync(resolved);
+  const cached = capturedModulesTemplateCache.get(resolved);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return JSON.parse(cached.entriesJson);
+  }
+  const capture = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+  const template = capture.privateFlows.find(x => x.messageId === 'game:tcp-69:s2c:103')?.decoded;
+  if (!template || template[0] !== 1) throw new Error('Verified login structure missing');
+  const entriesJson = JSON.stringify(template[2].value);
+  capturedModulesTemplateCache.set(resolved, { mtimeMs: stat.mtimeMs, size: stat.size, entriesJson });
+  return JSON.parse(entriesJson);
+}
 
 export function createLocalGame({
   databasePath,
@@ -347,12 +372,9 @@ export function createLocalGame({
     serverOpenedAt: openedAt,
     emptyRealm: emptyRealm === true
   });
-  const starterConfig = readStarterConfig(readJsonAsset(tableAsset('RoleTable.data.lua.json')).tables);
+  const starterConfig = getDefaultStarterConfig();
   function capturedModules() {
-    const capture = JSON.parse(fs.readFileSync(capturePath));
-    const template = capture.privateFlows.find(x => x.messageId === 'game:tcp-69:s2c:103')?.decoded;
-    if (!template || template[0] !== 1) throw new Error('Verified login structure missing');
-    return new Map(template[2].value);
+    return new Map(readCapturedModuleEntries(capturePath));
   }
   function seed({ freshAccount = false } = {}) {
     let modules = capturedModules();
@@ -1276,149 +1298,137 @@ export function createLocalGame({
     gameTables: tables, now: clock, logger
   });
   async function loginPayload(onFirstWeekLogin = null) {
-    const taskLoginRepair = tasks.ensureLoginState();
-    if (taskLoginRepair.changed) logger({ event: 'task_login_state_repaired', ...taskLoginRepair });
-    const repairedLineups = lineups.ensureLoginState();
-    if (repairedLineups.length) logger({ event: 'shared_pre_lineups_repaired', types: repairedLineups });
-    recruit.ensureLoginState();
-    fantasyDraw.ensureLoginState();
-    const fantasyEquipmentRepairs = fantasyEquipment.ensureLoginState();
-    if (fantasyEquipmentRepairs?.changed) logger({
-      event: 'fantasy_equipment_bless_references_repaired',
-      removed: fantasyEquipmentRepairs.removed,
-      self: fantasyEquipmentRepairs.self,
-      missing: fantasyEquipmentRepairs.missing,
-      duplicate: fantasyEquipmentRepairs.duplicate,
-      invalid: fantasyEquipmentRepairs.invalid
-    });
-    const fishingBenefits = activityRead.ensureActiveFishingBenefits();
-    handbook.ensureLoginState();
-    roleService.ensureLoginState();
-    heroFavor.ensureLoginState();
-    heroExtra.ensureLoginState();
-    artifact.ensureLoginState();
-    if (guide.restoreTouchCheckpoint()) logger({ event: 'guide_touch_checkpoint_restored' });
-    if (guide.restoreSwapArenaGuideCheckpoint()) logger({ event: 'guide_swap_arena_checkpoint_restored' });
-    for (const service of heroCommandServices) service.ensureLoginState?.();
-    for (const service of itemCommandServices) service.ensureLoginState?.();
-    teamSuggest.ensureLoginState();
-    teamGenre.ensureLoginState();
-    wishTreasure.ensureLoginState();
-    wishTree.ensureLoginState();
-    weekHunt.ensureLoginState();
-    destiny.ensureLoginState();
-    destinyPve.ensureLoginState(Math.floor(clock() / 1000));
-    magicCircle.ensureLoginState();
-    guildRoster.ensureLoginState();
-    norseRune.ensureLoginState();
-    everyTasks.ensureLoginState();
-    timeTemple.ensureLoginState();
-    cabin.ensureLoginState();
-    intelli.ensureLoginState();
-    const houseAssistantRepair = houseAssistant.ensureLoginState();
-    if (houseAssistantRepair.defaults.length || houseAssistantRepair.expired.length) {
-      logger({
-        event: 'house_assistant_login_repaired',
-        defaults: houseAssistantRepair.defaults,
-        expired: houseAssistantRepair.expired,
-        restored: houseAssistantRepair.restored
+    const { state, fishingBenefits } = store.batch(() => {
+      const taskLoginRepair = tasks.ensureLoginState();
+      if (taskLoginRepair.changed) logger({ event: 'task_login_state_repaired', ...taskLoginRepair });
+      const repairedLineups = lineups.ensureLoginState();
+      if (repairedLineups.length) logger({ event: 'shared_pre_lineups_repaired', types: repairedLineups });
+      recruit.ensureLoginState();
+      fantasyDraw.ensureLoginState();
+      const fantasyEquipmentRepairs = fantasyEquipment.ensureLoginState();
+      if (fantasyEquipmentRepairs?.changed) logger({
+        event: 'fantasy_equipment_bless_references_repaired',
+        removed: fantasyEquipmentRepairs.removed,
+        self: fantasyEquipmentRepairs.self,
+        missing: fantasyEquipmentRepairs.missing,
+        duplicate: fantasyEquipmentRepairs.duplicate,
+        invalid: fantasyEquipmentRepairs.invalid
       });
-    }
-    rechargeBonus.synchronize();
-    onlineGift.beginSession();
-    rankAchieve.ensureLoginState();
-    growthRoad.ensureLoginState(clock());
-    store.transaction((model, db) => {
-      features.reconcileModel(model);
-      lineFirstRecharge.synchronizeModel(model, db);
-      const funOpenRaw = new Map(model.state.modules.value).get(3);
-      const openIds = funOpenRaw ? openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(funOpenRaw))) : new Set();
-      fameHall.synchronizeModel(model, db, { ensureInitialized: openIds.has(1105) || openIds.has(1218) });
-      worldBoss.synchronizeModel(model, db);
-      if (openIds.has(ELVES_FEATURE_ID)) elvesService.ensureStarterElf(model, db);
-    });
-    const state = store.state();
-    const storedModules = new Map(state.modules.value);
-    features.maskLogin(storedModules);
-    const modules = new Map(revive({ ...state.modules, value: [...storedModules] }).value);
-    const fashion = modules.get(FASHION_LOGIN_MODULE_ID);
-    if (fashion instanceof E.OtpErlangBinary) {
-      const data = projectFashionLoginModule(fashion.value, codec);
-      if (data !== fashion.value) {
-        modules.set(FASHION_LOGIN_MODULE_ID, binary(data));
-        logger({ event: 'fashion_login_levels_projected', roleId: state.roleId });
+      const activeFishingBenefits = activityRead.ensureActiveFishingBenefits();
+      handbook.ensureLoginState();
+      roleService.ensureLoginState();
+      heroFavor.ensureLoginState();
+      heroExtra.ensureLoginState();
+      artifact.ensureLoginState();
+      if (guide.restoreTouchCheckpoint()) logger({ event: 'guide_touch_checkpoint_restored' });
+      if (guide.restoreSwapArenaGuideCheckpoint()) logger({ event: 'guide_swap_arena_checkpoint_restored' });
+      for (const service of heroCommandServices) service.ensureLoginState?.();
+      for (const service of itemCommandServices) service.ensureLoginState?.();
+      teamSuggest.ensureLoginState();
+      teamGenre.ensureLoginState();
+      wishTreasure.ensureLoginState();
+      wishTree.ensureLoginState();
+      weekHunt.ensureLoginState();
+      destiny.ensureLoginState();
+      destinyPve.ensureLoginState(Math.floor(clock() / 1000));
+      magicCircle.ensureLoginState();
+      guildRoster.ensureLoginState();
+      norseRune.ensureLoginState();
+      everyTasks.ensureLoginState();
+      timeTemple.ensureLoginState();
+      cabin.ensureLoginState();
+      intelli.ensureLoginState();
+      const houseAssistantRepair = houseAssistant.ensureLoginState();
+      if (houseAssistantRepair.defaults.length || houseAssistantRepair.expired.length) {
+        logger({
+          event: 'house_assistant_login_repaired',
+          defaults: houseAssistantRepair.defaults,
+          expired: houseAssistantRepair.expired,
+          restored: houseAssistantRepair.restored
+        });
       }
-    }
-    const taskPayloads = tasks.loginPayloads(storedModules.get(tasks.moduleId));
-    modules.set(tasks.moduleId, new E.OtpErlangList(taskPayloads.map(binary), false));
-    const ptState = peakTower.state(state.roleId);
-    if (ptState?.exists) {
-      modules.set(PEAK_TOWER_MODULE, binary(codec.pack('pb_peak_tower_data', peakTower.dataOf(ptState))));
-    }
-    modules.set(THOUSAND_DRAW_LOGIN_MODULE_ID, binary(drawActivity.thousandDrawLoginPayload(state.roleId)));
-    const guideLogin = projectGuideLoginModule({
-      entry: storedModules.get(GUIDE_LOGIN_MODULE_ID),
-      guides: state.guides,
-      codec
-    });
-    modules.set(GUIDE_LOGIN_MODULE_ID, binary(guideLogin.data));
-    if (guideLogin.added || guideLogin.overridden) {
-      logger({
-        event: 'guide_login_projected',
-        added: guideLogin.added,
-        overridden: guideLogin.overridden,
-        total: guideLogin.total
+      rechargeBonus.synchronize();
+      onlineGift.beginSession();
+      rankAchieve.ensureLoginState();
+      growthRoad.ensureLoginState(clock());
+      store.transaction((model, db) => {
+        features.reconcileModel(model);
+        lineFirstRecharge.synchronizeModel(model, db);
+        const funOpenRaw = new Map(model.state.modules.value).get(3);
+        const openIds = funOpenRaw ? openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(funOpenRaw))) : new Set();
+        fameHall.synchronizeModel(model, db, { ensureInitialized: openIds.has(1105) || openIds.has(1218) });
+        worldBoss.synchronizeModel(model, db);
+        if (openIds.has(ELVES_FEATURE_ID)) elvesService.ensureStarterElf(model, db);
       });
-    }
+      return {
+        state: store.state(),
+        fishingBenefits: activeFishingBenefits
+      };
+    });
     const loginMilliseconds = clock();
     const loginSeconds = Math.floor(loginMilliseconds / 1000);
-    if (!storedModules.get(146)?.value?.data?.length) {
-      modules.set(146, binary(pack('pb_lineup_hero_server', { day: serverDayNumber(calendar.serverOpenedAt, loginSeconds) })));
-    }
-    const loginTime = pack('pb_login_time', { last_login: loginSeconds, last_logout: loginSeconds - 1, day_count: roleLoginDayCount(state.createdAt, loginSeconds), create_time: state.createdAt, online_time: 0 });
-    modules.set(1, [binary('local-sqlite-v1'), state.roleId, binary(loginTime), state.serverId, calendar.serverOpenedAt, binary(serverName), binary(''), 0]);
-    modules.set(2, binary(Buffer.from(state.rolePb, 'base64')));
-    // RedDotMgr.LoginParse iterates the module with ipairs. Embed the ETF list
-    // itself; wrapping the already encoded ETF payload in a binary makes the
-    // client receive a string instead of the expected table.
-    modules.set(4, (await decodeEtf(await roleService.loginRedDots()))
-      .map(entry => binary(Buffer.from(entry.value))));
-    const storyLogin = storyService.loginPayload();
-    modules.set(88, [storyLogin.tid, binary(storyLogin.payload)]);
-    modules.set(173, binary(roleService.loginChannelPush()));
-    const rankAchieveLogin = rankAchieve.loginPayload();
-    modules.set(rankAchieve.moduleId, [
-      binary(rankAchieveLogin.person),
-      binary(rankAchieveLogin.server),
-      binary(rankAchieveLogin.cross),
-      binary(rankAchieveLogin.cross)
-    ]);
-    modules.set(growthRoad.moduleId, binary(growthRoad.loginPayload(clock())));
-    modules.set(functionManual.moduleId, binary(functionManual.loginPayload()));
-    // A2-OVERALLPVP has no recovered login module: the snapshot is requested
-    // through 101122, so login only makes sure the cycle row exists first.
-    overallPvp.ensureLoginState(loginSeconds);
-    // R1 single-server cross group: provide explicit single-server membership
-    // for Hunter (type=1, cross_id=100000+serverId) and Tournament (type=2,
-    // cross_id=200000+serverId) so CrossMgr.GetCrossMainServerOpenDayTournament()
-    // resolves this server's real open day instead of 0 (which blocked FunOpen
-    // 1066 / 巅峰币商店 and caused client "-N天后开启" countdown tips).
     const crossOpenedAt = Number(calendar.serverOpenedAt) || loginSeconds;
     const crossCreateDay = Math.max(1, Math.floor(crossOpenedAt / 86400));
     const singleServerEntry = { server_id: state.serverId, release_time: crossOpenedAt, name: serverName };
-    modules.set(63, binary(pack('pb_cross_login', {
-      cross_infos: [
-        pack('pb_cross_to_client', { cross_id: 100000 + state.serverId, servers: [singleServerEntry], stage: 1, create_day: crossCreateDay }),
-        pack('pb_cross_to_client', { cross_id: 200000 + state.serverId, servers: [singleServerEntry], stage: 1, create_day: crossCreateDay })
-      ],
-      role_info: pack('pb_cross_role', {})
-    })));
-    if (state.lineups) modules.set(9, binary(Buffer.from(state.lineups, 'base64')));
-    const guildLogin = unpack('pb_res_guild_login', guildRoster.loginPayload());
-    // GuildWarMgr is referenced by MainHouseForm during the login transition.
-    // Every block must encode a non-empty neutral object; GuildWarMgr indexes
-    // these structures before checking whether the activity is open.
-    modules.set(GUILD_WAR_LOGIN_MODULE_ID, guildActivity.loginPayloads().map(entry => binary(entry)));
+    const { storedModules, modules, guildLogin } = store.batch(() => {
+      const storedModules = new Map(state.modules.value);
+      features.maskLogin(storedModules);
+      const modules = new Map(revive({ ...state.modules, value: [...storedModules] }).value);
+      const fashion = modules.get(FASHION_LOGIN_MODULE_ID);
+      if (fashion instanceof E.OtpErlangBinary) {
+        const data = projectFashionLoginModule(fashion.value, codec);
+        if (data !== fashion.value) {
+          modules.set(FASHION_LOGIN_MODULE_ID, binary(data));
+          logger({ event: 'fashion_login_levels_projected', roleId: state.roleId });
+        }
+      }
+      const taskPayloads = tasks.loginPayloads(storedModules.get(tasks.moduleId));
+      modules.set(tasks.moduleId, new E.OtpErlangList(taskPayloads.map(binary), false));
+      const ptState = peakTower.state(state.roleId);
+      if (ptState?.exists) {
+        modules.set(PEAK_TOWER_MODULE, binary(codec.pack('pb_peak_tower_data', peakTower.dataOf(ptState))));
+      }
+      modules.set(THOUSAND_DRAW_LOGIN_MODULE_ID, binary(drawActivity.thousandDrawLoginPayload(state.roleId)));
+      const guideLogin = projectGuideLoginModule({
+        entry: storedModules.get(GUIDE_LOGIN_MODULE_ID),
+        guides: state.guides,
+        codec
+      });
+      modules.set(GUIDE_LOGIN_MODULE_ID, binary(guideLogin.data));
+      if (guideLogin.added || guideLogin.overridden) {
+        logger({
+          event: 'guide_login_projected',
+          added: guideLogin.added,
+          overridden: guideLogin.overridden,
+          total: guideLogin.total
+        });
+      }
+      if (!storedModules.get(146)?.value?.data?.length) {
+        modules.set(146, binary(pack('pb_lineup_hero_server', { day: serverDayNumber(calendar.serverOpenedAt, loginSeconds) })));
+      }
+      const loginTime = pack('pb_login_time', { last_login: loginSeconds, last_logout: loginSeconds - 1, day_count: roleLoginDayCount(state.createdAt, loginSeconds), create_time: state.createdAt, online_time: 0 });
+      modules.set(1, [binary('local-sqlite-v1'), state.roleId, binary(loginTime), state.serverId, calendar.serverOpenedAt, binary(serverName), binary(''), 0]);
+      modules.set(2, binary(Buffer.from(state.rolePb, 'base64')));
+      const storyLogin = storyService.loginPayload();
+      modules.set(88, [storyLogin.tid, binary(storyLogin.payload)]);
+      modules.set(173, binary(roleService.loginChannelPush()));
+      const rankAchieveLogin = rankAchieve.loginPayload();
+      modules.set(rankAchieve.moduleId, [
+        binary(rankAchieveLogin.person),
+        binary(rankAchieveLogin.server),
+        binary(rankAchieveLogin.cross),
+        binary(rankAchieveLogin.cross)
+      ]);
+      modules.set(growthRoad.moduleId, binary(growthRoad.loginPayload(clock())));
+      modules.set(functionManual.moduleId, binary(functionManual.loginPayload()));
+      overallPvp.ensureLoginState(loginSeconds);
+      if (state.lineups) modules.set(9, binary(Buffer.from(state.lineups, 'base64')));
+      const guildLogin = unpack('pb_res_guild_login', guildRoster.loginPayload());
+      modules.set(GUILD_WAR_LOGIN_MODULE_ID, guildActivity.loginPayloads().map(entry => binary(entry)));
+      return { storedModules, modules, guildLogin };
+    });
+    modules.set(4, (await decodeEtf(await roleService.loginRedDots()))
+      .map(entry => binary(Buffer.from(entry.value))));
     const guildModules = await guildActivity.loginModulePayloads();
     if (Number(guildLogin.guildId) && guildLogin.func_data?.length) {
       const functions = await decodeEtf(Buffer.from(guildLogin.func_data, 'base64'));
@@ -1431,40 +1441,6 @@ export function createLocalGame({
     for (const [moduleId, payload] of guildModules) {
       modules.set(moduleId, Array.isArray(payload) ? payload.map(entry => binary(entry)) : binary(payload));
     }
-    const triMatchLogin = triMatch.loginPayload(state.roleId);
-    modules.set(TRI_MATCH_LOGIN_MODULES.hero, binary(triMatchLogin.hero));
-    modules.set(TRI_MATCH_LOGIN_MODULES.equip, binary(triMatchLogin.equip));
-    modules.set(TRI_MATCH_LOGIN_MODULES.lineup, binary(triMatchLogin.lineup));
-    // Card BATTLE-MARTIALCLUB: login module 123 carries pb_martial_club_role and
-    // pb_martial_club_employ_role, the two blocks MartialClubMgr.LoginParse decodes.
-    martialClub.ensureLoginState();
-    {
-      const martialClubLogin = martialClub.loginPayload();
-      modules.set(MARTIAL_CLUB_MODULE_ID, [binary(martialClubLogin.role), binary(martialClubLogin.employ)]);
-    // Card BATTLE-TOURNAMENT: login module 150 carries one pb_tournament_login block.
-    tournament.ensureLoginState();
-    modules.set(TOURNAMENT_MODULE_ID, binary(tournament.loginPayload().data));
-    }
-    modules.set(CAMPSITE_MODULE_ID, binary(cabin.loginPayload()));
-    modules.set(HOUSE_ASSISTANT_MODULE_ID, [binary(houseAssistant.loginPayload())]);
-    if (mail) modules.set(93, binary(mail.loginPayload(state.roleId)));
-    // A2-ARENA login blocks: module 109 SwapArenaMgr (pb_swap_arena_login),
-    // module 113 ArenaContestMgr (act, role and last match binaries) and
-    // module 121 HunterArenaReqMgr (pb_hunter_arena_login).
-    modules.set(109, binary(swapArena.loginPayload()));
-    modules.set(113, arenaContest.loginPayloads().map((entry) => binary(entry)));
-    modules.set(121, binary(hunterArena.loginPayload()));
-    modules.set(commonMap.moduleId, binary(commonMap.loginPayload(state.roleId)));
-    modules.set(546, binary(bonusDraw.loginPayload(loginSeconds)));
-    modules.set(553, binary(minigameAct.spiritLoginPayload(state.roleId)));
-    modules.set(PIT_LORD_MODULE_ID, binary(pitLord.loginPayload(state.roleId)));
-    modules.set(SOUL_TRIAL_MODULE_ID, soulTrial.loginPayloads(state.roleId).map(entry => binary(entry)));
-    modules.set(554, binary(actReward.onesRewardLoginPayload(state.roleId)));
-    modules.set(560, binary(minigameAct.homelandLoginPayload(state.roleId)));
-    modules.set(561, binary(minigameAct.homelandAlbumLoginPayload(state.roleId)));
-    let existingHookBytes = null;
-    try { existingHookBytes = storedModules.get(89) ? rawBinary(storedModules.get(89)) : null; } catch {}
-    modules.set(89, binary(minigameAct.homelandHookLoginPayload(state.roleId, existingHookBytes)));
     let activity;
     try {
       activity = storedModules.get(92)
@@ -1476,271 +1452,308 @@ export function createLocalGame({
     }
     const beforeActivityIds = new Set([
       ...(activity.act_list ?? []).map(entry => Number(entry.state_data?.act_id)),
-      ...(activity.act_parallel_list ?? []).flatMap(group => (group.states_data ?? []).map(state => Number(state.act_id)))
+      ...(activity.act_parallel_list ?? []).flatMap(group => (group.states_data ?? []).map(s => Number(s.act_id)))
     ]);
-    const schedule = calendar.applyLoginSchedule(activity, loginSeconds);
-    const firstWeekLogin = calendar.mode === 'all-open'
-      ? { payload: firstWeekGoal.loginPayload(loginSeconds), activityId: null }
-      : firstWeekGoal.synchronizeLogin(activity, loginSeconds);
-    modules.set(firstWeekGoal.moduleId, binary(firstWeekLogin.payload));
-    onFirstWeekLogin?.(firstWeekLogin.activityId);
+    const schedule = store.batch(() => {
+      const triMatchLogin = triMatch.loginPayload(state.roleId);
+      modules.set(TRI_MATCH_LOGIN_MODULES.hero, binary(triMatchLogin.hero));
+      modules.set(TRI_MATCH_LOGIN_MODULES.equip, binary(triMatchLogin.equip));
+      modules.set(TRI_MATCH_LOGIN_MODULES.lineup, binary(triMatchLogin.lineup));
+      // Card BATTLE-MARTIALCLUB: login module 123 carries pb_martial_club_role and
+      // pb_martial_club_employ_role, the two blocks MartialClubMgr.LoginParse decodes.
+      martialClub.ensureLoginState();
+      {
+        const martialClubLogin = martialClub.loginPayload();
+        modules.set(MARTIAL_CLUB_MODULE_ID, [binary(martialClubLogin.role), binary(martialClubLogin.employ)]);
+      // Card BATTLE-TOURNAMENT: login module 150 carries one pb_tournament_login block.
+        tournament.ensureLoginState();
+        modules.set(TOURNAMENT_MODULE_ID, binary(tournament.loginPayload().data));
+      }
+      modules.set(CAMPSITE_MODULE_ID, binary(cabin.loginPayload()));
+      modules.set(HOUSE_ASSISTANT_MODULE_ID, [binary(houseAssistant.loginPayload())]);
+      if (mail) modules.set(93, binary(mail.loginPayload(state.roleId)));
+      // A2-ARENA login blocks: module 109 SwapArenaMgr (pb_swap_arena_login),
+      // module 113 ArenaContestMgr (act, role and last match binaries) and
+      // module 121 HunterArenaReqMgr (pb_hunter_arena_login).
+      modules.set(109, binary(swapArena.loginPayload()));
+      modules.set(113, arenaContest.loginPayloads().map((entry) => binary(entry)));
+      modules.set(121, binary(hunterArena.loginPayload()));
+      modules.set(commonMap.moduleId, binary(commonMap.loginPayload(state.roleId)));
+      modules.set(546, binary(bonusDraw.loginPayload(loginSeconds)));
+      modules.set(553, binary(minigameAct.spiritLoginPayload(state.roleId)));
+      modules.set(PIT_LORD_MODULE_ID, binary(pitLord.loginPayload(state.roleId)));
+      modules.set(SOUL_TRIAL_MODULE_ID, soulTrial.loginPayloads(state.roleId).map(entry => binary(entry)));
+      modules.set(554, binary(actReward.onesRewardLoginPayload(state.roleId)));
+      modules.set(560, binary(minigameAct.homelandLoginPayload(state.roleId)));
+      modules.set(561, binary(minigameAct.homelandAlbumLoginPayload(state.roleId)));
+      let existingHookBytes = null;
+      try { existingHookBytes = storedModules.get(89) ? rawBinary(storedModules.get(89)) : null; } catch {}
+      modules.set(89, binary(minigameAct.homelandHookLoginPayload(state.roleId, existingHookBytes)));
+      const appliedSchedule = calendar.applyLoginSchedule(activity, loginSeconds);
+      const firstWeekLogin = calendar.mode === 'all-open'
+        ? { payload: firstWeekGoal.loginPayload(loginSeconds), activityId: null }
+        : firstWeekGoal.synchronizeLogin(activity, loginSeconds);
+      modules.set(firstWeekGoal.moduleId, binary(firstWeekLogin.payload));
+      onFirstWeekLogin?.(firstWeekLogin.activityId);
+      return appliedSchedule;
+    });
     const petLogin = await petActivity.synchronizeLogin(activity, loginSeconds);
-    const heroDrawLogin = heroDrawActivity.synchronizeLogin(activity, loginSeconds);
-    const currentArtifactId = currentRelicActivityId('artifact', null, loginSeconds);
-    const currentDemigodId = currentRelicActivityId('demigod', null, loginSeconds);
-    const currentFantasyId = currentRelicActivityId('fantasy', null, loginSeconds);
-    for (const actTid of [currentArtifactId, currentDemigodId, currentFantasyId]) {
-      if (actTid) ensureRelicActivityLoginEntry(activity, actTid, loginSeconds);
-    }
-    const rebateLogin = rechargeRebateReset.synchronizeLogin(activity, loginSeconds);
-    const accRechargeLogin = accRecharge.synchronizeLogin(activity, loginSeconds);
-    // HelpUpActData parses pb_help_up_act_login_data from the activity entry's
-    // module_login_data, so the help-up block rides inside module 92.
-    const helpUpLoginIds = activityRead.synchronizeHelpUpLogin(activity, loginSeconds);
-    if (helpUpLoginIds.length) logger({ event: 'help_up_act_login_synced', actIds: helpUpLoginIds });
-    // TaskActivityActMgr parses pb_task_activity_role_info out of each running
-    // ActFrame type 1003 activity entry, so the block rides inside module 92.
-    const taskActivityLoginIds = taskActivity.synchronizeLogin(activity, loginSeconds);
-    if (taskActivityLoginIds.length) {
-      logger({ event: 'task_activity_login_synced', actIds: taskActivityLoginIds });
-    }
-    const groupBuyActLogin = groupBuyAct.synchronizeLogin(activity, loginSeconds);
-    const buySkinLogin = buySkinAct.synchronizeLogin(activity, loginSeconds);
-    // DragonLandActData parses pb_dragon_land_role_data from the activity entry's
-    // module_login_data (ActFrameTable type 1036/1037/1044/1045/1046).
-    const dragonLandLogin = dragonLandAct.synchronizeLogin(activity, loginSeconds);
-    // DiamondBankActData parses pb_diamond_bank_act_role_data from the activity
-    // entry's module_login_data (ActFrameTable type 1069).
-    const diamondBankLogin = diamondBankAct.synchronizeLogin(activity, loginSeconds);
-    // FreePrivilegeActData parses pb_free_privilege_act_act_role_data from the
-    // activity entry's module_login_data (ActFrameTable type 1072).
-    const freePrivilegeLogin = freePrivilegeAct.synchronizeLogin(activity, loginSeconds);
-    // SlotGameActData parses pb_slot_game_act_role_data from the activity
-    // entry's module_login_data (ActFrameTable type 1095 / 1306).
-    const slotGameLoginIds = slotGameAct.synchronizeLogin(activity, loginSeconds);
-    if (slotGameLoginIds.length) logger({ event: 'slot_game_act_login_synced', actIds: slotGameLoginIds });
-    // The mini-game block writes its activity role data into the same module 92
-    // entries (tower, gopher, triple match, matching game, monopoly, dream
-    // trial, diamond vein and baking).
-    const minigameLoginIds = minigameAct.synchronizeLogin(activity, loginSeconds);
-    if (minigameLoginIds.length) logger({ event: 'minigame_act_login_synced', actIds: minigameLoginIds });
-    // G1 exploration families: HomePuzzle/Homeland/ThemeTreasure/RadishFarm/
-    // ExperienceAct ride in module 92 entries; TreasureHunt/WeekendBonus/
-    // MagicalJourney/Carnival/Dream have dedicated login modules.
-    const explorationLogin = explorationAct.synchronizeLogin(activity, loginSeconds);
-    if (explorationLogin.activityIds.length) {
-      logger({ event: 'exploration_act_login_synced', actIds: explorationLogin.activityIds, modules: [...explorationLogin.modules.keys()] });
-    }
-    // HundredDrawActData decodes pb_hundred_draw_act_data from the activity
-    // entry's module_login_data (ActFrame type 1102 or legacy ActivityTable
-    // func 20). The version mapping also owns the paid-gift and exchange-shop
-    // child rows needed to obtain the configured draw item.
-    const hundredDrawLogin = hundredDraw.synchronizeLogin(activity, loginSeconds);
-    const hundredDrawLoginIds = hundredDrawLogin.actIds;
-    const hundredDrawActFrameGroups = hundredDraw.loginActFrameGroups(activity, loginSeconds);
-    if (hundredDrawLoginIds.length) logger({ event: 'hundred_draw_login_synced', actIds: hundredDrawLoginIds });
-    // PrayActData consumes pb_pray_act from its ActFrame row in module 183.
-    // Restore persisted selections, draws, progress and history before merging
-    // the module-183 container below.
-    const drawActivityLogin = drawActivity.synchronizeLogin(
-      activity, storedModules.get(RELIC_ACTIVITY_LOGIN_MODULE_ID) ?? null, loginSeconds
-    );
-    // ActShopData parses pb_act_shop_db_info from an activity entry's
-    // module_login_data. The captured login snapshot has no ActShop payload,
-    // while the shipped table and ActFrame schedule define every usable store.
-    const actShopLogin = actShop.synchronizeLogin(activity, loginSeconds);
-    if (actShopLogin.activityIds.length || actShopLogin.missingConfiguration.length) {
-      logger({ event: 'act_shop_login_synced', ...actShopLogin });
-    }
-    // UpStarGiftMgr parses pb_up_star_gift_master from the func 25 parallel
-    // group's module_login_data. The captured snapshot carries 66 versions but
-    // no selected version and misses versions opened by the live schedule
-    // (e.g. 25111), which leaves the page without a valid selection.
-    const upStarGiftLogin = upStarGift.synchronizeLogin(activity, loginSeconds);
-    if (upStarGiftLogin.activityIds.length) {
-      logger({ event: 'up_star_gift_login_synced', ...upStarGiftLogin });
-    }
-    growthRoad.synchronizeLogin(activity, loginSeconds);
-    for (const service of itemCommandServices) service.synchronizeLogin?.(activity, loginSeconds);
-    // Activity services above can add rows that were absent from the captured
-    // login snapshot. Run the calendar once more so those rows carry the same
-    // rebased windows and state history as snapshot-backed activities.
-    calendar.applyLoginSchedule(activity, loginSeconds);
-    const managedLogin = new Map();
-    const actFrameModule92Ids = new Set([
-      ...minigameLoginIds,
-      ...(explorationLogin.activityIds ?? []),
-      ...(actShopLogin.activityIds ?? [])
-    ].map(Number));
-    const actFrameSyncedLogin = new Map();
-    for (const entry of activity.act_list ?? []) {
-      const actId = Number(entry.state_data?.act_id);
-      const data = taskActivity.scheduledTaskLogin(actId, loginSeconds) ?? actReward.scheduledHeroSignLogin(actId, loginSeconds);
-      if (data) {
-        entry.module_login_data = data.toString('base64');
-        managedLogin.set(actId, entry.module_login_data);
-        continue;
+    const {
+      heroDrawLogin,
+      currentArtifactId,
+      currentDemigodId,
+      currentFantasyId,
+      rebateLogin,
+      accRechargeLogin,
+      groupBuyActLogin,
+      buySkinLogin,
+      dragonLandLogin,
+      diamondBankLogin,
+      freePrivilegeLogin,
+      slotGameLoginIds,
+      explorationLogin,
+      drawActivityLogin,
+      runtimeLoginView,
+      afterActivityIds,
+      artifactIds,
+      loginActivities,
+      effectiveHundredDrawActFrameGroups,
+      actFrameNormalization,
+      premiumLogin
+    } = store.batch(() => {
+      const heroDrawLogin = heroDrawActivity.synchronizeLogin(activity, loginSeconds);
+      const currentArtifactId = currentRelicActivityId('artifact', null, loginSeconds);
+      const currentDemigodId = currentRelicActivityId('demigod', null, loginSeconds);
+      const currentFantasyId = currentRelicActivityId('fantasy', null, loginSeconds);
+      for (const actTid of [currentArtifactId, currentDemigodId, currentFantasyId]) {
+        if (actTid) ensureRelicActivityLoginEntry(activity, actTid, loginSeconds);
       }
-      if (actFrameModule92Ids.has(actId) && entry.module_login_data) {
-        const bytes = Buffer.isBuffer(entry.module_login_data)
-          ? entry.module_login_data
-          : Buffer.from(String(entry.module_login_data), 'base64');
-        if (bytes.length >= 6 && bytes[0] === 0x83 && bytes[1] === 0x6d) {
-          actFrameSyncedLogin.set(actId, bytes.toString('base64'));
+      const rebateLogin = rechargeRebateReset.synchronizeLogin(activity, loginSeconds);
+      const accRechargeLogin = accRecharge.synchronizeLogin(activity, loginSeconds);
+      const helpUpLoginIds = activityRead.synchronizeHelpUpLogin(activity, loginSeconds);
+      if (helpUpLoginIds.length) logger({ event: 'help_up_act_login_synced', actIds: helpUpLoginIds });
+      const taskActivityLoginIds = taskActivity.synchronizeLogin(activity, loginSeconds);
+      if (taskActivityLoginIds.length) {
+        logger({ event: 'task_activity_login_synced', actIds: taskActivityLoginIds });
+      }
+      const groupBuyActLogin = groupBuyAct.synchronizeLogin(activity, loginSeconds);
+      const buySkinLogin = buySkinAct.synchronizeLogin(activity, loginSeconds);
+      const dragonLandLogin = dragonLandAct.synchronizeLogin(activity, loginSeconds);
+      const diamondBankLogin = diamondBankAct.synchronizeLogin(activity, loginSeconds);
+      const freePrivilegeLogin = freePrivilegeAct.synchronizeLogin(activity, loginSeconds);
+      const slotGameLoginIds = slotGameAct.synchronizeLogin(activity, loginSeconds);
+      if (slotGameLoginIds.length) logger({ event: 'slot_game_act_login_synced', actIds: slotGameLoginIds });
+      const minigameLoginIds = minigameAct.synchronizeLogin(activity, loginSeconds);
+      if (minigameLoginIds.length) logger({ event: 'minigame_act_login_synced', actIds: minigameLoginIds });
+      const explorationLogin = explorationAct.synchronizeLogin(activity, loginSeconds);
+      if (explorationLogin.activityIds.length) {
+        logger({ event: 'exploration_act_login_synced', actIds: explorationLogin.activityIds, modules: [...explorationLogin.modules.keys()] });
+      }
+      const hundredDrawLogin = hundredDraw.synchronizeLogin(activity, loginSeconds);
+      const hundredDrawLoginIds = hundredDrawLogin.actIds;
+      const hundredDrawActFrameGroups = hundredDraw.loginActFrameGroups(activity, loginSeconds);
+      if (hundredDrawLoginIds.length) logger({ event: 'hundred_draw_login_synced', actIds: hundredDrawLoginIds });
+      const drawActivityLogin = drawActivity.synchronizeLogin(
+        activity, storedModules.get(RELIC_ACTIVITY_LOGIN_MODULE_ID) ?? null, loginSeconds
+      );
+      const actShopLogin = actShop.synchronizeLogin(activity, loginSeconds);
+      if (actShopLogin.activityIds.length || actShopLogin.missingConfiguration.length) {
+        logger({ event: 'act_shop_login_synced', ...actShopLogin });
+      }
+      const upStarGiftLogin = upStarGift.synchronizeLogin(activity, loginSeconds);
+      if (upStarGiftLogin.activityIds.length) {
+        logger({ event: 'up_star_gift_login_synced', ...upStarGiftLogin });
+      }
+      growthRoad.synchronizeLogin(activity, loginSeconds);
+      for (const service of itemCommandServices) service.synchronizeLogin?.(activity, loginSeconds);
+      calendar.applyLoginSchedule(activity, loginSeconds);
+      const managedLogin = new Map();
+      const actFrameModule92Ids = new Set([
+        ...minigameLoginIds,
+        ...(explorationLogin.activityIds ?? []),
+        ...(actShopLogin.activityIds ?? [])
+      ].map(Number));
+      const actFrameSyncedLogin = new Map();
+      for (const entry of activity.act_list ?? []) {
+        const actId = Number(entry.state_data?.act_id);
+        const data = taskActivity.scheduledTaskLogin(actId, loginSeconds) ?? actReward.scheduledHeroSignLogin(actId, loginSeconds);
+        if (data) {
+          entry.module_login_data = data.toString('base64');
+          managedLogin.set(actId, entry.module_login_data);
+          continue;
         }
-      }
-    }
-    const runtimeLogin = activityRuntime.synchronizeLogin(activity, loginSeconds);
-    const runtimeLoginView = activityRuntime.applyLoginVisibility(activity, runtimeLogin);
-    // A locked bank must not send a running row and its EnterState payload.
-    // The surrounding module containers and the shared server instance remain.
-    const hiddenIds = new Set(runtimeLoginView.hidden);
-    const lockedBankIds = new Set(diamondBankAct.activityIds
-      .filter(id => hiddenIds.has(id) || !canAccessBenefitActivity(id, loginSeconds)));
-    if (lockedBankIds.size) removeActivityLoginRows(activity, lockedBankIds);
-    const hiddenRebateIds = runtimeLoginView.hidden.filter(id => rechargeRebateReset.activityIds.includes(Number(id)));
-    if (hiddenRebateIds.length) {
-      const removal = removeActivityLoginRows(activity, hiddenRebateIds);
-      logger({ event: 'recharge_rebate_reset_login_hidden', ...removal });
-    }
-    const corridor = destinyPve.synchronizeLogin(activity, loginSeconds);
-    const existingShopModule = modules.get(14);
-    const rawShopSlots = Array.isArray(existingShopModule)
-      ? existingShopModule
-      : (Array.isArray(existingShopModule?.value) ? existingShopModule.value : null);
-    if (rawShopSlots && rawShopSlots.length >= 1) {
-      const quickSlot = rawShopSlots[0];
-      const keptShopSlots = rawShopSlots.slice(1).filter(slot => {
-        try {
-          const bytes = slot instanceof E.OtpErlangBinary ? slot.value : rawBinary(slot);
-          return Number(unpack('pb_shop_info', bytes)?.id) !== 534;
-        } catch {
-          return true;
-        }
-      });
-      if (corridor) {
-        keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(534))));
-      }
-      modules.set(14, new E.OtpErlangList([quickSlot, ...keptShopSlots], false));
-    }
-    const afterActivityIds = new Set([
-      ...(activity.act_list ?? []).map(entry => Number(entry.state_data?.act_id)),
-      ...(activity.act_parallel_list ?? []).flatMap(group => (group.states_data ?? []).map(entry => Number(entry.act_id)))
-    ]);
-    modules.set(92, binary(pack('pb_act_login', activity)));
-    for (const [moduleId, payload] of explorationLogin.modules) {
-      const slot = value => Array.isArray(value) ? new E.OtpErlangList(value.map(binary), false) : binary(value);
-      modules.set(moduleId, Array.isArray(payload) ? payload.map(slot) : binary(payload));
-    }
-    if (petLogin) modules.set(petActivity.moduleId, binary(petLogin.module));
-    else modules.delete(petActivity.moduleId);
-    const artifactIds = [...new Set([
-      ...activityStateRows(activity)
-        .filter(row => artifactActivityRows.has(Number(row.state?.act_id)))
-        .map(row => Number(row.state.act_id)),
-      ...(currentArtifactId ? [currentArtifactId] : [])
-    ])].filter(id => activityIsOpen('artifact', id, null, loginSeconds));
-    const artifactLogin = artifactIds.length ? artifactDrawAct.loginPayloads({ actTids: artifactIds }) : null;
-    const demigodLogin = currentDemigodId ? (() => {
-      demigodAct.ensureLoginState();
-      return demigodAct.serializeLoginBlocks();
-    })() : null;
-    const fantasyLogin = currentFantasyId ? (() => {
-      fantasyEquipAct.ensureLoginState();
-      return fantasyEquipAct.serializeLoginBlocks();
-    })() : null;
-    const loginActivities = [];
-    if (artifactLogin) {
-      for (const player of artifactLogin.playerList.value.act_data_list ?? []) {
-        const actTid = Number(player.act_tid);
-        const window = relicActivityWindow(actTid);
-        loginActivities.push({
-          actTid, startTime: window.start, endTime: window.end,
-          blocks: [codec.pack('pb_artifact_draw_player_list', { act_data_list: [player] })]
-        });
-      }
-    }
-    for (const payload of [demigodLogin, fantasyLogin].filter(Boolean)) {
-      const actTid = Number(payload.act_tid);
-      const window = relicActivityWindow(actTid);
-      loginActivities.push({ actTid, startTime: window.start, endTime: window.end, blocks: payload.blocks });
-    }
-    // AccRechargeActData decodes pb_acc_recharge_list from module 183. Merge
-    // the live award-state list into each running cumulative-recharge row so a
-    // relogin restores the claimed flags instead of the snapshot's empty bytes.
-    for (const activity of accRechargeLogin.loginActivities ?? []) {
-      if (!loginActivities.some(entry => Number(entry.actTid) === Number(activity.actTid))) {
-        loginActivities.push(activity);
-      }
-    }
-    for (const activity of drawActivityLogin.loginActivities) {
-      if (!loginActivities.some(entry => Number(entry.actTid) === Number(activity.actTid))) {
-        loginActivities.push(activity);
-      }
-    }
-    // HundredDrawActData 的登录块同时挂在模块 92 与模块 183；模块 183 的
-    // module_login_data 必须带 ETF BINARY 包装的 pb_hundred_draw_act_data，
-    // 否则 ActFrame 行存在但客户端拿不到目标、保底和升星领取位。
-    // 当同 version 的 ActShop 已有正式排期运行（例如开服第 8 天起的 182811/version=801），
-    // 不得再把旧百抽 20001 下未到期的同 version companion（如 182810/version=801）
-    // 注入模块 183，否则客户端 ActShopMgr.GetActDataByVersion(801) 会错选 182810，
-    // 导致 104802 购买被服务端拒为 309（仅显示商品不可操作）。
-    const runningActShopIds = new Set((actShopLogin.activityIds ?? []).map(Number));
-    const runningActShopVersions = new Set(
-      [...runningActShopIds]
-        .map(id => Number(tables.ActFrameAct?.get?.(id)?.version))
-        .filter(version => Number.isSafeInteger(version) && version > 0)
-    );
-    const effectiveHundredDrawActFrameGroups = hundredDrawActFrameGroups.map(group => ({
-      ...group,
-      companionIds: (group.companionIds ?? []).filter(cid => {
-        const companionId = Number(cid);
-        if (runningActShopIds.has(companionId)) return true;
-        const frame = tables.ActFrameAct?.get?.(companionId);
-        const type = frame ? tables.ActFrameType?.get?.(Number(frame.type)) : null;
-        if (type && Number(type.big_type) === 6 && runningActShopVersions.has(Number(frame.version))) {
-          return false;
-        }
-        return true;
-      })
-    }));
-    for (const activity of hundredDrawLogin.loginActivities ?? []) {
-      if (!loginActivities.some(entry => Number(entry.actTid) === Number(activity.actTid))) {
-        loginActivities.push(activity);
-      }
-    }
-    let actFrameNormalization = null;
-    let premiumLogin = null;
-    const premiumLoginPreview = premiumAct.openActivityIds(loginSeconds);
-    const scheduledPremiumIds = premiumLoginPreview.filter(id => calendar.isActivityRunning(id, null, activity, loginSeconds));
-    if (corridor || loginActivities.length || managedLogin.size || actFrameSyncedLogin.size || storedModules.has(RELIC_ACTIVITY_LOGIN_MODULE_ID) || premiumLoginPreview.length) {
-      const merged = mergeRelicLoginContainer({
-        codec,
-        entry: storedModules.get(RELIC_ACTIVITY_LOGIN_MODULE_ID) ?? null,
-        activities: loginActivities,
-        normalize: ({ player, server }) => {
-          player.data_list = player.data_list.filter(row => !lockedBankIds.has(Number(row.act_stage?.act_id)));
-          server.act_stage_list = server.act_stage_list.filter(row => !lockedBankIds.has(Number(row.act_id)));
-          const normalization = calendar.normalizeActFrameLogin(player, server, loginSeconds, {
-            activityIds: [...afterActivityIds, ...scheduledPremiumIds],
-            activityGroups: effectiveHundredDrawActFrameGroups,
-            activity,
-            runtimeStates: runtimeLogin
-          });
-          for (const row of player.data_list) {
-            const actId = Number(row.act_stage?.act_id);
-            const data = managedLogin.get(actId) ?? actFrameSyncedLogin.get(actId);
-            if (data) row.module_login_data = data;
+        if (actFrameModule92Ids.has(actId) && entry.module_login_data) {
+          const bytes = Buffer.isBuffer(entry.module_login_data)
+            ? entry.module_login_data
+            : Buffer.from(String(entry.module_login_data), 'base64');
+          if (bytes.length >= 6 && bytes[0] === 0x83 && bytes[1] === 0x6d) {
+            actFrameSyncedLogin.set(actId, bytes.toString('base64'));
           }
-          premiumLogin = premiumAct.synchronizeLogin({ player, server }, loginSeconds);
-          destinyPve.synchronizeFrame(player, server, corridor);
-          normalization.premiumActivityIds = premiumLogin.activityIds;
-          return normalization;
         }
-      });
-      actFrameNormalization = merged.normalization;
-      modules.set(RELIC_ACTIVITY_LOGIN_MODULE_ID, revive({ value: merged.values, improper: false }));
-    }
+      }
+      const runtimeLogin = activityRuntime.synchronizeLogin(activity, loginSeconds);
+      const runtimeLoginView = activityRuntime.applyLoginVisibility(activity, runtimeLogin);
+      const hiddenIds = new Set(runtimeLoginView.hidden);
+      const lockedBankIds = new Set(diamondBankAct.activityIds
+        .filter(id => hiddenIds.has(id) || !canAccessBenefitActivity(id, loginSeconds)));
+      if (lockedBankIds.size) removeActivityLoginRows(activity, lockedBankIds);
+      const hiddenRebateIds = runtimeLoginView.hidden.filter(id => rechargeRebateReset.activityIds.includes(Number(id)));
+      if (hiddenRebateIds.length) {
+        const removal = removeActivityLoginRows(activity, hiddenRebateIds);
+        logger({ event: 'recharge_rebate_reset_login_hidden', ...removal });
+      }
+      const corridor = destinyPve.synchronizeLogin(activity, loginSeconds);
+      const existingShopModule = modules.get(14);
+      const rawShopSlots = Array.isArray(existingShopModule)
+        ? existingShopModule
+        : (Array.isArray(existingShopModule?.value) ? existingShopModule.value : null);
+      if (rawShopSlots && rawShopSlots.length >= 1) {
+        const quickSlot = rawShopSlots[0];
+        const keptShopSlots = rawShopSlots.slice(1).filter(slot => {
+          try {
+            const bytes = slot instanceof E.OtpErlangBinary ? slot.value : rawBinary(slot);
+            return Number(unpack('pb_shop_info', bytes)?.id) !== 534;
+          } catch {
+            return true;
+          }
+        });
+        if (corridor) {
+          keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(534))));
+        }
+        modules.set(14, new E.OtpErlangList([quickSlot, ...keptShopSlots], false));
+      }
+      const afterActivityIds = new Set([
+        ...(activity.act_list ?? []).map(entry => Number(entry.state_data?.act_id)),
+        ...(activity.act_parallel_list ?? []).flatMap(group => (group.states_data ?? []).map(entry => Number(entry.act_id)))
+      ]);
+      modules.set(92, binary(pack('pb_act_login', activity)));
+      for (const [moduleId, payload] of explorationLogin.modules) {
+        const slot = value => Array.isArray(value) ? new E.OtpErlangList(value.map(binary), false) : binary(value);
+        modules.set(moduleId, Array.isArray(payload) ? payload.map(slot) : binary(payload));
+      }
+      if (petLogin) modules.set(petActivity.moduleId, binary(petLogin.module));
+      else modules.delete(petActivity.moduleId);
+      const artifactIds = [...new Set([
+        ...activityStateRows(activity)
+          .filter(row => artifactActivityRows.has(Number(row.state?.act_id)))
+          .map(row => Number(row.state.act_id)),
+        ...(currentArtifactId ? [currentArtifactId] : [])
+      ])].filter(id => activityIsOpen('artifact', id, null, loginSeconds));
+      const artifactLogin = artifactIds.length ? artifactDrawAct.loginPayloads({ actTids: artifactIds }) : null;
+      const demigodLogin = currentDemigodId ? (() => {
+        demigodAct.ensureLoginState();
+        return demigodAct.serializeLoginBlocks();
+      })() : null;
+      const fantasyLogin = currentFantasyId ? (() => {
+        fantasyEquipAct.ensureLoginState();
+        return fantasyEquipAct.serializeLoginBlocks();
+      })() : null;
+      const loginActivities = [];
+      if (artifactLogin) {
+        for (const player of artifactLogin.playerList.value.act_data_list ?? []) {
+          const actTid = Number(player.act_tid);
+          const window = relicActivityWindow(actTid);
+          loginActivities.push({
+            actTid, startTime: window.start, endTime: window.end,
+            blocks: [codec.pack('pb_artifact_draw_player_list', { act_data_list: [player] })]
+          });
+        }
+      }
+      for (const payload of [demigodLogin, fantasyLogin].filter(Boolean)) {
+        const actTid = Number(payload.act_tid);
+        const window = relicActivityWindow(actTid);
+        loginActivities.push({ actTid, startTime: window.start, endTime: window.end, blocks: payload.blocks });
+      }
+      for (const actEntry of accRechargeLogin.loginActivities ?? []) {
+        if (!loginActivities.some(entry => Number(entry.actTid) === Number(actEntry.actTid))) {
+          loginActivities.push(actEntry);
+        }
+      }
+      for (const actEntry of drawActivityLogin.loginActivities) {
+        if (!loginActivities.some(entry => Number(entry.actTid) === Number(actEntry.actTid))) {
+          loginActivities.push(actEntry);
+        }
+      }
+      const runningActShopIds = new Set((actShopLogin.activityIds ?? []).map(Number));
+      const runningActShopVersions = new Set(
+        [...runningActShopIds]
+          .map(id => Number(tables.ActFrameAct?.get?.(id)?.version))
+          .filter(version => Number.isSafeInteger(version) && version > 0)
+      );
+      const effectiveHundredDrawActFrameGroups = hundredDrawActFrameGroups.map(group => ({
+        ...group,
+        companionIds: (group.companionIds ?? []).filter(cid => {
+          const companionId = Number(cid);
+          if (runningActShopIds.has(companionId)) return true;
+          const frame = tables.ActFrameAct?.get?.(companionId);
+          const type = frame ? tables.ActFrameType?.get?.(Number(frame.type)) : null;
+          if (type && Number(type.big_type) === 6 && runningActShopVersions.has(Number(frame.version))) {
+            return false;
+          }
+          return true;
+        })
+      }));
+      for (const actEntry of hundredDrawLogin.loginActivities ?? []) {
+        if (!loginActivities.some(entry => Number(entry.actTid) === Number(actEntry.actTid))) {
+          loginActivities.push(actEntry);
+        }
+      }
+      let actFrameNormalization = null;
+      let premiumLogin = null;
+      const premiumLoginPreview = premiumAct.openActivityIds(loginSeconds);
+      const scheduledPremiumIds = premiumLoginPreview.filter(id => calendar.isActivityRunning(id, null, activity, loginSeconds));
+      if (corridor || loginActivities.length || managedLogin.size || actFrameSyncedLogin.size || storedModules.has(RELIC_ACTIVITY_LOGIN_MODULE_ID) || premiumLoginPreview.length) {
+        const merged = mergeRelicLoginContainer({
+          codec,
+          entry: storedModules.get(RELIC_ACTIVITY_LOGIN_MODULE_ID) ?? null,
+          activities: loginActivities,
+          normalize: ({ player, server }) => {
+            player.data_list = player.data_list.filter(row => !lockedBankIds.has(Number(row.act_stage?.act_id)));
+            server.act_stage_list = server.act_stage_list.filter(row => !lockedBankIds.has(Number(row.act_id)));
+            const normalization = calendar.normalizeActFrameLogin(player, server, loginSeconds, {
+              activityIds: [...afterActivityIds, ...scheduledPremiumIds],
+              activityGroups: effectiveHundredDrawActFrameGroups,
+              activity,
+              runtimeStates: runtimeLogin
+            });
+            for (const row of player.data_list) {
+              const actId = Number(row.act_stage?.act_id);
+              const data = managedLogin.get(actId) ?? actFrameSyncedLogin.get(actId);
+              if (data) row.module_login_data = data;
+            }
+            premiumLogin = premiumAct.synchronizeLogin({ player, server }, loginSeconds);
+            destinyPve.synchronizeFrame(player, server, corridor);
+            normalization.premiumActivityIds = premiumLogin.activityIds;
+            return normalization;
+          }
+        });
+        actFrameNormalization = merged.normalization;
+        modules.set(RELIC_ACTIVITY_LOGIN_MODULE_ID, revive({ value: merged.values, improper: false }));
+      }
+      return {
+        heroDrawLogin,
+        currentArtifactId,
+        currentDemigodId,
+        currentFantasyId,
+        rebateLogin,
+        accRechargeLogin,
+        groupBuyActLogin,
+        buySkinLogin,
+        dragonLandLogin,
+        diamondBankLogin,
+        freePrivilegeLogin,
+        slotGameLoginIds,
+        explorationLogin,
+        drawActivityLogin,
+        runtimeLoginView,
+        afterActivityIds,
+        artifactIds,
+        loginActivities,
+        effectiveHundredDrawActFrameGroups,
+        actFrameNormalization,
+        premiumLogin
+      };
+    });
     const activeCrossTypes = new Set([1, 2]);
     for (const actId of [...afterActivityIds, ...(actFrameNormalization?.activityIds ?? [])]) {
       const frame = tables.ActFrameAct?.get?.(Number(actId));
@@ -2428,13 +2441,13 @@ export function createLocalGame({
         }
         connectionRoleId = account.roleId;
         socketRoles.set(socket, connectionRoleId);
-        const state = store.read(connectionRoleId);
         if (wallet) store.runWithRole(connectionRoleId, () => wallet.ensureAccount());
         onlineGiftSessionAttempted = true;
         const payload = await store.runWithRole(connectionRoleId, () => loginPayload(setFirstWeekActivityId));
         if (socket.destroyed) return;
         send(seq, payload); phase = 'ready'; subscribe(connectionRoleId);
-        log({ event: 'login_sent', moduleCount: state.state.modules.value.length, roleId: state.state.roleId, accountCreated: account.created }); return;
+        const moduleCount = store.inspect(db => Number(db.prepare('SELECT COUNT(*) AS n FROM login_modules WHERE role_id=?').get(connectionRoleId)?.n ?? 0));
+        log({ event: 'login_sent', moduleCount, roleId: connectionRoleId, accountCreated: account.created }); return;
       }
       if (phase !== 'ready') throw new Error('Login required');
       if (roleService.supports(type) || storyService.supports(type) || cdkeyService.supports(type)

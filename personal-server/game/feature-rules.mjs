@@ -128,9 +128,15 @@ export function evaluateFunOpen(role, rules = [], context = {}) {
   return { open, denied };
 }
 
-export function loadFunOpenRules(file = path.join(configRoot, 'fun-open-rules.json')) {
+const DEFAULT_FUN_OPEN_RULES_PATH = path.join(configRoot, 'fun-open-rules.json');
+let cachedDefaultFunOpenRules;
+
+export function loadFunOpenRules(file = DEFAULT_FUN_OPEN_RULES_PATH) {
+  if (file === DEFAULT_FUN_OPEN_RULES_PATH && cachedDefaultFunOpenRules) return cachedDefaultFunOpenRules;
   if (!fs.existsSync(file)) return [];
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-  return Array.isArray(parsed) ? parsed : Array.isArray(parsed.rules) ? parsed.rules : [];
+  const rules = Array.isArray(parsed) ? parsed : Array.isArray(parsed.rules) ? parsed.rules : [];
+  if (file === DEFAULT_FUN_OPEN_RULES_PATH) cachedDefaultFunOpenRules = rules;
+  return rules;
 }
 

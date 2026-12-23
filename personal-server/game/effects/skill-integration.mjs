@@ -28,18 +28,58 @@ export function editableHeroSkillMultiplier(skill, effect) {
   return null;
 }
 
+const SKILL_DATABASE_PATH = path.join(__dirname, '../../config/skill-database.json');
+let cachedSkillDatabase;
+const heroSkillsIndexByDb = new WeakMap();
+const skillByIdIndexByDb = new WeakMap();
+
 /**
  * Load skill database
  */
 export function loadSkillDatabase() {
+  if (cachedSkillDatabase !== undefined) return cachedSkillDatabase;
   try {
-    const file = path.join(__dirname, '../../config/skill-database.json');
-    const data = fs.readFileSync(file, 'utf8');
-    return JSON.parse(data);
+    const data = fs.readFileSync(SKILL_DATABASE_PATH, 'utf8');
+    cachedSkillDatabase = JSON.parse(data);
+    return cachedSkillDatabase;
   } catch (error) {
     console.error('Failed to load skill database:', error);
     return null;
   }
+}
+
+function getSkillByIdMap(skillDatabase) {
+  const heroes = skillDatabase?.heroes;
+  if (!Array.isArray(heroes)) return null;
+  let entry = skillByIdIndexByDb.get(skillDatabase);
+  if (!entry || entry.heroCount !== heroes.length) {
+    const map = new Map();
+    for (const hero of heroes) {
+      if (!Array.isArray(hero?.skills)) continue;
+      for (const skill of hero.skills) {
+        if (skill && !map.has(skill.id)) map.set(skill.id, skill);
+      }
+    }
+    entry = { heroCount: heroes.length, map };
+    skillByIdIndexByDb.set(skillDatabase, entry);
+  }
+  return entry.map;
+}
+
+function getHeroSkillsMap(skillDatabase) {
+  const heroes = skillDatabase?.heroes;
+  if (!Array.isArray(heroes)) return null;
+  let entry = heroSkillsIndexByDb.get(skillDatabase);
+  if (!entry || entry.heroCount !== heroes.length) {
+    const map = new Map();
+    for (const hero of heroes) {
+      const key = String(hero?.id);
+      if (!map.has(key)) map.set(key, Array.isArray(hero?.skills) ? hero.skills : []);
+    }
+    entry = { heroCount: heroes.length, map };
+    heroSkillsIndexByDb.set(skillDatabase, entry);
+  }
+  return entry.map;
 }
 
 /**
@@ -47,8 +87,10 @@ export function loadSkillDatabase() {
  */
 export function getSkillById(skillId, skillDatabase) {
   if (!skillDatabase) return null;
+  const map = getSkillByIdMap(skillDatabase);
+  if (map) return map.get(skillId) ?? null;
 
-  for (const hero of skillDatabase.heroes) {
+  for (const hero of skillDatabase.heroes ?? []) {
     const skill = hero.skills.find(s => s.id === skillId);
     if (skill) return skill;
   }
@@ -61,9 +103,11 @@ export function getSkillById(skillId, skillDatabase) {
  */
 export function getHeroSkills(heroId, skillDatabase) {
   if (!skillDatabase) return [];
-
   const key = String(heroId);
-  const hero = skillDatabase.heroes.find(h => String(h.id) === key);
+  const map = getHeroSkillsMap(skillDatabase);
+  if (map) return map.get(key) ?? [];
+
+  const hero = (skillDatabase.heroes ?? []).find(h => String(h.id) === key);
   return hero ? hero.skills : [];
 }
 

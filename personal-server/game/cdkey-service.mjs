@@ -5,8 +5,13 @@ import { termText, termValue, awardPairs } from './role-service.mjs';
 
 const SUPPORTED = new Set([40000]);
 
+let cachedCodes;
 function readCodes() {
-  try { return JSON.parse(fs.readFileSync(new URL('../config/cdkey-awards.json', import.meta.url), 'utf8')); }
+  if (cachedCodes) return cachedCodes;
+  try {
+    cachedCodes = JSON.parse(fs.readFileSync(new URL('../config/cdkey-awards.json', import.meta.url), 'utf8'));
+    return cachedCodes;
+  }
   catch { return { codes: {} }; }
 }
 

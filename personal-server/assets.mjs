@@ -32,16 +32,28 @@ export function protocolAsset(name) {
 
 export const protobufAssetDirectory = Object.freeze(assetUrl('protobuf/'));
 
+const packagedAssetDirectory = fileURLToPath(packagedAssetRoot);
+const resolvedAssetPathCache = new Map();
+
 export function readAssetBytes(file) {
   const requested = file instanceof URL ? fileURLToPath(file) : path.resolve(String(file));
+  const canCachePath = !process.env.FC_ASSET_ROOT && requested.startsWith(packagedAssetDirectory);
+  const cachedPath = canCachePath ? resolvedAssetPathCache.get(requested) : undefined;
+  if (cachedPath) {
+    const bytes = fs.readFileSync(cachedPath);
+    return cachedPath.endsWith('.gz') ? zlib.gunzipSync(bytes) : bytes;
+  }
   const compressed = requested.endsWith('.gz');
   try {
     const bytes = fs.readFileSync(requested);
+    if (canCachePath) resolvedAssetPathCache.set(requested, requested);
     return compressed ? zlib.gunzipSync(bytes) : bytes;
   } catch (error) {
     if (compressed || error?.code !== 'ENOENT') throw error;
     const compressedPath = requested + '.gz';
-    return zlib.gunzipSync(fs.readFileSync(compressedPath));
+    const bytes = fs.readFileSync(compressedPath);
+    if (canCachePath) resolvedAssetPathCache.set(requested, compressedPath);
+    return zlib.gunzipSync(bytes);
   }
 }
 

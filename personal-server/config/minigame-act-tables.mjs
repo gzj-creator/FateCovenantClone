@@ -51,8 +51,7 @@ const SOURCES = Object.freeze({
   }]
 });
 
-function readFamily(file, name, expected) {
-  const parsed = readJsonAsset(tableAsset(file + '.data.lua.json.gz'));
+function readFamilyFromParsed(parsed, file, name, expected) {
   const rows = parsed?.tables?.[name] ?? readPrototypeFamily(parsed, name);
   if (!Array.isArray(rows)) throw new Error('Missing ' + file + '.' + name);
   if (rows.length !== expected) {
@@ -75,8 +74,9 @@ export function readMinigameActTables() {
   if (cached) return cached;
   const result = {};
   for (const [key, [file, families]] of Object.entries(SOURCES)) {
+    const parsed = readJsonAsset(tableAsset(file + '.data.lua.json.gz'));
     const loaded = {};
-    for (const [name, expected] of Object.entries(families)) loaded[name] = readFamily(file, name, expected);
+    for (const [name, expected] of Object.entries(families)) loaded[name] = readFamilyFromParsed(parsed, file, name, expected);
     result[key] = loaded;
   }
   cached = result;

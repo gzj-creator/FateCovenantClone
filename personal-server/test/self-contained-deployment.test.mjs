@@ -226,7 +226,10 @@ test('a clean personal-server copy boots and admits the first public account wit
     timer.unref();
   });
   await Promise.race([exited, stopTimeout]);
-  assert.equal(stderr.join(''), '');
+  const unexpectedStderr = stderr
+    .join('')
+    .replace(/^\(node:\d+\) ExperimentalWarning: SQLite is an experimental feature and might change at any time\r?\n\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)\r?\n/gm, '');
+  assert.equal(unexpectedStderr, '');
 
   const publicEnvironment = { ...process.env };
   delete publicEnvironment.FC_LOCAL_DATA;

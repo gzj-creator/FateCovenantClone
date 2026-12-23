@@ -10,8 +10,10 @@ const loginFlow = capture.privateFlows.find(flow => flow.messageId === 'game:tcp
 
 if (!loginFlow) throw new Error('Login-module fixture is missing its captured game flow');
 
+const fixtureModulesJson = JSON.stringify(loginFlow.decoded[2]);
+
 export function fixtureModules() {
-  return structuredClone(loginFlow.decoded[2]);
+  return JSON.parse(fixtureModulesJson);
 }
 
 export function createSeed(codec, options = {}) {

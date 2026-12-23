@@ -271,6 +271,11 @@ export function createActivityCalendar({
   if (!['schedule', 'all-open'].includes(mode)) throw new Error(`Unsupported activity calendar mode: ${mode}`);
   const useLaunchVersions = mode === 'schedule' && windowPolicy === 'absolute';
   const isLaunchActivitySelected = id => !useLaunchVersions || !isSupersededLaunchActivity(id);
+  const actFrameShopCandidates = [];
+  for (const [id, candidate] of tables?.ActFrameAct ?? []) {
+    const t = Number(candidate?.type);
+    if (t === 182 || t === 184) actFrameShopCandidates.push([Number(id), candidate]);
+  }
   if (!Array.isArray(explicitOccurrences)) throw new Error('explicitOccurrences must be an array');
   const currentSeconds = () => seconds(now());
   const explicitById = new Map();
@@ -809,9 +814,8 @@ export function createActivityCalendar({
         .map(id => activityConfig(tables, id))
         .filter(config => config && seconds(config.world_time) > 0);
       for (const parent of parentConfigs) {
-        for (const [id, candidate] of tables?.ActFrameAct ?? []) {
-          if (![182, 184].includes(Number(candidate?.type))) continue;
-          if (sameAllOpenActivityBatch(parent, candidate) && isRunning(Number(id))) activeIds.add(Number(id));
+        for (const [id, candidate] of actFrameShopCandidates) {
+          if (sameAllOpenActivityBatch(parent, candidate) && isRunning(id)) activeIds.add(id);
         }
       }
 

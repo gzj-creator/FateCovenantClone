@@ -5,29 +5,43 @@ import { fileURLToPath } from 'node:url';
 const configRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'config');
 export const COMMAND_CATALOG_TOTAL = 1407;
 
+const DEFAULT_CATALOG_PATH = path.join(configRoot, 'command-catalog.json');
+const DEFAULT_GATE_RULES_PATH = path.join(configRoot, 'command-gate-rules.json');
+const DEFAULT_DISPATCH_AUDIT_PATH = path.join(configRoot, 'command-dispatch-audit.json');
+let cachedDefaultCatalog;
+let cachedDefaultGateRules;
+let cachedDefaultDispatchAudit;
+let cachedDefaultValidatedCoverage;
+
 function readJson(file, fallback) {
   if (!fs.existsSync(file)) return fallback;
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-export function loadCommandCatalog(file = path.join(configRoot, 'command-catalog.json')) {
+export function loadCommandCatalog(file = DEFAULT_CATALOG_PATH) {
+  if (file === DEFAULT_CATALOG_PATH && cachedDefaultCatalog) return cachedDefaultCatalog;
   const parsed = readJson(file, null);
   if (!parsed || !Array.isArray(parsed.commands)) throw new Error(`Command catalog is missing: ${file}`);
+  if (file === DEFAULT_CATALOG_PATH) cachedDefaultCatalog = parsed;
   return parsed;
 }
 
-export function loadCommandGateRules(file = path.join(configRoot, 'command-gate-rules.json')) {
+export function loadCommandGateRules(file = DEFAULT_GATE_RULES_PATH) {
+  if (file === DEFAULT_GATE_RULES_PATH && cachedDefaultGateRules) return cachedDefaultGateRules;
   const parsed = readJson(file, { rules: [] });
   const rules = Array.isArray(parsed) ? parsed : parsed.rules;
   if (!Array.isArray(rules)) throw new Error(`Command gate rules are invalid: ${file}`);
+  if (file === DEFAULT_GATE_RULES_PATH) cachedDefaultGateRules = rules;
   return rules;
 }
 
-export function loadCommandDispatchAudit(file = path.join(configRoot, 'command-dispatch-audit.json')) {
+export function loadCommandDispatchAudit(file = DEFAULT_DISPATCH_AUDIT_PATH) {
+  if (file === DEFAULT_DISPATCH_AUDIT_PATH && cachedDefaultDispatchAudit) return cachedDefaultDispatchAudit;
   const parsed = readJson(file, null);
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.commands)) {
     throw new Error(`Command dispatch audit is missing or invalid: ${file}`);
   }
+  if (file === DEFAULT_DISPATCH_AUDIT_PATH) cachedDefaultDispatchAudit = parsed;
   return parsed;
 }
 
@@ -121,8 +135,16 @@ export function createCommandRegistry({
   dispatchAudit = loadCommandDispatchAudit(),
   logger = () => {}
 } = {}) {
-  validateCatalog(catalog);
-  const dispatchCoverage = validateCommandDispatchAudit(dispatchAudit, catalog);
+  let dispatchCoverage;
+  if (catalog === cachedDefaultCatalog && dispatchAudit === cachedDefaultDispatchAudit && cachedDefaultValidatedCoverage) {
+    dispatchCoverage = cachedDefaultValidatedCoverage;
+  } else {
+    validateCatalog(catalog);
+    dispatchCoverage = validateCommandDispatchAudit(dispatchAudit, catalog);
+    if (catalog === cachedDefaultCatalog && dispatchAudit === cachedDefaultDispatchAudit) {
+      cachedDefaultValidatedCoverage = dispatchCoverage;
+    }
+  }
   const commands = new Map(catalog.commands.map(command => [Number(command.type), {
     ...command,
     requires: [...new Set((command.requires ?? []).map(Number))]

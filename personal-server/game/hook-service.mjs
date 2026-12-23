@@ -20,9 +20,10 @@ const CODE_LIMIT = 305;
 
 function fail(code, message) { throw new GameError(code, message); }
 
+const DEFAULT_HOOK_TABLE_PATH = tableAsset('HookTable.data.json.gz');
 let cachedHookTables = null;
-export function readHookTables(file = tableAsset('HookTable.data.json.gz')) {
-  if (file === tableAsset('HookTable.data.json.gz') && cachedHookTables) return cachedHookTables;
+export function readHookTables(file = DEFAULT_HOOK_TABLE_PATH) {
+  if (file === DEFAULT_HOOK_TABLE_PATH && !process.env.FC_ASSET_ROOT && cachedHookTables) return cachedHookTables;
   const parsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(file)).toString('utf8'));
   const raw = parsed?.tables ?? parsed ?? {};
   const toMap = list => {
@@ -43,7 +44,7 @@ export function readHookTables(file = tableAsset('HookTable.data.json.gz')) {
     if (bt > 0 && !firstStageByType.has(bt)) firstStageByType.set(bt, row);
   }
   const result = { types, stages, fastTypes, firstStageByType };
-  if (file === tableAsset('HookTable.data.json.gz')) cachedHookTables = result;
+  if (file === DEFAULT_HOOK_TABLE_PATH && !process.env.FC_ASSET_ROOT) cachedHookTables = result;
   return result;
 }
 
