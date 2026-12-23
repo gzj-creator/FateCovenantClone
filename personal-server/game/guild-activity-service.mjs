@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { exploreAction, exploreState, prePerson } from './guild-explore-map.mjs';
 import { rawBinary } from '../protocol/game-codec.mjs';
 import { serverDayNumber } from './activity-calendar.mjs';
 import { rawBitBlock } from './bit-block.mjs';
@@ -623,6 +624,9 @@ export function createGuildActivityService({
   }
 
   function explore(model, db, command, input) {
+    if ([89302, 89303, 89304, 89317, 89319, 89320].includes(command)) {
+      return exploreAction(model, db, codec, command, input, clockMilliseconds(), resourceTables);
+    }
     const guildId = guildIdFor(model, db);
     const actor = Number(actorOf(model));
     switch (command) {
@@ -800,9 +804,6 @@ export function createGuildActivityService({
     [83406, 'GuildTrialTable box award rows are not extracted'],
     [83409, 'GuildTrialTable monster battle configuration is not extracted'],
     [89301, 'GuildExploreTable box rows are not extracted'],
-    [89302, 'GuildExploreTable person box rows are not extracted'],
-    [89303, 'GuildExploreTable portal graph is not extracted'],
-    [89304, 'GuildExploreTable movement energy cost is not extracted'],
     [89307, 'GuildExploreTable minigame configuration is not extracted'],
     [89308, 'GuildExploreTable minigame configuration is not extracted'],
     [89309, 'GuildExploreTable minigame award rows are not extracted'],
@@ -811,9 +812,6 @@ export function createGuildActivityService({
     [89313, 'GuildExploreTable handbook rows are not extracted'],
     [89314, 'GuildExploreTable handbook award rows are not extracted'],
     [89316, 'GuildExploreTable shop goods are not extracted'],
-    [89317, 'GuildExploreTable portal graph is not extracted'],
-    [89319, 'GuildExploreTable pre box rows are not extracted'],
-    [89320, 'GuildExploreTable completion rules are not extracted'],
     [89321, 'GuildExploreTable wolf event configuration is not extracted'],
     [89322, 'GuildExploreTable wolf award rows are not extracted'],
     [89324, 'GuildExploreTable boss box rows are not extracted'],
@@ -866,6 +864,8 @@ export function createGuildActivityService({
   // activities are closed. Each receives a decoded neutral object instead of
   // a zero-byte protobuf, which the client treats as nil.
   async function guildLoginModulePayloads() {
+    const role = store.state().roleId;
+    const mapState = store.inspect(db => exploreState(db, role));
     // These fields are decoded by Core.BitBlock.New(rawBytes), not by the ETF
     // codec. A zero-length protobuf bytes field is omitted and becomes nil in
     // the client, while an ETF-wrapped buffer is interpreted as an invalid bit
@@ -878,6 +878,7 @@ export function createGuildActivityService({
       active_data: {}
     });
     const explorePerson = codec.pack('pb_guild_explore_person', {
+      portal_list: mapState.unlocked,
       map_person: { refresh_sec: '1' },
       task_data: {
         person_task: emptyTaskBits,
@@ -892,7 +893,7 @@ export function createGuildActivityService({
       explore_person_bin: explorePerson,
       explore_game_bin: codec.pack('pb_guild_explore_game_data', { last_touch_time: '1' }),
       explore_shop_bin: codec.pack('pb_guild_explore_shop', { next_reset_time: '1' }),
-      explore_pre_person: codec.pack('pb_guild_explore_pre_person', { state: 2 })
+      explore_pre_person: codec.pack('pb_guild_explore_pre_person', prePerson(mapState))
     });
     const trialRefreshTime = String(nowSeconds());
     let redEnvelopeLogin = null;

@@ -2,6 +2,8 @@
 
 更新时间：2026-12-23（Asia/Singapore）
 
+- [GE1 / DP1](guild-explore-destiny-20261223.md) `75001` 尾号 14 按 `pb_guild_explore_enter_pre_back` 解码，尾号 10 按 `pb_guild_explore_enter_map_back` 解码。模块 24 第四项与 24045 同步，前置图私有节点由客户端从 `func_data` 创建。`181028..181030` 复用期号时按起始秒隔离存档，验证 `104701` 编码失败回滚、冷却和 `104702` 首通。网关变动后重建 dispatch audit，原客户端宝物表需单独核验。
+
 用户 2026-11-16 持久规则：**每个修过的 bug 都要记进持久记忆，之后不允许再犯同类错误。** 本文件是修复入口和防复发清单；逐项证据仍写在 `agent/workflow/fixes/` 下的单独文档里。
 
 ## 每次修复的必做流程

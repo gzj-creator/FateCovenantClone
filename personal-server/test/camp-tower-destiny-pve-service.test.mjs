@@ -7,7 +7,7 @@ import net from 'node:net';
 import { once } from 'node:events';
 import { createGameCodec, decodeEtf } from '../protocol/game-codec.mjs';
 import { createCampTowerService } from '../game/camp-tower-service.mjs';
-import { createDestinyPveService } from '../game/destiny-pve-service.mjs';
+import { createDestinyPveService, corridorWindow } from '../game/destiny-pve-service.mjs';
 import { readCampTowerTables, readDestinyPveTables } from '../config/dungeon-activity-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { simulateBattle } from '../game/battle-engine.mjs';
@@ -94,10 +94,10 @@ test('recordPass only advances on a real winning simulation', async t => {
   await assert.rejects(camp.recordPass({ firstTid: firstRow.tid, level: firstRow.level }), /battle engine simulation/);
 });
 
-test('104702 reports authoritative layer info and 104701 fails closed', async t => {
+test('104702 reports legacy layer info and 104701 rejects inactive periods', async t => {
   const { destiny } = setup(t);
   const layer = Math.min(...destinyTables.layers.keys());
-  await assert.rejects(destiny.fight(), /not recovered/);
+  await assert.rejects(destiny.fight(), /inactive/);
   await assert.rejects(destiny.layerInfo({ layer_list: [] }), /empty/);
   const empty = await destiny.layerInfo({ layer_list: [layer] });
   const emptyPacket = codec.unpack('pb_destiny_pve_layer_info_rsq', empty.data);
@@ -107,6 +107,77 @@ test('104702 reports authoritative layer info and 104701 fails closed', async t 
   const passed = codec.unpack('pb_destiny_pve_layer_info_rsq', (await destiny.layerInfo({ layer_list: [layer] })).data);
   assert.equal(Number(passed.layer_info_list[0].count), 1);
   assert.equal(Number(passed.layer_info_list[0].power), 12345);
+});
+
+test('corridor renewal isolates reused IDs, emits both login blocks and simulates the shipped encounter', async t => {
+  const serverOpenedAt = Date.parse('2026-11-21T05:00:00+08:00') / 1000;
+  let at = Date.parse('2026-12-14T10:00:00+08:00');
+  const { store } = createGameFixture(t, codec, { serverOpenedAt });
+  const service = createDestinyPveService({ store, codec, now: () => at, serverOpenedAt });
+  const activity = {};
+  const login = () => service.synchronizeLogin(activity, at / 1000);
+  const first = login();
+  assert.equal(corridorWindow(first.start - 1, serverOpenedAt), null);
+  assert.equal(corridorWindow(first.start, first.start), null);
+  assert.equal(corridorWindow(first.end, serverOpenedAt).id, 181029);
+  assert.equal(corridorWindow(first.end + 1209600, serverOpenedAt).id, 181030);
+  assert.equal(first.id, 181028);
+  const player = { data_list: [] }, server = { act_stage_list: [] };
+  service.synchronizeFrame(player, server, first);
+  assert.equal(first.end - first.start, 1209600);
+  assert.deepEqual(player.data_list[0].module_login_data, activity.act_list[0].module_login_data);
+  assert.equal(server.act_stage_list[0].end_time, first.end);
+  await assert.rejects(service.fight({ activity_id: 181029 }), /inactive/);
+  const result = await service.execute(104701, { activity_id: first.id });
+  const reply = codec.unpack('pb_destiny_pve_fight_rsp', result.data);
+  assert.equal(reply.reports[0].tid, '12030001');
+  assert.ok(reply.reports[0].battle_list.length);
+  assert.equal(Number(reply.role_info.layer ?? 0), reply.is_win ? 1 : 0);
+  const seed = state => store.inspect(db => db.prepare(
+    'UPDATE dungeon_activity_state SET state_json=? WHERE activity=?'
+  ).run(JSON.stringify(state), first.key));
+  seed({ layer: 0, failures: 49, since: first.start });
+  const loss = await service.fight({ activity_id: first.id });
+  assert.equal(loss.value.won, false);
+  await assert.rejects(service.fight({ activity_id: first.id }), /cooldown/);
+  at += 900000;
+  assert.equal(Number(codec.unpack('pb_destiny_pve_role', login().payload.subarray(6)).cd_time ?? 0), 0);
+  seed({ layer: 299 });
+  const last = await service.fight({ activity_id: first.id });
+  assert.equal(codec.unpack('pb_destiny_pve_fight_rsp', last.data).reports[0].tid, '12030100');
+  seed({ layer: 300 });
+  await assert.rejects(service.fight({ activity_id: first.id }), /final layer/);
+  at += 3 * 1209600000;
+  const reused = login();
+  assert.equal(reused.id, first.id);
+  assert.notEqual(reused.key, first.key);
+  assert.equal(activity.act_list.length, 1);
+  assert.equal(Number(codec.unpack('pb_destiny_pve_role', reused.payload.subarray(6)).layer ?? 0), 0);
+});
+
+test('corridor win commits rewards and first pass together, encoding failure rolls both back', async t => {
+  const serverOpenedAt = 1795208400;
+  const { store } = createGameFixture(t, codec, { serverOpenedAt });
+  const tables = structuredClone(destinyTables);
+  tables.const.fight_attr_list = [[1, 1], [2, 1], [24, 0], [25, 0]];
+  const options = { store, tables, serverOpenedAt, now: () => 1798000000000 };
+  const broken = createDestinyPveService({ ...options, codec: {
+    ...codec, pack(name, value) {
+      if (name === 'pb_destiny_pve_fight_rsp') throw new Error('encode failure');
+      return codec.pack(name, value);
+    }
+  } });
+  const req = { activity_id: 181028 };
+  const before = store.read().resources;
+  await assert.rejects(broken.fight(req), /encode failure/);
+  assert.deepEqual(store.read().resources, before);
+  const service = createDestinyPveService({ ...options, codec });
+  const response = codec.unpack('pb_destiny_pve_fight_rsp', (await service.fight(req)).data);
+  assert.equal(response.is_win, true);
+  assert.equal(response.role_info.layer, '1');
+  assert.equal(response.res.changes.length, 3);
+  const query = await service.layerInfo({ layer_list: [1] });
+  assert.equal(codec.unpack('pb_destiny_pve_layer_info_rsq', query.data).layer_info_list[0].count, '1');
 });
 
 test('a SQLite failure rolls back the camp tower award and an encoding failure the state', async t => {
@@ -129,7 +200,7 @@ test('a SQLite failure rolls back the camp tower award and an encoding failure t
   assert.ok((await camp.firstAward({ first_tid: firstRow.tid })).value.changes.length > 0);
 });
 
-test('gateway routes 93602, 93603, 104702 and rejects 104701 on a temporary port', async t => {
+test('gateway routes 93602, 93603, 104702 and the renewed 104701 on a temporary port', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-campdestiny-gateway-'));
   const game = createLocalGame({
     databasePath: path.join(directory, 'game.sqlite'),
@@ -137,7 +208,7 @@ test('gateway routes 93602, 93603, 104702 and rejects 104701 on a temporary port
     capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
     verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
     serverOpenedAt: 1792789200,
-    now: () => FIXED_NOW,
+    now: () => Date.parse('2026-12-23T10:00:00+08:00'),
     random: () => 0
   });
   let socket;
@@ -173,4 +244,7 @@ test('gateway routes 93602, 93603, 104702 and rejects 104701 on a temporary port
   assert.equal(codec.unpack('pb_destiny_pve_layer_info_rsq', Buffer.from(info.data, 'base64')).layer_info_list[0].layer, String(layer));
   const fight = await request(104701, 5, codec.pack('pb_destiny_pve_fight_req', { activity_id: 1 }));
   assert.equal(fight.err.err, 5);
+  const valid = await request(104701, 6, codec.pack('pb_destiny_pve_fight_req', { activity_id: 181028 }));
+  assert.equal(valid.err, undefined);
+  assert.ok(codec.unpack('pb_destiny_pve_fight_rsp', Buffer.from(valid.data, 'base64')).reports[0].battle_list.length);
 });

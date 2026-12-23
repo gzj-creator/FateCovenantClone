@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createGameCodec, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { createGuildActivityService, GUILD_ACTIVITY_COMMANDS as C } from '../game/guild-activity-service.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
+import { createSocialCommunityService } from '../game/social-community-service.mjs';
 
 const codec = createGameCodec();
 const serverOpenedAt = Date.parse('2026-10-24T05:00:00+08:00') / 1000;
@@ -42,6 +43,35 @@ function setup(t, options = {}) {
 }
 
 const count = (store, sql, ...args) => Number(store.inspect(db => db.prepare(sql).get(...args).count));
+
+test('90000114 returns the private pre-map, persists pickup and transitions to 90000110', async t => {
+  const { store, service } = setup(t);
+  store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(24, serializedBinary(codec.pack('pb_res_guild_login', { guildId: GUILD, guild: { member_list: [{ role_id: ACTOR }] } })));
+    model.state.modules.value = [...modules];
+  });
+  const social = createSocialCommunityService({ store, codec, serverOpenedAt, now: () => fixedNow });
+  function enter(map_id, schema) {
+    const result = social.execute(75001, { map_id });
+    const map = codec.unpack('pb_realtime_enter_map_back', result.data);
+    return codec.unpack(schema, Buffer.from(map.func_data, 'base64'));
+  }
+  const pre = () => enter(90000114, 'pb_guild_explore_enter_pre_back').pre_person;
+  assert.throws(() => enter(90000214, 'pb_guild_explore_enter_pre_back'), /membership/);
+  assert.equal(pre().monster_list.length, 5);
+  assert.equal(pre().box_list.length, 8);
+  assert.ok(codec.unpack('pb_res_to_client', service.execute(89319, 20018).data).changes.length);
+  assert.throws(() => service.execute(89319, 20018), /collected/);
+  assert.equal(pre().box_list.length, 7);
+  service.execute(89320);
+  const login = codec.unpack('pb_guild_explore_login', (await service.loginModulePayloads()).get(24045));
+  assert.equal(codec.unpack('pb_guild_explore_pre_person', Buffer.from(login.explore_pre_person, 'base64')).state, 2);
+  const main = enter(90000110, 'pb_guild_explore_enter_map_back');
+  assert.equal(main.map_person.box_list.length, 28);
+  service.execute(89302, [60029, 70028]);
+  assert.throws(() => service.execute(89302, [60029]), /collected/);
+});
 
 test('module 24 guild id scopes red envelope reads, thanks and fetch join', t => {
   const harness = setup(t);

@@ -3,11 +3,11 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "7EC2B6910AF8FEE1188BD23559BA9481DE2D9522BBD77F2EAB73E1F00DAFAC90"
+      "sha256": "617FFFD6006E39FC1C43F9054CE724318D82F6C1631CDFEAFB8B950B1DE937E7"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",
-      "sha256": "005C7527E2EC55AD061A3ADD178EFE30E34ABEE2E5D029DC4F23A7DF20F6DAB9"
+      "sha256": "38FE0BD8D080010A315B4C6CBA25B9C3859F017B90702785ACCBAF875E004F80"
     },
     "staticInterfaces": {
       "path": "agent/workflow/interface-catalog/static-interfaces.json",

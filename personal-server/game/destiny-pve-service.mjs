@@ -1,36 +1,174 @@
-import { readDestinyPveTables } from '../config/dungeon-activity-tables.mjs';
+import { readDestinyPveTables, readTableAsset, rowsOf, byTid } from '../config/dungeon-activity-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { readMissionTables } from '../config/mission-tables.mjs';
+import { readAttributeTables } from '../config/attribute-tables.mjs';
+import { requestedTeamIndices, simulateMultiTeamEncounter } from './mission-fight-service.mjs';
+import { serverDayNumber } from './activity-calendar.mjs';
+import { wrapEtfBinary } from './etf-binary.mjs';
+import { grantResources } from './resources.mjs';
 import {
-  CODE_INVALID, CODE_STATE, ensureTables, fail, integer, readActivityState, unixSeconds
+  CODE_INVALID, CODE_STATE, ensureTables, fail, integer, readActivityState, writeActivityState, unixSeconds
 } from './dungeon-activity-shared.mjs';
 
-// DestinyPveCmd 104701 fight and 104702 layer_info. The fight reply schema and
-// FightTable.def_team enemy lineup are not available in this tree, so 104701
-// fails closed; 104702 answers from authoritative local pass state.
 export const DESTINY_PVE_COMMANDS = [104701, 104702];
 const ACTIVITY = 'destiny_pve';
+const source = readTableAsset('DestinyPveFightTable');
+const fightTables = { Fight: byTid(rowsOf(source, 'Fight')), Team: byTid(rowsOf(source, 'Team')) };
+const cycleIds = [181028, 181029, 181030];
+const isCorridor = id => Number(id) >= 181001 && Number(id) <= 181030;
+
+export function corridorWindow(seconds, openedAt) {
+  const last = readGameTables().Activity.get(181030);
+  const duration = last.duration_day * 86400;
+  const first = last.world_time + duration;
+  if (seconds < first || serverDayNumber(openedAt, seconds) < last.join_server_day) return null;
+  const index = Math.floor((seconds - first) / duration);
+  const start = first + index * duration;
+  return { id: cycleIds[index % cycleIds.length], start, end: start + duration, key: `${ACTIVITY}:${start}` };
+}
+
+function roleData(state) {
+  return { layer: state.layer, fight_count: state.failures, fight_time: state.since, cd_time: state.cooldown };
+}
+
+function layerHistory(db, key) {
+  return db.prepare(`SELECT layer, role_id, power, pass_time, count FROM (
+    SELECT *, count(*) OVER (PARTITION BY layer) AS count,
+      row_number() OVER (PARTITION BY layer ORDER BY pass_time,role_id) AS place
+    FROM destiny_pve_pass WHERE period=?
+  ) WHERE place=1 ORDER BY layer`).all(key);
+}
 
 export function createDestinyPveService({
-  store, codec, tables = readDestinyPveTables(), now = Date.now, logger = () => {}
+  store, codec, tables = readDestinyPveTables(), now = Date.now, logger = () => {},
+  serverOpenedAt = store.serverOpenedAt
 }) {
   const log = event => { try { logger(event); } catch {} };
   if (!tables?.layers?.size) throw new Error('Destiny PvE configuration is unavailable');
 
   function supports(type) { return DESTINY_PVE_COMMANDS.includes(type); }
 
-  // 104701 requires the missing pb_destiny_pve_fight_rsq definition and a
-  // FightTable.def_team lineup. Rejecting keeps a client-reported win from
-  // advancing a layer.
-  async function fight() {
-    log({ event: 'destiny_pve_fight_rejected' });
-    fail(CODE_STATE, 'Destiny PvE fight is unavailable: fight reply schema and FightTable.def_team are not recovered');
+  const layers = byTid([...tables.layers.values()].filter(row => row.version === 4), 'layer');
+  const rules = tables.const;
+  const windowAt = seconds => corridorWindow(seconds, serverOpenedAt);
+  store.inspect(db => {
+    ensureTables(db);
+    db.exec(`CREATE TABLE IF NOT EXISTS destiny_pve_pass (
+      period TEXT NOT NULL, layer INTEGER NOT NULL, role_id INTEGER NOT NULL,
+      pass_time INTEGER NOT NULL, power INTEGER NOT NULL, PRIMARY KEY(period,layer,role_id))`);
+  });
+
+  function progress(db, roleId, period, seconds) {
+    const state = readActivityState(db, roleId, period.key, { layer: 0, failures: 0, since: 0, cooldown: 0 });
+    if (state.cooldown ? seconds >= state.cooldown : seconds >= state.since + rules.minute * 60) {
+      state.failures = state.since = state.cooldown = 0;
+    }
+    return state;
+  }
+
+  function synchronizeLogin(activity, seconds) {
+    const period = windowAt(seconds);
+    if (!period) return null;
+    const roleId = store.state().roleId;
+    const state = store.inspect(db => progress(db, roleId, period, seconds));
+    const payload = wrapEtfBinary(codec.pack('pb_destiny_pve_role', roleData(state)));
+    activity.act_list = (activity.act_list ?? []).filter(row => !isCorridor(row.state_data?.act_id));
+    activity.act_custom_list = (activity.act_custom_list ?? []).filter(row => !isCorridor(row.act_id));
+    activity.act_custom_list.push({ act_id: period.id, fun_id: 181, start_time: period.start, end_time: period.end });
+    activity.act_list.push({
+      state_data: { act_id: period.id, cur_state_id: 50, history_time: [{ state_id: 50, enter_time: period.start }] },
+      module_login_data: payload
+    });
+    return { ...period, payload };
+  }
+
+  function synchronizeFrame(player, server, period) {
+    if (!period) return;
+    const stage = { act_id: period.id, start_time: period.start, end_time: period.end, cur_stage_id: 50 };
+    player.data_list = player.data_list.filter(row => !isCorridor(row.act_stage?.act_id));
+    server.act_stage_list = server.act_stage_list.filter(row => !isCorridor(row.act_id));
+    player.data_list.push({
+      act_stage: { ...stage, history_time: [{ stage_id: 50, enter_time: period.start }] },
+      module_login_data: period.payload
+    });
+    server.act_stage_list.push({
+      ...stage, type: 181, ignore_fix_time: true,
+      stage_time_list: [{ stage_id: 50, start_time: period.start, end_time: period.end }]
+    });
+  }
+
+  async function fight(input) {
+    const at = now();
+    const seconds = unixSeconds(at);
+    const period = windowAt(seconds);
+    if (!period || Number(input?.activity_id) !== period.id) fail(CODE_STATE, 'Destiny PvE period is inactive');
+    return store.transaction((model, db) => {
+      const role = model.state.roleId;
+      const state = progress(db, role, period, seconds);
+      if (state.cooldown > seconds) fail(CODE_STATE, 'Destiny PvE cooldown is active');
+      const layer = layers.get(state.layer + 1);
+      if (!layer) fail(CODE_STATE, 'Destiny PvE final layer cleared');
+      const config = fightTables.Fight.get(layer.fight_id);
+      const teamCount = requestedTeamIndices(model, {}, config.lineup).length;
+      const ratio = [0, rules.one_team_ratio, rules.two_team_ratio, rules.three_team_ratio][teamCount];
+      if (!ratio) fail(CODE_STATE, 'Destiny PvE requires one to three teams');
+      const count = db.prepare('SELECT count(*) AS n FROM destiny_pve_pass WHERE period=? AND layer=?')
+        .get(period.key, layer.layer).n;
+      const reduction = Math.max(0, ...layer.count_weak_list.filter(([min]) => count >= min).map(([, rate]) => rate));
+      const npcValues = new Map(rules.fight_attr_list.map(([key, value]) => {
+        if (!layer.attr.includes(key) && ![1, 2, 24, 25].includes(key)) return [key, value];
+        const weak = layer.attr.includes(key) ? reduction : 0;
+        return [key, Math.round(value * layer.custom_power_rate * (10000 - weak) / 1e8)];
+      }));
+      const disabled = tables.press.get(layer.layer_press)?.disable_type ?? [];
+      const outcome = simulateMultiTeamEncounter({
+        codec, model, mission: { missionId: layer.tid }, request: {}, at, attributeTables: readAttributeTables(),
+        encounter: {
+          fight: config, fightTables, mission: { fight: config.tid }, tables: readMissionTables(),
+          minimumTeams: 1, inheritRatio: ratio, npcValues, disableArtifact: disabled.includes(1),
+          seedKey: `${period.start}:${layer.layer}:${seconds}`
+        }
+      });
+      const won = outcome.finalResult === 1;
+      const power = Number(model.state.rolePower?.power ?? outcome.battleList[0].atk_power);
+      let changes = [];
+      if (won) {
+        const awards = [...layer.pass_award, ...layer.layer_award].filter(([tid, amount]) => tid > 0 && amount > 0);
+        db.prepare('INSERT INTO destiny_pve_pass VALUES (?,?,?,?,?)').run(period.key, layer.layer, role, seconds, power);
+        if (awards.length) changes = grantResources(model, awards, readGameTables()).changes;
+        state.layer = layer.layer;
+      } else {
+        state.since ||= seconds;
+        state.failures++;
+        if (state.failures >= rules.fail_count) state.cooldown = seconds + rules.cd_minute * 60;
+      }
+      writeActivityState(db, role, period.key, state, at);
+      const report = {
+        id: String(at), tid: config.tid, type: config.type, atk_role_id: role, def_role_id: 0,
+        battle_list: outcome.battleList, time: seconds, final_result: outcome.finalResult,
+        finish: true, team_count: outcome.teamCount
+      };
+      const data = codec.pack('pb_destiny_pve_fight_rsp', {
+        is_win: won, role_info: roleData(state), reports: [report], res: { changes },
+        server_info: { layer_info_list: layerHistory(db, period.key), power }
+      });
+      return { data, value: { layer: layer.layer, won, teamCount, activityId: period.id } };
+    });
   }
 
   async function layerInfo(input) {
     const list = Array.isArray(input?.layer_list) ? input.layer_list : (Array.isArray(input) ? input : []);
-    if (!list.length) fail(CODE_INVALID, 'Destiny PvE layer list is empty');
+    const period = windowAt(unixSeconds(now()));
+    if (!period && !list.length) fail(CODE_INVALID, 'Destiny PvE layer list is empty');
     const requested = list.map(layer => integer(layer, 1, Number.MAX_SAFE_INTEGER, 'Invalid destiny PvE layer'));
     const rows = store.inspect(db => {
       ensureTables(db);
+      if (period) {
+        const history = layerHistory(db, period.key);
+        if (!requested.length) return history;
+        const byLayer = new Map(history.map(row => [row.layer, row]));
+        return [...new Set(requested)].map(layer => byLayer.get(layer) ?? { layer, count: 0 });
+      }
       const byLayer = new Map(requested.map(layer => [layer, { layer, count: 0, role_id: 0, pass_time: 0, power: 0, update_time: 0 }]));
       const all = db.prepare("SELECT role_id, state_json FROM dungeon_activity_state WHERE activity='destiny_pve'").all();
       for (const row of all) {
@@ -93,10 +231,10 @@ export function createDestinyPveService({
   }
 
   async function execute(type, input) {
-    if (type === 104701) return fight();
+    if (type === 104701) return fight(input);
     if (type === 104702) return layerInfo(input);
     fail(CODE_INVALID, 'Unsupported destiny PvE command');
   }
 
-  return { supports, execute, fight, layerInfo, recordPass };
+  return { supports, execute, fight, layerInfo, recordPass, synchronizeLogin, synchronizeFrame };
 }

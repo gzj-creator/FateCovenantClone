@@ -148,7 +148,7 @@ import { createHeroHandbookService } from './hero-handbook-service.mjs';
 import { createGuildRosterService } from './guild-roster-service.mjs';
 import { createGuildSocietyService } from './guild-society-service.mjs';
 import { createSocialCommunityService } from './social-community-service.mjs';
-import { createGuildActivityService, GUILD_WAR_LOGIN_MODULE_ID } from './guild-activity-service.mjs';
+import { createGuildActivityService, GUILD_WAR_LOGIN_MODULE_ID, GUILD_EXPLORE_LOGIN_MODULE_ID } from './guild-activity-service.mjs';
 import { createHeroFavorService } from './hero-favor-service.mjs';
 import { createHeroLeaseService } from './hero-lease-service.mjs';
 import { createLeaserStarUpService } from './leaser-starup-service.mjs';
@@ -1046,7 +1046,10 @@ export function createLocalGame({
   const soulTrial = createSoulTrialService({ store, codec, tables: readSoulTrialTables(), gameTables: tables, logger, now: clock });
   const scarletTrial = createScarletTrialService({ store, codec, tables: readScarletTrialTables(), gameTables: tables, logger, now: clock });
   const campTower = createCampTowerService({ store, codec, tables: readCampTowerTables(), gameTables: tables, logger, now: clock });
-  const destinyPve = createDestinyPveService({ store, codec, tables: readDestinyPveTables(), logger, now: clock });
+  const destinyPve = createDestinyPveService({
+    store, codec, tables: readDestinyPveTables(), logger, now: clock,
+    serverOpenedAt: calendar.serverOpenedAt
+  });
   // BATTLE-TRIPLEMATCHFIGHT (115001-115006), BATTLE-TRIMATCHTOWER
   // (119001-119003) and BATTLE-TRIMATCHPVP (121001-121004) share the triple match tables.
   const triMatchTables = readTriMatchTables();
@@ -1394,12 +1397,21 @@ export function createLocalGame({
       role_info: pack('pb_cross_role', {})
     })));
     if (state.lineups) modules.set(9, binary(Buffer.from(state.lineups, 'base64')));
-    modules.set(guildRoster.moduleId, binary(guildRoster.loginPayload()));
+    const guildLogin = unpack('pb_res_guild_login', guildRoster.loginPayload());
     // GuildWarMgr is referenced by MainHouseForm during the login transition.
     // Every block must encode a non-empty neutral object; GuildWarMgr indexes
     // these structures before checking whether the activity is open.
     modules.set(GUILD_WAR_LOGIN_MODULE_ID, guildActivity.loginPayloads().map(entry => binary(entry)));
-    for (const [moduleId, payload] of await guildActivity.loginModulePayloads()) {
+    const guildModules = await guildActivity.loginModulePayloads();
+    if (Number(guildLogin.guildId) && guildLogin.func_data?.length) {
+      const functions = await decodeEtf(Buffer.from(guildLogin.func_data, 'base64'));
+      if (Array.isArray(functions.value) && functions.value.length >= 4) {
+        functions.value[3] = binary(guildModules.get(GUILD_EXPLORE_LOGIN_MODULE_ID));
+        guildLogin.func_data = await encodeEtf(functions);
+      }
+    }
+    modules.set(guildRoster.moduleId, binary(pack('pb_res_guild_login', guildLogin)));
+    for (const [moduleId, payload] of guildModules) {
       modules.set(moduleId, Array.isArray(payload) ? payload.map(entry => binary(entry)) : binary(payload));
     }
     const triMatchLogin = triMatch.loginPayload(state.roleId);
@@ -1574,6 +1586,7 @@ export function createLocalGame({
       const removal = removeActivityLoginRows(activity, hiddenRebateIds);
       logger({ event: 'recharge_rebate_reset_login_hidden', ...removal });
     }
+    const corridor = destinyPve.synchronizeLogin(activity, loginSeconds);
     const afterActivityIds = new Set([
       ...(activity.act_list ?? []).map(entry => Number(entry.state_data?.act_id)),
       ...(activity.act_parallel_list ?? []).flatMap(group => (group.states_data ?? []).map(entry => Number(entry.act_id)))
@@ -1664,7 +1677,7 @@ export function createLocalGame({
     let premiumLogin = null;
     const premiumLoginPreview = premiumAct.openActivityIds(loginSeconds);
     const scheduledPremiumIds = premiumLoginPreview.filter(id => calendar.isActivityRunning(id, null, activity, loginSeconds));
-    if (loginActivities.length || managedLogin.size || actFrameSyncedLogin.size || storedModules.has(RELIC_ACTIVITY_LOGIN_MODULE_ID) || premiumLoginPreview.length) {
+    if (corridor || loginActivities.length || managedLogin.size || actFrameSyncedLogin.size || storedModules.has(RELIC_ACTIVITY_LOGIN_MODULE_ID) || premiumLoginPreview.length) {
       const merged = mergeRelicLoginContainer({
         codec,
         entry: storedModules.get(RELIC_ACTIVITY_LOGIN_MODULE_ID) ?? null,
@@ -1684,6 +1697,7 @@ export function createLocalGame({
             if (data) row.module_login_data = data;
           }
           premiumLogin = premiumAct.synchronizeLogin({ player, server }, loginSeconds);
+          destinyPve.synchronizeFrame(player, server, corridor);
           normalization.premiumActivityIds = premiumLogin.activityIds;
           return normalization;
         }

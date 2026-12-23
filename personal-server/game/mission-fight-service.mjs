@@ -413,7 +413,7 @@ function configuredNpcTeam(config, side, attributeTables) {
   return resolvedTeam.entries.map((entry, index) => {
     const cfg = unitConfig(config.tables, entry.npcTid, FIGHTER_ROLE_NPC);
     if (!cfg.npc) throw new GameError(5, 'Mission NPC configuration missing');
-    const values = entry.values;
+    const values = config.npcValues ?? entry.values;
     const maxHp = Math.max(1, Number(values.get(ACTOR_ATTR.HP) ?? 1));
     const attack = Math.max(1, Number(values.get(ACTOR_ATTR.ATTACK) ?? 1));
     const defense = defenseChannel({ physicalDefense: values.get(ACTOR_ATTR.PHYSICAL_DEFENSE), magicDefense: values.get(ACTOR_ATTR.MAGIC_DEFENSE) });
@@ -433,7 +433,9 @@ function configuredNpcTeam(config, side, attributeTables) {
       attack, defense, speed: compatibilitySpeed(cfg.hero), initialEnergy: FIGHT_INITIAL_ENERGY,
       ...combatCriticalStats({ critRate: values.get(ACTOR_ATTR.CRIT), critHarm: values.get(ACTOR_ATTR.CRIT_HARM) }),
       ...buildNpcSkillLoadout(abilities),
-      power: entry.calculatedPower
+      power: config.npcValues ? powerFromStats({
+        hp: maxHp, attack, physicalDefense: defense, magicDefense: defense
+      }, attributeTables) : entry.calculatedPower
     };
   });
 }
@@ -479,7 +481,9 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   const seenHeroes = new Set();
   const ownedHeroes = ownedHeroesForFetters(model.heroInfo.hero_list);
   const globalAttrs = collectTacticsBaseValues({ model, codec, tables: readTacticsTables() });
-  const artifacts = collectArtifactAttributes({ model, codec });
+  const artifacts = config.disableArtifact
+    ? { heroAttrs: new Map(), captainAttrs: new Map(), owned: new Map() }
+    : collectArtifactAttributes({ model, codec });
   const leaderEquips = collectLeaderEquipAttributes({ model, codec });
   const attackers = selected.members.map((entry, index) => {
     if (seenLocations.has(entry.loc)) throw new GameError(5, 'Journey lineup location is duplicated');
@@ -592,6 +596,15 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     }
   }
   const defenders = rawDefenders;
+  if (config.inheritRatio) {
+    for (const unit of attackers) {
+      const scale = value => Math.round(value * config.inheritRatio / 10000);
+      unit.hp = unit.final_hp = unit.max_hp = Math.max(1, scale(unit.max_hp));
+      unit.attack = Math.max(1, scale(unit.attack));
+      unit.defense = scale(unit.defense);
+      unit.power = scale(unit.power);
+    }
+  }
   const fightTid = Number(config.mission.fight ?? 0);
   const seed = battleSeed(config.seedKey ?? mission.missionId, fightTid, model.state.roleId);
   applyLineupFetters(attackers, attributeTables);
@@ -618,7 +631,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     baseModifiers: unit.baseModifiers,
     skills: unit.skills
   });
-  const skills = equippedArtifactAbilities(selected.team, artifacts.owned).slice(0, artifactWearLimit(model, at));
+  const skills = config.disableArtifact ? [] : equippedArtifactAbilities(selected.team, artifacts.owned).slice(0, artifactWearLimit(model, at));
   const mergedCaptainAttrs = new Map(artifacts.captainAttrs);
   for (const [key, value] of leaderEquips.captainAttrs) {
     mergedCaptainAttrs.set(key, (mergedCaptainAttrs.get(key) ?? 0) + value);
@@ -703,7 +716,7 @@ export function simulateMultiTeamEncounter({
   const rawFightLineup = Number(encounter?.fight?.lineup ?? 1);
   const lineupRow = lineupTables?.Type?.get?.(rawFightLineup);
   const lineupType = encounter?.lineupType ?? effectiveFightLineupType(encounter?.fight, lineupTables);
-  const requiredTeams = Math.max(1, Number(lineupRow?.fight_team_count ?? lineupRow?.team_count ?? 1));
+  const requiredTeams = Math.max(1, Number(encounter.minimumTeams ?? lineupRow?.fight_team_count ?? lineupRow?.team_count ?? 1));
   const atkTeamIds = requestedTeamIndices(model, request, lineupType);
   if (!atkTeamIds.length) throw new GameError(5, 'Journey lineup is missing');
   if (requiredTeams > 1 && atkTeamIds.length < requiredTeams) {

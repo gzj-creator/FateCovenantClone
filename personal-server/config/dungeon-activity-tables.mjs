@@ -101,6 +101,7 @@ export function readCampTowerTables() {
 
 export function readDestinyPveTables() {
   return load('DestinyPveTable', dump => ({
+    press: byTid(rowsOf(dump, 'LayerPressTemplate')),
     const: rowsOf(dump, 'Const')[0] ?? null,
     layers: byTid(rowsOf(dump, 'Layer')),
     acts: byTid(rowsOf(dump, 'Act')),

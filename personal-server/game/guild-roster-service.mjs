@@ -252,7 +252,7 @@ function readLogin(model, codec) {
   }
 }
 
-function currentGuild(model, codec) {
+export function currentGuild(model, codec) {
   const login = readLogin(model, codec);
   const guildId = idText(login.guildId ?? '0', 'guild id', { allowZero: true });
   if (guildId === '0' || !login.guild) fail(5, 'Guild does not exist');

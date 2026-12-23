@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { enterExploreMap } from './guild-explore-map.mjs';
 import { serverDayNumber } from './activity-calendar.mjs';
 
 // E1 community commands: SupportCmd 46001-46002, RealtimeMapCmd 75001-75005,
@@ -253,7 +254,8 @@ export function createSocialCommunityService({
   function enterMap(model, db, input) {
     const actor = actorOf(model);
     const mapId = number(input?.map_id, 'map id', { min: 1 });
-    const dest = input?.dest_loc === undefined ? 0 : Number(input.dest_loc) || 0;
+    const explore = enterExploreMap(model, db, codec, mapId, nowSeconds());
+    const dest = explore?.born ?? (Number(input?.dest_loc) || 0);
     const style = 0;
     db.prepare('INSERT INTO community_map_presence(map_id,role_id,loc_index,style_id,state,updated_at) VALUES (?,?,?,?,1,?) ON CONFLICT(map_id,role_id) DO UPDATE SET loc_index=excluded.loc_index,updated_at=excluded.updated_at')
       .run(mapId, Number(actor), dest, style, nowSeconds());
@@ -265,7 +267,7 @@ export function createSocialCommunityService({
         state: Number(row.state),
         type: 1
       }));
-    const value = { id: String(mapId), role_list: nodes, func_data: Buffer.alloc(0) };
+    const value = { id: String(mapId), role_list: nodes, func_data: explore?.func_data ?? Buffer.alloc(0) };
     return { data: codec.pack('pb_realtime_enter_map_back', value), value: { mapId, nodes: nodes.length } };
   }
 
