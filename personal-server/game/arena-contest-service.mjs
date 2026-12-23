@@ -150,10 +150,13 @@ export function createArenaContestService({
       watchAwardTime: Number(row.watch_award_time ?? 0)
     });
     // Sign-up and contest records belong to one period; a new period starts
-    // from a clean local record instead of carrying the previous contest.
+    // from a clean local record instead of carrying the previous contest,
+    // while preserving the cumulative sign_up_num counter used by tasks (pf=177).
     if (state.period !== period) {
       const carry = state.period;
+      const cumulativeSignUps = state.signUpNum;
       Object.assign(state, emptyState(roleId, period));
+      state.signUpNum = cumulativeSignUps;
       log({ event: 'arena_contest_period_rolled', from: carry, to: period });
     }
     return state;
@@ -191,7 +194,10 @@ export function createArenaContestService({
     const seconds = Math.floor(nowMs / 1000) + timezoneOffsetSeconds;
     const secondsOfDay = ((seconds % 86400) + 86400) % 86400;
     const row = arenaContestStateAt(tables, secondsOfDay);
-    if (!row) return { secondsOfDay, phase: null, running: false, signUpOpen: false };
+    // ArenaContestTable.State ends at 75600 (21:00 UTC+8). After 21:00 the daily
+    // contest is finished (is_act_running = false) and sign-up is open again so
+    // both manual sign-up and Rabbit Assistant (83303) match the client state.
+    if (!row) return { secondsOfDay, phase: null, running: false, signUpOpen: true };
     const bigState = Number(row.big_state);
     return {
       secondsOfDay,
@@ -299,7 +305,7 @@ export function createArenaContestService({
       state.dailyTime = Math.floor(nowMs / 1000);
       writeState(db, state, nowMs);
       log({ event: 'arena_contest_signed_up', period: state.period, phase: phase.phase });
-      return { value: { period: state.period, signUpNum: state.signUpNum }, data: resPacket([]) };
+      return { value: { period: state.period, signUpNum: state.signUpNum }, data: codec.pack('pb_arena_contest_role', roleData(state)) };
     });
   }
 

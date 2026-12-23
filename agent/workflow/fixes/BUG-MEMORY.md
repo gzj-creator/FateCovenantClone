@@ -2,6 +2,8 @@
 
 更新时间：2026-12-23（Asia/Singapore）
 
+- [RA4](arena-contest-signup-post-finals-20261223.md) 竞技场大赛 `ArenaContestTable.State` 仅覆盖 `0..75600`（`00:00–21:00`），`21:00–24:00` 赛后休赛期 `is_act_running=false` 必须同步开放 `signUpOpen=true`（仅 `12:30–21:00` 进行中拒 `309`），否则兔兔助手在 21:00 后发 `83303` 会弹“仅显示物品不可操作”中断；`83303` 回包须为 `pb_arena_contest_role` 且换期保留累计 `sign_up_num`。
+
 - [LT2](linear-task-guild-join-20261223.md) `pb_res_guild_login`（模块 `24`）的公会 ID 字段为驼峰 `guildId`（及 `guild.id`），不是 `guild_info.guild_id`/`guild_id`；`task-service.mjs` 的 `guildJoinedProgress`（`progress_fun=54`，如主线 `10061`）必须读取 `guildId`/`guild.id`，且模块 `164` 双槽 `[pb_world_boss_server, pb_world_boss_person]` 的个人伤害回退须读槽 `1`。
 
 - [GE2 / DP2](explore-corridor-entry-20261223.md) 点挑战先查 `FightMgr.Start` 和 `Settlement`。回廊用 `201` 内嵌 `pb_destiny_pve_fight_req`，龙息怪物和建筑用 ETF 节点号。回归须解码 `207.stm_data`，重发不重扣，首通阵容随首次胜利保存。继承系数按敌队序号核对。客户端时间修补须在双 ABI 实际 bundle 和签名包内验证。
