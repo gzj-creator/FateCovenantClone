@@ -1,6 +1,7 @@
 import { decodeEtf, encodeEtfIntegerTuple, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
-import { missionBattleConfig, readMissionTables } from '../config/mission-tables.mjs';
+import { missionBattleConfig, missionBossBattleConfig, readMissionTables } from '../config/mission-tables.mjs';
+import { serverDay } from './time.mjs';
 import { readGuideTables } from '../config/guide-tables.mjs';
 import { readJourneyFightTables } from '../config/journey-fight-tables.mjs';
 import { readLineupTables } from '../config/lineup-tables.mjs';
@@ -34,6 +35,9 @@ import { initialArtifactAttributes } from './artifact-battle.mjs';
 const MISSION_MODULE = 8;
 const RESULT_WIN = BATTLE_RESULT.WIN;
 const RESULT_LOSS = BATTLE_RESULT.LOSS;
+const STM_TYPE_SYNC = 1;
+const BOSS_CLEAR_CLAIM_TYPE = 'mission_boss_clear';
+const BOSS_AWARD_CLAIM_TYPE = 'mission_boss_award';
 // FightTable.TypeClient ids are TID_FIGHT_TYPE_* values. FightTable.lua sets
 // TID_FIGHT_TYPE_MISSION = 1; id 3 is TID_FIGHT_TYPE_PEAK_TOWER and has
 // multi_fight_model = 1 (four teams x five battles). Journey missions must use 1.
@@ -944,15 +948,17 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     let request;
     try { request = codec.unpack('mission_fight_req', bytes); } catch { return null; }
     const chapter = Number(request.chapter_tid ?? 0), section = Number(request.section_idx ?? 0), missionId = Number(request.mission_id ?? 0);
-    if (!Number.isSafeInteger(chapter) || !Number.isSafeInteger(section) || !Number.isSafeInteger(missionId)) return null;
-    if (chapter < 0 || section < 0) return null;
+    const bossTid = Number(request.boss_tid ?? 0);
+    if (!Number.isSafeInteger(chapter) || !Number.isSafeInteger(section) || !Number.isSafeInteger(missionId) || !Number.isSafeInteger(bossTid)) return null;
+    if (chapter < 0 || section < 0 || missionId < 0 || bossTid < 0) return null;
     // Evidence: MissionUIMgr's ordinary section attack encodes
     // EncodePB('mission_fight_req', { mission_id = ..., is_assistant = AutoFightMgr.IsAutoState() })
-    // (LuaJIT constants of MissionUIMgr proto 99). chapter_tid/section_idx stay at their
-    // protobuf defaults and never reach the wire, so mission_id is the only required field.
-    if (!(missionId > 0)) return null;
-    if (Number(request.boss_tid ?? 0) > 0 && request.is_assistant) return null;
-    return { chapter, section, missionId, bossTid: Number(request.boss_tid ?? 0), isAssistant: Boolean(request.is_assistant) };
+    // (LuaJIT constants of MissionUIMgr proto 99). Mission boss (恶龙悬赏) encodes
+    // EncodePB('mission_fight_req', { boss_tid = tid }) with mission_id = 0.
+    if (bossTid > 0 && request.is_assistant) return null;
+    if (missionId > 0 && bossTid > 0) return null;
+    if (!(missionId > 0) && !(bossTid > 0)) return null;
+    return { chapter, section, missionId, bossTid, isAssistant: Boolean(request.is_assistant) };
   }
 
   function guideDemoRequest(request) {
@@ -972,14 +978,110 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     return { module, value: codec.unpack('pb_mission', rawBinary(module.value[0])) };
   }
 
-  function missionValue(current, mission, fightResult, res) {
+  function missionValue(current, mission, fightResult, res, bossPassItem = undefined) {
+    const isBoss = Number(mission.bossTid ?? 0) > 0;
     return {
       res,
       fight_result: fightResult,
-      mission: { mission_id: String(current.mission_id ?? 0), pass_count: current.pass_count },
-      is_boss: mission.bossTid > 0,
-      boss_tid: mission.bossTid
+      mission: isBoss
+        ? {
+          mission_id: String(current.mission_id ?? 0),
+          ...(current.box_award ? { box_award: current.box_award } : {}),
+          ...(current.pass_count ? { pass_count: current.pass_count } : {}),
+          ...(current.boss_bin ? { boss_bin: current.boss_bin } : {}),
+          ...(current.boss_pass_bin ? { boss_pass_bin: current.boss_pass_bin } : {})
+        }
+        : { mission_id: String(current.mission_id ?? 0), pass_count: current.pass_count },
+      is_boss: isBoss,
+      boss_tid: Number(mission.bossTid ?? 0),
+      ...(bossPassItem ? { boss_pass_item: bossPassItem } : {})
     };
+  }
+
+  function highestPassedChapter(currentMissionId) {
+    const section = missionTables.sections.get(Number(currentMissionId));
+    if (!section) return 0;
+    const currentChapter = Number(section.belong_chapter);
+    const currentIndex = Number(section.index);
+    const byChapter = new Map();
+    for (const row of missionTables.sections.values()) {
+      const chapter = Number(row.belong_chapter);
+      const index = Number(row.index);
+      if (!Number.isSafeInteger(chapter) || !Number.isSafeInteger(index)) continue;
+      const entry = byChapter.get(chapter) ?? { chapter, total: 0, passed: 0 };
+      entry.total += 1;
+      if (chapter < currentChapter || (chapter === currentChapter && index <= currentIndex)) entry.passed += 1;
+      byChapter.set(chapter, entry);
+    }
+    let highest = 0;
+    for (const entry of byChapter.values()) {
+      if (entry.total > 0 && entry.passed === entry.total && entry.chapter > highest) {
+        highest = entry.chapter;
+      }
+    }
+    return highest;
+  }
+
+  function bossRewards(boss) {
+    if (!Array.isArray(boss?.award)) return [];
+    const out = [];
+    for (const pair of boss.award) {
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      const tid = Number(pair[0]), count = Number(pair[1]);
+      if (Number.isSafeInteger(tid) && tid > 0 && Number.isSafeInteger(count) && count > 0) {
+        out.push([tid, count]);
+      }
+    }
+    return out;
+  }
+
+  function commitBossSettlement(targetPending) {
+    return store.transaction((model, db) => {
+      const { module, value: current } = currentMission(model);
+      const bossTid = targetPending.mission.bossTid;
+      const boss = missionTables.bosses.get(bossTid);
+      if (!boss) throw new GameError(5, 'Mission boss configuration is missing');
+      let res = { changes: [], is_overflow: false };
+      let bossPassItem;
+      if (targetPending.result === RESULT_WIN) {
+        const key = String(bossTid);
+        const createdAt = new Date(Number(now())).toISOString();
+        db.prepare('INSERT OR IGNORE INTO reward_claims VALUES (?,?,?,?)')
+          .run(model.state.roleId, BOSS_CLEAR_CLAIM_TYPE, key, createdAt);
+        const currentBossBits = readRawBitBlock(current.boss_bin ?? '');
+        if (!hasBit(currentBossBits, bossTid)) {
+          current.boss_bin = rawBitBlock(setBit(currentBossBits, bossTid));
+          module.value[0] = serializedBinary(codec.pack('pb_mission', current));
+          const modules = new Map(model.state.modules.value);
+          modules.set(MISSION_MODULE, module);
+          model.state.modules.value = [...modules];
+        }
+        const alreadyAwarded = db.prepare('SELECT 1 FROM reward_claims WHERE role_id=? AND claim_type=? AND claim_key=?')
+          .get(model.state.roleId, BOSS_AWARD_CLAIM_TYPE, key);
+        if (!alreadyAwarded) {
+          const awards = bossRewards(boss);
+          db.prepare('INSERT INTO reward_claims VALUES (?,?,?,?)')
+            .run(model.state.roleId, BOSS_AWARD_CLAIM_TYPE, key, createdAt);
+          if (awards.length) {
+            const reward = grantResources(model, awards, gameTables, { codec });
+            res = { changes: reward.changes, is_overflow: false };
+          }
+        }
+        const passCount = Number(
+          db.prepare('SELECT COUNT(DISTINCT role_id) AS n FROM reward_claims WHERE claim_type=? AND claim_key=?')
+            .get(BOSS_CLEAR_CLAIM_TYPE, key)?.n ?? 1
+        );
+        bossPassItem = {
+          key: bossTid,
+          value: Math.max(1, passCount),
+          begin_time: String(Math.floor(Number(now()) / 1000))
+        };
+      }
+      const value = missionValue(current, targetPending.mission, targetPending.result, res, bossPassItem);
+      const stm = { result: targetPending.result, stm_data: codec.pack('mission_to_client', value), exception: false };
+      const data = codec.pack('pb_fight_settlement_response', { stm });
+      return { stm, data, value };
+    });
   }
 
   function staminaRequirement() {
@@ -1192,6 +1294,84 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     const model = store.read();
     const current = currentMission(model).value;
     const currentMissionId = Number(current.mission_id ?? 0);
+    if (mission.bossTid > 0) {
+      const boss = missionTables.bosses.get(mission.bossTid);
+      if (!boss) throw new GameError(5, 'Mission boss configuration is missing');
+      const outerFightTid = Number(request?.fight_tid ?? 0);
+      if (outerFightTid > 0 && outerFightTid !== Number(boss.fight)) {
+        throw new GameError(5, 'Mission boss fight mismatch');
+      }
+      const openChapter = Number(boss.open_chapter ?? 0);
+      const openServerDay = Number(boss.open_server_day ?? 0);
+      if (openChapter > 0 && highestPassedChapter(currentMissionId) < openChapter) {
+        throw new GameError(5, 'Mission boss is not open');
+      }
+      const openedAt = Number(model.state.serverOpenedAt ?? model.state.createdAt ?? 0);
+      if (openServerDay > 0 && (!Number.isSafeInteger(openedAt) || openedAt <= 0 || serverDay(openedAt, Number(now())) < openServerDay)) {
+        throw new GameError(5, 'Mission boss is not open');
+      }
+      const fightAttributeTables = combat?.attributeTables ?? attributeTables;
+      const encounter = missionBossBattleConfig(mission.bossTid, undefined, fightTables, fightAttributeTables);
+      if (!encounter) throw new GameError(5, 'Mission boss enemy configuration missing');
+      const lineupType = effectiveFightLineupType(encounter.fight);
+      const outcome = simulateMultiTeamEncounter({
+        codec,
+        model,
+        mission: { ...mission, missionId: Number(boss.fight) },
+        request,
+        attributeTables: fightAttributeTables,
+        encounter: { ...encounter, lineupType, seedKey: Number(boss.fight) },
+        heroSkillMultipliers: combat?.heroSkillMultipliers,
+        at: now()
+      });
+      const fightTid = Number(boss.fight);
+      const syncSettlement = Number(request.stm_type ?? 0) === STM_TYPE_SYNC;
+      const report = {
+        id: String(++fightIds),
+        tid: String(fightTid),
+        type: REPORT_TYPE_CLIENT,
+        atk_role_id: String(model.state.roleId),
+        def_role_id: '0',
+        battle_list: outcome.battleList,
+        time: String(Math.floor(Number(now()) / 1000)),
+        final_result: outcome.finalResult,
+        finish: syncSettlement,
+        req: request.req,
+        team_count: outcome.teamCount
+      };
+      const bossPending = {
+        kind: 'mission_boss',
+        report,
+        mission,
+        result: outcome.finalResult,
+        committed: false,
+        fightTid,
+        rounds: outcome.rounds,
+        canExit: encounter.fight.exit !== false,
+        previousMissionId: currentMissionId,
+        startRequest: Buffer.from(bytes)
+      };
+      if (syncSettlement) {
+        const committed = commitBossSettlement(bossPending);
+        bossPending.stm = committed.stm;
+        bossPending.committed = true;
+        pending = null;
+        lastReport = report;
+        lastSettlement = { value: { stm: committed.stm }, data: committed.data };
+        log({ event: 'mission_boss_fight_committed', bossTid: mission.bossTid, fightTid, reportType: report.type, enemySource: encounter.source, attackerCount: outcome.attackerCount, defenderCount: outcome.defenderCount, actionCount: outcome.actionCount, rounds: outcome.rounds, result: outcome.finalResult, committed: true });
+        return { value: { stm: committed.stm, mission: committed.value }, data: codec.pack('pb_fight_response', { report, rsp: {}, stm: committed.stm }) };
+      }
+      const previewValue = missionValue(current, mission, outcome.finalResult, { changes: [], is_overflow: false });
+      const stm = { result: outcome.finalResult, stm_data: codec.pack('mission_to_client', previewValue), exception: false };
+      const response = { value: { stm, mission: previewValue }, data: codec.pack('pb_fight_response', { report, rsp: {}, stm }) };
+      bossPending.stm = stm;
+      bossPending.startResponse = response;
+      pending = bossPending;
+      lastReport = report;
+      lastSettlement = null;
+      log({ event: 'mission_boss_fight_started', bossTid: mission.bossTid, fightTid, reportType: report.type, enemySource: encounter.source, attackerCount: outcome.attackerCount, defenderCount: outcome.defenderCount, actionCount: outcome.actionCount, rounds: outcome.rounds, result: outcome.finalResult, committed: false });
+      return response;
+    }
     // A new account starts with mission_id=0. That is a valid "no cleared
     // node" sentinel and is one position before the first configured stage.
     const currentPosition = currentMissionId === 0
@@ -1322,6 +1502,14 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       pending.committed = true;
       lastSettlement = { value: { stm }, data: codec.pack('pb_fight_settlement_response', { stm }) };
       log({ event: 'guide_demo_fight_committed', fightTid: pending.fightTid, result: pending.result });
+      return lastSettlement;
+    }
+    if (pending.kind === 'mission_boss') {
+      const committed = commitBossSettlement(pending);
+      pending.stm = committed.stm;
+      pending.committed = true;
+      lastSettlement = { value: { stm: committed.stm }, data: committed.data };
+      log({ event: 'mission_boss_fight_committed', bossTid: pending.mission.bossTid, fightTid: pending.fightTid, result: pending.result });
       return lastSettlement;
     }
     const committed = commitSettlement(), missionId = pending.mission.missionId, previousMissionId = committed.previousMissionId;
