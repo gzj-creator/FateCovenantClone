@@ -169,7 +169,8 @@ export function createActivitySettlementService({
     }
 
     const ctx = Object.freeze({
-      instance, handler, serverId: srv, actId, periodNo, family: familyName(instance),
+      instance, handler, serverId: srv, actId, periodNo, family: familyName(instance), change,
+      ranking: key => activityStore.listRankSnapshot(srv, actId, periodNo, key),
       inspect: action => store.inspect(action),
       roleStep: runRoleStep,
       globalStep: runGlobalStep,

@@ -312,6 +312,11 @@ test('gateway routes 93602, 93603, 104702 and the renewed 104701 on a temporary 
   const map = await request(75001, 10, codec.pack('pb_realtime_enter_map_req', { map_id: 90000114 }));
   assert.equal(map.err, undefined);
   const entry = codec.unpack('pb_realtime_enter_map_back', Buffer.from(map.data, 'base64'));
+  const self = entry.role_list.find(row => String(row.id) === String(game.store.state().roleId));
+  assert.equal(self.type ?? 0, 0);
+  assert.equal(self.state, 1);
+  assert.equal(self.loc_index, 10027);
+  assert.ok(self.extra_data);
   const pre = codec.unpack('pb_guild_explore_enter_pre_back', Buffer.from(entry.func_data, 'base64')).pre_person;
   const node = pre.monster_list.find(row => row.map_node_id === 30017);
   const challenge = codec.pack('pb_fight_request', { fight_tid: 8300004, req: encodeEtfInteger(node.map_node_id) });

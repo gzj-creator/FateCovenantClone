@@ -142,6 +142,24 @@ test('purchase updates one day per type and is idempotent', t => {
   assert.equal(changed, false);
 });
 
+test('post-window payment is credited once without resetting past draws', t => {
+  const at = fixedAt + 24 * 86400000;
+  const env = setup(t, at);
+  const purchase = () => env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const result = env.wishTree.recordPurchase({ modules, productId: 40010, day: day(at), at });
+    model.state.modules.value = [...modules];
+    return result;
+  });
+  assert.equal(purchase().changed, true);
+  assert.equal(purchase().changed, false);
+  env.wishTree.draw(2);
+  env.reopen();
+  env.wishTree.ensureLoginState();
+  assert.equal(rowOf(env.store, 2).normal_times, '1');
+  assert.equal(rowOf(env.store, 2).can_wish_count ?? '0', '0');
+});
+
 test('purchase outside the current rebate cycle is rejected without granting quota', t => {
   const env = setup(t);
   assert.throws(() => env.store.transaction(model => {

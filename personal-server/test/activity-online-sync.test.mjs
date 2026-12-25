@@ -14,6 +14,16 @@ import {
 
 const codec = createGameCodec();
 
+test('closed fishing sends a paused frame with the original time window', () => {
+  const result = buildActivityStagePush({ codec, tables: { ActFrameAct: new Map([[1074010, { type: 1074 }]]) },
+    instance: { open_at: 100, close_at: 200 }, change: { actId: 1074010, from: 'show', to: 'closed', at: 201 } });
+  assert.equal(result.type, 3304);
+  const [row] = codec.unpack('pb_act_frame_stage_push', result.data).act_stage_list;
+  assert.equal(row.is_pause, true);
+  assert.equal(Number(row.end_time), 200);
+  assert.equal(Number(row.stage_time_list[0].start_time), 100);
+});
+
 function fixture(t) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());

@@ -10,6 +10,7 @@ import { createMailService } from '../game/mail-service.mjs';
 import { createActivityStore } from '../game/activity-store.mjs';
 import { createActivityRuntime } from '../game/activity-runtime.mjs';
 import { createActivitySettlementService } from '../game/activity-settlement-service.mjs';
+import { createDefaultSettlementFamilies } from '../game/activity-settlement-families.mjs';
 
 const codec = createGameCodec();
 const tables = readGameTables();
@@ -30,6 +31,48 @@ function seed() {
 function activityTables() {
   return { ActFrameAct: new Map([[1, { type: 'fixture', duration_day: 1, refer_day: 1, end_time: 0, state: [50], state_end_day: [1] }]]), Activity: new Map() };
 }
+
+test('sprint freezes the eligible board and resumes mail from snapshot after a failed delivery', t => {
+  const env = fixture(t);
+  const change = { serverId: 1, actId: 13015, periodNo: 24 };
+  env.activityStore.upsertInstance({ ...change, family: '13', openAt: WINDOW.start, closeAt: WINDOW.end, stage: 'running' });
+  env.store.inspect(db => {
+    db.exec(`CREATE TABLE rank_score_reached(rank_id,scope_key,period_key,participant_id,value,first_reached_at);
+      INSERT INTO rank_score_reached VALUES (267,'server:1','persistent','100001','150',1000110000),
+      (267,'server:1','persistent','100001','9999',1000210000),
+      (267,'server:1','persistent','100001','5000',1000099000)`);
+  });
+  const create = mail => createActivitySettlementService({ store: env.store, activityStore: env.activityStore,
+    mail, families: createDefaultSettlementFamilies(), now: () => 1000250000 });
+  assert.throws(() => create({ ...env.mail, enqueueToRoleInTransaction() { throw new Error('delivery interrupted'); } }).settle(change), /delivery interrupted/);
+  env.store.inspect(db => db.exec('DELETE FROM rank_score_reached'));
+  env.reopen();
+  create(env.mail).settle(change);
+  create(env.mail).settle(change);
+  assert.deepEqual(env.activityStore.listRankSnapshot(1, 13015, 24, 'sprint_267').map(row => row.score), ['150']);
+  const mails = env.store.inspect(db => db.prepare('SELECT award_json FROM game_mails').all());
+  assert.equal(mails.length, 1);
+  assert.deepEqual(JSON.parse(mails[0].award_json)[0], { tid: 400608, count: 1 });
+});
+
+test('fishing settles only in-window catches and closes empty periods without awards', t => {
+  const env = fixture(t);
+  env.store.inspect(db => db.exec(`CREATE TABLE fishing_act_catches(role_id,act_id,fish_id,size,score,caught_at);
+    INSERT INTO fishing_act_catches VALUES (100001,1074010,105,80000,'45',1000100),(100001,1074010,1,10,'90',1000200)`));
+  const service = createActivitySettlementService({ store: env.store, activityStore: env.activityStore,
+    mail: env.mail, families: createDefaultSettlementFamilies(), now: () => 1000250000 });
+  for (const actId of [1074010, 1074003]) {
+    const change = { serverId: 1, actId, periodNo: 1 };
+    env.activityStore.upsertInstance({ ...change, family: '1074', openAt: WINDOW.start, closeAt: WINDOW.end, stage: 'running' });
+    service.settle(change);
+    service.settle(change);
+  }
+  assert.deepEqual(env.activityStore.listRankSnapshot(1, 1074010, 1, 'fish_score').map(row => row.score), ['45']);
+  const mails = env.store.inspect(db => db.prepare('SELECT award_json FROM game_mails ORDER BY mail_id').all());
+  assert.equal(mails.length, 2);
+  const high = [...tables.FishingHighScoreRank.values()].find(row => row.ver === 7 && row.map_tid[0] === 1);
+  assert.deepEqual(JSON.parse(mails[1].award_json), high.award.map(([tid, count]) => ({ tid, count })));
+});
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-activity-settle-'));

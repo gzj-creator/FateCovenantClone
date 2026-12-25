@@ -43,7 +43,7 @@ export function readGameTables() {
       SteadyFundAward: 'DiamondFundSteadyAward',
       FortuneFundAward: 'DiamondFundFortuneAward'
     }),
-    ...readGeneratedTables(table('OpenServerSprintTable.data.lua.json'), ['SprintRankTask', 'SprintType']),
+    ...readGeneratedTables(table('OpenServerSprintTable.data.lua.json'), ['SprintRankTask', 'SprintType', 'SprintAward']),
     // Monthly pass products are RechargeTable type=130 rows; the matching Gear row
     // binds a product to the activity version that owns its pay_list entry.
     ...pick(readGeneratedTables(table('MonthPermitTable.data.lua.json'), ['Gear', 'GearLv', 'Cycle', 'UpLv', 'BuyExp', 'TaskType', 'Task']), {

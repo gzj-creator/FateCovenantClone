@@ -159,7 +159,8 @@ export function buildActivityStagePush({ codec, tables, instance, change, at }) 
   const config = frameConfig ?? legacyConfig;
   if (!config) return { ok: false, reason: 'missing_activity_config' };
   const managed = change.baseline === 'gm-schedule';
-  const paused = Boolean(managed && frameConfig && ['paused', 'closed'].includes(change.to));
+  const fishingClosed = Number(frameConfig?.type) === 1074 && change.to === 'closed';
+  const paused = fishingClosed || Boolean(managed && frameConfig && ['paused', 'closed'].includes(change.to));
   const enterStage = activityClientStageId(paused ? 'running' : change.to);
   if (enterStage == null) return { ok: false, reason: 'closed_stage_not_mapped' };
   const start = Number(instance?.preview_at ?? instance?.previewAt ?? instance?.open_at ?? instance?.openAt);
@@ -181,7 +182,7 @@ export function buildActivityStagePush({ codec, tables, instance, change, at }) 
       end_time: String(Number(stage.end))
     })).filter(stage => stage.stage_id > 0 && Number(stage.end_time) > Number(stage.start_time));
     if (!stageTimeList.length) {
-      stageTimeList.push({ stage_id: enterStage, start_time: String(enterTime), end_time: String(window.end) });
+      stageTimeList.push({ stage_id: enterStage, start_time: String(paused ? window.start : enterTime), end_time: String(window.end) });
     }
     const row = {
       act_id: actId,

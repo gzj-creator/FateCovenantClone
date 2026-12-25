@@ -86,6 +86,7 @@ test('daily-discount purchases publish wish treasure before recharge and batch a
   assert.deepEqual(wishPush.item_list, [{ type: '1', add_day: '20757' }]);
 
   wallet.buy({ product_id: 46003, request_id: 'wish-additional', extra_buy: true });
+  assert.equal(codec.unpack('pb_wish_treasure_push', pushes[2].data).item_list[0].add_day, '20756');
   let daily = codec.unpack('pb_daily_discount_all', rawBinary(new Map(env.store.state().modules.value).get(108)));
   assert.equal(daily.daily_discount_list.find(row => Number(row.recharge_tid) === 6).buy_additionally ?? 0, 0);
   assert.equal(daily.daily_discount_list.find(row => Number(row.recharge_tid) === 2).buy_additionally ?? 0, 0);
@@ -99,5 +100,6 @@ test('daily-discount purchases publish wish treasure before recharge and batch a
 
   const wish = infoOf(env.store).data_list.find(row => Number(row.type) === 1);
   assert.ok(wish.buy_day_list.includes('20757'));
+  assert.ok(wish.buy_day_list.includes('20756'));
   assert.equal(env.store.inspect(db => db.prepare('SELECT count(*) n FROM recharge_orders WHERE product_id=46003').get().n), 2);
 });

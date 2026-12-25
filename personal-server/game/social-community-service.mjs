@@ -256,8 +256,8 @@ export function createSocialCommunityService({
     const mapId = number(input?.map_id, 'map id', { min: 1 });
     const explore = enterExploreMap(model, db, codec, mapId, nowSeconds());
     const dest = explore?.born ?? (Number(input?.dest_loc) || 0);
-    const style = 0;
-    db.prepare('INSERT INTO community_map_presence(map_id,role_id,loc_index,style_id,state,updated_at) VALUES (?,?,?,?,1,?) ON CONFLICT(map_id,role_id) DO UPDATE SET loc_index=excluded.loc_index,updated_at=excluded.updated_at')
+    const style = Number(model.role.figure_simple_info?.style_id ?? 0);
+    db.prepare('INSERT INTO community_map_presence(map_id,role_id,loc_index,style_id,state,updated_at) VALUES (?,?,?,?,1,?) ON CONFLICT(map_id,role_id) DO UPDATE SET loc_index=excluded.loc_index,style_id=excluded.style_id,state=1,updated_at=excluded.updated_at')
       .run(mapId, Number(actor), dest, style, nowSeconds());
     const nodes = db.prepare('SELECT role_id,loc_index,style_id,state FROM community_map_presence WHERE map_id=? ORDER BY role_id').all(mapId)
       .map(row => ({
@@ -265,7 +265,10 @@ export function createSocialCommunityService({
         style_id: Number(row.style_id),
         loc_index: Number(row.loc_index),
         state: Number(row.state),
-        type: 1
+        type: 0,
+        extra_data: codec.pack('pb_realtime_map_node_extra', {
+          combat_power: String(row.role_id) === String(actor) ? Math.min(0xffffffff, Number(model.state.rolePower?.power ?? 0)) : 0
+        })
       }));
     const value = { id: String(mapId), role_list: nodes, func_data: explore?.func_data ?? Buffer.alloc(0) };
     if (explore?.dynamic_node_list) value.dynamic_node_list = explore.dynamic_node_list;

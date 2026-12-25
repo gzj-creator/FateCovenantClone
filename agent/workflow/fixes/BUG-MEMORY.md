@@ -1,6 +1,8 @@
 # Bug 记忆与防复发清单
 
-更新时间：2026-12-24（Asia/Singapore）
+更新时间：2026-12-26（Asia/Singapore）
+
+- [GE2/GA2/FS2/SR2/W8](remaining-20261226.md)：75001 玩家类型为 0，不是装饰 1；拍卖 res_tid 用 Lib，实发另取资源。钓鱼、冲榜结算先冻期内榜再按角色幂等发信，重试只读冻结结果；钓鱼上榜手领奖不可重复附送。补买验证 108、172、9132 目标日，165 按实际付款日去重，跨 14 天不清已领位。
 
 - [MB1](mission-boss-dragon-bounty-20261224.md) 恶龙悬赏（主线 Boss `MissionTable.Boss` `1..10`）走 `201` `pb_fight_request{fight_tid: 100101..101001, req: mission_fight_req{boss_tid: 1..10, mission_id: 0}}`：`mission-fight-service.mjs` 的 `missionRequest()` 不得仅要求 `missionId > 0` 而拒掉 `boss_tid > 0`，结算须返回 `mission_to_client{mission, is_boss: true, boss_tid, boss_pass_item, res}` 并写 `mission_boss_clear`/`mission_boss_award` 与原始 `rawBitBlock` 的 `pb_mission.boss_bin`（同时支持 `stm_type=0` 异步与 `stm_type=1` 同步）；缺失 `Fight.10` 分片时按 `show_style` + `recommend_power * 0.0975` 校准 `HeroTableNpcAttr`，不可直接按 `recommend_power` 1:1 匹配单 Boss 战力。
 

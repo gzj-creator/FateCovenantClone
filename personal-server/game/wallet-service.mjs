@@ -871,11 +871,11 @@ export function createWalletService({
       if (dailyDiscount) extraRetList.push({ flag: DAILY_DISCOUNT_HANDLE, data: dailyDiscount });
       weekHunt?.recordPurchase({ modules, context: weekPurchase });
       const wishPurchase = dailyPlan && wishTreasure
-        ? wishTreasure.recordPurchase({ modules, productId: product_id, at: purchasedAt * 1000 })
+        ? wishTreasure.recordPurchase({ modules, productId: product_id, at: purchasedAt * 1000, makeupDay: dailyPlan.day })
         : null;
       // WishTree is a server-day ledger. RechargeMgr may retain a stale client
       // day or a WeekHunt makeup day in extra_params; neither may move rebate
-      // purchases outside the current 14-day cycle.
+      // purchases away from the actual payment day.
       if (dailyPlan) recordWishTreePurchase({
         modules, productId: product_id, day,
         firstPossiblePurchaseAt: Math.max(serverOpenedAt || model.state.serverOpenedAt, model.state.createdAt),
@@ -1244,6 +1244,9 @@ export function createWalletService({
       addBuyGiftRecord(login, product_id, purchasedAt);
       modules.set(19, serializedBinary(codec.pack('res_recharge_login', login)));
       const dailyDiscount = dailyPlan ? setDailyDiscountInfo(modules, dailyPlan.info) : null;
+      const treasure = dailyPlan && wishTreasure
+        ? wishTreasure.recordPurchase({ modules, productId: product_id, at: purchasedAt * 1000, makeupDay: dailyPlan.day })
+        : null;
       if (dailyPlan || !dailyDiscountProductIds.has(product_id)) recordWishTreePurchase({
         modules, productId: product_id, day: dailyDay(purchasedAt),
         firstPossiblePurchaseAt: Math.max(serverOpenedAt || model.state.serverOpenedAt, model.state.createdAt),
@@ -1331,6 +1334,8 @@ export function createWalletService({
         order_id: order, product_id, price_cents: chargeCents, balance_cents: balanceAfter,
         time: purchasedAt, buy_num, res, extra_ret_list: extraRetList,
         extra_buy: extra_buy === true, period: normalizedPeriod, day_index: normalizedDay,
+        ...(treasure?.item_list?.length ? { wish_treasure_notification: codec.pack('pb_wish_treasure_push',
+          { item_list: treasure.item_list }).toString('base64') } : {}),
         ...(dailyPlan ? {
           daily_discount_purchase: true,
           daily_discount_additional: Boolean(dailyPlan.additional),
@@ -1352,6 +1357,10 @@ export function createWalletService({
       return { ...value, duplicate: false };
     });
     if (!result.duplicate) {
+      if (result.wish_treasure_notification) {
+        try { publish(9132, Buffer.from(result.wish_treasure_notification, 'base64')); }
+        catch { log({ event: 'wish_treasure_notification_pending', orderId: result.order_id }); }
+      }
       log({
         event: 'wallet_gift_purchase_committed', productId: product_id,
         orderId: result.order_id, free, paymentType: Number(product.pay_type), buyNum: buy_num

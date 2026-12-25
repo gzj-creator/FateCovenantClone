@@ -189,8 +189,8 @@ export function readGuildCoopTables() {
       durationSeconds: 3600,
       bonus: 10,
       items: [
-        { uid: 1, resTid: 101500, count: 200, startPrice: 50 },
-        { uid: 2, resTid: ESSENCE, count: 2, startPrice: 80 }
+        { uid: 1, libTid: 10101, resTid: 20400504, count: 1, startPrice: 180 },
+        { uid: 2, libTid: 10104, resTid: 4591200, count: 1, startPrice: 180 }
       ],
       wishLimit: 2
     },

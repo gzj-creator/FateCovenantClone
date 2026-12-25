@@ -130,8 +130,9 @@ test('GVG, bargain, hunt and auction use authoritative inventory and claims', as
   assert.equal(codec.unpack('pb_guild_hunt_server', huntInfo.data).id, '1');
 
   await env.services.auction.execute(107602, codec.pack('pb_guild_auction_wish_req', { auction_id: 1, auction_item_uid: 1, do_type: 1 }));
-  const bid = await env.services.auction.execute(107601, codec.pack('req_guild_auction_bid', { auction_id: 1, item_uid: 1, spend: 60 }));
+  const bid = await env.services.auction.execute(107601, codec.pack('req_guild_auction_bid', { auction_id: 1, item_uid: 1, spend: 200 }));
   assert.equal(codec.unpack('rsp_guild_auction_bid', bid.data).is_bid, true);
+  assert.equal(Number(codec.unpack('rsp_guild_auction_bid', bid.data).item.res_tid), 10101);
   env.advance(61);
   const settled = await env.services.auction.execute(107603, empty);
   assert.equal(settled.value.settled, true);
@@ -147,16 +148,18 @@ test('guild auction keeps large item uid strings exact through wish and bid', as
   }));
   assert.deepEqual(codec.unpack('rsp_guild_auction_wish', wish.data).focus_item_uid_list, [itemUid]);
   const bid = await env.services.auction.execute(107601, codec.pack('req_guild_auction_bid', {
-    auction_id: '1', item_uid: itemUid, spend: '60'
+    auction_id: '1', item_uid: itemUid, spend: '200'
   }));
   assert.equal(codec.unpack('rsp_guild_auction_bid', bid.data).item.uid, itemUid);
 
   env.reopen();
   const view = await env.services.auction.execute(107603, await encodeEtf([]));
   const items = codec.unpack('guild_auction_get_req', view.data).guild_auction_info.data_list[0].item_list;
-  assert.equal(items.find(item => item.uid === itemUid).bid_price, '60');
+  assert.equal(items.find(item => item.uid === itemUid).bid_price, '200');
+  assert.deepEqual(items.map(item => Number(item.res_tid)), [10101, 10104]);
+  assert.equal(Number(codec.unpack('guild_auction_get_req', view.data).guild_auction_info.data_list[0].record_list[0].res_tid), 10101);
   const viewWithArg = await env.services.auction.execute(107603, await encodeEtf([1]));
-  assert.equal(codec.unpack('guild_auction_get_req', viewWithArg.data).guild_auction_info.data_list[0].item_list.find(item => item.uid === itemUid).bid_price, '60');
+  assert.equal(codec.unpack('guild_auction_get_req', viewWithArg.data).guild_auction_info.data_list[0].item_list.find(item => item.uid === itemUid).bid_price, '200');
 });
 
 test('expedition, channel and guild nation commands expose real state', async t => {

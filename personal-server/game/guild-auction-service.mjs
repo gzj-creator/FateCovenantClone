@@ -28,6 +28,7 @@ export function createGuildAuctionService({ store, codec, tables, coopTables, no
       version: 1,
       items: config.items.map(item => ({
         uid: int64(item.uid, 'auction item uid', { min: 1n }),
+        libTid: item.libTid,
         resTid: item.resTid,
         count: item.count,
         price: item.startPrice,
@@ -43,10 +44,13 @@ export function createGuildAuctionService({ store, codec, tables, coopTables, no
     const key = 'auction:' + AUCTION_ID;
     const existing = readDoc(db, SCOPE, guildId, '0', key);
     if (existing) {
-      existing.items = (existing.items ?? []).map(item => ({
-        ...item,
-        uid: int64(item.uid, 'auction item uid', { min: 1n })
-      }));
+      existing.items = (existing.items ?? []).map(item => {
+        const uid = int64(item.uid, 'auction item uid', { min: 1n });
+        if (item.libTid || item.bidder) return { ...item, uid };
+        const current = config.items.find(row => String(row.uid) === uid);
+        return current ? { ...item, uid, libTid: current.libTid, resTid: current.resTid,
+          count: current.count, price: current.startPrice } : { ...item, uid };
+      });
     }
     if (existing && at < Number(existing.end)) return existing;
     if (existing && !existing.settled) return existing;
@@ -60,7 +64,7 @@ export function createGuildAuctionService({ store, codec, tables, coopTables, no
   function itemView(item) {
     return {
       uid: item.uid,
-      res_tid: item.resTid,
+      res_tid: item.libTid,
       bid_player: item.bidder,
       bid_price: item.price,
       bid_over_time: 0,
@@ -73,9 +77,9 @@ export function createGuildAuctionService({ store, codec, tables, coopTables, no
   function guildDataView(auction, context) {
     return {
       auction_tid: auction.auctionId,
-      item_list: auction.items.map(itemView),
-      record_list: auction.records.map(record => ({
-        res_tid: record.resTid,
+      item_list: auction.items.filter(item => item.libTid).map(itemView),
+      record_list: auction.records.filter(record => record.libTid).map(record => ({
+        res_tid: record.libTid,
         time: record.time,
         bid_price: record.price,
         role_id: record.roleId
@@ -99,7 +103,7 @@ export function createGuildAuctionService({ store, codec, tables, coopTables, no
   }
 
   function roleRecord(item, at) {
-    return { res_tid: item.resTid, time: at, bid_price: item.price, is_bid: true, role_id: item.bidder };
+    return { res_tid: item.libTid, time: at, bid_price: item.price, is_bid: true, role_id: item.bidder };
   }
 
   function bid(input) {
@@ -114,7 +118,7 @@ export function createGuildAuctionService({ store, codec, tables, coopTables, no
       const auction = auctionDoc(db, context.guildId, at);
       if (at >= Number(auction.end)) throw new GameError(5, 'Auction has ended');
       const item = auction.items.find(row => String(row.uid) === itemUid);
-      if (!item) throw new GameError(1, 'Auction item does not exist');
+      if (!item?.libTid) throw new GameError(1, 'Auction item does not exist');
       if (spend <= Number(item.price)) throw new GameError(5, 'Bid must exceed the current price');
       const previousBidder = String(item.bidder);
       const previousPrice = Number(item.price);
@@ -126,7 +130,7 @@ export function createGuildAuctionService({ store, codec, tables, coopTables, no
       item.price = spend;
       item.bidTime = at;
       item.state = 1;
-      auction.records.push({ resTid: item.resTid, time: at, price: spend, roleId: item.bidder });
+      auction.records.push({ libTid: item.libTid, time: at, price: spend, roleId: item.bidder });
       auction.version += 1;
       const role = roleDoc(db, context.guildId, context.roleId, at);
       const record = roleRecord(item, at);

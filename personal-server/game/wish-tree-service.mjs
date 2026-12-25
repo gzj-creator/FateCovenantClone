@@ -139,6 +139,11 @@ function orderDaysByType(db, codec, roleId, earliestAt, now) {
   return result;
 }
 
+function availableDraws(row) {
+  const earned = Math.min(row.buy_day_list.length, new Set(row.normal_idx_list).size);
+  return Math.max(0, earned - Number(row.normal_times));
+}
+
 function hasRebateHistory(row) {
   return Number(row.normal_times) > 0 || Number(row.draw_sec) > 0 || row.buy_day_list.length > 0;
 }
@@ -184,8 +189,7 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
           changed = true;
         }
         const accrueDay = Number(row.accrue_day);
-        const cycleEnd = accrueDay + Number(wishTreeTables.WishTreeGlobal.max_accrue_day) - 1;
-        const inCycle = day => day >= accrueDay && day <= Math.min(today, cycleEnd);
+        const inCycle = day => day >= accrueDay && day <= today;
         const days = new Set(row.buy_day_list.filter(day => inCycle(Number(day))));
         for (const day of orderDays) if (inCycle(day)) days.add(String(day));
         const normalizedDays = [...days].sort((a, b) => Number(a) - Number(b));
@@ -193,7 +197,7 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
           row.buy_day_list = normalizedDays;
           changed = true;
         }
-        const claimable = Math.max(0, normalizedDays.length - row.normal_times);
+        const claimable = availableDraws(row);
         if (Number(row.can_wish_count) !== claimable) {
           row.can_wish_count = String(claimable);
           changed = true;
@@ -223,15 +227,14 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
     }
     clearStaleAnchor(row, firstPossiblePurchaseDay);
     if (Number(row.accrue_day) === 0) row.accrue_day = String(purchaseDay);
-    const cycleEnd = Number(row.accrue_day) + Number(wishTreeTables.WishTreeGlobal.max_accrue_day) - 1;
-    if (purchaseDay < Number(row.accrue_day) || purchaseDay > cycleEnd) {
+    if (purchaseDay < Number(row.accrue_day)) {
       throw new GameError(310, 'Wish-tree rebate cycle is closed');
     }
     let changed = !modules.has(WISH_TREE_MODULE) || shape.changed;
     if (!row.buy_day_list.includes(String(purchaseDay))) {
       row.buy_day_list.push(String(purchaseDay));
       row.buy_day_list.sort((a, b) => Number(a) - Number(b));
-      const claimable = Math.max(0, row.buy_day_list.length - Number(row.normal_times));
+      const claimable = availableDraws(row);
       row.can_wish_count = String(claimable);
       changed = true;
       log({ event: 'wish_tree_purchase_recorded', type, day: purchaseDay, canWishCount: row.can_wish_count });
