@@ -2,6 +2,8 @@
 
 更新时间：2026-12-26（Asia/Singapore）
 
+- [WT1](daily-task-weekly-vitality-20261226.md) 日常任务活跃度同时驱动 `CountStatistics` 槽 `29` 的两个维度：`id=1`（`TaskType 4701` 日活跃与 `4702` `WeeklyTask` 特权周活跃度）与 `id=2`（`TaskType 14301` / `105702` 活动累计活跃）。`every-task-service` 在 `9000/9006` 领奖时必须同时写入两个维度并在单条 `2000` 推送中携带 `expand_id_list: [1, 2]`，`ensureLoginState` 须幂等从存量 `id=2` 回填缺失的 `id=1`，`WeeklyTask 4702` 须按本周 `count_list` 累加校验；严禁测试只靠手工 `setStatistics` 跳过日常领取到周任务的真实统计闭环。
+
 - [GE2/GA2/FS2/SR2/W8](remaining-20261226.md)：75001 玩家类型为 0，不是装饰 1；拍卖 res_tid 用 Lib，实发另取资源。钓鱼、冲榜结算先冻期内榜再按角色幂等发信，重试只读冻结结果；钓鱼上榜手领奖不可重复附送。补买验证 108、172、9132 目标日，165 按实际付款日去重，跨 14 天不清已领位。
 
 - [MB1](mission-boss-dragon-bounty-20261224.md) 恶龙悬赏（主线 Boss `MissionTable.Boss` `1..10`）走 `201` `pb_fight_request{fight_tid: 100101..101001, req: mission_fight_req{boss_tid: 1..10, mission_id: 0}}`：`mission-fight-service.mjs` 的 `missionRequest()` 不得仅要求 `missionId > 0` 而拒掉 `boss_tid > 0`，结算须返回 `mission_to_client{mission, is_boss: true, boss_tid, boss_pass_item, res}` 并写 `mission_boss_clear`/`mission_boss_award` 与原始 `rawBitBlock` 的 `pb_mission.boss_bin`（同时支持 `stm_type=0` 异步与 `stm_type=1` 同步）；缺失 `Fight.10` 分片时按 `show_style` + `recommend_power * 0.0975` 校准 `HeroTableNpcAttr`，不可直接按 `recommend_power` 1:1 匹配单 Boss 战力。

@@ -4,8 +4,13 @@ import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { currentTaskProgress } from './task-service.mjs';
 import { readTaskActivityTables } from '../config/item-task-tables.mjs';
-import { activityVitalityStatistic, addActivityVitality } from './activity-vitality.mjs';
-import { gameDay, localWeekday } from './time.mjs';
+import {
+  activityVitalityStatistic,
+  addActivityVitality,
+  backfillStatisticExpandId,
+  sumStatisticDays
+} from './activity-vitality.mjs';
+import { gameDay, gameDayIndex, gameWeek, localWeekday } from './time.mjs';
 
 export const EVERY_TASK_MODULE = 91;
 
@@ -93,10 +98,14 @@ function taskOrder(scope, task) {
 
 export function createEveryTaskService({ store, codec, tables, now = Date.now, logger = () => {} }) {
   const log = event => { try { logger(event); } catch {} };
-  // Daily task vitality (pb_daily_task.vitality, the client's 活跃值) is the
-  // dimension the generic task activity reads back through module 21 and
-  // 105702, so every claim also feeds that cumulative statistic.
+  // Daily task vitality (pb_daily_task.vitality, the client's 活跃值) feeds
+  // both CountStatistics slot 29 id 1 (TaskType 4701 daily / 4702 WeeklyTask
+  // "特权周活跃度") and slot 29 id 2 (TaskType 14301 / 105702 server vitality).
   const activityVitality = activityVitalityStatistic({ tables: readTaskActivityTables(), gameTables: tables });
+  const weeklyTypeConfig = tables.TaskType?.get?.(4702) ?? tables.TaskType?.get?.(4701);
+  const weeklyVitality = Number.isSafeInteger(Number(weeklyTypeConfig?.data)) && Array.isArray(weeklyTypeConfig?.stat_expand) && weeklyTypeConfig.stat_expand.length === 1
+    ? { slot: Number(weeklyTypeConfig.data), ids: [String(weeklyTypeConfig.stat_expand[0])] }
+    : { slot: 29, ids: ['1'] };
   store.inspect(db => db.exec(`
     CREATE TABLE IF NOT EXISTS every_task_claims (
       role_id INTEGER NOT NULL REFERENCES roles(role_id),
@@ -140,7 +149,20 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
     return taskMap(tables, scope)?.get(Number(taskId)) ?? null;
   }
 
-  function progressOf(model, task, db = null) {
+  function progressOf(model, task, db = null, scope = null, milliseconds = null) {
+    if (scope === 'weekly' && Number(task?.type ?? task?.task_type) === 4702 && milliseconds != null) {
+      const seconds = Math.floor(Number(milliseconds) / 1000);
+      const weeklySum = sumStatisticDays({
+        model,
+        codec,
+        gameTables: tables,
+        slot: weeklyVitality.slot,
+        id: weeklyVitality.ids[0],
+        startDayIndex: gameDayIndex(gameWeek(seconds)),
+        endDayIndex: gameDayIndex(seconds)
+      });
+      if (weeklySum !== null) return weeklySum;
+    }
     return currentTaskProgress(model, {
       ...task,
       task_type: task.task_type ?? task.type
@@ -232,6 +254,16 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
     module.value[SLOTS.weekly] = serializedBinary(codec.pack('pb_weekly_task', weekly));
     modules.set(EVERY_TASK_MODULE, module);
     model.state.modules.value = [...modules];
+    if (activityVitality && activityVitality.slot === weeklyVitality.slot && activityVitality.ids[0] !== weeklyVitality.ids[0]) {
+      backfillStatisticExpandId({
+        model,
+        codec,
+        gameTables: tables,
+        slot: weeklyVitality.slot,
+        fromId: activityVitality.ids[0],
+        toId: weeklyVitality.ids[0]
+      });
+    }
     return { daily, main, weekly };
   }
 
@@ -263,7 +295,7 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
         const taskId = Number(task.tid);
         if (already.has(taskId)) { skipped.push({ taskId, reason: 'claimed' }); continue; }
         let progress;
-        try { progress = progressOf(model, task, db); }
+        try { progress = progressOf(model, task, db, scope, milliseconds); }
         catch (error) {
           if (!all) throw error;
           skipped.push({ taskId, reason: error instanceof GameError ? error.message : 'progress unavailable' });
@@ -290,17 +322,36 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
 
       const reward = grantResources(model, grantList, tables, { codec });
       const state = rebuildLoginState(model, db, milliseconds);
-      const recorded = vitality > 0 ? addActivityVitality({
-        model, codec, gameTables: tables, statistic: activityVitality, amount: vitality, seconds: Math.floor(milliseconds / 1000)
-      }) : null;
-      if (recorded) {
-        log({ event: 'every_task_activity_vitality_recorded', roleId: recorded.roleId, amount: vitality, total: recorded.total });
+      const seconds = Math.floor(milliseconds / 1000);
+      const vitalityTargets = scope === 'daily' && vitality > 0
+        ? [weeklyVitality, activityVitality].filter(Boolean)
+        : [];
+      const pushBySlot = new Map();
+      for (const target of vitalityTargets) {
+        const key = `${target.slot}:${target.ids[0]}`;
+        if (pushBySlot.has(key)) continue;
+        const recorded = addActivityVitality({
+          model, codec, gameTables: tables, statistic: target, amount: vitality, seconds
+        });
+        if (!recorded) continue;
+        pushBySlot.set(key, true);
+        if (activityVitality && target.slot === activityVitality.slot && target.ids[0] === activityVitality.ids[0]) {
+          log({ event: 'every_task_activity_vitality_recorded', roleId: recorded.roleId, amount: vitality, total: recorded.total });
+        }
+        const entry = pushBySlot.get(target.slot) ?? { stat_tid: target.slot, expand_id_list: [], data: null };
+        for (const id of target.ids) {
+          const numId = Number(id);
+          if (!entry.expand_id_list.includes(numId)) entry.expand_id_list.push(numId);
+        }
+        entry.data = recorded.data;
+        pushBySlot.set(target.slot, entry);
       }
-      const pushes = recorded ? [{
+      const pushDataList = [...pushBySlot.entries()]
+        .filter(([key]) => typeof key === 'number')
+        .map(([, entry]) => entry);
+      const pushes = pushDataList.length ? [{
         type: 2000,
-        data: codec.pack('pb_count_statics_send_list', {
-          data_list: [{ data: recorded.data, expand_id_list: activityVitality.ids.map(Number), stat_tid: activityVitality.slot }]
-        })
+        data: codec.pack('pb_count_statics_send_list', { data_list: pushDataList })
       }] : [];
       let data;
       if (scope === 'daily') {

@@ -74,7 +74,7 @@ function setStatistics(store, statisticsType, expandId, total) {
     const data = current.length ? codec.unpack('pb_count_statics_data', current) : { list: [] };
     data.list ??= [];
     const id = String(expandId), row = data.list.find(entry => String(entry.id) === id);
-    if (row) row.total = String(total);
+    if (row) { row.total = String(total); row.count_list = []; row.mod_day = '0'; }
     else data.list.push({ count_list: [], snapshot_list: [], id, total: String(total), mod_day: '0' });
     module.value[index + 1] = serializedBinary(codec.pack('pb_count_statics_data', data));
     modules.set(21, module);
@@ -116,8 +116,8 @@ function activityVitality(store) {
   return bytes.length ? codec.unpack('pb_count_statics_data', bytes) : { list: [] };
 }
 
-function activityVitalityTotal(store) {
-  return Number(activityVitality(store).list?.find(row => String(row.id) === '2')?.total ?? 0);
+function activityVitalityTotal(store, id = '2') {
+  return Number(activityVitality(store).list?.find(row => String(row.id) === String(id))?.total ?? 0);
 }
 
 function syntheticDailyTables({ vitality = 100 } = {}) {
@@ -161,25 +161,83 @@ test('daily claim rejects unfinished work, then pays once and survives reopen', 
   assert.throws(() => env.service.execute(9000, 3), error => error.code === 310);
 });
 
-test('daily claims feed the activity vitality statistic and push it', async t => {
+test('daily claims feed both weekly/daily (id 1) and activity (id 2) vitality statistics and push them', async t => {
   const env = setup(t, { tables: syntheticDailyTables({ vitality: 100 }) });
   setStatistics(env.store, 1, 1, 10);
-  assert.equal(activityVitalityTotal(env.store), 0);
+  assert.equal(activityVitalityTotal(env.store, '1'), 0);
+  assert.equal(activityVitalityTotal(env.store, '2'), 0);
 
   const first = env.service.execute(9000, 2002);
-  assert.equal(activityVitalityTotal(env.store), 100);
+  assert.equal(activityVitalityTotal(env.store, '1'), 100);
+  assert.equal(activityVitalityTotal(env.store, '2'), 100);
   assert.equal(first.pushes.length, 1);
   const pushed = codec.unpack('pb_count_statics_send_list', Buffer.from(first.pushes[0].data));
   assert.equal(pushed.data_list.length, 1);
   assert.equal(Number(pushed.data_list[0].stat_tid), 29);
-  assert.deepEqual(pushed.data_list[0].expand_id_list.map(Number), [2]);
-  const pushedRow = pushed.data_list[0].data.list.find(row => String(row.id) === '2');
-  assert.equal(Number(pushedRow.total), 100);
+  assert.deepEqual(pushed.data_list[0].expand_id_list.map(Number), [1, 2]);
+  const pushedWeekly = pushed.data_list[0].data.list.find(row => String(row.id) === '1');
+  const pushedActivity = pushed.data_list[0].data.list.find(row => String(row.id) === '2');
+  assert.equal(Number(pushedWeekly.total), 100);
+  assert.equal(Number(pushedActivity.total), 100);
+  assert.equal(Number(pushedWeekly.count_list[0]), 100);
 
   env.service.execute(9000, 2001);
-  assert.equal(activityVitalityTotal(env.store), 200);
+  assert.equal(activityVitalityTotal(env.store, '1'), 200);
+  assert.equal(activityVitalityTotal(env.store, '2'), 200);
   env.reopen();
-  assert.equal(activityVitalityTotal(env.store), 200);
+  assert.equal(activityVitalityTotal(env.store, '1'), 200);
+  assert.equal(activityVitalityTotal(env.store, '2'), 200);
+});
+
+test('daily task claims unlock WeeklyTask 4702 within the same week and reset on next week', t => {
+  const env = setup(t, { tables: syntheticDailyTables({ vitality: 150 }) });
+  setStatistics(env.store, 1, 1, 10);
+  // Claim 2 daily tasks (150 * 2 = 300) without manually seeding slot 29.
+  env.service.execute(9006);
+  assert.equal(activityVitalityTotal(env.store, '1'), 300);
+
+  const weeklyResult = env.service.execute(9008, 1);
+  const weekly = codec.unpack('weekly_receive_back', weeklyResult.data).weekly_task;
+  assert.equal(hasBit(Buffer.from(weekly.finish_tid_list, 'base64'), 1), true);
+
+  // Move to next week (8 days later): last week's 300 must not satisfy this week's WeeklyTask 1.
+  env.setClock(FIXED_NOW + 8 * 86400 * 1000);
+  assert.throws(() => env.service.execute(9008, 1), error => error.code === 5 && /not complete/.test(error.message));
+
+  // Earning 300 vitality in the new week unlocks WeeklyTask 1 again.
+  env.service.execute(9006);
+  const nextWeekResult = env.service.execute(9008, 1);
+  const nextWeekly = codec.unpack('weekly_receive_back', nextWeekResult.data).weekly_task;
+  assert.equal(hasBit(Buffer.from(nextWeekly.finish_tid_list, 'base64'), 1), true);
+});
+
+test('ensureLoginState idempotently backfills missing slot 29 id 1 from legacy id 2 history', t => {
+  const env = setup(t);
+  env.store.transaction(model => {
+    const rows = [...tables.CountStatistics.values()].filter(row => !row.custom_login && Number(row.type) === 0);
+    const index = rows.findIndex(row => Number(row.tid) === 29);
+    const modules = new Map(model.state.modules.value);
+    const module = modules.get(21);
+    while (module.value.length <= index + 1) module.value.push(serializedBinary(Buffer.alloc(0)));
+    module.value[index + 1] = serializedBinary(codec.pack('pb_count_statics_data', {
+      list: [{ id: '2', total: '190', mod_day: '20813', count_list: ['20', '0', '55', '35'], snapshot_list: [] }]
+    }));
+    modules.set(21, module);
+    model.state.modules.value = [...modules];
+  });
+
+  env.service.ensureLoginState();
+  const stat = activityVitality(env.store);
+  const row1 = stat.list.find(row => String(row.id) === '1');
+  assert.ok(row1, 'id 1 backfilled from legacy id 2');
+  assert.equal(row1.total, '190');
+  assert.equal(row1.mod_day, '20813');
+  assert.deepEqual(row1.count_list, ['20', '0', '55', '35']);
+
+  // Calling ensureLoginState again does not overwrite existing non-zero id 1.
+  setStatistics(env.store, 29, 1, 250);
+  env.service.ensureLoginState();
+  assert.equal(activityVitalityTotal(env.store, '1'), 250);
 });
 
 test('weekly and all-time main tasks use separate periods and configured progress sources', t => {
@@ -321,14 +379,29 @@ test('real TCP request updates the response and module-91 login state', async t 
   const login = await request(909103, 1, loginData);
   assert.equal(login.err, undefined);
 
+  // Claim daily task 1 (daily login, vitality=20) over real TCP and verify the
+  // live 2000 push carries slot 29 expand_id_list [1, 2] with both rows at 20.
+  send(codec.pack('pb_c2s', { type: 9000, seq: 2, data: await encodeEtf(1) }));
+  const frames = [codec.unpack('pb_s2c', await next()), codec.unpack('pb_s2c', await next())];
+  const dailyRsp = frames.find(frame => Number(frame.seq) === 2);
+  const statPush = frames.find(frame => Number(frame.type) === 2000);
+  assert.ok(dailyRsp && dailyRsp.err === undefined, '9000 response succeeded');
+  assert.ok(statPush, '2000 statistics push received');
+  const statList = codec.unpack('pb_count_statics_send_list', Buffer.from(statPush.data, 'base64'));
+  const slot29Push = statList.data_list.find(entry => Number(entry.stat_tid) === 29);
+  assert.ok(slot29Push, 'slot 29 push entry present');
+  assert.deepEqual(slot29Push.expand_id_list.map(Number), [1, 2]);
+  assert.equal(Number(slot29Push.data.list.find(row => String(row.id) === '1')?.total), 20);
+  assert.equal(Number(slot29Push.data.list.find(row => String(row.id) === '2')?.total), 20);
+
   setStatistics(game.store, 29, 1, 300);
-  const response = await request(9008, 2, await encodeEtf(1));
-  assert.equal(response.seq, 2);
+  const response = await request(9008, 3, await encodeEtf(1));
+  assert.equal(response.seq, 3);
   assert.equal(response.err, undefined);
   const weekly = codec.unpack('weekly_receive_back', Buffer.from(response.data, 'base64')).weekly_task;
   assert.equal(hasBit(Buffer.from(weekly.finish_tid_list, 'base64'), 1), true);
 
-  const relogin = await request(909103, 3, loginData);
+  const relogin = await request(909103, 4, loginData);
   const loginValue = await decodeEtf(Buffer.from(relogin.data, 'base64'));
   const module = loginValue[2].value.find(entry => Number(entry[0]) === EVERY_TASK_MODULE);
   assert.ok(module, 'login module 91 is present');

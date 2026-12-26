@@ -1,5 +1,6 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { gameDayIndex } from './time.mjs';
 
 // The generic task activity (ActFrameTable ActType 1003) ships two task groups
 // per version. TaskTable.Type 14301 rows are the personal rows and read
@@ -174,11 +175,88 @@ export function addActivityVitality({ model, codec, gameTables, statistic, amoun
   if (previous < 0n) fail('Activity vitality statistics are invalid');
   const total = previous + BigInt(value);
   if (total > BigInt(Number.MAX_SAFE_INTEGER)) fail('Activity vitality statistics overflow');
-  const day = Math.floor((Number(seconds) + STATISTICS_DAY_OFFSET_SECONDS) / 86400);
+  const day = gameDayIndex(seconds);
   row.total = String(total);
   addCountList(row, value, day);
   module.value[slot] = serializedBinary(codec.pack('pb_count_statics_data', data));
   modules.set(STATISTICS_MODULE, module);
   model.state.modules.value = [...modules];
   return { data, slot, id, total: Number(total), roleId: Number(model.state.roleId) };
+}
+
+// Sums a role statistic row's daily count_list across [startDayIndex, endDayIndex].
+// Falls back to null when the row has no daily history (e.g. legacy total-only rows).
+export function sumStatisticDays({ model, codec, gameTables, slot, id, startDayIndex, endDayIndex }) {
+  const index = statisticsSlotIndex(gameTables, slot);
+  if (index < 0) return null;
+  const module = new Map(model.state.modules.value).get(STATISTICS_MODULE);
+  if (!module || !Array.isArray(module.value)) return null;
+  const payload = module.value[index + 1];
+  if (payload == null) return 0;
+  const bytes = rawBinary(payload);
+  if (!bytes.length) return 0;
+  let data;
+  try {
+    data = codec.unpack('pb_count_statics_data', bytes);
+  } catch {
+    return null;
+  }
+  const row = (data.list ?? []).find(entry => String(entry.id) === String(id));
+  if (!row) return 0;
+  const modDay = Number(row.mod_day ?? 0);
+  const list = Array.isArray(row.count_list) ? row.count_list : [];
+  if (!list.length || !Number.isSafeInteger(modDay) || modDay <= 0) return null;
+  let total = 0n;
+  for (let offset = 0; offset < list.length; offset += 1) {
+    const day = modDay - offset;
+    if (day < startDayIndex) break;
+    if (day > endDayIndex) continue;
+    const val = BigInt(list[offset] ?? 0);
+    if (val > 0n) total += val;
+  }
+  return total > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(total);
+}
+
+// Idempotently mirrors an existing source expand id (e.g. slot 29 id "2") into a
+// missing target expand id (e.g. slot 29 id "1") so legacy saves recover prior
+// daily vitality history without overwriting any existing non-zero target row.
+export function backfillStatisticExpandId({ model, codec, gameTables, slot, fromId, toId }) {
+  const index = statisticsSlotIndex(gameTables, slot);
+  if (index < 0) return false;
+  const modules = new Map(model.state.modules.value);
+  const module = modules.get(STATISTICS_MODULE);
+  if (!module || !Array.isArray(module.value)) return false;
+  const slotIndex = index + 1;
+  const current = module.value[slotIndex];
+  const bytes = current?.value?.data?.length ? Buffer.from(current.value.data) : Buffer.alloc(0);
+  if (!bytes.length) return false;
+  let data;
+  try {
+    data = codec.unpack('pb_count_statics_data', bytes);
+  } catch {
+    return false;
+  }
+  data.list ??= [];
+  const source = data.list.find(entry => String(entry.id) === String(fromId));
+  if (!source) return false;
+  const sourceTotal = BigInt(source.total ?? 0);
+  const sourceList = Array.isArray(source.count_list) ? source.count_list : [];
+  if (sourceTotal <= 0n && !sourceList.length) return false;
+  const existing = data.list.find(entry => String(entry.id) === String(toId));
+  if (existing && (BigInt(existing.total ?? 0) > 0n || (existing.count_list ?? []).length > 0)) {
+    return false;
+  }
+  const clone = {
+    id: String(toId),
+    total: String(source.total ?? '0'),
+    mod_day: String(source.mod_day ?? '0'),
+    count_list: sourceList.map(value => String(value)),
+    snapshot_list: []
+  };
+  if (existing) Object.assign(existing, clone);
+  else data.list.push(clone);
+  module.value[slotIndex] = serializedBinary(codec.pack('pb_count_statics_data', data));
+  modules.set(STATISTICS_MODULE, module);
+  model.state.modules.value = [...modules];
+  return true;
 }

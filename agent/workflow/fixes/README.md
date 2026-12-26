@@ -10,6 +10,7 @@ pass 2896、fail 0、skipped 2（两项均等待 `FC_RECHARGE_CLIENT_BUNDLE`）�
 
 | 编号 | 故障 | 本文档 | 本轮结论 |
 |---|---|---|---|
+| WT1 | 日常任务领取了，特权周活跃度没增加（`9000/9006` 仅写 `CountStatistics 29` `id=2` 漏写 `TaskType 4701/4702` 的 `id=1`） | [daily-task-weekly-vitality-20261226.md](daily-task-weekly-vitality-20261226.md) | `every-task-service` 日常领奖同步写入并推送 `slot 29` `expand_id_list=[1,2]`、`ensureLoginState` 幂等从历史 `id=2` 回填存量 `id=1`、`WeeklyTask 4702` 按本周 `count_list` 校验；定向 49/49、TCP、审计与全量回归通过，待部署与真机验收 |
 | GE2/GA2/FS2/SR2/W8 | 龙息角色、拍卖库号、垂钓结束、冲榜邮件、返利和补买 | [remaining-20261226.md](remaining-20261226.md) | 角色与装饰分离，按期冻榜、邮件幂等，补买目标日与实付日分账；全量 2536 通过，4 跳过 |
 | MB1 | 恶龙悬赏（主线 Boss `MissionTable.Boss`）点击开始挑战显示“配置出错”（`201` `mission_fight_req{boss_tid:1, mission_id:0}` 被 `missionRequest` 拒绝且缺 `100101..101001` 遭遇配置） | [mission-boss-dragon-bounty-20261224.md](mission-boss-dragon-bounty-20261224.md) | `mission-tables.mjs` 新增 `missionBossBattleConfig`（优先原 `JourneyFightTable`，缺失 `Fight.10` 时按 `MissionTable.Boss.show_style` 与 `recommend_power * 0.0975` 校准 `HeroTableNpcAttr`），`mission-fight-service.mjs` 接通 `boss_tid` 201/207 异步与 `stm_type=1` 同步结算（校验 `open_chapter`/`open_server_day`、写 `mission_boss_clear`/`mission_boss_award`/`pb_mission.boss_bin` 原始位图并回 `mission_to_client.boss_pass_item`）；70/70 回归与 `check:command-dispatch` 通过，推送 `origin/main` 后部署命运一服，待 APK 真机验收 |
 | LT3/G24/DP5/M24 | 重登 3-4 红点、远征倒计时与公会子模块、回廊首战缺战力、邮件大 ID | [login-task-guild-20261224.md](login-task-guild-20261224.md) | 修复 140 二进制、24 内嵌赛程、104702 后 10301 推送和邮件 UPDATE；临时 TCP 与全量通过，真机待验 |
