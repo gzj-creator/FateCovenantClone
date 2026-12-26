@@ -1,0 +1,27 @@
+[Unit]
+Description=Fate Covenant Realm 1 Bot Ecosystem Runner
+After=fate-covenant-realm-1@data-game.service
+Wants=fate-covenant-realm-1@data-game.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/data/game/realms/1/release
+Environment="NODE_ENV=production"
+Environment="TZ=Asia/Shanghai"
+Environment="FC_LOCAL_DATA=/data/game/realms/1/data"
+ExecStartPre=/bin/sleep 3
+ExecStart=/opt/fate-covenant/node/bin/node /data/game/realms/1/release/bots/bot-runner.mjs --data-dir /data/game/realms/1/data
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=20s
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=true
+CapabilityBoundingSet=
+ReadWritePaths="/data/game/realms/1/data"
+
+[Install]
+WantedBy=multi-user.target

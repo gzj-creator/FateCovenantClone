@@ -32,6 +32,7 @@
       <button id="players-tab" class="tab" type="button">玩家管理</button>
       <button id="hero-numbers-tab" class="tab" type="button" hidden>英雄数值</button>
       <button id="mail-tab" class="tab" type="button">道具与邮件</button>
+      <button id="bots-tab" class="tab" type="button" hidden>人机生态</button>
       <button id="audit-tab" class="tab" type="button">操作记录</button>
     </nav>
     <p id="status" role="status" aria-live="polite"></p>
@@ -253,6 +254,53 @@
       <div class="section-title table-title"><h3>发布版本</h3><button id="hero-numbers-baseline" type="button" hidden>预览恢复原始数值</button></div>
       <div class="table-scroll"><table><thead><tr><th>版本</th><th>发布时间（UTC+8）</th><th>修改项</th><th>原因</th><th>操作</th></tr></thead><tbody id="hero-numbers-history"></tbody></table></div>
       <div class="gm-bar gm-pagination"><button id="hero-numbers-prev" type="button" hidden>上一页</button><button id="hero-numbers-next" type="button" hidden>下一页</button></div>
+    </section>
+
+    <section id="bots-view" hidden>
+      <div class="section-title">
+        <h2>人机玩家生态</h2>
+        <span id="bots-status-badge" class="muted">已暂停</span>
+      </div>
+      <div class="metrics" id="bots-metrics">
+        <div><span>运行状态</span><strong id="bots-enabled-text">已暂停</strong><small id="bots-count-text">0 / 28 已建号</small></div>
+        <div><span>累计花费 / 总预算</span><strong id="bots-spent-text">¥ 0.00</strong><small id="bots-budget-text">总预算 ¥ 0.00</small></div>
+        <div><span>人机公会数</span><strong id="bots-guilds-text">0</strong><small id="bots-errors-text">异常 0</small></div>
+        <div><span>操作</span><div class="gm-bar"><button id="bots-toggle" class="primary" type="button">启用人机</button><button id="bots-refresh" class="secondary" type="button">刷新</button></div></div>
+      </div>
+
+      <form id="bots-config-form" class="gm-panel gm-form">
+        <h3>规模与资金配置</h3>
+        <div class="form-row">
+          <label>人机总数（1–100）<input id="bots-count" type="number" min="1" max="100" step="1" value="28" required></label>
+          <label>开服陆续入服时长（小时）<input id="bots-stagger-hours" type="number" min="0" max="72" step="1" value="12" required></label>
+        </div>
+        <div class="form-row">
+          <label>头部大佬最低预算（元）<input id="bots-whale-min" type="number" min="0" max="1000000" step="100" value="3000" required></label>
+          <label>头部大佬最高预算（元）<input id="bots-whale-max" type="number" min="0" max="1000000" step="100" value="8000" required></label>
+        </div>
+        <div class="form-row">
+          <label>中氪预算上限（元）<input id="bots-dolphin-max" type="number" min="0" max="1000000" step="50" value="2000" required></label>
+          <label>月卡党预算上限（元）<input id="bots-monthly-max" type="number" min="0" max="1000000" step="10" value="300" required></label>
+        </div>
+        <div class="form-row">
+          <label><input id="bots-join-real-guild" type="checkbox" checked> 自动申请加入真实玩家创建的公会</label>
+          <label><input id="bots-accept-friends" type="checkbox" checked> 自动同意真实玩家好友申请</label>
+          <label><input id="bots-exchange-friendship" type="checkbox" checked> 每日自动互赠/领取友情点</label>
+          <label><input id="bots-create-guilds" type="checkbox" checked> 允许头部人机创建公会</label>
+        </div>
+        <div class="gm-bar">
+          <button type="submit" class="primary">保存人机配置</button>
+          <button id="bots-reset" type="button" class="secondary">重置人机花名册（仅新服使用）</button>
+        </div>
+      </form>
+
+      <div class="section-title table-title"><h3>人机花名册</h3><span class="muted">按预算档位与上线节奏独立运行</span></div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>编号</th><th>昵称</th><th>档位</th><th>角色 ID</th><th>等级</th><th>战力</th><th>已花 / 预算</th><th>公会</th><th>下次上线</th><th>状态</th></tr></thead>
+          <tbody id="bots-rows"></tbody>
+        </table>
+      </div>
     </section>
 
     <section id="audit-view" hidden>

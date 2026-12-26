@@ -10,6 +10,7 @@ import { createProtobufJsCodec } from './server-list-codec.mjs';
 import { createStartupService } from './startup-service.mjs';
 import { createLocalGame, DEFAULT_MAX_CONNECTIONS } from './local-game.mjs';
 import { createAdminService } from './admin/server.mjs';
+import { createBotOperations } from './bots/bot-store.mjs';
 import { loadActivityCalendarConfig, parseActivityCalendarTimestamp } from './config/activity-calendar-config.mjs';
 import { loadPublicServerConfig } from './config/server-config.mjs';
 import { serverDayNumber } from './game/activity-calendar.mjs';
@@ -184,6 +185,12 @@ const game = createLocalGame({
   logger
 });
 sdk.attachWallet(game.wallet, { isAccountBanned: game.playerOperations.isAccountBanned });
+const botOps = createBotOperations({
+  databasePath: path.join(directory, 'bots.local-only.sqlite'),
+  serverOpenedAt,
+  gameStore: game.store,
+  logger
+});
 const tokenPath=path.join(directory,'admin-key.local-only.txt');
 const admin=createAdminService({
   wallet:game.wallet, mail:game.mail, voucher:game.voucher,
@@ -191,11 +198,11 @@ const admin=createAdminService({
   activityRuntime:game.activityRuntime, scheduler:game.scheduler,
   realm: { id: activeServer?.id ?? 1, name: activeServer?.name ?? '命运一服' },
   players: game.playerOperations, mailOperations: game.mailOperations, schedules: game.scheduleOperations,
-  heroNumbers: game.heroNumbers, logger,
+  heroNumbers: game.heroNumbers, bots: botOps, logger,
   ...(fs.existsSync(tokenPath)?{token:fs.readFileSync(tokenPath,'utf8').trim()}:{})
 });
 if(!fs.existsSync(tokenPath))fs.writeFileSync(tokenPath,admin.token,{mode:0o600});
-const services = [admin,sdk,startup,game];
+const services = [admin,sdk,startup,game,{ close: async () => botOps.close() }];
 const boundPorts = {};
 try {
   for (const [name, service] of [['sdk',sdk], ['startup',startup], ['game',game], ['admin',admin]]) {

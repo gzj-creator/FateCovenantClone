@@ -229,7 +229,7 @@ async function load() {
   render();
 }
 
-const tabs = ['wallet', 'vouchers', 'orders', 'ledger', 'ops', 'players', 'hero-numbers', 'mail', 'audit'];
+const tabs = ['wallet', 'vouchers', 'orders', 'ledger', 'ops', 'players', 'hero-numbers', 'mail', 'bots', 'audit'];
 const walletTabs = new Set(['wallet', 'vouchers', 'orders', 'ledger']);
 
 async function refresh() {
@@ -244,6 +244,7 @@ async function refresh() {
   }
   $('schedule-area').hidden = !info.scheduling;
   $('hero-numbers-tab').hidden = !info.heroNumbers;
+  $('bots-tab').hidden = !info.bots;
   await loadTab();
 }
 
@@ -252,6 +253,7 @@ async function loadTab() {
   if (currentTab === 'players') return gm.loadPlayers();
   if (currentTab === 'hero-numbers') return gm.loadHeroNumbers(info.realm);
   if (currentTab === 'mail') return gm.loadMail();
+  if (currentTab === 'bots') return loadBots();
   if (currentTab === 'audit') return gm.loadAudit();
   await Promise.all([loadOps(), info.scheduling ? gm.loadCalendar() : null]);
 }
@@ -352,10 +354,196 @@ $('auth').addEventListener('submit', event => {
   event.preventDefault();
   token = $('key').value;
   sessionStorage.setItem('fc-admin-key', token);
-  refresh().catch(showError);
+  let botsData = null;
+const botTierLabels = { whale: '头部大佬', dolphin: '中氪活跃', monthly: '月卡/战令', f2p: '零氪/微氪' };
+const botStatusLabels = { pending: '待入服', active: '活跃中', paused: '已暂停' };
+
+function renderBots() {
+  if (!botsData) return;
+  const { config, summary, bots } = botsData;
+  $('bots-status-badge').textContent = config.enabled ? '运行中' : '已暂停';
+  $('bots-enabled-text').textContent = config.enabled ? '运行中' : '已暂停';
+  $('bots-toggle').textContent = config.enabled ? '暂停人机' : '启用人机';
+  $('bots-count-text').textContent = `${summary.activeCount} / ${summary.totalBots} 已建号（待入服 ${summary.pendingCount}）`;
+  $('bots-spent-text').textContent = money(summary.totalSpentCents);
+  $('bots-budget-text').textContent = `总预算 ${money(summary.totalBudgetCents)}`;
+  $('bots-guilds-text').textContent = String(summary.guildCount);
+  $('bots-errors-text').textContent = `异常 ${summary.errorCount}`;
+
+  $('bots-count').value = config.botCount;
+  $('bots-stagger-hours').value = config.pacing.staggerJoinHours;
+  $('bots-whale-min').value = config.whaleBudgetMinYuan;
+  $('bots-whale-max').value = config.whaleBudgetMaxYuan;
+  $('bots-dolphin-max').value = config.tiers.dolphin.maxYuan;
+  $('bots-monthly-max').value = config.tiers.monthly.maxYuan;
+  $('bots-join-real-guild').checked = Boolean(config.social.autoJoinRealPlayerGuilds);
+  $('bots-accept-friends').checked = Boolean(config.social.autoAcceptFriendRequests);
+  $('bots-exchange-friendship').checked = Boolean(config.social.autoExchangeFriendship);
+  $('bots-create-guilds').checked = Boolean(config.social.allowBotCreateGuilds);
+
+  rows('bots-rows', bots || [], bot => [
+    bot.bot_id,
+    bot.nickname,
+    botTierLabels[bot.tier] || bot.tier,
+    bot.role_id ? String(bot.role_id) : '未建号',
+    String(bot.last_level ?? 1),
+    quantity(bot.last_power ?? 0),
+    `${money(bot.spent_cents)} / ${money(bot.total_budget_cents)}`,
+    bot.last_guild_id || '—',
+    time(bot.next_session_at),
+    bot.last_error ? `${botStatusLabels[bot.status] || bot.status}（${bot.last_error.slice(0, 28)}）` : (botStatusLabels[bot.status] || bot.status)
+  ], 10);
+}
+
+async function loadBots() {
+  botsData = await api('/api/bots');
+  renderBots();
+}
+
+$('bots-refresh').onclick = () => loadBots().then(() => message('人机数据已刷新')).catch(showError);
+$('bots-toggle').onclick = async () => {
+  try {
+    const next = !(botsData?.config?.enabled);
+    botsData = await api('/api/bots/toggle', { enabled: next });
+    renderBots();
+    message(next ? '人机生态已启用（请确保 bot-runner 进程已启动）' : '人机生态已暂停');
+  } catch (error) { message(error.message, true); }
+};
+$('bots-config-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const whaleMin = Number($('bots-whale-min').value);
+    const whaleMax = Number($('bots-whale-max').value);
+    if (whaleMax < whaleMin) throw new Error('头部大佬最高预算不能低于最低预算');
+    botsData = await api('/api/bots/config', {
+      botCount: Number($('bots-count').value),
+      whaleBudgetMinYuan: whaleMin,
+      whaleBudgetMaxYuan: whaleMax,
+      tiers: {
+        dolphin: { ...(botsData?.config?.tiers?.dolphin ?? {}), maxYuan: Number($('bots-dolphin-max').value) },
+        monthly: { ...(botsData?.config?.tiers?.monthly ?? {}), maxYuan: Number($('bots-monthly-max').value) }
+      },
+      social: {
+        autoJoinRealPlayerGuilds: $('bots-join-real-guild').checked,
+        autoAcceptFriendRequests: $('bots-accept-friends').checked,
+        autoExchangeFriendship: $('bots-exchange-friendship').checked,
+        allowBotCreateGuilds: $('bots-create-guilds').checked
+      },
+      pacing: {
+        ...(botsData?.config?.pacing ?? {}),
+        staggerJoinHours: Number($('bots-stagger-hours').value)
+      }
+    });
+    renderBots();
+    message('人机配置已保存并同步花名册');
+  } catch (error) { message(error.message, true); }
+});
+$('bots-reset').onclick = async () => {
+  if (!confirm('确认重置人机花名册？仅建议在新服开服前执行。')) return;
+  try {
+    botsData = await api('/api/bots/reset', { reason: 'admin_manual_reset' });
+    renderBots();
+    message('人机花名册已重新生成');
+  } catch (error) { message(error.message, true); }
+};
+
+refresh().catch(showError);
 });
 
-$('refresh').onclick = () => refresh().catch(showError);
+$('refresh').onclick = () => let botsData = null;
+const botTierLabels = { whale: '头部大佬', dolphin: '中氪活跃', monthly: '月卡/战令', f2p: '零氪/微氪' };
+const botStatusLabels = { pending: '待入服', active: '活跃中', paused: '已暂停' };
+
+function renderBots() {
+  if (!botsData) return;
+  const { config, summary, bots } = botsData;
+  $('bots-status-badge').textContent = config.enabled ? '运行中' : '已暂停';
+  $('bots-enabled-text').textContent = config.enabled ? '运行中' : '已暂停';
+  $('bots-toggle').textContent = config.enabled ? '暂停人机' : '启用人机';
+  $('bots-count-text').textContent = `${summary.activeCount} / ${summary.totalBots} 已建号（待入服 ${summary.pendingCount}）`;
+  $('bots-spent-text').textContent = money(summary.totalSpentCents);
+  $('bots-budget-text').textContent = `总预算 ${money(summary.totalBudgetCents)}`;
+  $('bots-guilds-text').textContent = String(summary.guildCount);
+  $('bots-errors-text').textContent = `异常 ${summary.errorCount}`;
+
+  $('bots-count').value = config.botCount;
+  $('bots-stagger-hours').value = config.pacing.staggerJoinHours;
+  $('bots-whale-min').value = config.whaleBudgetMinYuan;
+  $('bots-whale-max').value = config.whaleBudgetMaxYuan;
+  $('bots-dolphin-max').value = config.tiers.dolphin.maxYuan;
+  $('bots-monthly-max').value = config.tiers.monthly.maxYuan;
+  $('bots-join-real-guild').checked = Boolean(config.social.autoJoinRealPlayerGuilds);
+  $('bots-accept-friends').checked = Boolean(config.social.autoAcceptFriendRequests);
+  $('bots-exchange-friendship').checked = Boolean(config.social.autoExchangeFriendship);
+  $('bots-create-guilds').checked = Boolean(config.social.allowBotCreateGuilds);
+
+  rows('bots-rows', bots || [], bot => [
+    bot.bot_id,
+    bot.nickname,
+    botTierLabels[bot.tier] || bot.tier,
+    bot.role_id ? String(bot.role_id) : '未建号',
+    String(bot.last_level ?? 1),
+    quantity(bot.last_power ?? 0),
+    `${money(bot.spent_cents)} / ${money(bot.total_budget_cents)}`,
+    bot.last_guild_id || '—',
+    time(bot.next_session_at),
+    bot.last_error ? `${botStatusLabels[bot.status] || bot.status}（${bot.last_error.slice(0, 28)}）` : (botStatusLabels[bot.status] || bot.status)
+  ], 10);
+}
+
+async function loadBots() {
+  botsData = await api('/api/bots');
+  renderBots();
+}
+
+$('bots-refresh').onclick = () => loadBots().then(() => message('人机数据已刷新')).catch(showError);
+$('bots-toggle').onclick = async () => {
+  try {
+    const next = !(botsData?.config?.enabled);
+    botsData = await api('/api/bots/toggle', { enabled: next });
+    renderBots();
+    message(next ? '人机生态已启用（请确保 bot-runner 进程已启动）' : '人机生态已暂停');
+  } catch (error) { message(error.message, true); }
+};
+$('bots-config-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const whaleMin = Number($('bots-whale-min').value);
+    const whaleMax = Number($('bots-whale-max').value);
+    if (whaleMax < whaleMin) throw new Error('头部大佬最高预算不能低于最低预算');
+    botsData = await api('/api/bots/config', {
+      botCount: Number($('bots-count').value),
+      whaleBudgetMinYuan: whaleMin,
+      whaleBudgetMaxYuan: whaleMax,
+      tiers: {
+        dolphin: { ...(botsData?.config?.tiers?.dolphin ?? {}), maxYuan: Number($('bots-dolphin-max').value) },
+        monthly: { ...(botsData?.config?.tiers?.monthly ?? {}), maxYuan: Number($('bots-monthly-max').value) }
+      },
+      social: {
+        autoJoinRealPlayerGuilds: $('bots-join-real-guild').checked,
+        autoAcceptFriendRequests: $('bots-accept-friends').checked,
+        autoExchangeFriendship: $('bots-exchange-friendship').checked,
+        allowBotCreateGuilds: $('bots-create-guilds').checked
+      },
+      pacing: {
+        ...(botsData?.config?.pacing ?? {}),
+        staggerJoinHours: Number($('bots-stagger-hours').value)
+      }
+    });
+    renderBots();
+    message('人机配置已保存并同步花名册');
+  } catch (error) { message(error.message, true); }
+});
+$('bots-reset').onclick = async () => {
+  if (!confirm('确认重置人机花名册？仅建议在新服开服前执行。')) return;
+  try {
+    botsData = await api('/api/bots/reset', { reason: 'admin_manual_reset' });
+    renderBots();
+    message('人机花名册已重新生成');
+  } catch (error) { message(error.message, true); }
+};
+
+refresh().catch(showError);
 $('product').onchange = selectProduct;
 $('voucher-amount').oninput = updateVoucherPreview;
 $('voucher-deduction').oninput = updatePurchaseQuote;
@@ -418,6 +606,99 @@ $('activity-preview').onclick = async () => {
       startAt: realmEpoch($('activity-start').value), endAt: realmEpoch($('activity-end').value)
     });
     $('activity-preview-result').textContent = `当前：${result.before ?? '无实例'} → 预演：${result.after.status}${result.after.reason ? '（' + result.after.reason + '）' : ''}`;
+  } catch (error) { message(error.message, true); }
+};
+
+let botsData = null;
+const botTierLabels = { whale: '头部大佬', dolphin: '中氪活跃', monthly: '月卡/战令', f2p: '零氪/微氪' };
+const botStatusLabels = { pending: '待入服', active: '活跃中', paused: '已暂停' };
+
+function renderBots() {
+  if (!botsData) return;
+  const { config, summary, bots } = botsData;
+  $('bots-status-badge').textContent = config.enabled ? '运行中' : '已暂停';
+  $('bots-enabled-text').textContent = config.enabled ? '运行中' : '已暂停';
+  $('bots-toggle').textContent = config.enabled ? '暂停人机' : '启用人机';
+  $('bots-count-text').textContent = `${summary.activeCount} / ${summary.totalBots} 已建号（待入服 ${summary.pendingCount}）`;
+  $('bots-spent-text').textContent = money(summary.totalSpentCents);
+  $('bots-budget-text').textContent = `总预算 ${money(summary.totalBudgetCents)}`;
+  $('bots-guilds-text').textContent = String(summary.guildCount);
+  $('bots-errors-text').textContent = `异常 ${summary.errorCount}`;
+
+  $('bots-count').value = config.botCount;
+  $('bots-stagger-hours').value = config.pacing.staggerJoinHours;
+  $('bots-whale-min').value = config.whaleBudgetMinYuan;
+  $('bots-whale-max').value = config.whaleBudgetMaxYuan;
+  $('bots-dolphin-max').value = config.tiers.dolphin.maxYuan;
+  $('bots-monthly-max').value = config.tiers.monthly.maxYuan;
+  $('bots-join-real-guild').checked = Boolean(config.social.autoJoinRealPlayerGuilds);
+  $('bots-accept-friends').checked = Boolean(config.social.autoAcceptFriendRequests);
+  $('bots-exchange-friendship').checked = Boolean(config.social.autoExchangeFriendship);
+  $('bots-create-guilds').checked = Boolean(config.social.allowBotCreateGuilds);
+
+  rows('bots-rows', bots || [], bot => [
+    bot.bot_id,
+    bot.nickname,
+    botTierLabels[bot.tier] || bot.tier,
+    bot.role_id ? String(bot.role_id) : '未建号',
+    String(bot.last_level ?? 1),
+    quantity(bot.last_power ?? 0),
+    `${money(bot.spent_cents)} / ${money(bot.total_budget_cents)}`,
+    bot.last_guild_id || '—',
+    time(bot.next_session_at),
+    bot.last_error ? `${botStatusLabels[bot.status] || bot.status}（${bot.last_error.slice(0, 28)}）` : (botStatusLabels[bot.status] || bot.status)
+  ], 10);
+}
+
+async function loadBots() {
+  botsData = await api('/api/bots');
+  renderBots();
+}
+
+$('bots-refresh').onclick = () => loadBots().then(() => message('人机数据已刷新')).catch(showError);
+$('bots-toggle').onclick = async () => {
+  try {
+    const next = !(botsData?.config?.enabled);
+    botsData = await api('/api/bots/toggle', { enabled: next });
+    renderBots();
+    message(next ? '人机生态已启用（请确保 bot-runner 进程已启动）' : '人机生态已暂停');
+  } catch (error) { message(error.message, true); }
+};
+$('bots-config-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const whaleMin = Number($('bots-whale-min').value);
+    const whaleMax = Number($('bots-whale-max').value);
+    if (whaleMax < whaleMin) throw new Error('头部大佬最高预算不能低于最低预算');
+    botsData = await api('/api/bots/config', {
+      botCount: Number($('bots-count').value),
+      whaleBudgetMinYuan: whaleMin,
+      whaleBudgetMaxYuan: whaleMax,
+      tiers: {
+        dolphin: { ...(botsData?.config?.tiers?.dolphin ?? {}), maxYuan: Number($('bots-dolphin-max').value) },
+        monthly: { ...(botsData?.config?.tiers?.monthly ?? {}), maxYuan: Number($('bots-monthly-max').value) }
+      },
+      social: {
+        autoJoinRealPlayerGuilds: $('bots-join-real-guild').checked,
+        autoAcceptFriendRequests: $('bots-accept-friends').checked,
+        autoExchangeFriendship: $('bots-exchange-friendship').checked,
+        allowBotCreateGuilds: $('bots-create-guilds').checked
+      },
+      pacing: {
+        ...(botsData?.config?.pacing ?? {}),
+        staggerJoinHours: Number($('bots-stagger-hours').value)
+      }
+    });
+    renderBots();
+    message('人机配置已保存并同步花名册');
+  } catch (error) { message(error.message, true); }
+});
+$('bots-reset').onclick = async () => {
+  if (!confirm('确认重置人机花名册？仅建议在新服开服前执行。')) return;
+  try {
+    botsData = await api('/api/bots/reset', { reason: 'admin_manual_reset' });
+    renderBots();
+    message('人机花名册已重新生成');
   } catch (error) { message(error.message, true); }
 };
 

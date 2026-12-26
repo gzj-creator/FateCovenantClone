@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node local-server.mjs",
     "start:public": "node local-server.mjs --public",
+    "bots": "node bots/bot-runner.mjs",
     "audit:activity-schedule": "node scripts/audit-activity-schedule.mjs",
     "audit:command-dispatch": "node scripts/audit-command-dispatch.mjs",
     "check:command-dispatch": "node scripts/audit-command-dispatch.mjs --check",

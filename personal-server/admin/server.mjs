@@ -15,7 +15,7 @@ export function createAdminService({
   wallet, mail, voucher, activityStore = null, featureOverrides = null,
   activityRuntime = null, scheduler = null,
   realm = null, players = null, mailOperations = null, schedules = null,
-  heroNumbers = null,
+  heroNumbers = null, bots = null,
   now = Date.now, logger = () => {},
   token = randomBytes(32).toString('hex')
 }) {
@@ -40,7 +40,7 @@ export function createAdminService({
     return { id, actId, current, occurrence };
   }
   const reads = new Map([
-    ['/api/realm', () => ({ realm, scheduling: Boolean(schedules), heroNumbers: Boolean(heroNumbers) })],
+    ['/api/realm', () => ({ realm, scheduling: Boolean(schedules), heroNumbers: Boolean(heroNumbers), bots: Boolean(bots) })],
     ['/api/players', players && (query => players.list({ query: query.get('q') ?? '', after: query.get('after') ?? 0 }))],
     ['/api/player', players && (query => players.detail(query.get('roleId')))],
     ['/api/audit', activityStore && (query => activityStore.listAudit(query.get('group') ?? '', query.get('before')))],
@@ -49,13 +49,18 @@ export function createAdminService({
     ['/api/activity/calendar', schedules && (query => schedules.view(query.get('from'), query.get('to')))],
     ['/api/hero-numbers', heroNumbers?.list],
     ['/api/hero-numbers/hero', heroNumbers && (query => heroNumbers.detail(query.get('heroId')))],
-    ['/api/hero-numbers/history', heroNumbers && (query => heroNumbers.history(query.get('before')))]
+    ['/api/hero-numbers/history', heroNumbers && (query => heroNumbers.history(query.get('before')))],
+    ['/api/bots', bots && (() => bots.snapshot())],
+    ['/api/bots/social-hints', bots && (query => bots.socialHints(query.get('roleId')))]
   ]);
   const writes = new Map([
     ['/api/player/ban', players?.ban], ['/api/player/unban', players?.unban], ['/api/player/kick', players?.kick],
     ['/api/mail/preview', mailOperations?.preview], ['/api/mail/send', mailOperations?.send],
     ['/api/activity/schedule', schedules?.save], ['/api/activity/schedule/cancel', schedules?.cancel],
-    ['/api/hero-numbers/preview', heroNumbers?.preview], ['/api/hero-numbers/publish', heroNumbers?.publish]
+    ['/api/hero-numbers/preview', heroNumbers?.preview], ['/api/hero-numbers/publish', heroNumbers?.publish],
+    ['/api/bots/config', bots && (input => bots.updateConfig(input))],
+    ['/api/bots/toggle', bots && (input => bots.toggle(input))],
+    ['/api/bots/reset', bots && (input => bots.reset(input))]
   ]);
   const postPaths = new Set([
     ...writes.keys(), '/api/credit', '/api/purchase', '/api/vouchers/issue',

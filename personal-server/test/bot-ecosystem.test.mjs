@@ -1,0 +1,287 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { createSdkService } from '../sdk-service.mjs';
+import { createLocalGame } from '../local-game.mjs';
+import { createAdminService } from '../admin/server.mjs';
+import { loginSeedPath } from '../assets.mjs';
+import {
+  DEFAULT_BOT_CONFIG,
+  allowedCumulativeBudgetCents,
+  allocateTierCounts,
+  normalizeBotConfig
+} from '../bots/bot-config.mjs';
+import { createBotOperations, createBotStore } from '../bots/bot-store.mjs';
+import { createBotClient } from '../bots/bot-client.mjs';
+import { createBotRunner } from '../bots/bot-runner.mjs';
+
+const SERVER_OPENED_AT = Math.floor(Date.parse('2026-12-26T05:00:00+08:00') / 1000);
+
+test('bot config defaults, tier allocation, and daily budget release curve', () => {
+  const cfg = normalizeBotConfig();
+  assert.equal(cfg.enabled, false);
+  assert.equal(cfg.botCount, 28);
+  assert.equal(cfg.whaleBudgetMinYuan, 3000);
+  assert.equal(cfg.whaleBudgetMaxYuan, 8000);
+
+  const counts = allocateTierCounts(28, cfg.tiers);
+  assert.equal(counts.whale + counts.dolphin + counts.monthly + counts.f2p, 28);
+  assert.ok(counts.whale >= 1, '28-bot roster must include at least 1 whale');
+
+  // Day 1 releases 22% of total budget; Day 7+ releases 100%, never exceeding total.
+  const total = 500000; // 5000 yuan
+  const day1 = allowedCumulativeBudgetCents(total, 1, cfg.pacing.dailyBudgetWeights);
+  const day3 = allowedCumulativeBudgetCents(total, 3, cfg.pacing.dailyBudgetWeights);
+  const day7 = allowedCumulativeBudgetCents(total, 7, cfg.pacing.dailyBudgetWeights);
+  const day30 = allowedCumulativeBudgetCents(total, 30, cfg.pacing.dailyBudgetWeights);
+  assert.ok(day1 > 0 && day1 < day3 && day3 < day7);
+  assert.equal(day7, total);
+  assert.equal(day30, total);
+});
+
+test('bot store generates unique natural nicknames and respects admin config updates', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-bot-store-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const store = createBotStore({
+    databasePath: path.join(dir, 'bots.sqlite'),
+    serverOpenedAt: SERVER_OPENED_AT,
+    seed: 42
+  });
+  t.after(() => store.close());
+
+  const cfg = store.saveConfig({ ...DEFAULT_BOT_CONFIG, botCount: 30, whaleBudgetMinYuan: 3500, whaleBudgetMaxYuan: 7500 });
+  const roster = store.syncRoster(cfg, { openedAt: SERVER_OPENED_AT });
+  assert.equal(roster.length, 30);
+
+  const names = new Set(roster.map(b => b.nickname));
+  assert.equal(names.size, 30, 'all 30 bot nicknames must be unique');
+  for (const bot of roster) {
+    assert.ok(!/bot/i.test(bot.nickname), `nickname ${bot.nickname} should look natural`);
+    if (bot.tier === 'whale') {
+      assert.ok(bot.total_budget_cents >= 350000 && bot.total_budget_cents <= 750000);
+    }
+  }
+});
+
+test('end-to-end fresh server: bots register, spend within budget, fight, accept real player friend request and apply to real player guild', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-bot-e2e-'));
+  let nowMs = (SERVER_OPENED_AT + 120) * 1000;
+  const nowFn = () => nowMs;
+
+  const primaryAccount = Object.freeze({
+    loginCode: 'localtest',
+    passwordMd5: createHash('md5').update('Local2026!').digest('hex'),
+    userId: 'local-1',
+    nickname: 'Local Adventurer'
+  });
+  const phoneIdentity = phone => Object.freeze({
+    userId: 'local-phone-' + phone,
+    loginCode: 'phone-' + phone,
+    nickname: '命运旅者'
+  });
+
+  const sdk = createSdkService({
+    localTestOtp: true,
+    sessionTtlSeconds: 604800,
+    sessionPath: path.join(dir, 'sdk-sessions.json'),
+    phoneIdentityResolver: phoneIdentity,
+    appId: 'fc-local',
+    appKey: 'fc-local-development-key',
+    account: primaryAccount
+  });
+
+  const game = createLocalGame({
+    databasePath: path.join(dir, 'game.sqlite'),
+    statePath: path.join(dir, 'absent.json'),
+    capturePath: loginSeedPath,
+    verifySession: sdk.verifySession,
+    resolveSession: sdk.resolveSession,
+    serverOpenedAt: SERVER_OPENED_AT,
+    serverId: 1,
+    serverName: '命运测试服',
+    localWallet: true,
+    emptyRealm: true,
+    missionFightPlayback: true,
+    now: nowFn
+  });
+  sdk.attachWallet(game.wallet, { isAccountBanned: game.playerOperations.isAccountBanned });
+
+  const botDbPath = path.join(dir, 'bots.sqlite');
+  const botOps = createBotOperations({
+    databasePath: botDbPath,
+    serverOpenedAt: SERVER_OPENED_AT,
+    gameStore: game.store,
+    now: nowFn
+  });
+
+  const admin = createAdminService({
+    wallet: game.wallet,
+    mail: game.mail,
+    voucher: game.voucher,
+    realm: { id: 1, name: '命运测试服' },
+    players: game.playerOperations,
+    bots: botOps,
+    now: nowFn,
+    token: 'test-admin-token'
+  });
+
+  const sdkAddr = await sdk.listen(0, '127.0.0.1');
+  const gameAddr = await game.listen(0, '127.0.0.1');
+  const adminAddr = await admin.listen(0, '127.0.0.1');
+
+  const sdkUrl = `http://127.0.0.1:${sdkAddr.port}`;
+  const adminUrl = `http://127.0.0.1:${adminAddr.port}`;
+  const adminHeaders = { Authorization: 'Bearer test-admin-token', 'Content-Type': 'application/json' };
+
+  const runner = createBotRunner({
+    databasePath: botDbPath,
+    sdkUrl,
+    gameHost: '127.0.0.1',
+    gamePort: gameAddr.port,
+    adminUrl,
+    adminToken: 'test-admin-token',
+    serverId: 1,
+    serverOpenedAt: SERVER_OPENED_AT,
+    now: nowFn,
+    rand: () => 0.25,
+    maxPerTick: 6,
+    logger: () => {}
+  });
+
+  t.after(async () => {
+    runner.stop();
+    botOps.close();
+    await admin.close();
+    await game.close();
+    await sdk.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // 1. Configure 5 bots via Admin API (disabled initially -> then enabled).
+  const initialRes = await fetch(`${adminUrl}/api/bots`, { headers: { Authorization: 'Bearer test-admin-token' } });
+  assert.equal(initialRes.status, 200);
+  const initialJson = await initialRes.json();
+  assert.equal(initialJson.config.enabled, false);
+  assert.equal(initialJson.config.botCount, 28);
+
+  const updateRes = await fetch(`${adminUrl}/api/bots/config`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({
+      enabled: true,
+      botCount: 5,
+      whaleBudgetMinYuan: 3000,
+      whaleBudgetMaxYuan: 5000,
+      social: {
+        autoJoinRealPlayerGuilds: true,
+        autoAcceptFriendRequests: true,
+        autoExchangeFriendship: true,
+        allowBotCreateGuilds: false // leave bots unguilded so we can test joining real player's guild
+      },
+      pacing: {
+        staggerJoinHours: 0,
+        minSessionIntervalSec: 60,
+        maxSessionIntervalSec: 120
+      }
+    })
+  });
+  assert.equal(updateRes.status, 200);
+
+  // Reset roster with stagger=0 so all 5 bots are immediately due on Day 1.
+  const resetRes = await fetch(`${adminUrl}/api/bots/reset`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ reason: 'test_fresh_launch' })
+  });
+  assert.equal(resetRes.status, 200);
+
+  // 2. Run first tick: all 5 bots register, login via real TCP 909103, spend within Day 1 cap, and play!
+  const tick1 = await runner.runOneTick({ limit: 5 });
+  assert.equal(tick1.skipped, null);
+  assert.equal(tick1.processed.length, 5);
+  for (const item of tick1.processed) {
+    assert.equal(item.ok, true, `bot ${item.botId} session failed: ${item.errors.join(', ')}`);
+    assert.ok(item.bot.role_id > 100000, `bot ${item.botId} must receive valid Uid.Compose role_id`);
+    assert.equal(item.bot.status, 'active');
+  }
+
+  // Verify whale spent real money through wallet.buy() without exceeding Day 1 cap.
+  const whale = tick1.processed.find(p => p.bot.tier === 'whale')?.bot;
+  assert.ok(whale, 'roster must contain a whale bot');
+  const day1Cap = allowedCumulativeBudgetCents(whale.total_budget_cents, 1);
+  assert.ok(whale.spent_cents > 0, 'whale bot should have made Day 1 purchases');
+  assert.ok(whale.spent_cents <= day1Cap, `whale spent ${whale.spent_cents} > Day 1 cap ${day1Cap}`);
+
+  // Verify real player connects, creates a guild, and sends a friend request to bot-001!
+  const humanClient = createBotClient({
+    sdkUrl,
+    gameHost: '127.0.0.1',
+    gamePort: gameAddr.port,
+    adminUrl,
+    adminToken: 'test-admin-token',
+    serverId: 1
+  });
+  t.after(() => humanClient.close());
+
+  const humanLogin = await humanClient.connectAndLogin({ phone: '13900009999' });
+  const humanRoleId = humanLogin.snapshot.roleId;
+  assert.ok(humanRoleId > 100000);
+
+  // Give human player enough diamonds to create a guild (800 diamonds) via real wallet credit + purchase.
+  const humanAccountId = 'local-phone-13900009999';
+  const stateResp = await fetch(`${adminUrl}/api/state`, { headers: { Authorization: 'Bearer test-admin-token' } });
+  const stateJson = await stateResp.json();
+  const diamondPack = stateJson.products.find(p => Number(p.type) === 1 && Number(p.price_cents) >= 6800) ?? stateJson.products[0];
+  await fetch(`${adminUrl}/api/credit`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ account_id: humanAccountId, amount_cents: diamondPack.price_cents * 2, request_id: 'human-seed-credit', note: 'test' })
+  });
+  await fetch(`${adminUrl}/api/purchase`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ account_id: humanAccountId, product_id: diamondPack.id, request_id: 'human-seed-buy-1' })
+  });
+  await fetch(`${adminUrl}/api/purchase`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ account_id: humanAccountId, product_id: diamondPack.id, request_id: 'human-seed-buy-2' })
+  });
+
+  const createGuild = await humanClient.pbRpc(21001, 'pb_req_create_guild', {
+    name: '真人铁血盟',
+    badge: 1,
+    notice: '欢迎活人',
+    audit_type: 1,
+    level_limit: 1,
+    power_limit: 0
+  });
+  assert.equal(createGuild.err, 0, 'real player should create guild cleanly');
+
+  const targetBotRoleId = whale.role_id;
+  const friendApply = await humanClient.etfRpc(20001, [targetBotRoleId]);
+  assert.equal(friendApply.err, 0, 'real player should send friend request to bot');
+
+  // 3. Advance time so all bots are due for their next session -> run tick 2!
+  nowMs += 15 * 3600 * 1000;
+  const tick2 = await runner.runOneTick({ limit: 5 });
+  assert.equal(tick2.processed.length, 5);
+
+  // Verify the bot automatically accepted the real player's friend request!
+  const isFriend = game.store.inspect(db =>
+    Boolean(db.prepare('SELECT 1 FROM friend_links WHERE role_id=? AND friend_role_id=?').get(humanRoleId, targetBotRoleId))
+  );
+  assert.equal(isFriend, true, 'bot must auto-accept incoming friend request from real player');
+
+  // Verify at least one bot automatically applied to join the real player's guild!
+  const guildApplies = game.store.inspect(db =>
+    db.prepare(`SELECT a.role_id FROM guild_apply_inbox a
+      JOIN guild_directory g ON g.guild_id = a.guild_id
+      WHERE g.leader_role_id = ?`).all(humanRoleId)
+  );
+  assert.ok(guildApplies.length >= 1, 'bots must auto-apply to join real player created guild');
+});
