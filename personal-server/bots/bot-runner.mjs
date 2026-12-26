@@ -79,7 +79,7 @@ export function createBotRunner({
     }
   }
 
-  function start() {
+  function start({ unref = false } = {}) {
     if (timer) return;
     stopped = false;
     const scheduleNext = () => {
@@ -94,7 +94,7 @@ export function createBotRunner({
         }
         scheduleNext();
       }, delay);
-      timer.unref?.();
+      if (unref) timer.unref?.();
     };
     scheduleNext();
     logger({ event: 'bot_runner_started', serverId, gamePort, sdkUrl });
