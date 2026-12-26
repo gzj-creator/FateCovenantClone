@@ -6,7 +6,7 @@
 
 基线提交：`1df34dc`
 
-状态：已修复待部署（组件/TCP 通过，APK 真机待验收）
+状态：已部署（命运一服 `f9a3bf8`，APK 真机待验收）
 
 ## 现象与触发
 
@@ -49,7 +49,7 @@
 | --- | --- | --- |
 | 组件测试 | `item-everytask-service.test.mjs`、`task-service.test.mjs`、`task-activity-service.test.mjs`、`month-permit-service.test.mjs`（49 项）+ `check:command-dispatch` + `npm test` | 通过 |
 | 临时 TCP | `item-everytask-service.test.mjs` 真实 TCP `9000` 领取后同连接接收 `2000` 推送（`stat_tid: 29, expand_id_list: [1, 2]`, `id=1/2` 均为 `20`）及 `9008` / 重登验证 | 通过 |
-| 部署 | 命运一服 `/data/game/realms/1/release`（`fate-covenant-realm-1@data-game.service`） | 待部署后回填 |
+| 部署 | 命运一服 `/data/game/realms/1/release`（`fate-covenant-realm-1@data-game.service`，PID `536300`，备份 `/data/game/realms/1/backups/pre-wt1-20261226T102016Z`，五端口与 SQLite `integrity_check: ok`） | 通过 |
 | APK 真机 | 真机重登核对本周已领 `110` 恢复与再次领取日常任务实时增长 | 待用户验收 |
 
 ## 防复发
