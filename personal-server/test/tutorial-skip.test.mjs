@@ -38,8 +38,21 @@ function tutorialSnapshot(modules) {
   const mission = moduleBody(modules, 'pb_mission', 8, 0);
   const stamina = moduleBody(modules, 'pb_role_energy_res', 8, 2).res.find(row => row.tid === '100012900');
   const guide = moduleBody(modules, 'pb_guide', 16);
-  const heroes = moduleBody(modules, 'pb_hero_info', 10, 0).hero_list;
-  return { level, exp, mission, stamina, guide, heroes };
+  const heroInfo = moduleBody(modules, 'pb_hero_info', 10, 0);
+  const heroes = heroInfo.hero_list;
+  const cells = heroInfo.cell_list;
+  const currency = new Map((moduleBody(modules, 'pb_currency_data', 5).res_list ?? []).map(row => [String(row.tid), String(row.num)]));
+  const heroCurrency = new Map((moduleBody(modules, 'pb_currency_data', 10, 1).res_list ?? []).map(row => [String(row.tid), String(row.num)]));
+  const bag = new Map([...heroCurrency]);
+  for (const group of modules.get(6)?.value ?? []) {
+    for (const item of group?.value ?? []) {
+      const obj = codec.unpack('pb_res_obj', Buffer.from(item.value));
+      if (obj?.tid) bag.set(String(obj.tid), String(obj.num ?? '0'));
+    }
+  }
+  const lineupLogin = moduleBody(modules, 'pb_lineup_login', 9);
+  const preLineup = codec.unpack('pb_role_lineup', Buffer.from(lineupLogin.pre_lineup, 'base64'));
+  return { level, exp, mission, stamina, guide, heroes, cells, currency, bag, preLineup };
 }
 
 async function connect(port, accountId, sockets) {
@@ -121,15 +134,26 @@ test('original popup commands select both offers and persist only confirmed skip
   game = open();
   port = (await game.listen(0)).port;
   for (const track of [
-    { accountId: QUICK_ID, flag: 0, level: 8, exp: 40, passed: '20204', next: 20205, energy: '120', stage: 1, awards: [1, 2] },
-    { accountId: VETERAN_ID, flag: 1, level: 15, exp: 225, passed: '40210', next: 50201, energy: '105', stage: 2, awards: [1, 2, 11] }
+    {
+      accountId: QUICK_ID, flag: 0, level: 8, exp: 40, passed: '20204', next: 20205, energy: '120', stage: 1,
+      awards: [1, 2], cellLevel: 5, gold: '51460', heroExp: '930', missionClaims: 6, expectWin: true
+    },
+    {
+      accountId: VETERAN_ID, flag: 1, level: 15, exp: 225, passed: '40210', next: 50201, energy: '105', stage: 2,
+      awards: [1, 2, 11], cellLevel: 10, gold: '104270', heroExp: '9370', missionClaims: 21, expectWin: false
+    }
   ]) {
     const entry = await connect(port, track.accountId, sockets);
     assert.equal(tutorialSnapshot(entry.modules).mission.mission_id ?? '0', '0');
     assert.equal(await decodeEtf(payload(await entry.request(111))), track.flag);
     const response = codec.unpack('pb_res_to_client', payload(await entry.request(112)));
-    const expectedResources = track.flag ? ['1020601', '2020601', '200110'] : ['1020601', '2020601'];
-    assert.deepEqual(response.changes.map(change => change.tid), expectedResources);
+    const expectedGuideResources = track.flag ? ['1020601', '2020601', '200110'] : ['1020601', '2020601'];
+    const responseTids = response.changes.map(change => change.tid);
+    for (const tid of [...expectedGuideResources, '201500', '101800', '25002', '122802']) {
+      assert.ok(responseTids.includes(tid), `expected tid ${tid} in skip changes`);
+    }
+    assert.equal(response.changes.find(change => change.tid === '201500')?.new_num, track.gold);
+    assert.equal(response.changes.find(change => change.tid === '101800')?.new_num, track.heroExp);
     if (track.flag) {
       const artifact = response.changes.find(change => change.tid === '200110');
       assert.equal(codec.unpack('pb_artifact', Buffer.from(artifact.new_bin, 'base64')).tid, '200110');
@@ -143,6 +167,8 @@ test('original popup commands select both offers and persist only confirmed skip
     assert.equal(state.mission.mission_id, track.passed);
     assert.equal(state.mission.pass_count?.count ?? 0, 0);
     assert.equal(state.stamina.num, track.energy);
+    assert.equal(state.currency.get('201500'), track.gold);
+    assert.equal(state.bag.get('101800'), track.heroExp);
     assert.equal(moduleBody(reconnect.modules, 'pb_destiny_data', 107).cur_stage, track.stage);
     assert.equal(openFeatureIds(moduleBody(reconnect.modules, 'res_fun_open_login', 3)).has(1022), !!track.flag);
     assert.equal(state.guide.process_list.find(row => row.process_id === 104)?.is_over, true);
@@ -153,13 +179,29 @@ test('original popup commands select both offers and persist only confirmed skip
     if (track.flag) assert.ok(moduleBody(reconnect.modules, 'pb_artifact_info', 50, 0).artifact_list.some(artifact => artifact.tid === '200110'));
     const roleId = game.store.roleForAccount(track.accountId);
     assert.equal(game.store.inspect(db => db.prepare('SELECT COUNT(*) AS n FROM reward_claims WHERE role_id=? AND claim_type=?').get(roleId, 'guide_award').n), track.awards.length);
-    for (const tid of expectedResources.slice(0, 2)) assert.equal(state.heroes.find(hero => hero.tid === tid)?.count, 1);
+    assert.equal(game.store.inspect(db => db.prepare('SELECT COUNT(*) AS n FROM reward_claims WHERE role_id=? AND claim_type=?').get(roleId, 'mission_first_clear').n), track.missionClaims);
+    for (const tid of expectedGuideResources.slice(0, 2)) assert.equal(state.heroes.find(hero => hero.tid === tid)?.count, 1);
+    const fighters = state.preLineup.pre_lineups[0].lineup.fighter_list;
+    assert.deepEqual(fighters.map(f => [String(f.hero_id), f.index, f.loc]), [
+      ['2010101', 1, 6],
+      ['2010201', 2, 4],
+      ['1020601', 3, 2],
+      ['2020601', 4, 5]
+    ]);
+    for (let idx = 1; idx <= 4; idx++) {
+      assert.equal(state.cells.find(cell => cell.index === idx)?.level, track.cellLevel);
+    }
+    for (const tid of ['2010101', '2010201', '1020601', '2020601']) {
+      assert.equal(state.heroes.find(hero => hero.tid === tid)?.level, track.cellLevel);
+    }
     const start = await reconnect.request(201, codec.pack('pb_fight_request', {
       fight_tid: readMissionTables().sections.get(track.next).fight,
       stm_type: 0,
       req: codec.pack('mission_fight_req', { mission_id: track.next })
     }));
-    assert.ok(codec.unpack('pb_fight_response', payload(start)).report.battle_list.length);
+    const report = codec.unpack('pb_fight_response', payload(start)).report;
+    assert.ok(report.battle_list.length);
+    if (track.expectWin) assert.equal(report.battle_list[0].result, 1);
   }
   const unchanged = tutorialSnapshot((await connect(port, NORMAL_ID, sockets)).modules);
   assert.equal(unchanged.level, 1);
@@ -197,4 +239,70 @@ test('failed skip encoding rolls back role, guide, resource and claim writes', c
   assert.equal(store.inspect(db => db.prepare('SELECT COUNT(*) AS n FROM reward_claims').get().n), 0);
   const retried = createTutorialSkipService(options).skip();
   assert.equal(retried.value.missionId, 20204);
+});
+
+test('legacy skipped roles backfill unclaimed mission rewards, lineup and cell levels idempotently on login', { timeout: 30000 }, async context => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-tutorial-skip-legacy-'));
+  const sockets = new Set();
+  const game = createLocalGame({
+    databasePath: path.join(directory, 'game.sqlite'),
+    statePath: path.join(directory, 'absent.json'),
+    capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
+    emptyRealm: true,
+    launchProfileId: 'tutorial-skip-legacy-test',
+    serverOpenedAt: NOW / 1000 - 3600,
+    missionFightPlayback: true,
+    now: () => NOW,
+    resolveSession: (uid, token) => token === 'test-session' ? { userId: uid } : null
+  });
+  context.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    await game.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const port = (await game.listen(0)).port;
+  const legacyId = 'legacy-quick-account';
+  const entry = await connect(port, legacyId, sockets);
+  assert.equal(await decodeEtf(payload(await entry.request(111))), 0);
+  await entry.request(112);
+
+  // Simulate pre-fix state: mission_first_clear claims absent, gold/exp wiped,
+  // lineup back to 2 starter heroes at Lv 1, and mission_rewards_granted unset.
+  const roleId = game.store.roleForAccount(legacyId);
+  game.store.transaction((model, db) => {
+    db.prepare('DELETE FROM reward_claims WHERE role_id=? AND claim_type=?').run(roleId, 'mission_first_clear');
+    for (const tid of ['201500', '101800', '25002', '122802']) model.resources.delete(tid);
+    for (const cell of model.heroInfo.cell_list) cell.level = 1;
+    for (const hero of model.heroInfo.hero_list) hero.level = 1;
+    for (const preset of model.lineups.pre_lineups) {
+      preset.lineup.fighter_list = preset.lineup.fighter_list.filter(f => ['2010101', '2010201'].includes(String(f.hero_id)));
+    }
+    for (const lineup of model.playLineups) {
+      if (lineup.fighter_list) lineup.fighter_list = lineup.fighter_list.filter(f => ['2010101', '2010201'].includes(String(f.hero_id)));
+      for (const team of lineup.team_list ?? []) {
+        team.fighter_list = team.fighter_list.filter(f => ['2010101', '2010201'].includes(String(f.hero_id)));
+      }
+    }
+    db.prepare('UPDATE role_profile_extra SET veteran_json=? WHERE role_id=?')
+      .run(JSON.stringify({ tier: 2, skipped: true, skipped_at: Math.floor(NOW / 1000) }), roleId);
+  }, roleId);
+
+  const relog1 = await connect(port, legacyId, sockets);
+  const state1 = tutorialSnapshot(relog1.modules);
+  assert.equal(state1.currency.get('201500'), '51460');
+  assert.equal(state1.bag.get('101800'), '930');
+  assert.equal(state1.preLineup.pre_lineups[0].lineup.fighter_list.length, 4);
+  for (let idx = 1; idx <= 4; idx++) assert.equal(state1.cells.find(c => c.index === idx)?.level, 5);
+  const fight = await relog1.request(201, codec.pack('pb_fight_request', {
+    fight_tid: readMissionTables().sections.get(20205).fight,
+    stm_type: 0,
+    req: codec.pack('mission_fight_req', { mission_id: 20205 })
+  }));
+  assert.equal(codec.unpack('pb_fight_response', payload(fight)).report.battle_list[0].result, 1);
+
+  // Second relog must be strictly idempotent (no double grant).
+  const relog2 = await connect(port, legacyId, sockets);
+  const state2 = tutorialSnapshot(relog2.modules);
+  assert.equal(state2.currency.get('201500'), '51460');
+  assert.equal(state2.bag.get('101800'), '930');
 });

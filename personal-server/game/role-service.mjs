@@ -1198,7 +1198,7 @@ export function createRoleService(options) {
   }
 
   function ensureLoginState() {
-    return store.transaction(model => {
+    return store.transaction((model, db) => {
       model.role.figure_have_info ??= {};
       const have = model.role.figure_have_info;
       let changed = false;
@@ -1243,6 +1243,7 @@ export function createRoleService(options) {
       }
 
       if (migrateLegacyRankAwardBits(model.role).migrated) changed = true;
+      if (tutorialSkip.reconcileLegacySkip(model, db)) changed = true;
 
       return { changed };
     });

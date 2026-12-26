@@ -1,6 +1,8 @@
 # Bug 记忆与防复发清单
 
-更新时间：2026-12-26（Asia/Singapore）
+更新时间：2026-12-27（Asia/Singapore）
+
+- [G9](tutorial-skip-rewards-and-leveling-20261227.md) 新手跳过 `112`（`VeteranConst[2]`「直入主题」至 `20204`、`VeteranConst[1]`「跳过新手」至 `40210`）推进 `mission_id` 后玩家无法再重打已跨越关卡，因此不能只发 `GuideAward` 英雄本体而丢弃 `MissionTable.Section` 首通奖励（金币 `201500`、冒险者经验 `101800` 等），否则 4 英雄 1 级（战力 `676 < 872`）在 2-5 直接卡关；`tutorial-skip-service` 须同事务补发已跨越主线首通奖励并写 `mission_first_clear` 账本、按 `GuideTable.Step` `106008`/`110008` 将 `1020601`/`2020601` 编入阵容、按 `HeroTable.UpLevel` 从所获 `101800` 支付升级前 4 格（短档 Lv 5 余 `930`、长档 Lv 10 余 `9,370`），并通过 `role-service.ensureLoginState` 对存量已跳过角色幂等回填；回归须校验重登后模块 `5`/`9`/`10` 与首战 `20205` 胜利（`result === 1`）。
 
 - [WT1](daily-task-weekly-vitality-20261226.md) 日常任务活跃度同时驱动 `CountStatistics` 槽 `29` 的两个维度：`id=1`（`TaskType 4701` 日活跃与 `4702` `WeeklyTask` 特权周活跃度）与 `id=2`（`TaskType 14301` / `105702` 活动累计活跃）。`every-task-service` 在 `9000/9006` 领奖时必须同时写入两个维度并在单条 `2000` 推送中携带 `expand_id_list: [1, 2]`，`ensureLoginState` 须幂等从存量 `id=2` 回填缺失的 `id=1`，`WeeklyTask 4702` 须按本周 `count_list` 累加校验；严禁测试只靠手工 `setStatistics` 跳过日常领取到周任务的真实统计闭环。
 
