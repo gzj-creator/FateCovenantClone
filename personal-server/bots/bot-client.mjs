@@ -291,6 +291,14 @@ export function parseLoginSnapshot(modules, codec) {
   const guild = safeUnpack('pb_res_guild_login', moduleBuffer(modules.get(24), 0)) ?? {};
   const guildId = String(guild.guildId ?? guild.guild?.id ?? '') || null;
 
+  // Module 50: artifacts
+  const artifactInfo = safeUnpack('pb_artifact_info', moduleBuffer(modules.get(50), 0)) ?? {};
+  const artifacts = Array.isArray(artifactInfo.artifact_list) ? artifactInfo.artifact_list : [];
+  const artifactFetters = Array.isArray(artifactInfo.fetter_list) ? artifactInfo.fetter_list : [];
+
+  // Module 162: mystery shop
+  const mysteryShop = safeUnpack('pb_mystery_shop_login', moduleBuffer(modules.get(162), 0)) ?? null;
+
   return {
     roleId,
     nickname,
@@ -299,12 +307,16 @@ export function parseLoginSnapshot(modules, codec) {
     roleInfo,
     openFeatures,
     resources,
+    mission,
     missionId,
     lineup,
     heroes,
     cells,
     peakTowerLayer: Number(peakTower.layer ?? 0),
     guild,
-    guildId: guildId && guildId !== '0' ? guildId : null
+    guildId: guildId && guildId !== '0' ? guildId : null,
+    artifacts,
+    artifactFetters,
+    mysteryShop
   };
 }

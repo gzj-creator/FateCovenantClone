@@ -15,7 +15,7 @@ import {
   normalizeBotConfig,
   resolveBotBuildRoute
 } from '../bots/bot-config.mjs';
-import { selectCandidateProducts, heroScore } from '../bots/bot-brain.mjs';
+import { selectCandidateProducts, heroScore, findNeededBreakthroughSweep } from '../bots/bot-brain.mjs';
 import { evaluateBotGates, BOT_FUN_OPEN } from '../bots/bot-gates.mjs';
 import { resolveBotPersona, selectWishlistHeroes } from '../bots/bot-persona.mjs';
 import { createBotOperations, createBotStore } from '../bots/bot-store.mjs';
@@ -84,7 +84,7 @@ test('bot config defaults, tier allocation, and daily budget release curve', () 
   const wish = selectWishlistHeroes(burnRoute, fakeHeroTable, 2);
   assert.deepEqual(wish, [3030701]);
 
-  const idx = new Map([[10202, 0], [20201, 4], [30202, 9], [30203, 10]]);
+  const idx = new Map([[10202, 0], [20201, 4], [30202, 9], [30203, 10], [70210, 50]]);
   const g0 = evaluateBotGates({ openFeatures: new Set(), level: 1, missionId: 0, sectionOrderIndex: idx });
   assert.equal(g0.recruit, false);
   assert.equal(g0.shop207, false);
@@ -94,6 +94,8 @@ test('bot config defaults, tier allocation, and daily budget release curve', () 
   assert.equal(g0.swapArena, false);
   assert.equal(g0.equipForge, false);
   assert.equal(g0.guild, false);
+  assert.equal(g0.mysteryShop, false);
+  assert.equal(g0.growthRoad, false);
 
   const g15 = evaluateBotGates({ openFeatures: new Set(), level: 15, missionId: 30203, sectionOrderIndex: idx, normalDrawCount: 35 });
   assert.equal(g15.recruit, true);
@@ -101,17 +103,41 @@ test('bot config defaults, tier allocation, and daily budget release curve', () 
   assert.equal(g15.friends, true);
   assert.equal(g15.peakTower, true);
   assert.equal(g15.eliteWish, true);
+  assert.equal(g15.growthRoad, true);
+  assert.equal(g15.mysteryShop, false);
   assert.equal(g15.dailyTasks, false);
   assert.equal(g15.swapArena, false);
   assert.equal(g15.equipForge, false);
   assert.equal(g15.guild, false);
 
-  const g27 = evaluateBotGates({ openFeatures: new Set([BOT_FUN_OPEN.GUILD]), level: 27, missionId: 30203, sectionOrderIndex: idx, normalDrawCount: 100 });
+  const g27 = evaluateBotGates({ openFeatures: new Set([BOT_FUN_OPEN.GUILD]), level: 27, missionId: 70210, sectionOrderIndex: idx, normalDrawCount: 100 });
   assert.equal(g27.dailyTasks, true);
   assert.equal(g27.swapArena, true);
   assert.equal(g27.equipForge, true);
   assert.equal(g27.guild, true);
+  assert.equal(g27.mysteryShop, true);
   assert.equal(g27.normalWish, true);
+
+  // Breakthrough-material targeted sweep selector.
+  const fakeTables = {
+    sectionOrderIndex: new Map([[30202, 1], [70203, 2]]),
+    hero: { UpStage: new Map([[0, { need_hero_lv: 1, cost_item: [[201500, 3000], [122802, 2]] }]]) },
+    matToSweepTids: new Map([[122802, [30202]]])
+  };
+  const missingMat = findNeededBreakthroughSweep(
+    fakeTables,
+    { cells: [{ index: 1, level: 10, break_level: 0 }], resources: new Map([['122802', 1n]]) },
+    1,
+    30202
+  );
+  assert.deepEqual(missingMat, { sweepTid: 30202, matTid: 122802, deficit: 1 });
+  const enoughMat = findNeededBreakthroughSweep(
+    fakeTables,
+    { cells: [{ index: 1, level: 10, break_level: 0 }], resources: new Map([['122802', 2n]]) },
+    1,
+    30202
+  );
+  assert.equal(enoughMat, null);
 });
 
 test('bot store generates unique natural nicknames and respects admin config updates', t => {
@@ -375,9 +401,11 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
   assert.equal(isFriend, true, 'bot past 3-3 (FunOpen 1012) must auto-accept incoming friend request from real player');
 
   const guildAppliesBefore27 = game.store.inspect(db =>
-    db.prepare(`SELECT a.role_id FROM guild_apply_inbox a
+    db.prepare(`SELECT a.role_id, r.profile_json FROM guild_apply_inbox a
       JOIN guild_directory g ON g.guild_id = a.guild_id
+      JOIN roles r ON r.role_id = a.role_id
       WHERE g.leader_role_id = ?`).all(humanRoleId)
+      .filter(row => Number(JSON.parse(row.profile_json).level ?? 1) < 27)
   );
   assert.equal(guildAppliesBefore27.length, 0, 'bots below Lv.27 (FunOpen 1053) must NOT apply to or create guilds');
 
@@ -397,4 +425,18 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
       WHERE g.leader_role_id = ?`).all(humanRoleId)
   );
   assert.ok(guildAppliesAfter27.length >= 1, 'bot at Lv.27+ (FunOpen 1053) must auto-apply to join real player created guild');
+
+  // 5. Verify upgraded bot progression: Shop 207 bread purchase (2070101001), hero breakthrough (638), and first-week goals (67005).
+  const breadBuys = game.store.inspect(db =>
+    db.prepare('SELECT COUNT(*) AS c FROM shop_purchases WHERE role_id != ? AND shop_id = 207 AND shop_item_id = 2070101001').get(humanRoleId).c
+  );
+  assert.ok(breadBuys >= 1, 'bots past 3-3 must prioritize buying daily bread (2070101001) from Shop 207');
+  const brokenCells = game.store.inspect(db =>
+    db.prepare('SELECT COUNT(*) AS c FROM hero_cells WHERE role_id != ? AND break_level >= 1').get(humanRoleId).c
+  );
+  assert.ok(brokenCells >= 1, 'bots must successfully execute 638 hero breakthrough (bare cellIndex) after sweeping breakthrough mats');
+  const fwClaims = game.store.inspect(db =>
+    db.prepare('SELECT COUNT(*) AS c FROM first_week_goal_claims WHERE role_id != ?').get(humanRoleId).c
+  );
+  assert.ok(fwClaims >= 1, 'bots past 3-3 must claim First-Week Goal (67005) rewards');
 });

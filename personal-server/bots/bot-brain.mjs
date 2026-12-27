@@ -2,6 +2,11 @@ import { readMissionTables } from '../config/mission-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
 import { readTaskActivityTables } from '../config/item-task-tables.mjs';
+import { readArtifactTables } from '../config/artifact-tables.mjs';
+import { readFirstWeekGoalTables } from '../config/first-week-goal-tables.mjs';
+import { readGrowthRoadTables } from '../config/growth-road-tables.mjs';
+import { readMysteryShopTables } from '../config/mystery-shop-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 import { serverDayNumber } from '../game/activity-calendar.mjs';
 import {
   BOT_GUILD_NAMES,
@@ -22,11 +27,16 @@ import {
 export { scoreProductWeight, selectCandidateProducts, heroScore };
 
 const DIAMOND_TID = '101500';
+const GOLD_TID = '201500';
 const STAMINA_TID = '100012900';
 const BREAD_TID = '122702';
 const ADVENTURE_TICKET_TID = '2002';
 const ELITE_TICKET_TID = '3002';
 const ADVENTURE_TICKET_SHOP_ID = 207;
+const BREAD_SHOP_CELL_INDEX = 0;
+const BREAD_SHOP_ITEM_ID = '2070101001';
+const BREAD_SHOP_DAILY_LIMIT = 9;
+const BREAD_SHOP_PRICES = Object.freeze([0, 30, 30, 50, 80, 100, 100, 100, 100]);
 const ADVENTURE_TICKET_SHOP_ITEM_ID = '2070201001';
 const ADVENTURE_TICKET_PRICE = 250;
 const OPEN_SERVER_RECRUIT_SPRINT_ACT_ID = 180015;
@@ -42,6 +52,11 @@ function loadStaticTables() {
   const mission = readMissionTables();
   const hero = readHeroTables();
   const peakTower = readPeakTowerTables();
+  const artifact = readArtifactTables();
+  const firstWeekGoal = readFirstWeekGoalTables();
+  const growthRoad = readGrowthRoadTables();
+  const mysteryShop = readMysteryShopTables();
+  const game = readGameTables();
 
   const orderedSections = [...mission.sections.values()]
     .filter(s => !s.is_discard)
@@ -54,6 +69,27 @@ function loadStaticTables() {
     .filter(row => sectionOrderIndex.has(Number(row.tid)))
     .sort((a, b) => sectionOrderIndex.get(Number(a.tid)) - sectionOrderIndex.get(Number(b.tid)));
 
+  // Map breakthrough material TID -> sorted list of sweep stage TIDs that drop it.
+  const matToSweepTids = new Map();
+  for (const row of orderedSweeps) {
+    const dropLists = [row.show_award, row.award, row.fixed_award, row.must_award];
+    const dropped = new Set();
+    for (const list of dropLists) {
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
+        const tid = Array.isArray(entry) ? Number(entry[0]) : Number(entry);
+        if (Number.isSafeInteger(tid) && tid > 0) dropped.add(tid);
+      }
+    }
+    for (const tid of dropped) {
+      if (!matToSweepTids.has(tid)) matToSweepTids.set(tid, []);
+      matToSweepTids.get(tid).push(Number(row.tid));
+    }
+  }
+
+  const orderedBosses = [...(mission.bosses?.values?.() ?? [])]
+    .sort((a, b) => Number(a.tid) - Number(b.tid));
+
   const orderedTower = [...(peakTower?.layers?.values?.() ?? [])]
     .sort((a, b) => Number(a.tid) - Number(b.tid));
 
@@ -63,8 +99,113 @@ function loadStaticTables() {
     .filter(id => Number.isSafeInteger(id) && id > 0)
     .sort((a, b) => a - b);
 
-  cachedTables = { mission, hero, peakTower, orderedSections, sectionOrderIndex, orderedSweeps, orderedTower, linearTaskIds };
+  // Chip maps for hero composition (158) and artifact activation (37060).
+  const heroChipTids = new Map();
+  const artifactChipByTid = new Map();
+  for (const chip of game.Chip?.values?.() ?? []) {
+    const tid = Number(chip.tid);
+    const pointItem = Number(chip.point_item ?? 0);
+    const needNum = Number(chip.need_num ?? 0);
+    if (!Number.isSafeInteger(tid) || needNum <= 0) continue;
+    if (hero.Hero?.has?.(pointItem)) {
+      heroChipTids.set(String(tid), { tid, heroTid: pointItem, needNum });
+    } else if (artifact.artifacts?.has?.(pointItem)) {
+      artifactChipByTid.set(String(tid), { tid, artifactTid: pointItem, needNum });
+    }
+  }
+
+  // Non-optional usable boxes for one-key open (159).
+  const usableBoxTids = new Map();
+  for (const box of game.Designated_Box?.values?.() ?? []) {
+    const tid = Number(box.tid);
+    if (Number.isSafeInteger(tid) && tid > 0) usableBoxTids.set(String(tid), { tid, batchUseNum: 1 });
+  }
+  for (const box of game.Random_Box?.values?.() ?? []) {
+    const tid = Number(box.tid);
+    const batch = Math.max(1, Number(box.batch_use_num ?? 1));
+    if (Number.isSafeInteger(tid) && tid > 0) usableBoxTids.set(String(tid), { tid, batchUseNum: batch });
+  }
+
+  const artifactFetters = [...(artifact.fetters?.values?.() ?? [])]
+    .sort((a, b) => Number(a.tid) - Number(b.tid));
+
+  const firstWeekGoals = firstWeekGoal.goalsByVersion?.get?.(1) ?? [];
+  const growthRoadTasks = [...(growthRoad.tasks?.values?.() ?? [])]
+    .sort((a, b) => Number(a.tid) - Number(b.tid));
+  const growthRoadProgress = [...(growthRoad.progressList ?? [])]
+    .sort((a, b) => Number(a.tid) - Number(b.tid));
+
+  const mysteryShopItemLib = new Map();
+  for (const row of Object.values(mysteryShop.rows?.ItemLib ?? {})) {
+    const tid = Number(row?.tid ?? 0);
+    if (tid > 0) mysteryShopItemLib.set(tid, row);
+  }
+
+  cachedTables = {
+    mission,
+    hero,
+    peakTower,
+    artifact,
+    orderedSections,
+    sectionOrderIndex,
+    orderedSweeps,
+    matToSweepTids,
+    orderedBosses,
+    orderedTower,
+    linearTaskIds,
+    heroChipTids,
+    artifactChipByTid,
+    usableBoxTids,
+    artifactFetters,
+    firstWeekGoals,
+    growthRoadTasks,
+    growthRoadProgress,
+    mysteryShopItemLib
+  };
   return cachedTables;
+}
+
+export function findNeededBreakthroughSweep(tables, snapshot, activeCount, currentMissionId) {
+  const curIdx = tables.sectionOrderIndex.get(Number(currentMissionId));
+  if (curIdx == null || activeCount <= 0) return null;
+  const cellsByIndex = new Map((snapshot?.cells ?? []).map(c => [Number(c.index), c]));
+  for (let i = 1; i <= activeCount; i++) {
+    const cell = cellsByIndex.get(i) ?? { index: i, level: 1, break_level: 0 };
+    const breakLv = Number(cell.break_level ?? 0);
+    const cellLv = Number(cell.level ?? 1);
+    const stage = tables.hero.UpStage?.get?.(breakLv);
+    if (!stage || cellLv + 2 < Number(stage.need_hero_lv ?? 1)) continue;
+    for (const [matTidRaw, needQtyRaw] of stage.cost_item ?? []) {
+      const matTid = Number(matTidRaw);
+      const needQty = Number(needQtyRaw);
+      if (String(matTid) === GOLD_TID || needQty <= 0) continue;
+      const owned = Number(snapshot?.resources?.get?.(String(matTid)) ?? 0n);
+      if (owned >= needQty) continue;
+      const candidates = tables.matToSweepTids?.get?.(matTid) ?? [];
+      let bestTid = 0;
+      for (const tid of candidates) {
+        const idx = tables.sectionOrderIndex.get(Number(tid));
+        if (idx != null && idx <= curIdx) bestTid = Number(tid);
+      }
+      if (bestTid > 0) {
+        return { sweepTid: bestTid, matTid, deficit: needQty - owned };
+      }
+    }
+  }
+  return null;
+}
+
+function isBossClearedFromBin(bossBin, bossTid) {
+  if (!bossBin || !bossTid) return false;
+  const buf = Buffer.isBuffer(bossBin)
+    ? bossBin
+    : (typeof bossBin === 'string' && bossBin.length ? Buffer.from(bossBin, 'base64') : null);
+  if (!buf || !buf.length) return false;
+  const bitIdx = Number(bossTid) - 1;
+  const byteIdx = Math.floor(bitIdx / 8);
+  if (byteIdx < 0 || byteIdx >= buf.length) return false;
+  // Core.BitBlock uses MSB-first bit ordering (bit 0 = 0x80).
+  return (buf[byteIdx] & (0x80 >> (bitIdx % 8))) !== 0;
 }
 
 function nextMissionSection(orderedSections, currentMissionId) {
@@ -212,12 +353,13 @@ export async function runBotSession({
     for (let i = 0; i < rankedHeroes.length; i++) {
       const hero = rankedHeroes[i];
       const cellIndex = i + 1;
-      for (let brkRound = 0; brkRound < 3; brkRound++) {
-        const brk = await client.etfRpc(638, [cellIndex]);
+      // 638 req_develop_hero_break expects a bare integer cellIndex (not [cellIndex]).
+      for (let brkRound = 0; brkRound < 4; brkRound++) {
+        const brk = await client.etfRpc(638, cellIndex);
         if (!brk.err) progressed = true;
         else break;
       }
-      for (let starRound = 0; starRound < 3; starRound++) {
+      for (let starRound = 0; starRound < 18; starRound++) {
         const star = await client.etfRpc(639, [String(hero.uid), 1]);
         if (!star.err) progressed = true;
         else break;
@@ -425,7 +567,7 @@ export async function runBotSession({
           const buyCount = 10 - advTickets;
           const buyRes = await client.pbRpc(1201, 'pb_req_buy_shop_item', {
             shop_id: ADVENTURE_TICKET_SHOP_ID,
-            cell_index: 2,
+            cell_index: 0,
             shop_item_id: ADVENTURE_TICKET_SHOP_ITEM_ID,
             count: buyCount
           });
@@ -493,6 +635,191 @@ export async function runBotSession({
       return claimed;
     };
 
+    const openBoxesAndComposeChips = async () => {
+      await fetchHints();
+      let changed = false;
+      const boxBatch = [];
+      for (const [tid, cfg] of tables.usableBoxTids) {
+        const owned = Number(snapshot.resources.get(tid) ?? 0n);
+        const usable = Math.floor(owned / cfg.batchUseNum) * cfg.batchUseNum;
+        if (usable > 0) boxBatch.push({ tid: cfg.tid, num: Math.min(usable, 200) });
+      }
+      if (boxBatch.length > 0) {
+        const res = await client.pbRpc(159, 'pb_one_key_use', { use: boxBatch.slice(0, 20) });
+        if (!res.err) changed = true;
+      }
+      const chipBatch = [];
+      for (const [tid, cfg] of tables.heroChipTids) {
+        const owned = Number(snapshot.resources.get(tid) ?? 0n);
+        const count = Math.floor(owned / cfg.needNum);
+        if (count > 0) chipBatch.push({ tid: cfg.tid, num: Math.min(count * cfg.needNum, 600) });
+      }
+      if (chipBatch.length > 0) {
+        const res = await client.pbRpc(158, 'pb_one_key_compose', { one_key_compose: chipBatch.slice(0, 20) });
+        if (!res.err) changed = true;
+      }
+      if (changed) {
+        await refreshSnapshot();
+        await fetchHints();
+      }
+      return changed;
+    };
+
+    const developArtifacts = async () => {
+      await fetchHints();
+      let progressed = false;
+      const ownedArtifactIds = new Set((snapshot.artifacts ?? []).map(a => Number(a.tid)));
+      // Activate / star-up artifacts from owned chips (37060).
+      for (const [chipTid, cfg] of tables.artifactChipByTid) {
+        const owned = Number(snapshot.resources.get(chipTid) ?? 0n);
+        if (owned >= cfg.needNum) {
+          const r = await client.pbRpc(37060, 'pb_artifact_star_up_req', { tid: cfg.artifactTid, times: 1 });
+          if (!r.err) {
+            ownedArtifactIds.add(cfg.artifactTid);
+            progressed = true;
+          }
+        }
+      }
+      // Level up owned artifacts (37070).
+      for (const artTid of ownedArtifactIds) {
+        for (let step = 0; step < 5; step++) {
+          const r = await client.pbRpc(37070, 'pb_artifact_level_up_req', { tid: artTid, times: 1 });
+          if (!r.err) progressed = true;
+          else break;
+        }
+      }
+      // Activate any newly eligible artifact resonances / fetters (37069).
+      const activeFetters = new Set((snapshot.artifactFetters ?? []).map(Number));
+      for (const fetter of tables.artifactFetters) {
+        const fTid = Number(fetter.tid);
+        if (activeFetters.has(fTid)) continue;
+        const reqList = Array.isArray(fetter.artifact) ? fetter.artifact : [];
+        if (reqList.length > 0 && reqList.every(([aTid]) => ownedArtifactIds.has(Number(aTid)))) {
+          const r = await client.etfRpc(37069, fTid);
+          if (!r.err) {
+            activeFetters.add(fTid);
+            progressed = true;
+          }
+        }
+      }
+      return progressed;
+    };
+
+    // Priority 1: Shop 207 (神秘商店/杂货店) daily bread (2070101001, 1st free, up to 9/day).
+    const buyShop207Bread = async () => {
+      if (!currentGates().shop207) return false;
+      await fetchHints();
+      let diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
+      let bought = 0;
+      const diamondReserve = 200;
+      for (let i = 0; i < BREAD_SHOP_DAILY_LIMIT; i++) {
+        const price = BREAD_SHOP_PRICES[Math.min(i, BREAD_SHOP_PRICES.length - 1)];
+        if (price > 0 && diamonds < price + diamondReserve) break;
+        const res = await client.pbRpc(1201, 'pb_req_buy_shop_item', {
+          shop_id: ADVENTURE_TICKET_SHOP_ID,
+          cell_index: BREAD_SHOP_CELL_INDEX,
+          shop_item_id: BREAD_SHOP_ITEM_ID,
+          count: 1
+        });
+        if (res.err) break;
+        bought++;
+        diamonds = Math.max(0, diamonds - price);
+      }
+      if (bought > 0) await fetchHints();
+      return bought > 0;
+    };
+
+    // Mystery Shop (FunOpen 1219: 7-10) auto-refresh (91501) + buy bread / core hero shards (91503).
+    const buyMysteryShopItems = async () => {
+      if (!currentGates().mysteryShop) return false;
+      const refRes = await client.etfRpc(91501, []);
+      if (refRes.err || !refRes.bytes.length) return false;
+      let shopData;
+      try { shopData = client.codec.unpack('pb_mystery_shop_login', refRes.bytes); } catch { return false; }
+      const items = shopData?.discount_items ?? [];
+      if (!items.length) return false;
+      await fetchHints();
+      let diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
+      const activeHeroTids = new Set((snapshot.heroes ?? []).map(h => Number(h.tid)));
+      const genreCoreTids = new Set(persona.genre?.coreHeroes ?? []);
+      let bought = 0;
+      for (const cell of items) {
+        if (cell.is_bought) continue;
+        const lib = tables.mysteryShopItemLib.get(Number(cell.discount_item_tid));
+        if (!lib) continue;
+        const itemTid = Number(lib.item ?? 0);
+        const heroTid = Number(lib.hero ?? 0);
+        const isBread = String(itemTid) === BREAD_TID;
+        const isWantedHero = heroTid > 0 && (genreCoreTids.has(heroTid) || activeHeroTids.has(heroTid));
+        if (!isBread && !isWantedHero) continue;
+        const reserve = isBread ? 200 : 1200;
+        if (diamonds < reserve + 600) continue;
+        const buyRes = await client.etfRpc(91503, Number(cell.cell_id));
+        if (!buyRes.err) {
+          bought++;
+          await fetchHints();
+          diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
+        }
+      }
+      return bought > 0;
+    };
+
+    const claimAllTasksAndGoals = async () => {
+      let claimed = await claimProgressionTasks();
+      const g = currentGates();
+      if (g.dailyTasks) {
+        for (const cmd of [9006, 9009]) {
+          const r = await client.etfRpc(cmd, []);
+          if (!r.err) claimed = true;
+        }
+        for (const chestId of [1, 2, 3, 4, 5]) {
+          const r = await client.etfRpc(9003, chestId);
+          if (!r.err) claimed = true;
+        }
+      }
+      // First-Week Goal (FunOpen 1030: 3-3): claim all eligible tasks (67005) & milestones (67004).
+      if (g.firstWeekGoal) {
+        for (const cmd of [67005, 67004]) {
+          const r = await client.etfRpc(cmd, []);
+          if (!r.err) claimed = true;
+        }
+      }
+      // Growth Road (FunOpen 1035: 3-3): claim completed tasks (69002) & milestones (69001).
+      if (g.growthRoad) {
+        for (const task of tables.growthRoadTasks.slice(0, 60)) {
+          const r = await client.etfRpc(69002, Number(task.tid));
+          if (!r.err) claimed = true;
+        }
+        for (const ms of tables.growthRoadProgress) {
+          const r = await client.etfRpc(69001, Number(ms.tid));
+          if (!r.err) claimed = true;
+        }
+      }
+      if (peakTowerLayer > 0) {
+        for (const [cmd, arg] of [[1104, []], [1111, []], [9005, [1602]]]) {
+          const r = await client.etfRpc(cmd, arg);
+          if (!r.err) claimed = true;
+        }
+      }
+      // Standard permits one-key claim (35005)
+      for (const permitId of COMMON_PERMIT_IDS) {
+        const r = await client.etfRpc(35005, [permitId]);
+        if (!r.err) claimed = true;
+      }
+      // Open-server recruit sprint tasks (79104 for 180015)
+      for (const taskTid of OPEN_SERVER_RECRUIT_SPRINT_TASKS) {
+        const r = await client.pbRpc(79104, 'pb_sprint_rank_task_receive_req', {
+          act_id: OPEN_SERVER_RECRUIT_SPRINT_ACT_ID,
+          task_tid_list: [taskTid]
+        });
+        if (!r.err) claimed = true;
+      }
+      return claimed;
+    };
+
+    // Open any pending random boxes / compose hero chips before recruiting & developing.
+    await safeStep('boxes_and_chips', openBoxesAndComposeChips);
+
     let pulledAny = false;
     if (currentGates().recruit) {
       await safeStep('recruit', async () => {
@@ -502,13 +829,35 @@ export async function runBotSession({
       });
     }
 
-    // Initial lineup & develop pass
+    // Initial lineup, breakthrough/star-up, and artifact development pass
     let { activeLoc } = buildActiveLineup(snapshot, tables.hero.Hero, persona.genre);
     if (activeLoc.length > 0) {
       await safeStep('lineup_and_develop', async () => {
         const res = await syncLineupAndDevelop(tables.hero.Hero);
         activeLoc = res.activeLoc;
         return true;
+      });
+      await safeStep('develop_artifacts', developArtifacts);
+    }
+
+    // Early bread purchase & stamina top-up so bots have stamina before pushing mainline
+    if (currentGates().shop207) {
+      await safeStep('shop_207_bread', buyShop207Bread);
+    }
+    if (currentGates().staminaExtras) {
+      await safeStep('early_stamina', async () => {
+        let didWork = false;
+        const mealRes = await client.etfRpc(504, []);
+        if (!mealRes.err) didWork = true;
+        await fetchHints();
+        const curStamina = Number(snapshot.resources.get(STAMINA_TID) ?? 0n);
+        const breadCount = Number(snapshot.resources.get(BREAD_TID) ?? 0n);
+        if (breadCount > 0 && curStamina < 1500) {
+          const useBread = Math.min(breadCount, 12);
+          const exRes = await client.etfRpc(505, [Number(STAMINA_TID), useBread]);
+          if (!exRes.err) didWork = true;
+        }
+        return didWork;
       });
     }
 
@@ -600,16 +949,21 @@ export async function runBotSession({
       });
     }
 
-    // Stage 2: Daily Stamina (504 meal, 505 bread, 510 buy energy) + Mission Sweep (503)
+    // Stage 2: Buy Shop 207 Bread -> Daily Stamina (504/505/510) -> Smart Breakthrough & EXP Sweep (503)
+    if (currentGates().shop207) {
+      await safeStep('shop_207_bread_post', buyShop207Bread);
+    }
     if (currentGates().staminaExtras) {
       await safeStep('stamina_and_sweep', async () => {
         let didWork = false;
         const mealRes = await client.etfRpc(504, []);
         if (!mealRes.err) didWork = true;
 
+        await fetchHints();
+        const curStamina = Number(snapshot.resources.get(STAMINA_TID) ?? 0n);
         const breadCount = Number(snapshot.resources.get(BREAD_TID) ?? 0n);
-        if (breadCount > 0) {
-          const useBread = Math.min(breadCount, 5);
+        if (breadCount > 0 && curStamina < 1500) {
+          const useBread = Math.min(breadCount, 12);
           const exRes = await client.etfRpc(505, [Number(STAMINA_TID), useBread]);
           if (!exRes.err) didWork = true;
         }
@@ -627,24 +981,47 @@ export async function runBotSession({
           }
         }
 
-        const sweepTid = bestSweepTid(tables, missionId);
-        if (sweepTid > 0 && currentGates().missionSweep) {
+        if (currentGates().missionSweep) {
           await fetchHints();
-          const stamina = Number(snapshot.resources.get(STAMINA_TID) ?? 0n);
-          const sweepTimes = Math.min(isTopWhale ? 60 : 30, Math.floor(stamina / 5));
-          if (sweepTimes > 0) {
-            const sweepRes = await client.pbRpc(503, 'pb_mission_sweep_passed_req', {
-              tid: sweepTid,
-              times: sweepTimes
-            });
-            if (!sweepRes.err) didWork = true;
+          let stamina = Number(snapshot.resources.get(STAMINA_TID) ?? 0n);
+          // Step A: Targeted sweep for missing hero breakthrough materials (e.g., 122802 at 30202).
+          const matNeed = findNeededBreakthroughSweep(tables, snapshot, activeLoc.length, missionId);
+          if (matNeed && stamina >= 5) {
+            const matSweeps = Math.min(Math.max(4, matNeed.deficit * 2), 15, Math.floor(stamina / 5));
+            if (matSweeps > 0) {
+              const matRes = await client.pbRpc(503, 'pb_mission_sweep_passed_req', {
+                tid: matNeed.sweepTid,
+                times: matSweeps
+              });
+              if (!matRes.err) {
+                didWork = true;
+                stamina = Math.max(0, stamina - matSweeps * 5);
+              }
+            }
+          }
+          // Step B: Sweep highest unlocked stage with remaining stamina for maximum Captain EXP.
+          const sweepTid = bestSweepTid(tables, missionId);
+          if (sweepTid > 0 && stamina >= 5) {
+            const sweepTimes = Math.min(isTopWhale ? 60 : 35, Math.floor(stamina / 5));
+            if (sweepTimes > 0) {
+              const sweepRes = await client.pbRpc(503, 'pb_mission_sweep_passed_req', {
+                tid: sweepTid,
+                times: sweepTimes
+              });
+              if (!sweepRes.err) didWork = true;
+            }
           }
         }
         return didWork;
       });
     }
 
-    // Post-sweep develop & follow-up mainline push
+    // Claim daily tasks, first-week goals & growth road early so Captain EXP immediately raises level cap!
+    await safeStep('early_tasks_and_goals', claimAllTasksAndGoals);
+    await safeStep('boxes_and_chips_post', openBoxesAndComposeChips);
+
+    // Post-sweep develop (levels, breakthrough with newly farmed mats, star-up, artifacts) & follow-up mainline push
+    await fetchHints();
     let developedAfterSweep = false;
     if (activeLoc.length > 0) {
       await safeStep('post_develop', async () => {
@@ -653,6 +1030,7 @@ export async function runBotSession({
         developedAfterSweep = res.progressed;
         return res.progressed;
       });
+      await safeStep('develop_artifacts_post', developArtifacts);
     }
     if (developedAfterSweep && activeLoc.length > 0) {
       await safeStep('mission_push_2', async () => (await pushMainMission(20)) > 0);
@@ -661,6 +1039,42 @@ export async function runBotSession({
     // Refresh authoritative level & gates before Stage 3-6 activities
     await fetchHints();
     const gates = currentGates();
+
+    // Mystery Shop (FunOpen 1219: 7-10)
+    if (gates.mysteryShop) {
+      await safeStep('mystery_shop', buyMysteryShopItems);
+    }
+
+    // Dragon Bounty (恶龙悬赏: MissionTable.Boss 1..10)
+    if (activeLoc.length > 0 && tables.orderedBosses.length > 0) {
+      await safeStep('dragon_bounty', async () => {
+        const currentChapter = Math.floor(Number(missionId || 0) / 10000);
+        let clearedAny = false;
+        for (const boss of tables.orderedBosses) {
+          const bossTid = Number(boss.tid);
+          const openChapter = Number(boss.open_chapter ?? 0);
+          const openServerDay = Number(boss.open_server_day ?? 0);
+          if (openChapter > 0 && currentChapter < openChapter) continue;
+          if (openServerDay > 0 && serverDay < openServerDay) continue;
+          if (isBossClearedFromBin(snapshot.mission?.boss_bin, bossTid)) continue;
+          const startRes = await client.pbRpc(201, 'pb_fight_request', {
+            fight_tid: Number(boss.fight),
+            stm_type: 1,
+            req: client.codec.pack('mission_fight_req', { mission_id: 0, boss_tid: bossTid }),
+            loc: [{ team_id: 1, loc: activeLoc }]
+          });
+          if (startRes.err) continue;
+          const fightRsp = client.codec.unpack('pb_fight_response', startRes.bytes);
+          const result = Number(fightRsp?.report?.final_result ?? fightRsp?.stm?.result ?? 1);
+          if (result === 1) {
+            clearedAny = true;
+          } else {
+            break;
+          }
+        }
+        return clearedAny;
+      });
+    }
 
     // Retry UTF-8 rename if bot just earned enough diamonds from tasks/missions
     if (needsRename(snapshot.nickname, bot.nickname)) {
@@ -833,38 +1247,8 @@ export async function runBotSession({
       });
     }
 
-    // Tasks, Permits & Open-Server Sprint claims
-    await safeStep('daily_tasks', async () => {
-      let claimed = await claimProgressionTasks();
-      if (gates.dailyTasks) {
-        for (const cmd of [9006, 9009]) {
-          const r = await client.etfRpc(cmd, []);
-          if (!r.err) claimed = true;
-        }
-        for (const chestId of [1, 2, 3, 4, 5]) {
-          const r = await client.etfRpc(9003, chestId);
-          if (!r.err) claimed = true;
-        }
-      }
-      if (peakTowerLayer > 0) {
-        const r = await client.etfRpc(9005, [1602]);
-        if (!r.err) claimed = true;
-      }
-      // Standard permits one-key claim (35005)
-      for (const permitId of COMMON_PERMIT_IDS) {
-        const r = await client.etfRpc(35005, [permitId]);
-        if (!r.err) claimed = true;
-      }
-      // Open-server recruit sprint tasks (79104 for 180015)
-      for (const taskTid of OPEN_SERVER_RECRUIT_SPRINT_TASKS) {
-        const r = await client.pbRpc(79104, 'pb_sprint_rank_task_receive_req', {
-          act_id: OPEN_SERVER_RECRUIT_SPRINT_ACT_ID,
-          task_tid_list: [taskTid]
-        });
-        if (!r.err) claimed = true;
-      }
-      return claimed;
-    });
+    // Final Tasks, Goals, Permits & Open-Server Sprint claims
+    await safeStep('daily_tasks', claimAllTasksAndGoals);
 
     // Sync server leaderboards (2001 [3, roleId] = combat power)
     try { await client.etfRpc(2001, [3, roleId]); } catch {}
