@@ -291,11 +291,25 @@ test('DiamondBankActCmd 110201-110203 answer over the temporary handshake and su
   await game.close();
   game = openGame(databasePath);
   client = await connectClient(t, game);
-  const reopenedActivity = await loginActivity(client);
+  const reopenedModules = await loginModules(client);
+  const reopenedActivity = codec.unpack('pb_act_login', Array.from(reopenedModules.get(92).value));
   const reopenedEntry = bankEntry(reopenedActivity);
   assert.equal(reopenedEntry.payload.is_buy, true);
   assert.equal(reopenedEntry.payload.is_get, true);
   assert.deepEqual(reopenedEntry.payload.task_get.map(row => Number(row.tid)), [101]);
+  // Module 183 (pb_act_role_login) must carry the same ETF-wrapped pb_diamond_bank_act_role_data
+  // so client ActFrameMgr relogin does not overwrite module 92 with an empty state.
+  const [reopenedPlayer] = reopenedModules.get(183).value;
+  const role183Row = codec.unpack('pb_act_role_login', Buffer.from(reopenedPlayer.value)).data_list
+    .find(row => Number(row.act_stage?.act_id) === ACT_ID);
+  assert.ok(role183Row, 'module 183 diamond bank row present');
+  const raw183 = Buffer.from(role183Row.module_login_data ?? '', 'base64');
+  assert.equal(raw183[0], 0x83);
+  assert.equal(raw183[1], 0x6d);
+  const pb183 = codec.unpack('pb_diamond_bank_act_role_data', raw183.subarray(6));
+  assert.equal(pb183.is_buy, true);
+  assert.equal(pb183.is_get, true);
+  assert.deepEqual(pb183.task_get.map(row => Number(row.tid)), [101]);
 
   const claimedAfterReopen = await client.request(110201, 2, taskRequest([101]));
   assert.equal(codec.unpack('pb_diamond_bank_act_task_rsp', client.payloadOf(claimedAfterReopen)).res.changes.length, 0);

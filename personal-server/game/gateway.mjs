@@ -1638,7 +1638,13 @@ export function createLocalGame({
       const actFrameModule92Ids = new Set([
         ...minigameLoginIds,
         ...(explorationLogin.activityIds ?? []),
-        ...(actShopLogin.activityIds ?? [])
+        ...(actShopLogin.activityIds ?? []),
+        ...(diamondBankLogin?.actId ? [diamondBankLogin.actId] : []),
+        ...(freePrivilegeLogin?.actId ? [freePrivilegeLogin.actId] : []),
+        ...(slotGameLoginIds ?? []),
+        ...(buySkinLogin?.actId ? [buySkinLogin.actId] : []),
+        ...(groupBuyActLogin?.actId ? [groupBuyActLogin.actId] : []),
+        ...(dragonLandLogin?.actId ? [dragonLandLogin.actId] : [])
       ].map(Number));
       const actFrameSyncedLogin = new Map();
       for (const entry of activity.act_list ?? []) {

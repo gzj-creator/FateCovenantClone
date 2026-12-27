@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [DB3 钻石储蓄罐等 ActFrame 活动重连状态回退](artifact-activation-diamond-bank-sweep-exp-20261227.md) `gateway.mjs` `actFrameModule92Ids` 补齐 `diamondBank`/`freePrivilege`/`slotGame`/`buySkin`/`groupBuy`/`dragonLand` 同步写入模块 `183`，防止重连被模块 `183` 空载荷覆盖。
 - [AR2 圣器共鸣 37069 返回增量导致覆盖清空旧共鸣](artifact-fetter-full-list-20261227.md) `artifact-service.mjs` `37069` 改为返回完整 `info.fetter_list`，避免客户端覆盖丢失旧共鸣或重复点击被清空。
 - [MF2 主线 207 被子战斗残留 pending 劫持报参数出错](mission-settlement-subbattle-hijack-20261227.md) `mission-fight-service` 在 `201` 统一清理其余子战斗 `pending` 并在 `207` 按 `fight_type === 1` 保护主线结算。
 - [AR1 / DB1 / DB2 / MS2 圣器激活、钻石储蓄罐特惠与任务、扫荡经验](artifact-activation-diamond-bank-sweep-exp-20261227.md) 圣器 `37060` 与精灵 `93701` 补齐未拥有碎片激活；钻石储蓄罐每日特惠接入短 `tid`、`batch_update` 限购 `307` 与 `flag: 121` 同步并打通全部 14 项任务（`464/463/13`/槽 `21`）；主线扫荡 `503` 补发 `1140000` 团长经验。
