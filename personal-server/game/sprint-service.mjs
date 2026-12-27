@@ -1,4 +1,5 @@
-import { E, binary, encodeEtf, decodeEtf, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { setBit } from './bit-block.mjs';
+import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { gameDayIndex } from './time.mjs';
@@ -77,26 +78,11 @@ function peakTowerMaxLayer(model, db, codec) {
   return layer;
 }
 
-function sprintBitPosition(tid) {
-  // OpenServerSprintMgr indexes receive_data 0-based MSB-first by (tid % 1000) - 1:
-  // 53001/49001 (pos 1) -> bit 0 (0x80), 53007 (pos 7) -> bit 6 (0x02).
-  const index = Math.max(0, (Number(tid) % 1000) - 1);
-  return { byte: Math.floor(index / 8), mask: 0x80 >> (index % 8) };
-}
-
 function encodeSprintReceiveBits(taskIds) {
-  if (!taskIds.length) return Buffer.alloc(0);
-  let maxByte = 0;
-  for (const tid of taskIds) {
-    const { byte } = sprintBitPosition(tid);
-    if (byte > maxByte) maxByte = byte;
-  }
-  const buf = Buffer.alloc(maxByte + 1);
-  for (const tid of taskIds) {
-    const { byte, mask } = sprintBitPosition(tid);
-    buf[byte] |= mask;
-  }
-  return buf;
+  const positions = taskIds.map(tid => tid % 1000);
+  const bits = Buffer.alloc(Math.ceil((Math.max(-1, ...positions) + 1) / 8));
+  for (const position of positions) setBit(bits, position);
+  return bits.toString('base64');
 }
 
 function sprintFunctionProgress(model, db, task, cfg, currentDay, codec, tables) {
@@ -182,74 +168,6 @@ function statisticProgress(model, taskConfig, statExpand, resetType, currentDay,
   return Number(total);
 }
 
-export function createSprintService({ store, codec, tables, calendar, now = Date.now }) {
-  async function execute(request) {
-    const ids=request.task_tid_list;
-    if(!Number.isSafeInteger(request.act_id)||!Array.isArray(ids)||!ids.length||ids.length>100||new Set(ids).size!==ids.length||ids.some(id=>!Number.isSafeInteger(id)))throw new GameError(1,'Invalid sprint claim');
-    const state=store.state(), modules=new Map(state.modules.value), activity=codec.unpack('pb_act_login',rawBinary(modules.get(92)));
-    const group=activity.act_parallel_list.find(group=>group.states_data.some(row=>row.act_id===request.act_id));
-    const act=group?.states_data.find(row=>row.act_id===request.act_id);
-    const running=calendar
-      ? calendar.isActivityRunning(request.act_id,act,activity,Math.floor(now()/1000))
-      : Boolean(group&&act?.cur_state_id===50&&!activity.act_pause_list.includes(request.act_id));
-    if(!group||!running)throw new GameError(309,'Activity is not running');
-    const tuple=await decodeEtf(Buffer.from(group.module_login_data,'base64'));
-    if(!(tuple instanceof E.OtpErlangList)||tuple.value.length<2)throw new GameError(5,'Unsupported sprint login layout');
-    const taskData=codec.unpack('pb_sprint_task_data',Buffer.from(tuple.value[1].value));
-    const configs=ids.map(id=>tables.SprintRankTask.get(id));
-    const sprint=tables.SprintType.get(configs[0]?.type);
-    if(!sprint||sprint.activity!==request.act_id||configs.some(row=>!row||row.type!==sprint.tid))throw new GameError(1,'Task does not belong to this activity');
-    // pb_sprint_rank_task.type_tid is SprintType.tid (e.g. 49 for 12014, 53 for 180015),
-    // NOT activity id (confirmed by official capture type_tid=38 for act_id=77066 and proto comment).
-    taskData.rank_task_list = (taskData.rank_task_list ?? []).filter(x => Number(x.type_tid) !== request.act_id);
-    const row=taskData.rank_task_list.find(row=>Number(row.type_tid)===sprint.tid)??{type_tid:sprint.tid,receive_data:'',day_tasks:[],day_scores:[]};
-    const currentDay=dayIndex(now());
-    const claimedTaskIds = store.inspect(db => {
-      const rows = db.prepare('SELECT task_id, period FROM activity_claims WHERE role_id=? AND act_id=?')
-        .all(store.read().state.roleId, request.act_id);
-      const active = [];
-      for (const entry of rows) {
-        const taskCfg = tables.SprintRankTask.get(Number(entry.task_id));
-        if (!taskCfg || taskCfg.type !== sprint.tid) continue;
-        const expectedPeriod = taskCfg.reset_type === 1 ? String(currentDay) : 'once';
-        if (String(entry.period) === expectedPeriod) active.push(Number(entry.task_id));
-      }
-      return active;
-    });
-    const next = encodeSprintReceiveBits([...claimedTaskIds, ...ids]);
-    row.receive_data=next.toString('base64');row.refresh_day=currentDay;
-    if(!taskData.rank_task_list.some(x=>Number(x.type_tid)===sprint.tid))taskData.rank_task_list.push(row);
-    tuple.value[1]=binary(codec.pack('pb_sprint_task_data',taskData));
-    const encoded=await encodeEtf(tuple);
-    const expectedModule=JSON.stringify(modules.get(92));
-    group.module_login_data=encoded.toString('base64');
-    const moduleBytes=serializedBinary(codec.pack('pb_act_login',activity));
-    const result=store.transaction((model,db)=>{
-      // The awaited ETF decode precedes the transaction; reject a concurrent activity rewrite.
-      if(JSON.stringify(new Map(model.state.modules.value).get(92))!==expectedModule)throw new GameError(1,'Activity changed; retry claim');
-      const awards=[];
-      for(const cfg of configs){
-        const task=tables.TaskType.get(cfg.task_type),period=cfg.reset_type===1?String(currentDay):'once';
-        if(!task||![0,1].includes(cfg.reset_type))throw new GameError(5,'Unsupported task reset policy');
-        if(db.prepare('SELECT 1 FROM activity_claims WHERE role_id=? AND act_id=? AND task_id=? AND period=?').get(model.state.roleId,request.act_id,cfg.tid,period))throw new GameError(310,'Reward already claimed');
-        let progress;
-        if(task.progress_type===2){
-          progress=statisticProgress(model,task,cfg.stat_expand,cfg.reset_type,currentDay,codec,tables);
-        }else{
-          progress=sprintFunctionProgress(model,db,task,cfg,currentDay,codec,tables);
-        }
-        if(!Number.isFinite(progress)||(task.reverse?progress>cfg.task_count:progress<cfg.task_count))throw new GameError(311,'Task progress is insufficient');
-        awards.push(...cfg.award);
-        if(cfg.rank_score>0)awards.push([cfg.rank_score_item,cfg.rank_score]);
-        db.prepare('INSERT INTO activity_claims VALUES (?,?,?,?,?)').run(model.state.roleId,request.act_id,cfg.tid,period,new Date(now()).toISOString());
-      }
-      const res=grantResources(model,awards,tables,{codec}),value={task_data:row,res};
-      const updatedModules=new Map(model.state.modules.value);updatedModules.set(92,moduleBytes);model.state.modules.value=[...updatedModules];
-      return {value,data:codec.pack('pb_sprint_rank_task_receive_rsp',value)};
-    });
-    return result;
-  }
-
 function decodeBinaryEtfListSync(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 7 || buf[0] !== 0x83 || buf[1] !== 0x6c) return null;
   const count = buf.readUInt32BE(2);
@@ -282,73 +200,114 @@ function encodeBinaryEtfListSync(items) {
   return Buffer.concat(parts);
 }
 
+export function createSprintService({ store, codec, tables, calendar, now = Date.now }) {
+  async function execute(request) {
+    const ids=request.task_tid_list;
+    if(!Number.isSafeInteger(request.act_id)||!Array.isArray(ids)||!ids.length||ids.length>100||new Set(ids).size!==ids.length||ids.some(id=>!Number.isSafeInteger(id)))throw new GameError(1,'Invalid sprint claim');
+    const state=store.state(), modules=new Map(state.modules.value), activity=codec.unpack('pb_act_login',rawBinary(modules.get(92)));
+    const group=activity.act_parallel_list.find(group=>group.states_data.some(row=>row.act_id===request.act_id));
+    const act=group?.states_data.find(row=>row.act_id===request.act_id);
+    const running=calendar
+      ? calendar.isActivityRunning(request.act_id,act,activity,Math.floor(now()/1000))
+      : Boolean(group&&act?.cur_state_id===50&&!activity.act_pause_list.includes(request.act_id));
+    if(!group||!running)throw new GameError(309,'Activity is not running');
+    const configs=ids.map(id=>tables.SprintRankTask.get(id));
+    const sprint=tables.SprintType.get(configs[0]?.type);
+    if(!sprint||sprint.activity!==request.act_id||configs.some(row=>!row||row.type!==sprint.tid))throw new GameError(1,'Task does not belong to this activity');
+    const currentDay = dayIndex(now());
+    const result=store.transaction((model,db)=>{
+      const awards=[];
+      for(const cfg of configs){
+        const task=tables.TaskType.get(cfg.task_type),period=cfg.reset_type===1?String(currentDay):'once';
+        if(!task||![0,1].includes(cfg.reset_type))throw new GameError(5,'Unsupported task reset policy');
+        if(db.prepare('SELECT 1 FROM activity_claims WHERE role_id=? AND act_id=? AND task_id=? AND period=?').get(model.state.roleId,request.act_id,cfg.tid,period))throw new GameError(310,'Reward already claimed');
+        let progress;
+        if(task.progress_type===2){
+          progress=statisticProgress(model,task,cfg.stat_expand,cfg.reset_type,currentDay,codec,tables);
+        }else{
+          progress=sprintFunctionProgress(model,db,task,cfg,currentDay,codec,tables);
+        }
+        if(!Number.isFinite(progress)||(task.reverse?progress>cfg.task_count:progress<cfg.task_count))throw new GameError(311,'Task progress is insufficient');
+        awards.push(...cfg.award);
+        if(cfg.rank_score>0)awards.push([cfg.rank_score_item,cfg.rank_score]);
+        db.prepare('INSERT INTO activity_claims VALUES (?,?,?,?,?)').run(model.state.roleId,request.act_id,cfg.tid,period,new Date(now()).toISOString());
+      }
+      const row = rebuildRankTasks(activity, currentDay, db, model.state.roleId, group, request.act_id);
+      if (!row) throw new GameError(5, 'Unsupported sprint login layout');
+      const moduleBytes = serializedBinary(codec.pack('pb_act_login', activity));
+      const res=grantResources(model,awards,tables,{codec}),value={task_data:row,res};
+      const updatedModules=new Map(model.state.modules.value);updatedModules.set(92,moduleBytes);model.state.modules.value=[...updatedModules];
+      return {value,data:codec.pack('pb_sprint_rank_task_receive_rsp',value)};
+    });
+    return result;
+  }
+
   function synchronizeLogin(activity, atSeconds = Math.floor(now() / 1000)) {
-    const groups = activity?.act_parallel_list;
-    if (!Array.isArray(groups) || !groups.length) return;
+    if (!activity?.act_parallel_list?.length) return;
     const roleId = store.read().state.roleId;
     const currentDay = dayIndex(Number(atSeconds) * 1000);
+    store.inspect(db => rebuildRankTasks(activity, currentDay, db, roleId));
+  }
+
+  // OpenServerSprintMgr assigns taskData on every parallel login. Each group
+  // needs all rank claims, while gift, achievement and statistic slots stay local.
+  function rebuildRankTasks(activity, currentDay, db, roleId, requestedGroup, requestedAct) {
     const sprintByAct = new Map();
-    for (const sprint of tables.SprintType?.values?.() ?? []) {
-      if (Number(sprint.activity) > 0) sprintByAct.set(Number(sprint.activity), sprint);
+    for (const sprint of tables.SprintType.values()) {
+      if (sprint.activity > 0) sprintByAct.set(sprint.activity, sprint.tid);
     }
-    const claimsByAct = store.inspect(db => {
-      const map = new Map();
-      const rows = db.prepare('SELECT act_id, task_id, period FROM activity_claims WHERE role_id=?').all(roleId);
-      for (const r of rows) {
-        const actId = Number(r.act_id);
-        if (!sprintByAct.has(actId)) continue;
-        const taskCfg = tables.SprintRankTask.get(Number(r.task_id));
-        if (!taskCfg || taskCfg.type !== sprintByAct.get(actId).tid) continue;
-        const expectedPeriod = taskCfg.reset_type === 1 ? String(currentDay) : 'once';
-        if (String(r.period) !== expectedPeriod) continue;
-        if (!map.has(actId)) map.set(actId, []);
-        map.get(actId).push(Number(r.task_id));
-      }
-      return map;
-    });
-    for (const group of groups) {
-      const groupActIds = (group.states_data ?? []).map(s => Number(s.act_id)).filter(id => sprintByAct.has(id));
-      if (!groupActIds.length || !group.module_login_data) continue;
+    const groups = [];
+    const active = new Set();
+    const existing = new Map();
+    for (const group of activity.act_parallel_list) {
+      const ids = (group.states_data ?? []).map(state => state.act_id).filter(id => sprintByAct.has(id));
+      if (!ids.length || !group.module_login_data) continue;
       const items = decodeBinaryEtfListSync(Buffer.from(group.module_login_data, 'base64'));
       if (!items || items.length < 2) continue;
-      let taskData;
+      let data;
       try {
-        taskData = codec.unpack('pb_sprint_task_data', items[1]);
+        data = codec.unpack('pb_sprint_task_data', items[1]);
       } catch {
         continue;
       }
-      let changed = false;
-      taskData.rank_task_list ??= [];
-      for (const actId of groupActIds) {
-        const sprintTid = Number(sprintByAct.get(actId).tid);
-        const beforeLen = taskData.rank_task_list.length;
-        taskData.rank_task_list = taskData.rank_task_list.filter(x => Number(x.type_tid) !== actId);
-        if (taskData.rank_task_list.length !== beforeLen) changed = true;
-        const claimed = claimsByAct.get(actId) ?? [];
-        const existing = taskData.rank_task_list.find(x => Number(x.type_tid) === sprintTid);
-        const rebuilt = encodeSprintReceiveBits(claimed).toString('base64');
-        if (existing) {
-          if ((existing.receive_data ?? '') !== rebuilt || Number(existing.refresh_day ?? 0) !== currentDay) {
-            existing.receive_data = rebuilt;
-            existing.refresh_day = currentDay;
-            changed = true;
-          }
-        } else if (claimed.length > 0) {
-          taskData.rank_task_list.push({
-            type_tid: sprintTid,
-            receive_data: rebuilt,
-            day_tasks: [],
-            day_scores: [],
-            refresh_day: currentDay
-          });
-          changed = true;
-        }
-      }
-      if (changed) {
-        items[1] = codec.pack('pb_sprint_task_data', taskData);
-        group.module_login_data = encodeBinaryEtfListSync(items).toString('base64');
+      groups.push({ group, items, data });
+      for (const id of ids) {
+        active.add(id);
+        const rows = data.rank_task_list ?? [];
+        const row = rows.find(r => r.type_tid === id) ?? rows.find(r => r.type_tid === sprintByAct.get(id));
+        if (row) existing.set(id, row);
       }
     }
+    if (!groups.length || (requestedGroup && !groups.some(entry => entry.group === requestedGroup))) return;
+    const claims = new Map();
+    const records = db.prepare('SELECT act_id, task_id, period FROM activity_claims WHERE role_id=?').all(roleId);
+    for (const { act_id, task_id, period } of records) {
+      if (!active.has(act_id)) continue;
+      const task = tables.SprintRankTask.get(task_id);
+      if (!task || task.type !== sprintByAct.get(act_id)) continue;
+      if (period !== (task.reset_type === 1 ? String(currentDay) : 'once')) continue;
+      if (!claims.has(act_id)) claims.set(act_id, []);
+      claims.get(act_id).push(task_id);
+    }
+    const rows = [];
+    for (const id of active) {
+      if (!existing.has(id) && !claims.has(id)) continue;
+      rows.push({
+        ...existing.get(id),
+        type_tid: id,
+        receive_data: encodeSprintReceiveBits(claims.get(id) ?? []),
+        refresh_day: currentDay
+      });
+    }
+    const replacedKeys = new Set(active);
+    for (const id of active) replacedKeys.add(sprintByAct.get(id));
+    for (const { group, items, data } of groups) {
+      const unrelated = (data.rank_task_list ?? []).filter(row => !replacedKeys.has(row.type_tid));
+      data.rank_task_list = [...unrelated, ...rows];
+      items[1] = codec.pack('pb_sprint_task_data', data);
+      group.module_login_data = encodeBinaryEtfListSync(items).toString('base64');
+    }
+    return rows.find(row => row.type_tid === requestedAct);
   }
 
   return { supports:type=>type===79104, execute, synchronizeLogin };

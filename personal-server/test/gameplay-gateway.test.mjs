@@ -489,13 +489,15 @@ test('gateway serves mission fights, box opening and activity reads on a tempora
   assert.deepEqual(sweep.sweep_award[0].award, [
     { tid: '201500', num: '200' },
     { tid: '101800', num: '100' },
-    { tid: '122802', num: '1' }
+    { tid: '122802', num: '1' },
+    { tid: '1140000', num: '50' }
   ]);
   assert.deepEqual(sweep.changes.changes.map(change => [change.tid, change.diff_num]), [
     ['100012900', '-5'],
     ['201500', '200'],
     ['101800', '100'],
-    ['122802', '1']
+    ['122802', '1'],
+    ['1140000', '50']
   ]);
   assert.equal(game.store.read().resources.get('100012900').num, '0');
 

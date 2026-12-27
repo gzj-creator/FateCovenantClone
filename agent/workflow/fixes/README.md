@@ -1,7 +1,7 @@
 # 个人服务器修复记录
 
 - [SA4 竞技场每日 22:00 排名奖励邮件自动结算](swap-arena-daily-rank-mail-20261227.md) `arena-tables.mjs` 新增 `swapArenaDailyRankAwardRow`，`swap-arena-service.mjs` 新增 `swap_arena_daily_settlements` 与同步原子结算 `settleDailyRankAwards`/`nextDailySettleAt`（按 `Base.settle_time=79200` 东八区 22:00 匹配 `RankAward` 通过 `mail-service` 发信并推 `900`，有效期 14 天，同日幂等），`gateway.mjs` 接入持久化 `scheduler` 任务 `swap_arena.daily_settle`。
-- [SR3 / SR4 冲榜 type_tid 误写 act_id 与位索引偏移 +1、勇士冲榜 progress_fun=12](sprint-bitblock-offset-and-peak-tower-fun12-20261227.md) 修复 `sprint-service.mjs` 同时采用 `type_tid = SprintType.tid`（`49`/`53`/`55`）与 `(tid % 1000) - 1` 0-based 位索引并在 `909103` 登录自愈重建；修复 `progress_fun=12` 改读 `peak_tower_state.max_layer`/模块 `13`。
+- [SR5 冲榜领取复发，覆盖 SR3](sprint-shared-task-data-20261227.md) 登录按全部并行冲榜组核对共享 rank_task_list，按 SprintType.activity 匹配、tid % 1000 取位，保留 SR4 塔层判断。
 - [SA2 / SA3 抢占天梯挑战跨度固定 20/格、缺前 20 门禁校验、初始 5000 名提前领奖与 4033 买次数回传星钻 new_num=0](swap-arena-gradient-and-award-20261227.md) `swap-arena-service.mjs` 按 `SwapArenaTable.Match` 13 档排名区间实现 ~24%–35% 校准梯度跨度（`swapArenaTierStep`，`4032` 支持区间内刷新），补齐原表 `Base.fight_top_rank=20` 与 `match_list` 挑战校验（`swap-arena-battle.mjs` + `bot-brain.mjs`），将未胜角色初始 `historyRank` 设为 `initRank + 1`（`5001`）并修 `4038`，同时修复 `4033 buyFightTimes` 硬编码 `new_num: '0'` 改为透传 `consumeResources.changes`。
 - [PT6 试炼之塔首通仍显示“虚位以待”](peak-tower-first-clear-pass-record-20261227.md) `battle-record-service.mjs` 对 `pass_tid=3` 补齐 `pass_type: 1/2/3` 与真实 `show_info.power`/`level`/`pass_time`（支持 `battle_pass_records` 与存量 `peak_tower_state`），`gateway.mjs` 接入 `peakTowerBattle.onWin` 落库。
 - [WB3 魔王讨伐战一回合退出、历史伤害 94485、排行无法上榜与伤害宝箱漏发](world-boss-hp-damage-rank92-20261227.md) `world-boss-battle.mjs` 传入大血量 `defenderTotalHp`（`>= 1e14`）并修复 `sumSimulationDamage` 读取 `event.harms`，`rank-tables`/`rank-service` 补齐单服魔王讨伐榜 `rank_id=92` 并取 `max(world_boss_daily, maxDamage)`，`world-boss-service.mjs` 有效攻击补发 `WorldBossTable.Damage` 伤害宝箱（`1621200/1521200/1511200`）并按 `schedule.day` 每日重置 `atk_count`。
@@ -9,7 +9,7 @@
 - [DB3 钻石储蓄罐等 ActFrame 活动重连状态回退](artifact-activation-diamond-bank-sweep-exp-20261227.md) `gateway.mjs` `actFrameModule92Ids` 补齐 `diamondBank`/`freePrivilege`/`slotGame`/`buySkin`/`groupBuy`/`dragonLand` 同步写入模块 `183`，防止重连被模块 `183` 空载荷覆盖。
 - [AR2 圣器共鸣 37069 返回增量导致覆盖清空旧共鸣](artifact-fetter-full-list-20261227.md) `artifact-service.mjs` `37069` 改为返回完整 `info.fetter_list`，避免客户端覆盖丢失旧共鸣或重复点击被清空。
 - [MF2 主线 207 被子战斗残留 pending 劫持报参数出错](mission-settlement-subbattle-hijack-20261227.md) `mission-fight-service` 在 `201` 统一清理其余子战斗 `pending` 并在 `207` 按 `fight_type === 1` 保护主线结算。
-- [AR1 / DB1 / DB2 / MS2 圣器激活、钻石储蓄罐特惠与任务、扫荡经验](artifact-activation-diamond-bank-sweep-exp-20261227.md) 圣器 `37060` 与精灵 `93701` 补齐未拥有碎片激活；钻石储蓄罐每日特惠接入短 `tid`、`batch_update` 限购 `307` 与 `flag: 121` 同步并打通全部 14 项任务（`464/463/13`/槽 `21`）；主线扫荡 `503` 补发 `1140000` 团长经验。
+- [AR1 / DB1 / DB2 / MS2 圣器激活、钻石储蓄罐特惠与任务、扫荡经验](artifact-activation-diamond-bank-sweep-exp-20261227.md) 圣器 `37060` 与精灵 `93701` 补齐未拥有碎片激活；钻石储蓄罐每日特惠接入短 `tid`、`batch_update` 限购 `307` 与 `flag: 121` 同步并打通全部 14 项任务（`464/463/13`/槽 `21`）；主线扫荡 `503` 补发 `1140000` 团长经验。 MS2 补充临时 TCP 503 单项与总增量经验断言。
 - [SC3 / ET1 妖灵庭院委托去重与日常任务团长经验](spirit-entrust-dup-and-daily-role-exp-20261227.md) 妖灵庭院委托 `EntrustOrderLib` 改为无放回抽样并自动去重存量未完成重复果实；日常任务 `9000/9006` 按 `RoleTable.LvExpProduce[level].single_task_exp` 发放 `1140000` 团长经验。
 - [GR2 全员 UR 首登空白](growth-road-login-20261227.md) 17001 同连接解锁前初始化第 1 期。
 - [CE1 冲锋型开场能量](charge-opening-energy-20261227.md) 201 和 PvP 开场职业加成。

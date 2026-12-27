@@ -62,3 +62,8 @@
 2. `test/diamond-bank-act-service.test.mjs` 全面覆盖 4 类任务进度、`VerRecharge` 短 `tid`、`batch_update` 联动 `307` 限购、`flag: 121` 同步及次日重置。
 3. `test/mission-fight-service.test.mjs` 锁定 `503` 扫荡 `1140000` 团长经验发放、跨级累计与 `sweep_award` 展示。
 4. 记入 `BUG-MEMORY.md` 与 `agent/workflow/fixes/README.md`。
+
+## MS2 补充回归（2026-12-27）
+
+SR5 全量测试发现 gameplay-gateway.test.mjs:489 仍仅预期三项扫荡掉落。原 MS2 只覆盖服务专项，遗漏临时 TCP 503 断言。按既有发奖契约同时校验单次奖励及增量 1140000 × 50。证据 analysis/sr5-full.local-only.log。
+临时 TCP 13/13，全量 2585 通过、4 跳过、0 失败，见 analysis/sr5-verified.local-only.log。

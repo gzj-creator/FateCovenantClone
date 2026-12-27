@@ -71,7 +71,7 @@ test('SprintRankTask 53036 (101003 / progress_fun 469) checks hundred_draw_act_s
 
   seedHundredDraw(fixture, 1102002, 1385);
   const res = await sprint.execute({ act_id: 180015, task_tid_list: [53036] });
-  assert.equal(res.value.task_data.type_tid, 53);
+  assert.equal(res.value.task_data.type_tid, 180015);
   assert.ok(res.value.res.changes.length >= 2);
 
   await assert.rejects(() => sprint.execute({ act_id: 180015, task_tid_list: [53036] }), err => err.code === 310);
@@ -92,34 +92,50 @@ test('SprintRankTask 49001 (Warrior Sprint 12014 / progress_fun 12) reads peak_t
   });
   await assert.rejects(() => sprint.execute({ act_id: 12014, task_tid_list: [49001] }), err => err.code === 311);
 
-  // Reaching Peak Tower layer 60 (>= 60) must succeed even at Role Lv.25, return SprintType.tid=49, and set bit (49001 % 1000 = 1 -> 0x40).
+  // Reaching Peak Tower layer 60 (>= 60) must succeed even at Role Lv.25, return activity 12014, and set bit (49001 % 1000 = 1 -> 0x40).
   fixture.store.transaction((model, db) => {
     db.prepare('UPDATE peak_tower_state SET layer = 60, max_layer = 60 WHERE role_id = ?').run(model.state.roleId);
   });
   const res = await sprint.execute({ act_id: 12014, task_tid_list: [49001] });
-  assert.equal(res.value.task_data.type_tid, 49);
+  assert.equal(res.value.task_data.type_tid, 12014);
   const bits = Buffer.from(res.value.task_data.receive_data, 'base64');
-  assert.equal(bits[0] & 0x80, 0x80, '49001 ((tid % 1000) - 1 = 0) must set bit 0 (0x80)');
+  assert.deepEqual(bits, Buffer.from([0x40]));
 });
 
-test('SprintRankTask synchronizeLogin migrates legacy act_id type_tid to SprintType.tid and rebuilds receive_data', async t => {
+test('all parallel sprint groups restore shared client taskData from claims', async t => {
   const fixture = createGameFixture(t, codec, { seed: { freshAccount: true } });
   await seedSprintActivity(fixture, 180015);
   fixture.store.transaction((model, db) => {
-    db.prepare('INSERT INTO activity_claims VALUES (?,?,?,?,?)').run(model.state.roleId, 180015, 53001, 'once', new Date(NOW).toISOString());
-    db.prepare('INSERT INTO activity_claims VALUES (?,?,?,?,?)').run(model.state.roleId, 180015, 53007, 'once', new Date(NOW).toISOString());
+    const insert = db.prepare('INSERT INTO activity_claims VALUES (?,?,?,?,?)');
+    for (const tid of [53001, 53007, 53008]) {
+      insert.run(model.state.roleId, 180015, tid, 'once', new Date(NOW).toISOString());
+    }
   });
   const sprint = createSprintService({ store: fixture.store, codec, tables, now: () => NOW });
   const act = codec.unpack('pb_act_login', rawBinary(new Map(fixture.store.state().modules.value).get(92)));
-  sprint.synchronizeLogin(act, Math.floor(NOW / 1000));
-  const group = act.act_parallel_list.find(g => g.states_data.some(s => s.act_id === 180015));
-  const tuple = await decodeEtf(Buffer.from(group.module_login_data, 'base64'));
-  const td = codec.unpack('pb_sprint_task_data', Buffer.from(tuple.value[1].value));
-  assert.equal(td.rank_task_list.find(r => r.type_tid === 180015), undefined, 'legacy act_id entry must be removed');
-  const row = td.rank_task_list.find(r => r.type_tid === 53);
-  assert.ok(row, 'rank_task_list must key by SprintType.tid=53');
-  const bits = Buffer.from(row.receive_data, 'base64');
-  assert.equal(bits[0], 0x80 | 0x02, '53001 (bit 0 = 0x80) and 53007 (bit 6 = 0x02) must be set under SprintType.tid=53');
+  const legacy = codec.pack('pb_sprint_task_data', {
+    rank_task_list: [{ type_tid: 49, receive_data: 'gA==', day_tasks: [{ day_index: 7 }] }]
+  });
+  const bytes = await encodeEtf(new E.OtpErlangList([binary(Buffer.alloc(0)), binary(legacy)], false));
+  act.act_parallel_list.push({ states_data: [{ act_id: 12014 }], module_login_data: bytes.toString('base64') });
+  fixture.store.transaction((model, db) => {
+    db.prepare('INSERT INTO activity_claims VALUES (?,?,?,?,?)').run(model.state.roleId, 12014, 49001, 'once', new Date(NOW).toISOString());
+  });
+  sprint.synchronizeLogin(act);
+  const snapshot = structuredClone(act);
+  sprint.synchronizeLogin(act);
+  assert.deepEqual(act, snapshot);
+  for (const group of act.act_parallel_list) {
+    const tuple = await decodeEtf(Buffer.from(group.module_login_data, 'base64'));
+    const tasks = codec.unpack('pb_sprint_task_data', Buffer.from(tuple.value[1].value));
+    const rows = tasks.rank_task_list;
+    assert.equal(rows.length, 2);
+    const recruit = rows.find(r => r.type_tid === 180015);
+    assert.deepEqual(Buffer.from(recruit.receive_data, 'base64'), Buffer.from([0x41, 0x80]));
+    const warrior = rows.find(r => r.type_tid === 12014);
+    assert.equal(warrior.receive_data, 'QA==');
+    assert.equal(warrior.day_tasks[0].day_index, 7);
+  }
 });
 
 test('all SprintRankTask non-statistic progress_fun values are handled without code 5 handler gaps', async t => {
