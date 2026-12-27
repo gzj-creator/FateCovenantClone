@@ -11,6 +11,7 @@ import {
   bumpCounter,
   counterKey,
   dealBonusDamage,
+  reportTriggeredHits,
   effectiveAttack,
   effectiveDefense,
   effectiveMaxHp,
@@ -149,6 +150,7 @@ function triggerMeteorRain(nana, state, actionId) {
   const totalLoss = Math.floor(effectiveAttack(nana) * 15.0);
   const share = Math.max(1, Math.floor(totalLoss / enemies.length));
   const m3 = hasM3(nana);
+  const start = state.events?.length;
   for (const enemy of enemies) {
     if (!enemy.alive) continue;
     // Shield-ignoring HP loss
@@ -174,6 +176,7 @@ function triggerMeteorRain(nana, state, actionId) {
       applyPour(nana, enemy, state);
     }
   }
+  reportTriggeredHits(state, nana, start, 6504060104);
 }
 
 function wrapDidiLeaveForM3(nana, state) {
@@ -547,13 +550,17 @@ export const HANDLERS = {
       for (let i = 0; i < hits; i++) {
         if (!unit.alive) break;
         if (attacker.alive) {
+          const start = state.events?.length;
           dealBonusDamage(unit, attacker, effectiveAttack(unit) * counterDmgMult, state, {
             actionId, canCrit: true, isStatusTick: false,
           });
           if (aw3 && attacker.alive) {
             const extraTrue = Math.min(Math.floor(effectiveMaxHp(attacker) * 0.10), Math.floor(effectiveAttack(unit)));
-            dealBonusDamage(unit, attacker, extraTrue, state, { actionId, isTrueDamage: true, prompt: PROMPT.HARM_REAL });
+            dealBonusDamage(unit, attacker, extraTrue, state, {
+              actionId, isTrueDamage: true, prompt: PROMPT.HARM_REAL, parentAimId: attacker.id
+            });
           }
+          reportTriggeredHits(state, unit, start, 6504060103, 7);
           if (attacker.alive) {
             const sRoll = typeof state?.random === 'function' ? state.random() : 0.5;
             if (sRoll < stiffChance) applyStiff(unit, attacker, state, 1);

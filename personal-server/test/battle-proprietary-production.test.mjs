@@ -53,6 +53,7 @@ function assertRepeatAction(report) {
   const actions = decodeActions(report);
   assert.equal(actions[0].proto, 107);
   const ownActions = actions.filter(action => action.proto === 101 && Number(action.value.ab_tid) > 0
+    && Number(action.value.ab_tid) !== 6201010108
     && Number(action.value.src_id) === Number(hero.id));
   // Solo Evan gets a turn before a combination can clear the wave.
   assert.ok(ownActions[0].value.type === 1 || ownActions[0].value.type === 2,
@@ -63,7 +64,9 @@ function assertRepeatAction(report) {
   const indexOfFirst = actions.indexOf(ownActions[0]);
   const indexOfRepeat = actions.indexOf(ownActions[1]);
   const between = actions.slice(indexOfFirst + 1, indexOfRepeat).filter(entry => entry.proto === 101);
-  assert.equal(between.length, 0, 'no other action starts between the attack and its repeat');
+  assert.deepEqual(between.map(entry => Number(entry.value.ab_tid)), [6201010108]);
+  assert.equal(between[0].value.src_id, Number(hero.id));
+  assert.ok(actions.some(entry => entry.proto === 106 && entry.value.id === between[0].value.id));
   for (const action of [ownActions[0], ownActions[1]]) {
     const harms = actions.filter(entry => entry.proto === 106
       && Number(entry.value.id) === Number(action.value.id));

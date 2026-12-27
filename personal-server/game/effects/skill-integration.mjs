@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EffectExecutor } from './effect-executor.mjs';
-import { selectNormalAttackTargets, TargetSelector } from './target-selector.mjs';
+import { selectAdjacentAttackTargets, selectNormalAttackTargets, TargetSelector } from './target-selector.mjs';
 import { DAMAGE_TYPES, HEAL_TYPES, TARGET_TYPES, DURATION_TYPES, TRIGGER_TYPES } from './effect-types.mjs';
 import { commonSkillEffect, commonSkillEffects, commonSkillStatModifier, commonSkillTriggerType } from './common-skill-rules.mjs';
 import { proprietarySkillEffects, proprietaryTriggerAllowed } from './proprietary-rules.mjs';
@@ -277,7 +277,13 @@ export function prepareSkillAction(skill, actor, allUnits, state) {
   const definitions = effects.filter(definition => definition?.effect);
   const selector = new TargetSelector(state);
   const selections = new Map();
+  // Determine the anchor before any hit can kill it. The primary target
+  // remains first in both the animation and the damage packet.
+  const enhancedNormal = (Number(skill?.id) === 1404030101 && actor.proprietary?.h4040301ApocalypseUnlocked)
+    || (Number(skill?.id) === 1404040101 && actor.proprietary?.h4040401ApocalypseUnlocked);
+  const enhancedTargets = enhancedNormal ? selectAdjacentAttackTargets(actor, allUnits) : null;
   const targetsFor = definition => {
+    if (enhancedTargets) return enhancedTargets;
     const target = definition.target ?? {};
     const key = typeof definition.targetGroup === 'string' && definition.targetGroup ? definition.targetGroup
       : target.targetType === TARGET_TYPES.PRIORITY_ENEMY_ROW ? TARGET_TYPES.PRIORITY_ENEMY_ROW : definition;
@@ -294,6 +300,7 @@ export function prepareSkillAction(skill, actor, allUnits, state) {
 
   return {
     collectTargets() {
+      if (enhancedTargets) return enhancedTargets;
       const visible = new Map();
       for (const definition of definitions) {
         if (definition.includeInActionTargets === false) continue;

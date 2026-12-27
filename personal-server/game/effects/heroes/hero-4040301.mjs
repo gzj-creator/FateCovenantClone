@@ -10,7 +10,6 @@ import {
   PROMPT,
   addLayer,
   bumpCounter,
-  columnOfLoc,
   consumeLayers,
   counterKey,
   dealBonusDamage,
@@ -23,8 +22,6 @@ import {
   grantShield,
   hasSkill,
   healUnit,
-  isBackLoc,
-  isFrontLoc,
   layerValue,
   livingEnemies,
   livingTeam,
@@ -37,6 +34,7 @@ import {
   removeModifierById,
   upsertModifier,
 } from './hero-helpers.mjs';
+import { isAdjacentLoc } from '../target-selector.mjs';
 
 export const HERO_ID = 4040301;
 export const HERO_NAME = '汐夜';
@@ -55,16 +53,6 @@ const M1_STACK_ID = 'h4040301-m1-normal-stack';
 const M3_STACK_ID = 'h4040301-m3-normal-stack';
 const M5_MAXHP_ID = 'h4040301-m5-first-tianji-hp';
 
-function isAdjacentLoc(locA, locB) {
-  if (!locA || !locB || locA === locB) return false;
-  const sameRow = (isFrontLoc(locA) && isFrontLoc(locB)) || (isBackLoc(locA) && isBackLoc(locB));
-  const colA = columnOfLoc(locA);
-  const colB = columnOfLoc(locB);
-  if (sameRow && Math.abs(colA - colB) === 1) return true;
-  if (!sameRow && colA === colB) return true;
-  return false;
-}
-
 function moonlightPerLayer(unit) {
   const perLayer = [
     { statType: 'damage-bonus', magnitude: 0.005 },
@@ -82,9 +70,10 @@ function unlockMoonlight100(unit, state) {
   p.h4040301Reached100 = true;
 
   const hasA3 = hasSkill(unit, '4404030163');
-  const bond = String(unit.assistBond ?? unit.bond ?? 'holy-wing');
-  const wantHolyWing = hasA3 || (bond !== 'apocalypse' && bond !== '天启之子');
-  const wantApocalypse = hasA3 || bond === 'apocalypse' || bond === '天启之子';
+  const partner = Number(unit.assistFetter?.partnerTid);
+  const bond = unit.assistBond ?? unit.bond;
+  const wantHolyWing = hasA3 || partner === 4030201 || bond === 'holy-wing' || bond === '圣光之翼';
+  const wantApocalypse = hasA3 || partner === 4030301 || bond === 'apocalypse' || bond === '天启之子';
 
   if (wantHolyWing) {
     p.h4040301HolyWingUnlocked = true;
@@ -650,24 +639,7 @@ export const HANDLERS = {
       const actionId = payload?.actionId ?? state?.currentActionId ?? 0;
 
       if (payload?.actionType === 'attack') {
-        // 【天启之子】强化普攻：对默认单体及其相邻单位造成80%物理伤害（本次附加25%最终暴击）
-        if (proprietaryOf(unit).h4040301ApocalypseUnlocked) {
-          const hitIds = new Set(state?.actionContext?.targetIds ?? []);
-          const enemies = livingEnemies(state, unit.team);
-          const primary = enemies.find(e => hitIds.has(e.id));
-          if (primary) {
-            for (const enemy of enemies) {
-              if (hitIds.has(enemy.id) || !isAdjacentLoc(primary.loc, enemy.loc)) continue;
-              dealBonusDamage(unit, enemy, effectiveAttack(unit) * 0.80, state, {
-                actionId,
-                isTrueDamage: false,
-                canCrit: true,
-                isStatusTick: false,
-              });
-            }
-          }
-          removeModifierById(unit.buffs, NORMAL_ENH_CRIT_ID, unit.id);
-        }
+        removeModifierById(unit.buffs, NORMAL_ENH_CRIT_ID, unit.id);
         return null;
       }
 

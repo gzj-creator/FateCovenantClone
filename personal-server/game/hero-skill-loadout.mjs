@@ -160,7 +160,18 @@ export function buildHeroSkillLoadout({ hero, heroTables, skillDatabase = loadSk
   }
   if (slotIds[0]) {
     const fallback = catalog.find(skill => skill.type === 'Normal' && skill.implementation?.fallback === true);
-    const normal = byId.get(String(slotIds[0])) ?? sourcedNormal(slotIds[0], fallback);
+    let normal = byId.get(String(slotIds[0])) ?? sourcedNormal(slotIds[0], fallback);
+    // Dream's replacement is an attribute slot (type 4), so it never
+    // enters the type 3 passive catalog. Gate it on the unlocked row.
+    if (normal && slotIds[0] === 1103060101 && slotIds.includes(3103060111)) {
+      normal = {
+        ...normal, thornAttack: true,
+        implementation: {
+          ...normal.implementation,
+          effects: [{ target: { targetType: 'single' }, effect: { type: 'damage', damageType: 'physical', multiplier: 1.2 } }]
+        }
+      };
+    }
     if (!normal) warnings.push('normal-effect-unresolved:' + slotIds[0]);
     add(normal ?? fallback, { level: levels.levels[0], source: 'ability-level:normal' }, 10);
   }

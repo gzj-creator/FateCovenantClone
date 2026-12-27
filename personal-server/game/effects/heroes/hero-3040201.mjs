@@ -11,6 +11,7 @@ import {
   bumpCounter,
   counterKey,
   dealBonusDamage,
+  reportTriggeredHits,
   destroyShield,
   dispelDebuffs,
   effectiveAttack,
@@ -286,6 +287,7 @@ function destroyAndDistributeEnemyShields(unit, ratio, state, actionId) {
 
 function castHuoxing(unit, state, actionId) {
   if (!unit?.alive) return;
+  const start = state.events?.length;
   const atk = effectiveAttack(unit);
   for (const enemy of livingEnemies(state, unit.team)) {
     dealBonusDamage(unit, enemy, atk * 1.0, state, {
@@ -298,7 +300,7 @@ function castHuoxing(unit, state, actionId) {
       dealBonusDamage(unit, enemy, atk * 1.0, state, {
         actionId,
         isTrueDamage: true,
-        isStatusTick: false,
+        parentAimId: enemy.id,
         prompt: PROMPT.HARM_REAL,
       });
     }
@@ -306,6 +308,7 @@ function castHuoxing(unit, state, actionId) {
       addFenhun(unit, enemy, 1, state);
     }
   }
+  reportTriggeredHits(state, unit, start, 6304020102);
   const p = proprietaryOf(unit);
   p.h3040201HuoxingCount = (p.h3040201HuoxingCount || 0) + 1;
   if (p.h3040201HuoxingCount >= 2) {

@@ -11,6 +11,7 @@ import {
   addLayer,
   consumeLayers,
   dealBonusDamage,
+  reportTriggeredHits,
   effectiveAttack,
   grantEnergy,
   hasModifier,
@@ -297,6 +298,7 @@ export const HANDLERS = {
         }, { maxStacks: 1, stacksToAdd: 1, round });
       }
 
+      const start = state.events?.length;
       dealBonusDamage(unit, primary, effectiveAttack(unit) * 1.0, state, {
         actionId,
         isTrueDamage: false,
@@ -304,6 +306,7 @@ export const HANDLERS = {
         isStatusTick: false,
       });
 
+      reportTriggeredHits(state, unit, start, 6404010101);
       if (applyLordCrit) {
         removeModifierById(unit.buffs, LORD_CRIT_ID, unit.id);
       }

@@ -25,6 +25,7 @@ import {
   pickRandom,
   proprietaryOf,
   registerHook,
+  reportTriggeredHits,
   removeModifierById,
   upsertModifier,
 } from './hero-helpers.mjs';
@@ -83,9 +84,26 @@ function checkDeathMock(unit, state, actionId = 0) {
   }, { maxStacks: 1, stacksToAdd: 1, round: state?.round ?? 1 });
 }
 
+function recordThorn(unit, state) {
+  if (!hasSkill(unit, '3103060131')) return;
+  upsertModifier(unit.buffs, {
+    id: SIN_PLEASURE_ID, statType: 'damage-bonus', magnitude: 0.10,
+    dispellable: false, durationType: 'permanent', source: unit.id, sourceSkill: '3103060131',
+  }, { maxStacks: 10, stacksToAdd: 1, round: state.round });
+}
+
+function thornProfile(unit, hpRatio) {
+  if (hasSkill(unit, '3103060151')) {
+    if (hpRatio < 0.40) return { thorns: 6, lostHpCoeff: 0.15, maxHitsPerTarget: 3 };
+    if (hpRatio < 0.60) return { thorns: 5, lostHpCoeff: 0.12, maxHitsPerTarget: 3 };
+    if (hpRatio < 0.80) return { thorns: 4, lostHpCoeff: 0.10, maxHitsPerTarget: 2 };
+  }
+  return { thorns: 3, lostHpCoeff: 0.08, maxHitsPerTarget: 2 };
+}
+
 function fireDreamThorns(unit, state, actionId = 0) {
   if (!unit?.alive) return;
-  const round = Number(state?.round ?? 1);
+  const start = state.events?.length;
   // Lose 10% of current HP (never self-lethal below 1 HP)
   const selfLoss = Math.floor(unit.hp * 0.10);
   if (selfLoss > 0 && unit.hp > 1) {
@@ -98,25 +116,7 @@ function fireDreamThorns(unit, state, actionId = 0) {
   const hpRatio = unit.hp / maxHp;
   const lostHp = Math.max(0, maxHp - unit.hp);
 
-  let thorns = 3;
-  let lostHpCoeff = 0.08;
-  let maxHitsPerTarget = 2;
-  if (hasSkill(unit, '3103060151')) {
-    if (hpRatio < 0.80) {
-      thorns += 1;
-      lostHpCoeff = 0.10;
-    }
-    if (hpRatio < 0.60) {
-      thorns += 1;
-      lostHpCoeff = 0.12;
-      maxHitsPerTarget = 3;
-    }
-    if (hpRatio < 0.40) {
-      thorns += 1;
-      lostHpCoeff = 0.15;
-      maxHitsPerTarget = 3;
-    }
-  }
+  const { thorns, lostHpCoeff, maxHitsPerTarget } = thornProfile(unit, hpRatio);
 
   // Up to +75% final damage as HP drops
   const lowHpBonus = Math.min(0.75, Math.max(0, (1 - hpRatio) * 0.75));
@@ -137,7 +137,7 @@ function fireDreamThorns(unit, state, actionId = 0) {
       remainingRounds: 1,
       source: unit.id,
       sourceSkill: '313060175',
-    }, { maxStacks: 1, stacksToAdd: 1, round });
+    }, { maxStacks: 1, stacksToAdd: 1, round: state.round });
   }
 
   const hits = new Map();
@@ -164,24 +164,15 @@ function fireDreamThorns(unit, state, actionId = 0) {
     if (target.alive && lostHp > 0) {
       dealBonusDamage(unit, target, lostHp * lostHpCoeff, state, {
         isTrueDamage: true,
+        parentAimId: target.id,
         canCrit: false,
         actionId,
       });
     }
 
-    if (hasSkill(unit, '3103060131')) {
-      unit.buffs ??= [];
-      upsertModifier(unit.buffs, {
-        id: SIN_PLEASURE_ID,
-        statType: 'damage-bonus',
-        magnitude: 0.10,
-        dispellable: false,
-        durationType: 'permanent',
-        source: unit.id,
-        sourceSkill: '3103060131',
-      }, { maxStacks: 10, stacksToAdd: 1, round });
-    }
+    recordThorn(unit, state);
   }
+  reportTriggeredHits(state, unit, start, 6103060106);
 
   if (hasM5) {
     removeModifierById(unit.buffs, M5_ULT_CRIT_ID, unit.id);
@@ -502,7 +493,21 @@ export const RULES = [
 export const HANDLERS = {
   'h1030601-thorns': ({ unit }) => {
     registerHook(unit, PROPRIETARY_HOOKS.ACTION_END, (owner, payload, state) => {
-      if (payload?.actor?.id !== unit.id || payload?.actionType !== 'ultimate' || !unit.alive) return false;
+      if (payload?.actor?.id !== unit.id || !unit.alive) return false;
+      if (payload.actionType === 'attack' && payload.skill?.thornAttack) {
+        const hit = state.actionContext.primaryResults?.find(result => result.type === 'damage');
+        const target = state.allUnits.find(enemy => enemy.id === hit?.target);
+        const maxHp = effectiveMaxHp(unit);
+        if (target?.alive && unit.hp < maxHp) {
+          const trueDamage = (maxHp - unit.hp) * thornProfile(unit, unit.hp / maxHp).lostHpCoeff;
+          dealBonusDamage(unit, target, trueDamage, state, {
+            actionId: payload.actionId, isTrueDamage: true, parentAimId: target.id
+          });
+        }
+        recordThorn(unit, state);
+        return null;
+      }
+      if (payload.actionType !== 'ultimate') return false;
       fireDreamThorns(unit, state, payload?.actionId ?? state?.currentActionId ?? 0);
       return null;
     }, {});

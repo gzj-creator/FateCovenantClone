@@ -16,7 +16,6 @@ import {
   PROMPT,
   addLayer,
   bumpCounter,
-  columnOfLoc,
   counterKey,
   dealBonusDamage,
   dispelBuffs,
@@ -27,8 +26,6 @@ import {
   grantShield,
   hasSkill,
   healUnit,
-  isBackLoc,
-  isFrontLoc,
   layerValue,
   livingEnemies,
   livingTeam,
@@ -41,6 +38,7 @@ import {
   removeModifierById,
   upsertModifier,
 } from './hero-helpers.mjs';
+import { isAdjacentLoc } from '../target-selector.mjs';
 
 export const HERO_ID = 4040401;
 export const HERO_NAME = '千千结';
@@ -54,16 +52,6 @@ const NORMAL_ENH_CRIT_ID = 'h4040401-apocalypse-normal-crit';
 const A2_OPENING_ID = 'h4040401-a2-opening';
 const A3_STEAL_DEBUFF_ID = 'h4040401-a3-atk-steal-down';
 const A3_STEAL_BUFF_ID = 'h4040401-a3-atk-steal-up';
-
-function isAdjacentLoc(locA, locB) {
-  if (!locA || !locB || locA === locB) return false;
-  const sameRow = (isFrontLoc(locA) && isFrontLoc(locB)) || (isBackLoc(locA) && isBackLoc(locB));
-  const colA = columnOfLoc(locA);
-  const colB = columnOfLoc(locB);
-  if (sameRow && Math.abs(colA - colB) === 1) return true;
-  if (!sameRow && colA === colB) return true;
-  return false;
-}
 
 function moonlightPerLayer(unit) {
   const perLayer = [
@@ -586,23 +574,7 @@ export const HANDLERS = {
       const actionId = payload?.actionId ?? state?.currentActionId ?? 0;
 
       if (payload?.actionType === 'attack') {
-        if (proprietaryOf(unit).h4040401ApocalypseUnlocked) {
-          const hitIds = new Set(state?.actionContext?.targetIds ?? []);
-          const enemies = livingEnemies(state, unit.team);
-          const primary = enemies.find(e => hitIds.has(e.id));
-          if (primary) {
-            for (const enemy of enemies) {
-              if (hitIds.has(enemy.id) || !isAdjacentLoc(primary.loc, enemy.loc)) continue;
-              dealBonusDamage(unit, enemy, effectiveAttack(unit) * 0.80, state, {
-                actionId,
-                isTrueDamage: false,
-                canCrit: true,
-                isStatusTick: false,
-              });
-            }
-          }
-          removeModifierById(unit.buffs, NORMAL_ENH_CRIT_ID, unit.id);
-        }
+        removeModifierById(unit.buffs, NORMAL_ENH_CRIT_ID, unit.id);
         return null;
       }
 

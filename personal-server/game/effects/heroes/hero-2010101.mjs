@@ -9,6 +9,7 @@ import {
   PROPRIETARY_HOOKS,
   applyControlOrDebuff,
   dealBonusDamage,
+  reportTriggeredHits,
   effectiveAttack,
   effectiveDamageBonus,
   enemyPriorityBackRow,
@@ -36,12 +37,14 @@ function ensureAwakePursuit(unit) {
     const mult = hasSkill(unit, '4201010163') ? 0.50 : 0.30;
     const targets = enemyPriorityBackRow(state, unit.team);
     if (!targets.length) return false;
+      const start = state.events?.length;
     const actionId = payload?.actionId ?? state?.currentActionId ?? 0;
     for (const enemy of targets) {
       if (!enemy.alive) continue;
       const raw = effectiveAttack(unit) * mult * (1 + effectiveDamageBonus(unit, null, enemy, state?.allUnits));
       dealBonusDamage(unit, enemy, raw, state, { actionId, canCrit: true, isStatusTick: false });
     }
+      reportTriggeredHits(state, unit, start, 6201010108);
     return null;
   }, {});
 }

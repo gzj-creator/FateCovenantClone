@@ -322,9 +322,34 @@ export function applyControlOrDebuff(actor, target, {
   return entry;
 }
 
-/**
- * Deal direct bonus/true/conduction/DOT/follow-up damage and emit proper replay events.
- */
+// Preserve repeated targets. ActionAfter.GetHitCount uses the shorter of the
+// aim and hit lists for variable-length animations such as Dream's thorns.
+export function reportTriggeredHits(state, actor, start, abilityId, actionType = 2) {
+  if (!Number.isInteger(start) || !Number.isInteger(state?.nextActionId)) return;
+  const events = state.events;
+  const hits = events.slice(start).flatMap(event => event.kind === 'damage' ? event.harms : []);
+  if (!hits.length) return;
+  const id = state.nextActionId++;
+  const aimList = [];
+  const body = events.splice(start);
+  for (const event of body) {
+    if (event.id !== undefined) event.id = id;
+  }
+  for (const hit of hits) {
+    if (hit.parentAimId !== undefined) continue;
+    aimList.push(hit.aimId);
+    delete hit.isStatusTick;
+  }
+  // The client accepts one 106 per action. Keep the extra hit's original
+  // calculation time and play it only after the triggering action closes.
+  const stream = state.actionOpen ? (state.actionContext.followUps ??= []) : events;
+  stream.push(
+    { kind: 'passive-action-start', id, srcId: actor.id, abilityId, actionType, aimList, assistIds: [] },
+    ...body,
+    { kind: 'passive-action-end', id }
+  );
+}
+
 export function dealBonusDamage(actor, target, rawAmount, state, {
   actionId = 0,
   isTrueDamage = false,
@@ -333,6 +358,7 @@ export function dealBonusDamage(actor, target, rawAmount, state, {
   prompt = undefined,
   isConduction = false,
   isStatusTick = true,
+  parentAimId,
   grantHitEnergy = false,
 } = {}) {
   if (!target?.alive || !(rawAmount > 0)) return null;
@@ -377,6 +403,7 @@ export function dealBonusDamage(actor, target, rawAmount, state, {
       ...(applied.oldSuperHp || applied.newSuperHp ? { oldCfHp: applied.oldSuperHp, cfHp: applied.newSuperHp } : {}),
       ...(prompt !== undefined ? { prompt } : (isTrueDamage ? { prompt: PROMPT.HARM_REAL } : {})),
       ...(isConduction ? { isConduction: true } : {}),
+      ...(parentAimId === undefined ? {} : { parentAimId }),
       ...(isStatusTick ? { isStatusTick: true } : {}),
     };
     events.push({ kind: 'damage', id: actionId, harms: [harm] });

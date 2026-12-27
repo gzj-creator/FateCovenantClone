@@ -47,6 +47,7 @@ const FIGHTER_ROLE_NPC = 2;
 const FIGHTER_ROLE_CAPTAIN = 3;
 const ACTION_ABILITY_COMMON = 1;
 const ACTION_ABILITY_ACTIVE = 2;
+const ACTION_ABILITY_COUNTER = 7;
 const PROMPT_NORMAL_HARM = PROMPT.HARM_NORMAL;
 const PROMPT_HEAL = PROMPT.HEAL;
 // pb_generic.proto ids come from the shipped client ProtobufKey table; see
@@ -82,10 +83,21 @@ function unitConfig(tables, role, roleType) {
 export function actionList(codec, simulation) {
   const events = [];
   const harmBatches = new Map();
+  let openId = 0;
+  let lastId = simulation.events.reduce((max, event) => Math.max(max, Number(event.id) || 0), 0);
   function appendHarms(id, harms) {
     if (harms.length === 0) return;
+    if (!(id > 0)) id = openId;
     if (!(id > 0)) {
+      // ActionFightHarm.Parse requires an existing action even for a heal
+      // from a round hook. Zero ability selects the client's ParseOther path.
+      id = ++lastId;
+      events.push(action(codec, ACTION_ACTION_BEFORE, 'pb_fat_action_before', {
+        id, src_id: harms[0].src_id || harms[0].aim_id, ab_tid: 0,
+        aim_list: [...new Set(harms.map(harm => harm.aim_id))], type: ACTION_ABILITY_COMMON
+      }));
       events.push(action(codec, ACTION_FIGHT_HARM, 'pb_fat_harm', { id, harm_list: harms }));
+      events.push(action(codec, ACTION_ACTION_AFTER, 'pb_fat_action_after', { id }));
       return;
     }
     let batch = harmBatches.get(id);
@@ -110,13 +122,15 @@ export function actionList(codec, simulation) {
     if (event.kind === 'round-start') {
       events.push(action(codec, ACTION_ROUND_READY, 'pb_fat_round_ready', { round: event.round }));
     } else if (event.kind === 'action-start' || event.kind === 'passive-action-start') {
+      openId = event.id;
       events.push(action(codec, ACTION_ACTION_BEFORE, 'pb_fat_action_before', {
         id: event.id,
         src_id: event.srcId,
         assist_list: event.assistIds ?? [],
         aim_list: event.aimList,
-        ab_tid: event.abilityId,
-        type: event.actionType === ACTION_ABILITY_ACTIVE ? ACTION_ABILITY_ACTIVE : ACTION_ABILITY_COMMON
+        ab_tid: event.displayAbilityId ?? event.abilityId,
+        type: [ACTION_ABILITY_ACTIVE, ACTION_ABILITY_COUNTER].includes(event.actionType)
+          ? event.actionType : ACTION_ABILITY_COMMON
       }));
     } else if (event.kind === 'damage') {
       appendHarms(event.id, event.harms.map(harm => ({
@@ -220,6 +234,7 @@ export function actionList(codec, simulation) {
         }))
       }));
     } else if (event.kind === 'action-end' || event.kind === 'passive-action-end') {
+      openId = 0;
       events.push(action(codec, ACTION_ACTION_AFTER, 'pb_fat_action_after', { id: event.id }));
     } else if (event.kind === 'round-end') {
       events.push(action(codec, ACTION_ROUND_OVER, 'pb_fat_round_over', { round: event.round }));

@@ -13,6 +13,7 @@ import {
   consumeLayers,
   counterKey,
   dealBonusDamage,
+  reportTriggeredHits,
   destroyShield,
   effectiveAttack,
   effectiveMaxHp,
@@ -245,11 +246,13 @@ function executeLionPursuit(eva, state, { consumeLayer = true, actionId = 0 } = 
   }
 
   const rawAtk = effectiveAttack(eva) * baseMult * (1 + extraDmgBonus);
+  const start = state.events?.length;
   for (const target of targets) {
     if (!target.alive) continue;
     dealBonusDamage(eva, target, rawAtk, state, { actionId, canCrit: true });
     if (target.alive) applyRend(eva, target, 1, state);
   }
+  reportTriggeredHits(state, eva, start, 6304010101);
   removeModifierById(eva.buffs, LION_TEMP_BUFF_ID, eva.id);
 
   const ep = proprietaryOf(eva);

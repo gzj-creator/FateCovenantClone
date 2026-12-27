@@ -107,7 +107,7 @@ export function tianjiCostFor(skill) {
 export function proprietaryRulesFor(skills = []) {
   const active = [];
   for (const skill of skills) {
-    if (skill?.status === 'MetadataOnly') continue;
+    if (skill?.status === 'MetadataOnly' || skill?.skillSource === 'npc-ability-active') continue;
     const id = String(skill?.id);
     const matchedSpecificKinds = new Set();
     for (const rule of PROPRIETARY_SKILL_RULES) {

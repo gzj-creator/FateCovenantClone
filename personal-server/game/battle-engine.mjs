@@ -146,6 +146,7 @@ function normalizeUnit(unit, skillDatabase) {
     baseQuality: Number(unit.baseQuality ?? unit.quality ?? 0),
     lineupFetterActive: unit.lineupFetterActive === undefined ? undefined : Boolean(unit.lineupFetterActive),
     assistFetter: unit.assistFetter ?? null,
+    assistBond: unit.assistBond ?? unit.bond,
     loc: Number(unit.loc ?? unit.id),
     abilityId: Number(unit.abilityId ?? 0),
     activeAbilityId: legacyTianjiId === null ? activeAbilityId : null,
@@ -824,6 +825,8 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   state.actionContext = {
     actorId: actor.id,
     actionType: tianji ? 'tianji' : useSkill ? 'ultimate' : 'attack',
+    displayAbilityId: extraActionAnimation(abilityId, catalogSkill),
+    eventStart: events.length,
     phase: 'action',
     damage: new Map(),
     extra: isFreeExtra
@@ -857,8 +860,7 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   }, events);
   emitAutoRevives(events, actionId, allUnits);
   emitAngerSync(events, actionId, beforeEnergy, allUnits, beforeTianji);
-  syncModifierReport(events, state, actionId);
-  events.push({ kind: 'action-end', id: actionId });
+  finishAction(events, state, actionId);
   state.actionOpen = false;
   state.actionContext = null;
   state.currentAbilityId = 0;
@@ -884,21 +886,43 @@ function startAction(state, events, actor, actionId, targets, abilityId, actionT
   context.targetIds = primaryIds;
   // Wrath applies splash at ACTION_END. Its secondary aims must stay out of
   // targetIds, which the hook uses to exclude the original hit.
-  const aimList = abilityId === 6403050101 || abilityId === 6403050103
+  const expanded = abilityId === 6403050101 || abilityId === 6403050103
+    || (abilityId === 2504030113 && actor.skills.some(skill => Number(skill.id) === 4504030161));
+  const aimList = expanded
     ? [...new Set([...primaryIds, ...enemiesOf(actor, state.allUnits).map(unit => unit.id)])]
     : primaryIds;
   const ordinaryUltimate = state.artifactCombat && context.actionType === 'ultimate' && !context.ultimateCounted;
   if (ordinaryUltimate) context.ultimateCounted = true;
-  events.push({
+  // BEFORE_ACTION may already have produced a shield, heal or hit. Insert
+  // the opening packet before those events so the decoder has their owner.
+  events.splice(context.eventStart ?? events.length, 0, {
     kind: 'action-start',
     id: actionId,
     srcId: actor.id,
     assistIds,
     aimList,
     abilityId,
+    ...(context.displayAbilityId ? { displayAbilityId: context.displayAbilityId } : {}),
     actionType,
     ...(ordinaryUltimate ? { ordinaryUltimate: true } : {})
   });
+  delete context.eventStart;
+}
+
+function finishAction(events, state, actionId, endKind = 'action-end') {
+  const followUps = state.actionContext?.followUps;
+  if (followUps) {
+    events.push({ kind: endKind, id: actionId }, ...followUps.slice(0, -1));
+    syncModifierReport(events, state, followUps.at(-1).id);
+    events.push(followUps.at(-1));
+    return;
+  }
+  if (endKind === 'passive-action-end') {
+    events.push({ kind: endKind, id: actionId, synthetic: true });
+    return;
+  }
+  syncModifierReport(events, state, actionId);
+  events.push({ kind: endKind, id: actionId });
 }
 
 function executeCatalogAction(events, actor, state, preparedSkill, actionId, abilityId, actionType, assistIds) {
@@ -911,6 +935,13 @@ function executeCatalogAction(events, actor, state, preparedSkill, actionId, abi
 
 function resolveCast(actor, units, skill, ultimate, tianji = false) {
   const abilityId = (tianji ? actor.tianjiAbilityId : ultimate ? actor.activeAbilityId : actor.abilityId) || 1;
+  if (!ultimate && abilityId === 1103060101 && skill?.thornAttack) {
+    const enhanced = actor.skills.some(s => Number(s.id) === 3103060151);
+    return { catalogSkill: skill, abilityId: enhanced ? 6103060102 : 6103060101, assistIds: [] };
+  }
+  if (!ultimate && abilityId === 1404030101 && actor.proprietary.h4040301ApocalypseUnlocked) {
+    return { catalogSkill: skill, abilityId: 6404030101, assistIds: [] };
+  }
   if (!ultimate && !tianji && Number(abilityId) === 1403050101 && actor.skills.some(s => Number(s.id) === 3403050131)) {
     // Both AbilityShow rows use 1688620148 on either side. Select the
     // second variant with the same enhancement that raises splash to 35%.
@@ -919,8 +950,9 @@ function resolveCast(actor, units, skill, ultimate, tianji = false) {
   }
   if (ultimate && !tianji && actor.role === 2010201 && /^220102011[1-3]$/.test(String(skill?.id))) {
     const evan = units.find(unit => unit.alive && unit.team === actor.team && unit.role === 2010101);
-    if (evan) {
-      return { catalogSkill: superBombard(skill), abilityId: COMBINATION_ABILITY, assistIds: [evan.id] };
+    if (evan) return { catalogSkill: superBombard(skill), abilityId: COMBINATION_ABILITY, assistIds: [evan.id] };
+    if (actor.skills.some(s => Number(s.id) === 4201020162)) {
+      return { catalogSkill: superBombard(skill), abilityId: 6201020102, assistIds: [] };
     }
   }
   return { catalogSkill: skill, abilityId, assistIds: [] };
@@ -939,6 +971,15 @@ function emitAngerSync(events, actionId, beforeEnergy, allUnits, beforeTianji = 
   if (attrList.length) events.push({ kind: 'anger-sync', id: actionId, attrList });
 }
 
+function extraActionAnimation(abilityId, skill) {
+  // Keep the logical skill for hooks and costs. These rows select the special
+  // timeline, CalamusChaseAudioStep and the horn follow-up respectively.
+  if (abilityId === 2404010123) return 6404010116;
+  if (skill?.killFollowUp && [2202060112, 2202060113].includes(abilityId)) return 6202060104;
+  if (skill?.h2020401HornFollowUp) return 6202040101;
+  return null;
+}
+
 function executeTurn(events, actor, allUnits, state) {
   let actionId = state.nextActionId++;
   const behavior = behaviorFor(actor);
@@ -954,7 +995,7 @@ function executeTurn(events, actor, allUnits, state) {
   state.currentActionId = actionId;
   state.actionOpen = true;
   state.currentAbilityId = abilityId;
-  state.actionContext = { actorId: actor.id, actionType: actionKind, phase: 'before', damage: new Map() };
+  state.actionContext = { actorId: actor.id, actionType: actionKind, phase: 'before', damage: new Map(), eventStart: events.length };
   runProprietary(state, PROPRIETARY_HOOKS.ACTION_START, {
     actor, actionId, useSkill, actionType: state.actionContext.actionType
   }, events);
@@ -1042,8 +1083,7 @@ function executeTurn(events, actor, allUnits, state) {
   }, events);
   emitAutoRevives(events, actionId, allUnits);
   emitAngerSync(events, actionId, beforeEnergy, allUnits, beforeTianji);
-  syncModifierReport(events, state, actionId);
-  events.push({ kind: 'action-end', id: actionId });
+  finishAction(events, state, actionId);
   state.actionOpen = false;
   state.actionContext = null;
   state.currentAbilityId = 0;
@@ -1108,7 +1148,7 @@ function executeOpeningPairs(events, state) {
       appendEffectResults(events, id, results, actor, state);
       emitAutoRevives(events, id, state.allUnits);
       emitAngerSync(events, id, beforeEnergy, state.allUnits, beforeTianji);
-      events.push({ kind: 'passive-action-end', id, synthetic: true });
+      finishAction(events, state, id, 'passive-action-end');
       state.actionOpen = false;
       state.actionContext = null;
       state.currentActionId = 0;
@@ -1148,8 +1188,7 @@ function executeArtifactAction(events, state, side, slot, commit) {
   appendEffectResults(events, actionId, results, actor, state);
   emitAutoRevives(events, actionId, state.allUnits);
   emitAngerSync(events, actionId, beforeEnergy, state.allUnits, beforeTianji);
-  syncModifierReport(events, state, actionId);
-  events.push({ kind: 'action-end', id: actionId });
+  finishAction(events, state, actionId);
   state.actionOpen = false;
   state.actionContext = null;
   state.currentAbilityId = 0;

@@ -61,6 +61,20 @@ export function selectNormalAttackTargets(actor, allUnits) {
   return opposite ? [opposite] : row.slice(0, 1);
 }
 
+export function isAdjacentLoc(first, second) {
+  if (!first || !second) return false;
+  const distance = Math.abs(first - second);
+  return distance === 3 || (distance === 1 && (first <= 3) === (second <= 3));
+}
+
+export function selectAdjacentAttackTargets(actor, allUnits) {
+  const [anchor] = selectNormalAttackTargets(actor, allUnits);
+  if (!anchor) return [];
+  const neighbors = allUnits.filter(unit => unit.alive && unit.team !== actor.team
+    && isAdjacentLoc(anchor.loc, unit.loc)).sort(byFormation);
+  return [anchor, ...filterAreaStealth(neighbors, allUnits)];
+}
+
 export class TargetSelector {
   constructor(state = {}) {
     this.state = state;

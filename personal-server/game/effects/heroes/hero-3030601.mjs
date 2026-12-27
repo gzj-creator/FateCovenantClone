@@ -187,13 +187,15 @@ function scanBurnRemovalEvents(owner, state) {
   if (startIdx >= events.length) return;
 
   const units = new Map((state?.allUnits ?? []).map(u => [u.id, u]));
+  // The removal may have been observed in an already closed tick window.
+  const actionId = state.actionOpen ? state.currentActionId : 0;
   for (let i = startIdx; i < events.length; i++) {
     const ev = events[i];
     if (!ev) continue;
     if (ev.type === 'status-expire' && ev.statusType === 'burn') {
       const target = units.get(ev.target);
       const layers = Math.max(1, Math.floor(Number(ev.stacks) || 1));
-      handleBurnRemoved(owner, target, layers, 'expire', state, ev.id ?? 0);
+      handleBurnRemoved(owner, target, layers, 'expire', state, actionId);
     } else if (ev.type === 'dispel') {
       const details = Array.isArray(ev.removedDetail) && ev.removedDetail.length
         ? ev.removedDetail
@@ -204,7 +206,7 @@ function scanBurnRemovalEvents(owner, state) {
       }
       if (removedBurn > 0) {
         const target = units.get(ev.target);
-        handleBurnRemoved(owner, target, removedBurn, 'dispel', state, ev.id ?? 0);
+        handleBurnRemoved(owner, target, removedBurn, 'dispel', state, actionId);
       }
     }
   }

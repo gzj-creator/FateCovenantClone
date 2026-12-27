@@ -1550,8 +1550,8 @@ test('Calamus follows actual finisher kills with 150% hits, capped unless the or
         .filter(attr => Number(attr.aim_id) === 101 && Number(attr.attr_type) === 67)
         .map(attr => [packet.id, Number(attr.attr_val ?? 0)]));
       assert.deepEqual(spent, [[casts[0].id, 0]]);
-      return casts.map(action => {
-        assert.equal(Number(action.ab_tid), id);
+      return casts.map((action, index) => {
+        assert.equal(Number(action.ab_tid), index === 0 ? id : 6202060104);
         assert.ok(finished.some(packet => packet.id === action.id));
         const hits = damage.filter(packet => packet.id === action.id).flatMap(packet => packet.harm_list);
         assert.deepEqual(hits.map(hit => hit.aim_id), action.aim_list);

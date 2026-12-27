@@ -8,6 +8,7 @@
 import {
   PROPRIETARY_HOOKS,
   dealBonusDamage,
+  reportTriggeredHits,
   effectiveAttack,
   effectiveDamageBonus,
   effectiveMaxHp,
@@ -108,6 +109,7 @@ function ensureZhuishaHooks(unit) {
     syncZhuishaBuffs(unit, state);
 
     const actionId = payload?.actionId ?? state?.currentActionId ?? 0;
+    const start = state.events?.length;
     const atkRatio = hasSkill(unit, '4203050162') ? 0.90 : 0.60;
     const rawAttackDmg = effectiveAttack(unit) * atkRatio * (1 + effectiveDamageBonus(unit));
     dealBonusDamage(unit, target, rawAttackDmg, state, {
@@ -120,11 +122,13 @@ function ensureZhuishaHooks(unit) {
       const hpBonusDmg = Math.min(effectiveMaxHp(target) * 0.10, effectiveMaxHp(unit) * 0.15);
       dealBonusDamage(unit, target, hpBonusDmg, state, {
         actionId,
+        parentAimId: target.id,
         isTrueDamage: false,
         ignoreDefense: 1,
         canCrit: false,
       });
     }
+    reportTriggeredHits(state, unit, start, 6203050101);
     return null;
   }, {});
 
