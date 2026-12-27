@@ -7,6 +7,10 @@ import { reportBattle } from './mission-fight-service.mjs';
 
 export const WORLD_BOSS_REPORT_TYPE = 96;
 const STM_TYPE_SYNC = 1;
+// World Boss is a damage-challenge encounter: keep the battle defender HP
+// large enough that players fight the full encounter instead of killing the
+// static NpcAttr (94,485 HP) in round 1.
+export const DEFAULT_WORLD_BOSS_BATTLE_HP = 100000000000000;
 
 export function parseWorldBossFightRequest(tables, fightTables, request) {
   const outerFightTid = Number(request?.fight_tid ?? 0);
@@ -25,28 +29,39 @@ export function parseWorldBossFightRequest(tables, fightTables, request) {
   return { fightTid: outerFightTid, fight, boss };
 }
 
-function sumSimulationDamage(simulation) {
+export function sumSimulationDamage(simulation) {
+  const defenderIds = new Set((simulation?.defenders ?? []).map(unit => Number(unit.id)));
   let total = 0;
   for (const event of simulation?.events ?? []) {
     if (!event || typeof event !== 'object') continue;
+    if (event.kind === 'damage' && Array.isArray(event.harms)) {
+      for (const harm of event.harms) {
+        if (!harm || harm.dodged) continue;
+        const aimId = Number(harm.aimId ?? harm.targetId ?? harm.target?.id ?? 0);
+        if (defenderIds.size ? !defenderIds.has(aimId) : aimId < 200) continue;
+        const amount = Number(harm.value ?? harm.damage ?? harm.harm ?? 0);
+        if (Number.isFinite(amount) && amount > 0) total += Math.floor(amount);
+      }
+      continue;
+    }
     const targetId = Number(event.targetId ?? event.target?.id ?? 0);
-    if (targetId < 200) continue;
+    if (defenderIds.size ? !defenderIds.has(targetId) : targetId < 200) continue;
     const amount = Number(event.damage ?? event.value ?? event.harm ?? 0);
     if (Number.isFinite(amount) && amount > 0) total += Math.floor(amount);
   }
-  if (total > 0) return total;
   let hpLost = 0;
   for (const def of simulation?.defenders ?? []) {
     const lost = Math.max(0, Number(def.maxHp ?? def.max_hp ?? 0) - Number(def.hp ?? 0));
     hpLost += Math.floor(lost);
   }
-  return Math.max(1, hpLost);
+  return Math.max(1, total, hpLost);
 }
 
 export function createWorldBossBattle({
   store,
   codec,
   worldBoss,
+  rankService = null,
   tables = readWorldBossTables(),
   fightTables = readWorldBossFightTables(),
   missionTables = readMissionTables(),
@@ -89,13 +104,15 @@ export function createWorldBossBattle({
     let attackerCount = 0;
     let defenderCount = 0;
 
+    const defenderTotalHp = Math.max(DEFAULT_WORLD_BOSS_BATTLE_HP, Number(target.boss.base_hp ?? 0));
     for (let i = 0; i < waveCount; i++) {
       const waveFight = { ...target.fight, def_team: [defTeams[i]] };
       const encounter = {
         mission: { fight: target.fightTid },
         fight: waveFight,
         fightTables,
-        tables: missionTables
+        tables: missionTables,
+        defenderTotalHp
       };
       const waveRequest = reqLineups[i]
         ? { ...request, lineup_list: [reqLineups[i]] }
@@ -131,6 +148,7 @@ export function createWorldBossBattle({
 
     if (syncSettlement) {
       const settled = worldBoss.recordFight({ boss: target.boss, damage: totalDamage });
+      try { rankService?.synchronize?.(); } catch {}
       const stm = {
         result: 1,
         stm_data: settled.data,
@@ -210,6 +228,7 @@ export function createWorldBossBattle({
     }
     if (pending.committed) return lastSettlement;
     const settled = worldBoss.recordFight({ boss: pending.boss, damage: pending.damage });
+    try { rankService?.synchronize?.(); } catch {}
     const stm = {
       result: 1,
       stm_data: settled.data,

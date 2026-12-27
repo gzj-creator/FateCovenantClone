@@ -767,7 +767,7 @@ export function createRankService({
           if (val > wbDamage) wbDamage = val;
         }
       }
-      if (wbDamage === 0n && db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_boss_state'").get()) {
+      if (db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_boss_state'").get()) {
         const row = db.prepare('SELECT state_json FROM world_boss_state WHERE role_id=?').get(model.state.roleId);
         if (row?.state_json) {
           const parsed = JSON.parse(row.state_json);
@@ -776,6 +776,7 @@ export function createRankService({
         }
       }
       if (wbDamage > 0n) {
+        if (tables?.configs?.has?.(RANK_IDS.WORLD_BOSS_LOCAL)) scores.set(RANK_IDS.WORLD_BOSS_LOCAL, wbDamage);
         if (tables?.configs?.has?.(RANK_IDS.WORLD_BOSS)) scores.set(RANK_IDS.WORLD_BOSS, wbDamage);
         if (tables?.configs?.has?.(RANK_IDS.CROSS_WORLD_BOSS)) scores.set(RANK_IDS.CROSS_WORLD_BOSS, wbDamage);
       }

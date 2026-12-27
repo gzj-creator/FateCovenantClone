@@ -2142,7 +2142,7 @@ export function createLocalGame({
       pitLordBattle: createPitLordBattle({ store, codec, pitLord, logger: log, now: clock }),
       soulTrialBattle: createSoulTrialBattle({ store, codec, soulTrial, logger: log, now: clock }),
       dreamTrialBattle: createDreamTrialBattle({ store, codec, rankService: ranks, gameTables: tables, logger: log, now: clock }),
-      worldBossBattle: createWorldBossBattle({ store, codec, worldBoss, logger: log, now: clock }),
+      worldBossBattle: createWorldBossBattle({ store, codec, worldBoss, rankService: ranks, logger: log, now: clock }),
       swapArenaBattle: createSwapArenaBattle({ store, codec, swapArena, ranks, logger: log, now: clock }),
       // BATTLE-REPORT: every committed journey win becomes the pass record that
       // ReportCmd 211 lists. pass_tid is the FightTable row the battle reported

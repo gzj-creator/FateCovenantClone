@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { createGameCodec, decodeEtf, encodeEtf, rawBinary } from '../protocol/game-codec.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 import { createWorldBossService, WORLD_BOSS_LOGIN_MODULE_ID } from '../game/world-boss-service.mjs';
-import { createWorldBossBattle, parseWorldBossFightRequest, WORLD_BOSS_REPORT_TYPE } from '../game/world-boss-battle.mjs';
+import { createWorldBossBattle, DEFAULT_WORLD_BOSS_BATTLE_HP, parseWorldBossFightRequest, sumSimulationDamage, WORLD_BOSS_REPORT_TYPE } from '../game/world-boss-battle.mjs';
 import { createMissionFightService } from '../game/mission-fight-service.mjs';
 import { readWorldBossTables } from '../config/world-boss-tables.mjs';
 import { readWorldBossFightTables } from '../config/world-boss-fight-tables.mjs';
@@ -67,6 +67,11 @@ test('WorldBoss 201/207 battle handles fight_tid=9300027, grants alive_award onc
   assert.equal(Number(fightRsp.report.type), WORLD_BOSS_REPORT_TYPE);
   assert.ok(fightRsp.report.battle_list.length >= 1);
   assert.ok(fightRsp.report.battle_list[0].action_list.length > 0);
+  // Defender must use large boss battle HP (not static NpcAttr 94,485)
+  const bossDefenders = fightRsp.report.battle_list[0].fighter_list.filter(f => Number(f.team) === 2);
+  assert.equal(bossDefenders.length, 1);
+  assert.ok(BigInt(bossDefenders[0].max_hp) >= BigInt(DEFAULT_WORLD_BOSS_BATTLE_HP), `expected boss max_hp >= ${DEFAULT_WORLD_BOSS_BATTLE_HP}, got ${bossDefenders[0].max_hp}`);
+  assert.ok(BigInt(bossDefenders[0].final_hp) > 0n, 'boss should survive single challenge instead of dying at 94,485 HP');
 
   const settleReq = codec.pack('pb_fight_settlement_request', { fight_type: WORLD_BOSS_REPORT_TYPE });
   const settleRes = await fight.execute(207, settleReq);
@@ -203,6 +208,17 @@ test('Temporary TCP handshake verifies 83104/83102/83101 red envelope and 201/20
   const wbAtkBack = codec.unpack('pb_world_boss_atk_back', Buffer.from(codec.unpack('pb_fight_settlement_response', Buffer.from(wbSettle.data, 'base64')).stm.stm_data, 'base64'));
   assert.equal(wbAtkBack.is_effect_atk, true);
   assert.equal(Number(wbAtkBack.atk_count.count), 1);
+
+  // Query single-server WorldBoss rank 92 (and cross ranks 187/188) immediately via 2000
+  for (const rankId of [92, 187, 188]) {
+    const rankRsp = await s1.rpc(2000, await encodeEtf([rankId]));
+    assert.equal(rankRsp.err, undefined, `rank ${rankId} must succeed`);
+    const board = codec.unpack('rank_to_client', Buffer.from(rankRsp.data, 'base64'));
+    assert.equal(Number(board.rank_id), rankId);
+    assert.equal(Number(board.self_rank), 1, `player must appear on world boss rank ${rankId}`);
+    assert.equal(String(board.self_value), String(wbAtkBack.max_damage));
+    assert.equal(board.rank_list.length, 1);
+  }
   s1.socket.destroy();
 
   // Relogin verifies persistence of both module 24037 (active envelope) and module 164 (atk_count=1)
@@ -236,4 +252,17 @@ test('Temporary TCP handshake verifies 83104/83102/83101 red envelope and 201/20
     const inner = codec.unpack(schema, Buffer.from(back.func_to_client ?? '', 'base64'));
     assert.ok(inner);
   }
+});
+
+test('sumSimulationDamage sums battle-engine kind=damage harms against defenders and ignores dodged/attacker hits', () => {
+  const sim = {
+    defenders: [{ id: 201, maxHp: 94485, hp: 0 }],
+    events: [
+      { kind: 'damage', id: 1, harms: [{ aimId: 201, srcId: 101, value: 120000, oldHp: 94485, hp: 0 }] },
+      { kind: 'damage', id: 2, harms: [{ aimId: 201, srcId: 102, value: 85000, oldHp: 0, hp: 0 }] },
+      { kind: 'damage', id: 3, harms: [{ aimId: 201, srcId: 103, value: 50000, dodged: true }] },
+      { kind: 'damage', id: 4, harms: [{ aimId: 101, srcId: 201, value: 30000, oldHp: 50000, hp: 20000 }] }
+    ]
+  };
+  assert.equal(sumSimulationDamage(sim), 205000);
 });
