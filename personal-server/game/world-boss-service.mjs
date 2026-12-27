@@ -273,8 +273,9 @@ export function createWorldBossService({
       ? String(state.historyMaxDamage ?? '0')
       : maxDamage;
     const sameAtkDay = Number(state.atkDay ?? 0) === Number(currentDay);
+    const flushTime = sameAtkDay ? Math.max(0, Math.floor(Number(state.atkTime ?? 0) || 0)) : 0;
     return {
-      atk_count: { count: sameAtkDay ? Number(state.atkCount ?? 0) : 0, time: String(state.atkTime ?? '0') },
+      atk_count: { count: sameAtkDay ? Number(state.atkCount ?? 0) : 0, flush_time: flushTime },
       receive_boss_tid: Number(state.receiveBossTid ?? 0),
       attach_skill: '0',
       max_damage: maxDamage,
@@ -491,7 +492,7 @@ export function createWorldBossService({
       return {
         max_damage: nextMax.toString(),
         rank: idx >= 0 ? idx + 1 : 1,
-        atk_count: { count: isEffectAtk ? curAtk + 1 : curAtk, time: String(nowSec) },
+        atk_count: { count: isEffectAtk ? curAtk + 1 : curAtk, flush_time: nowSec },
         res: { changes: [], is_overflow: false },
         is_effect_atk: isEffectAtk,
         history_max_damage: nextHist.toString()
@@ -563,7 +564,7 @@ export function createWorldBossService({
       const payload = {
         max_damage: nextMax.toString(),
         rank,
-        atk_count: { count: curAtk, time: String(nowSec) },
+        atk_count: { count: curAtk, flush_time: nowSec },
         res: { changes, is_overflow: false },
         is_effect_atk: isEffectAtk,
         history_max_damage: nextHist.toString()

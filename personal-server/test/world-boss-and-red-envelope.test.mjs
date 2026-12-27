@@ -79,6 +79,7 @@ test('WorldBoss 201/207 battle handles fight_tid=9300027, grants alive_award onc
   const atkBack = codec.unpack('pb_world_boss_atk_back', Buffer.from(stmRsp.stm.stm_data, 'base64'));
   assert.equal(atkBack.is_effect_atk, true);
   assert.equal(Number(atkBack.atk_count.count), 1);
+  assert.ok(Number(atkBack.atk_count.flush_time) > 0, 'pb_count_flush must set flush_time (not dropped time field)');
   assert.ok(BigInt(atkBack.max_damage) > 0n);
   assert.ok(atkBack.res.changes.length >= 1);
 
@@ -232,6 +233,8 @@ test('Temporary TCP handshake verifies 83104/83102/83101 red envelope and 201/20
   assert.ok(Array.isArray(reloginWBList) && reloginWBList.length === 2, 'relogin module 164 must be a 2-slot ETF list');
   const reloginWBPerson = codec.unpack('pb_world_boss_person', Buffer.from(reloginWBList[1].value));
   assert.ok(BigInt(reloginWBPerson.max_damage) > 0n);
+  assert.equal(Number(reloginWBPerson.atk_count?.count ?? 0), 1);
+  assert.ok(Number(reloginWBPerson.atk_count?.flush_time ?? 0) > 0, 'relogin module 164 atk_count.flush_time must be non-zero');
 
   // 78202 preview & 78201 gather hook rewards (type=10 PeakTower)
   const hookPreview = await s2.rpc(78202, codec.pack('pb_hook_gather_or_preview_req', { type_list: ['10'] }));
