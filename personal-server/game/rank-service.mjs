@@ -359,10 +359,18 @@ function recruitSprintScore(model, db, codec, gameTables) {
   return score;
 }
 
+function hasParticipated(row) {
+  if (!row) return false;
+  if (row.fight_times === undefined && row.win_times === undefined && row.last_join_season === undefined) return true;
+  return Number(row.fight_times ?? 0) > 0 || Number(row.win_times ?? 0) > 0 || Number(row.last_join_season ?? 0) > 0;
+}
+
 function hunterArenaScore(db, roleId) {
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hunter_arena_state'").get()) return 0;
-    return Number(db.prepare('SELECT score FROM hunter_arena_state WHERE role_id=?').get(roleId)?.score ?? 0);
+    const row = db.prepare('SELECT * FROM hunter_arena_state WHERE role_id=?').get(roleId);
+    if (!hasParticipated(row)) return 0;
+    return Number(row.score ?? 0);
   } catch {
     return 0;
   }
@@ -371,7 +379,9 @@ function hunterArenaScore(db, roleId) {
 function tournamentScore(db, roleId) {
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tournament_role'").get()) return 0;
-    return Number(db.prepare('SELECT score FROM tournament_role WHERE role_id=?').get(roleId)?.score ?? 0);
+    const row = db.prepare('SELECT * FROM tournament_role WHERE role_id=?').get(roleId);
+    if (!hasParticipated(row)) return 0;
+    return Number(row.score ?? 0);
   } catch {
     return 0;
   }
@@ -770,17 +780,11 @@ export function createRankService({
         if (tables?.configs?.has?.(RANK_IDS.CROSS_WORLD_BOSS)) scores.set(RANK_IDS.CROSS_WORLD_BOSS, wbDamage);
       }
     } catch {}
-    try {
-      if (db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hunter_arena_state'").get()) {
-        const row = db.prepare('SELECT score FROM hunter_arena_state WHERE role_id=?').get(model.state.roleId);
-        const hunterScore = Number(row?.score ?? 0);
-        if (Number.isSafeInteger(hunterScore) && hunterScore > 0) {
-          for (const rankId of [RANK_IDS.HUNTER_ARENA_LOCAL, RANK_IDS.HUNTER_ARENA_CROSS, RANK_IDS.HUNTER_ARENA_DOUBLE_CROSS]) {
-            if (tables?.configs?.has?.(rankId)) scores.set(rankId, BigInt(hunterScore));
-          }
-        }
+    if (Number.isSafeInteger(hunterScore) && hunterScore > 0) {
+      for (const rankId of [RANK_IDS.HUNTER_ARENA_LOCAL, RANK_IDS.HUNTER_ARENA_CROSS, RANK_IDS.HUNTER_ARENA_DOUBLE_CROSS]) {
+        if (tables?.configs?.has?.(rankId)) scores.set(rankId, BigInt(hunterScore));
       }
-    } catch {}
+    }
     const heroDev = heroDevScore(model);
     if (heroDev > 0 && tables?.configs?.has?.(RANK_IDS.HERO_DEV)) scores.set(RANK_IDS.HERO_DEV, BigInt(heroDev));
     collectCampHeroPowers(model, heroTables, attributeTables, globalAttrsForModel, tables, scores);
@@ -894,15 +898,23 @@ export function createRankService({
     return true;
   }
 
+  const TOURNAMENT_MIRROR_RANK_IDS = Object.freeze([95, 101, 178, 194]);
+
   function synchronizeInTransaction(model, db) {
     const scopeKey = `server:${Number(model.state.serverId ?? 1)}`;
     const extra = playerExtra(model);
+    const scores = authoritativeScores(model, db);
     let changed = 0;
-    for (const [rankId, value] of authoritativeScores(model, db)) {
+    for (const [rankId, value] of scores) {
       if (writeEntry(db, {
         rankId, participantId: model.state.roleId, value, extra,
         serverId: model.state.serverId ?? 1, scopeKey, reason: 'authoritative-state-sync'
       })) changed += 1;
+    }
+    const del = db.prepare('DELETE FROM rank_entries WHERE rank_id=? AND scope_key=? AND period_key=? AND participant_id=?');
+    for (const rankId of TOURNAMENT_MIRROR_RANK_IDS) {
+      if (scores.has(rankId)) continue;
+      if (del.run(rankId, scopeKey, DEFAULT_PERIOD, String(model.state.roleId)).changes > 0) changed += 1;
     }
     return changed;
   }
