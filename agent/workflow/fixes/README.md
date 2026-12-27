@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [SA2 抢占天梯挑战跨度固定 20/格与初始 5000 名提前领首达奖](swap-arena-gradient-and-award-20261227.md) `swap-arena-service.mjs` 按 `SwapArenaTable.Match` 13 档排名区间实现梯度对手跨度（`swapArenaTierStep`，5000 名可跨 1200 名、`4032` 支持区间内刷新），并将未胜角色初始 `historyRank` 设为 `initRank + 1`（`5001`）、`4038` 严禁以初始 `rank=5000` 放行 `FirstRankAward[1]`。
 - [PT6 试炼之塔首通仍显示“虚位以待”](peak-tower-first-clear-pass-record-20261227.md) `battle-record-service.mjs` 对 `pass_tid=3` 补齐 `pass_type: 1/2/3` 与真实 `show_info.power`/`level`/`pass_time`（支持 `battle_pass_records` 与存量 `peak_tower_state`），`gateway.mjs` 接入 `peakTowerBattle.onWin` 落库。
 - [WB3 魔王讨伐战一回合退出、历史伤害 94485、排行无法上榜与伤害宝箱漏发](world-boss-hp-damage-rank92-20261227.md) `world-boss-battle.mjs` 传入大血量 `defenderTotalHp`（`>= 1e14`）并修复 `sumSimulationDamage` 读取 `event.harms`，`rank-tables`/`rank-service` 补齐单服魔王讨伐榜 `rank_id=92` 并取 `max(world_boss_daily, maxDamage)`，`world-boss-service.mjs` 有效攻击补发 `WorldBossTable.Damage` 伤害宝箱（`1621200/1521200/1511200`）并按 `schedule.day` 每日重置 `atk_count`。
 - [BOT3 / BOT4 / BOT5 人机全阶段最优资源最大化与战力全链补全](bot-progression-bread-boss-breakthrough-20261227.md) 修复 `638` 裸整数传参与商店 `207` `cell_index: 0` 解析，补齐商店 `207` 面包优先购、突破材料定向扫荡、恶龙悬赏、神秘商店、魔王讨伐战、深渊首领、巅峰对决、竞技场大赛、挂机收菜、全免费活动，以及 `bot-develop.mjs`（英雄图鉴/羁绊/5星觉醒、装备锻造强化、圣器全链、精灵）与零跳过策略。

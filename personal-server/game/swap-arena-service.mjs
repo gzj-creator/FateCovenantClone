@@ -40,6 +40,38 @@ const CODE_INSUFFICIENT = 301;
 
 const CLAIM_RANK_AWARD = 'swap_arena_rank_award';
 
+// Tiered opponent step per slot (4 challengable slots above selfRank -> max span = 4 * step),
+// keyed by the 13 rank brackets in SwapArenaTable.Match (`rank_rang`).
+// Server-only match-span columns are stripped from the shipped client table, so each bucket's
+// step scales with its bracket width for a smooth ~15-fight climb from init_rank (5000) to 1.
+const MATCH_TIER_STEP_BY_TID = new Map([
+  [1, 1],    // [1, 4]
+  [2, 1],    // [5, 10]
+  [3, 2],    // [11, 21]
+  [4, 5],    // [22, 50]
+  [5, 10],   // [51, 100]
+  [6, 20],   // [101, 200]
+  [7, 40],   // [201, 499]
+  [8, 75],   // [500, 999]
+  [9, 100],  // [1000, 1499]
+  [10, 125], // [1500, 1999]
+  [11, 200], // [2000, 2999]
+  [12, 250], // [3000, 3999]
+  [13, 300]  // [4000, 99999]
+]);
+
+export function swapArenaTierStep(tables, selfRank) {
+  const rank = Math.max(1, Number(selfRank) || 1);
+  const bucket = swapArenaMatchBucket(tables, rank);
+  if (bucket) {
+    const mapped = MATCH_TIER_STEP_BY_TID.get(Number(bucket.tid));
+    if (mapped) return mapped;
+    const [from, to] = arenaRange(bucket.rank_rang, 'Swap arena match');
+    return Math.max(1, Math.floor((to - from + 1) / 4));
+  }
+  return rank >= 4000 ? 300 : Math.max(1, Math.floor(rank / 20));
+}
+
 function fail(code, message) { throw new GameError(code, message); }
 
 function integer(value, min, max, message) {
@@ -127,7 +159,9 @@ export function createSwapArenaService({
     return {
       roleId,
       rank: initRank,
-      historyRank: initRank,
+      // Start historyRank at initRank + 1 (5001) so FirstRankAward[1] (rank <= 5000)
+      // is NOT claimable before the player wins a match and enters the top 5000.
+      historyRank: initRank + 1,
       lastRank: 0,
       fightTimes: 0,
       buyFightTimes: 0,
@@ -154,9 +188,15 @@ export function createSwapArenaService({
     try { matchList = JSON.parse(row.match_list || '[]'); } catch { matchList = []; }
     let rankAward = Buffer.alloc(0);
     try { rankAward = row.rank_award ? Buffer.from(row.rank_award, 'hex') : Buffer.alloc(0); } catch { rankAward = Buffer.alloc(0); }
+    const parsedRank = Number(row.rank ?? initRank);
+    const parsedWinTimes = Number(row.win_times ?? 0);
+    let parsedHistoryRank = Number(row.history_rank ?? (initRank + 1));
+    if (parsedWinTimes === 0 && parsedRank >= initRank && parsedHistoryRank === initRank) {
+      parsedHistoryRank = initRank + 1;
+    }
     Object.assign(state, {
-      rank: Number(row.rank ?? initRank),
-      historyRank: Number(row.history_rank ?? initRank),
+      rank: parsedRank,
+      historyRank: parsedHistoryRank,
       lastRank: Number(row.last_rank ?? 0),
       fightTimes: Number(row.fight_times ?? 0),
       buyFightTimes: Number(row.buy_fight_times ?? 0),
@@ -169,7 +209,7 @@ export function createSwapArenaService({
       showRankChangeRed: Number(row.show_rank_change_red ?? 0) === 1,
       rankAward,
       crossStage: Number(row.cross_stage ?? 0),
-      winTimes: Number(row.win_times ?? 0),
+      winTimes: parsedWinTimes,
       defendTimes: Number(row.defend_times ?? 0),
       reportReadTime: Number(row.report_read_time ?? 0)
     });
@@ -229,7 +269,7 @@ export function createSwapArenaService({
   // `_trPlayer.Length - BOTTOM_PLAYERS + 1` (index 11), and SwapArenaMgr P83
   // (SetPlayerData) updates selfRank only when it finds `entry.role_id ==
   // RoleMgr.GetRoleId()` inside match_list.
-  function buildOpponents(state) {
+  function buildOpponents(state, { randomize = false } = {}) {
     const TOP_COUNT = 10;
     const BOTTOM_COUNT = 5;
     const selfRank = Math.max(1, Number(state.rank ?? initRank));
@@ -244,13 +284,21 @@ export function createSwapArenaService({
     if (selfRank <= TOP_COUNT + BOTTOM_COUNT) {
       for (let r = TOP_COUNT + 1; r <= TOP_COUNT + BOTTOM_COUNT; r += 1) pushRank(r);
     } else {
-      // Pick 4 challengable opponents strictly between TOP_COUNT and selfRank,
-      // then append selfRank at index 15 so SwapArenaForm renders 10 top + 5 bottom.
-      const span = selfRank - TOP_COUNT - 1;
-      const step = Math.max(1, Math.min(20, Math.floor(span / 4)));
+      // Pick 4 challengable opponents strictly between TOP_COUNT and selfRank using
+      // the rank-tiered step from SwapArenaTable.Match, then append selfRank at
+      // index 15 so SwapArenaForm renders 10 top + 5 bottom.
+      const available = selfRank - TOP_COUNT - 1;
+      const tierStep = swapArenaTierStep(tables, selfRank);
+      const step = Math.max(1, Math.min(tierStep, Math.floor(available / 4)));
       const challengers = [];
       for (let i = 4; i >= 1; i -= 1) {
-        const candidate = Math.max(TOP_COUNT + 1, selfRank - i * step);
+        const low = Math.max(TOP_COUNT + 1, selfRank - i * step);
+        const high = Math.max(low, Math.min(selfRank - i, selfRank - (i - 1) * step - 1));
+        let candidate = low;
+        if (randomize && high > low) {
+          const span = i === 4 ? Math.max(1, Math.floor((high - low) * 0.4)) : (high - low);
+          candidate = low + Math.floor(Math.random() * (span + 1));
+        }
         if (candidate < selfRank && !seen.has(candidate)) {
           seen.add(candidate);
           challengers.push(candidate);
@@ -288,8 +336,8 @@ export function createSwapArenaService({
     }));
   }
 
-  function refreshOpponents(state, nowMs) {
-    const opponents = buildOpponents(state);
+  function refreshOpponents(state, nowMs, { randomize = false } = {}) {
+    const opponents = buildOpponents(state, { randomize });
     state.matchList = opponents.map((entry) => Number(entry.rank));
     state.initMatch = true;
     state.refreshTime = isoSeconds(nowMs);
@@ -408,7 +456,7 @@ export function createSwapArenaService({
       if (Number.isFinite(lastRefresh) && lastRefresh > 0 && Math.floor(nowMs / 1000) - Math.floor(lastRefresh / 1000) < refreshCd) {
         fail(CODE_LIMIT, 'Swap arena refresh is cooling down');
       }
-      const opponents = refreshOpponents(state, nowMs);
+      const opponents = refreshOpponents(state, nowMs, { randomize: true });
       state.refreshMatchTimes += 1;
       writeState(db, state, nowMs);
       log({ event: 'swap_arena_match_refreshed', rank: state.rank, times: state.refreshMatchTimes });
@@ -529,7 +577,7 @@ export function createSwapArenaService({
         if (Number(row.cross_stage) !== state.crossStage) fail(CODE_STATE, 'Swap arena rank award belongs to another cross stage');
         const targetRank = Number(row.rank ?? 0);
         if (!Number.isSafeInteger(targetRank) || targetRank <= 0) fail(CODE_STATE, 'Swap arena rank award configuration is invalid');
-        if (state.historyRank > targetRank && state.rank > targetRank) fail(CODE_STATE, 'Swap arena rank award was not reached');
+        if (state.historyRank <= 0 || state.historyRank > targetRank) fail(CODE_STATE, 'Swap arena rank award was not reached');
         if (hasBit(bits, tid) || claimed(db, state.roleId, CLAIM_RANK_AWARD, String(tid))) {
           fail(CODE_LIMIT, 'Swap arena rank award was already received');
         }
@@ -611,7 +659,7 @@ export function createSwapArenaService({
           state.lastRank = state.rank;
           state.rank = target;
           state.showRankChangeRed = true;
-          if (target < state.historyRank) state.historyRank = target;
+          if (state.historyRank <= 0 || target < state.historyRank) state.historyRank = target;
           refreshOpponents(state, nowMs);
         }
         state.winTimes += 1;

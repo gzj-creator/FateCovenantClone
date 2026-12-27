@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createGameCodec } from '../protocol/game-codec.mjs';
+import { createGameStore } from '../storage/game-store.mjs';
+import { createSeed } from './helpers/game-fixture.mjs';
+import { readSwapArenaTables } from '../config/arena-tables.mjs';
+import { createSwapArenaService, swapArenaTierStep } from '../game/swap-arena-service.mjs';
+
+const codec = createGameCodec();
+const tables = readSwapArenaTables();
+const OPENED_AT = 1792789200;
+const NOW_MS = (OPENED_AT + 3600) * 1000;
+
+function makeEnv(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swap-arena-grad-'));
+  const dbPath = path.join(dir, 'game.sqlite');
+  let clock = NOW_MS;
+  const store = createGameStore({ databasePath: dbPath, seed: () => createSeed(codec), codec, serverOpenedAt: OPENED_AT });
+  const service = createSwapArenaService({
+    store,
+    codec,
+    tables,
+    serverOpenedAt: OPENED_AT,
+    now: () => clock
+  });
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    store,
+    service,
+    roleId: store.state().roleId,
+    advanceMs: (ms) => { clock += ms; }
+  };
+}
+
+test('swapArenaTierStep maps all 13 SwapArenaTable.Match buckets monotonically', () => {
+  const samples = [
+    [1, 1], [4, 1], [5, 1], [10, 1],
+    [11, 2], [20, 2], [21, 2],
+    [22, 5], [50, 5],
+    [51, 10], [100, 10],
+    [101, 20], [200, 20],
+    [201, 40], [499, 40],
+    [500, 75], [999, 75],
+    [1000, 100], [1499, 100],
+    [1500, 125], [1999, 125],
+    [2000, 200], [2999, 200],
+    [3000, 250], [3999, 250],
+    [4000, 300], [5000, 300]
+  ];
+  let prev = 0;
+  for (const [rank, expected] of samples) {
+    const step = swapArenaTierStep(tables, rank);
+    assert.equal(step, expected, `rank ${rank} step`);
+    assert.ok(step >= prev, `step must be non-decreasing with rank (${rank})`);
+    prev = step;
+  }
+});
+
+test('SwapArena 4031 uses gradient opponent span from 5000 and climbs to top 10 in <= 18 wins', async (t) => {
+  const { store, service, roleId } = makeEnv(t);
+
+  // Initial 4031 at rank 5000: 15 slots, bottom 5 = [3800, 4100, 4400, 4700, 5000].
+  const res = await service.execute(4031);
+  const toc = codec.unpack('pb_swap_arena_match_toc', res.data);
+  assert.equal(toc.match_list.length, 15);
+  const ranks = toc.match_list.map(e => Number(e.rank));
+  assert.deepEqual(ranks.slice(0, 10), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(ranks.slice(10), [3800, 4100, 4400, 4700, 5000]);
+  assert.equal(String(toc.match_list[14].role_id), String(roleId));
+
+  // Simulate climbing from 5000 to <= 15 picking slot 11 (index 10) each fight.
+  let fights = 0;
+  let curRank = 5000;
+  let currentList = toc.match_list;
+  while (curRank > 15 && fights < 25) {
+    // Keep extra fight attempts topped up for simulation.
+    store.inspect((db) => {
+      db.prepare('UPDATE swap_arena_state SET extra_fight_times = 100 WHERE role_id = ?').run(roleId);
+    });
+    const highest = Number(currentList[10].rank);
+    assert.ok(highest < curRank && highest > 10, `slot 11 (${highest}) must be in (10, ${curRank})`);
+    const settled = service.settleFight({ won: true, enemyRank: highest }).value;
+    curRank = settled.rank;
+    currentList = settled.matchList;
+    assert.equal(currentList.length, 15);
+    fights += 1;
+  }
+  assert.ok(curRank <= 15, `expected to reach top 15, got ${curRank}`);
+  assert.ok(fights <= 16, `expected <= 16 wins from 5000 to top 15, took ${fights}`);
+
+  // At rank <= 15, match_list must be [1..15] with self role_id at curRank.
+  assert.deepEqual(currentList.map(e => Number(e.rank)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  const selfSlot = currentList.find(e => String(e.role_id) === String(roleId));
+  assert.equal(Number(selfSlot?.rank), curRank);
+});
+
+test('SwapArena 4032 refreshMatch produces valid sorted 15-slot tiered opponents', async (t) => {
+  const { service, roleId, advanceMs } = makeEnv(t);
+  await service.execute(4031);
+  advanceMs(10_000);
+  const refreshed = await service.execute(4032);
+  const toc = codec.unpack('pb_swap_arena_match_toc', refreshed.data);
+  assert.equal(toc.match_list.length, 15);
+  const bottom = toc.match_list.slice(10).map(e => Number(e.rank));
+  assert.equal(bottom[4], 5000);
+  assert.equal(String(toc.match_list[14].role_id), String(roleId));
+  for (let i = 0; i < 4; i += 1) {
+    assert.ok(bottom[i] > 10 && bottom[i] < bottom[i + 1], `bottom ranks must be strictly increasing: ${bottom}`);
+  }
+  // Top challengable slot at rank 5000 must jump at least 1000 ranks ahead (<= 4000).
+  assert.ok(bottom[0] <= 4000, `expected top opponent <= 4000, got ${bottom[0]}`);
+});
+
+test('SwapArena 4038 rejects FirstRankAward tid=1 (rank 5000) before first win, and grants it after climbing below 5000', async (t) => {
+  const { store, service, roleId } = makeEnv(t);
+
+  // Login payload starts with rank=5000, history_rank=5001 (> 5000).
+  const loginBefore = codec.unpack('pb_swap_arena_login', service.loginPayload());
+  assert.equal(Number(loginBefore.rank), 5000);
+  assert.equal(Number(loginBefore.role_data.history_rank), 5001);
+
+  // Claiming tid=1 (rank 5000) before any win must fail with code 5.
+  await assert.rejects(
+    () => service.execute(4038, { tid_list: [1] }),
+    (err) => Number(err.code) === 5 && /not reached/i.test(err.message)
+  );
+
+  // Legacy unparticipated DB row (rank=5000, history_rank=5000, win_times=0) must also be normalized and rejected.
+  store.inspect((db) => {
+    db.prepare(`INSERT OR REPLACE INTO swap_arena_state (
+      role_id, rank, history_rank, last_rank, fight_times, buy_fight_times, extra_fight_times,
+      refresh_match_times, reset_day, match_list, init_match, refresh_time, show_rank_change_red,
+      rank_award, cross_stage, win_times, defend_times, report_read_time, updated_at
+    ) VALUES (?, 5000, 5000, 0, 0, 0, 0, 0, '2026-12-27', '[]', 0, '1970-01-01T00:00:00.000Z', 0, '', 0, 0, 0, 0, '2026-12-27T00:00:00.000Z')`)
+      .run(roleId);
+  });
+  await assert.rejects(
+    () => service.execute(4038, { tid_list: [1] }),
+    (err) => Number(err.code) === 5 && /not reached/i.test(err.message)
+  );
+
+  // Win first fight to rank 3800: history_rank becomes 3800.
+  const settled = service.settleFight({ won: true, enemyRank: 3800 }).value;
+  assert.equal(settled.rank, 3800);
+  assert.equal(settled.historyRank, 3800);
+
+  // Now tid=1 (rank 5000) succeeds, while tid=2 (rank 3500) is still rejected.
+  const claim1 = await service.execute(4038, { tid_list: [1] });
+  assert.deepEqual(claim1.value.tids, [1]);
+  assert.ok(claim1.value.changes.some(c => String(c.tid) === '101500' && String(c.diff_num) === '100'));
+
+  await assert.rejects(
+    () => service.execute(4038, { tid_list: [2] }),
+    (err) => Number(err.code) === 5 && /not reached/i.test(err.message)
+  );
+});
