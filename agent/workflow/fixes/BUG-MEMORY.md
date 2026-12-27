@@ -9,6 +9,7 @@
 
 - [RK5](pvp-rank-unparticipated-entry-20261227.md) `rank-service.mjs` 同步 `tournament_role` 与 `hunter_arena_state` 积分至 `rank_entries`（`95/101/178/194`、`ARENA`、`HUNTER_ARENA_*`）时，必须校验 `fight_times > 0 || win_times > 0 || last_join_season > 0`，严禁将登录初始化的默认 100 底分直接入榜并在未解锁挑战时把玩家排成第一；未参与角色的历史行须在 `synchronizeInTransaction` 中清理。
 
+- [R8](recruit-wish-conflict-no-config-error-20261227.md) 招募心愿单 `642`/`657`（`recruit-service.mjs:chooseWish`）遇到额外心愿与普通心愿英雄/槽位冲突时，不保存冲突、直接返回当前未修改的 `pb_hero_recruit`，禁止抛 `errCode: 5` 让客户端弹“配置出错”。
 - [PT5 / R7](permit-chapter-exp-and-normal-wish-funopen-20261227.md) `PermitBase.exp_item=10`（如 `501` 菖蒲升星、`2901`、`5101`）是 `MethodTable.DynamicArgs[10]`（已通关主线章节数）而非资源表道具，必须走 `passedChapterCount` 计算经验；解锁依赖 `GetNormalDrawCount` 的客户端功能（`FunOpen 1243` ≥30 抽、`1228` ≥100 抽）必须同时在 `fun-open-rules.json`/`feature-service.mjs` 与 `601` 后 `reconcileModel` 写入模块 `3` 位图，不能只修 `642` 命令校验，否则新号抽超 100 次会因 `FunOpen 1228` 未开而显示“再招募-1次解锁”。
 - [PT4](permit-dynamic-open-and-lifecycle-20261227.md) 标准通行证模块 `38` 由 `permit-service.synchronizeOpenPermits` 按原表 `PermitCycle`（`func_open`、`fix_by_server_open+fix_day`、`cycle_type`）、`PermitType.show_open_limit_type` 前置完结及 `relation_act` 活动运行窗口动态准时开放；不得提前注入未到服龄/未开活动/前置未完结通行证（防止 `PT2` 虚红点复发），不得自动注入 `func_open=0` 的同类兄弟选择变体（交由 `35011` 切换），且 `35008/35009/35010/35011` 由 `gateway.mjs` 直接路由（不再挂在 `benefit-commerce-service` 拒绝表）。
 

@@ -959,6 +959,15 @@ test('wish selection uses the client exchange catalog for adventure and elite po
     ]
   }).data);
   assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['1030601', '3030501', '4030601']);
+  response = codec.unpack('pb_hero_recruit', env.service.execute(642, {
+    draw_lib: 1,
+    choose_item_list: [
+      { index: 1, hero_tid: 1030601 },
+      { index: 2, hero_tid: 3030501 },
+      { index: 3, hero_tid: 1030601 }
+    ]
+  }).data);
+  assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['1030601', '3030501', '4030601']);
   rejected(() => env.service.execute(642, {
     draw_lib: 1,
     choose_item_list: [
@@ -989,10 +998,11 @@ test('wish selection uses the client exchange catalog for adventure and elite po
     choose_item_list: [{ index: 0, hero_tid: 4030601 }]
   }).data);
   assert.deepEqual(response.extra_wish_list.map(item => item.tid), ['4030601']);
-  rejected(() => env.service.execute(642, {
+  response = codec.unpack('pb_hero_recruit', env.service.execute(642, {
     draw_lib: 1,
     choose_item_list: [{ index: 1, hero_tid: 4030601 }]
-  }), 5);
+  }).data);
+  assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['1030601', '3030501']);
   response = codec.unpack('pb_hero_recruit', env.service.execute(643, [1, 1]).data);
   assert.deepEqual(response.wish_hero_list.map(item => item.tid), ['3030501']);
 

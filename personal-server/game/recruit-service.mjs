@@ -1181,7 +1181,9 @@ export function createRecruitService({
       const tid = integer(n(item.hero_tid), 1, 999999999, 'Invalid wish hero');
       const hero = pool.wishByTid.get(tid);
       if (seen.has(tid) || seenIndexes.has(index) || occupiedTids.has(tid)) {
-        fail(5, 'Wish hero or slot is duplicated');
+        // Return the existing recruit wish state unchanged instead of errCode 5
+        // ("配置出错") when extra wish and regular wish conflict.
+        return { schema: 'pb_hero_recruit', value: info };
       }
       if (!hero || !qualityLimits.some(([quality]) => Number(quality) === hero.quality)) {
         fail(5, 'Wish hero is not eligible for this draw library');
