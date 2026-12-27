@@ -1854,8 +1854,12 @@ test('six injected elite NPCs use their own action IDs without registering playe
     if (tid === 5040601) assert.ok(actions.some(action => Number(action.ab_tid) === 2504060113));
     const proprietary = report.simulation.events.filter(event => event.kind.startsWith('proprietary-')
       && (event.aimId === 201 || event.srcId === 201)).map(event => event.kind);
-    if (!Array.isArray(fighter.skills) || fighter.skills.length || proprietary.length || wrongIds.length) {
-      leaks.push({ tid, actions: [...new Set(wrongIds)], events: [...new Set(proprietary)] });
+    const unexpectedSkills = !Array.isArray(fighter.skills) ? ['non-array'] : fighter.skills
+      .filter(skill => !source.includes(Number(skill.id))
+        || (skill.type !== 'Normal' && skill.skillSource !== 'npc-ability-active'))
+      .map(skill => Number(skill.id));
+    if (unexpectedSkills.length || proprietary.length || wrongIds.length) {
+      leaks.push({ tid, skills: unexpectedSkills, actions: [...new Set(wrongIds)], events: [...new Set(proprietary)] });
     }
   }
   assert.deepEqual(leaks, []);

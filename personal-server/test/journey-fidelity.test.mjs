@@ -7,6 +7,7 @@ import { readGuideAwards } from '../config/guide-awards.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { createGuideService, saveGuideProcesses } from '../game/guide-service.mjs';
 import { createHeroProgression } from '../game/hero-progression.mjs';
+import { buildNpcSkillLoadout } from '../game/hero-skill-loadout.mjs';
 import { createLineupService } from '../game/lineup-service.mjs';
 import { createMissionFightService, reportBattle } from '../game/mission-fight-service.mjs';
 import { simulateBattle } from '../game/battle-engine.mjs';
@@ -156,6 +157,34 @@ test('2-1 executes the exact NPC normal when documented and does not invent anot
     assert.deepEqual(announcedHarms.find(packet => Number(packet.id) === Number(firstNormal.id))
       .harm_list.map(harm => Number(harm.aim_id)), [front.id]);
   }
+});
+
+test('boss Michelle NPC (3030500) loads its same-ID AoE ultimate 2303050113 and hits all living enemies', () => {
+  const heroTables = readHeroTables();
+  const loadout = buildNpcSkillLoadout(heroTables.Npc_Ability.get(3030500).ability);
+  assert.equal(loadout.abilityId, 1303050101);
+  assert.equal(loadout.activeAbilityId, 2303050113);
+  assert.deepEqual(loadout.skills.map(skill => Number(skill.id)), [1303050101, 2303050113]);
+  const ult = loadout.skills.find(skill => Number(skill.id) === 2303050113);
+  assert.equal(ult?.implementation?.effects?.[0]?.target?.targetType, 'all-enemies');
+
+  const simulation = simulateBattle({
+    attackers: [
+      { id: 1, role: 2010101, loc: 1, level: 5, maxHp: 1000, attack: 100, defense: 50, speed: 100, abilityId: 1201010101, activeAbilityId: null, skills: [] },
+      { id: 2, role: 2010201, loc: 2, level: 5, maxHp: 1000, attack: 100, defense: 50, speed: 100, abilityId: 1201020101, activeAbilityId: null, skills: [] },
+      { id: 3, role: 1020601, loc: 3, level: 5, maxHp: 1000, attack: 100, defense: 50, speed: 100, abilityId: 1102060101, activeAbilityId: null, skills: [] },
+      { id: 4, role: 2020601, loc: 5, level: 5, maxHp: 1000, attack: 100, defense: 50, speed: 100, abilityId: 1202060101, activeAbilityId: null, skills: [] }
+    ],
+    defenders: [
+      { id: 204, role: 3030500, loc: 5, level: 10, maxHp: 5000, attack: 200, defense: 50, speed: 200, initialEnergy: 1000, ...loadout }
+    ],
+    maxRounds: 1
+  });
+  const cast = simulation.events.find(event => event.kind === 'action-start'
+    && event.srcId === 204 && Number(event.abilityId) === 2303050113);
+  assert.ok(cast, 'Boss Michelle casts 2303050113 at 1000 energy');
+  assert.equal(cast.actionType, 2);
+  assert.deepEqual([...cast.aimList].sort((a, b) => a - b), [1, 2, 3, 4], '2303050113 must hit all living enemies');
 });
 
 test('fresh save clears Michelle, survives a 2-1 loss, then earns the second hero after normal progression', async t => {

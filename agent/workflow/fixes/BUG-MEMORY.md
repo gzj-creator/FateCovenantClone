@@ -2,6 +2,10 @@
 
 更新时间：2026-12-27（Asia/Singapore）
 
+- [A6](first-week-goal-online-push-20261227.md) `mission.progress` 在同连接通关 `30203` 并推送 `7201`（`FunOpen 1030` 七日指引）后，客户端不会再发 `7000 → 53001`，必须同步通过 `firstWeekGoal.onlineEnterPush()` 推送 `3301`（`pb_act_state_change_back`，携带 `46003` 与 `module_enter_data: pb_first_week_goal`），否则客户端内存缺少活动版本导致界面全显空 `{0}`；TCP 回归必须走真实 `201 → 207` 通关，严禁仅靠手工写库 + 手工 `7000/53001` 代替。
+
+- [B19](npc-same-id-ultimate-michelle-20261227.md) `buildNpcSkillLoadout` 除按 `B4` 装配同号普攻外，必须同时从 `skill-database.json` 按精确同号加载非天极、`type === 'Ultimate'`、`status === 'Executable'` 且非 `metadata fallback` 的主动终结技（如 Boss 蜜雪儿 `3030500` 的 `2303050113` 寒霜风暴 `all-enemies`，全表覆盖 106 个英雄模板 NPC），否则 `resolveActionSkill` 返回 `null` 会退回单体兜底，导致全屏/排/列大招全部只打单体；未入目录的杂兵主动技仍保持不虚构。
+
 - [G9](tutorial-skip-rewards-and-leveling-20261227.md) 新手跳过 `112`（`VeteranConst[2]`「直入主题」至 `20204`、`VeteranConst[1]`「跳过新手」至 `40210`）推进 `mission_id` 后玩家无法再重打已跨越关卡，因此不能只发 `GuideAward` 英雄本体而丢弃 `MissionTable.Section` 首通奖励（金币 `201500`、冒险者经验 `101800` 等），否则 4 英雄 1 级（战力 `676 < 872`）在 2-5 直接卡关；`tutorial-skip-service` 须同事务补发已跨越主线首通奖励并写 `mission_first_clear` 账本、按 `GuideTable.Step` `106008`/`110008` 将 `1020601`/`2020601` 编入阵容、按 `HeroTable.UpLevel` 从所获 `101800` 支付升级前 4 格（短档 Lv 5 余 `930`、长档 Lv 10 余 `9,370`），并通过 `role-service.ensureLoginState` 对存量已跳过角色幂等回填；回归须校验重登后模块 `5`/`9`/`10` 与首战 `20205` 胜利（`result === 1`）。
 
 - [WT1](daily-task-weekly-vitality-20261226.md) 日常任务活跃度同时驱动 `CountStatistics` 槽 `29` 的两个维度：`id=1`（`TaskType 4701` 日活跃与 `4702` `WeeklyTask` 特权周活跃度）与 `id=2`（`TaskType 14301` / `105702` 活动累计活跃）。`every-task-service` 在 `9000/9006` 领奖时必须同时写入两个维度并在单条 `2000` 推送中携带 `expand_id_list: [1, 2]`，`ensureLoginState` 须幂等从存量 `id=2` 回填缺失的 `id=1`，`WeeklyTask 4702` 须按本周 `count_list` 累加校验；严禁测试只靠手工 `setStatistics` 跳过日常领取到周任务的真实统计闭环。

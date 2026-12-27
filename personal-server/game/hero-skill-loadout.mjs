@@ -1,6 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { heroMasteryView } from './hero-mastery-service.mjs';
-import { loadSkillDatabase } from './effects/skill-integration.mjs';
+import { getSkillById, loadSkillDatabase } from './effects/skill-integration.mjs';
 import { isTianjiAbility, readFightAbilityTypes, readHeroNormalSkills } from '../config/fight-ability-types.mjs';
 import { readHeroMutantSkills } from '../config/hero-tables.mjs';
 
@@ -45,10 +45,25 @@ export function selectFightActionIds(abilityIds, { allowActiveFallback = false }
   return { abilityId, activeAbilityId, tianjiAbilityId };
 }
 
-export function buildNpcSkillLoadout(abilityIds) {
+function sourcedNpcUltimate(id, skillDatabase = loadSkillDatabase()) {
+  if (!(id > 0) || isTianjiAbility(id)) return null;
+  const skill = getSkillById(String(id), skillDatabase);
+  if (!skill || skill.type !== 'Ultimate' || skill.status !== 'Executable') return null;
+  if (skill.category === 'metadata fallback' || skill.implementation?.category === 'metadata fallback') return null;
+  if (!Array.isArray(skill.implementation?.effects) || !skill.implementation.effects.length) return null;
+  return cloneWithGate(skill, { level: 1, source: 'npc-ability-active', levelKnown: false });
+}
+
+export function buildNpcSkillLoadout(abilityIds, { skillDatabase } = {}) {
   const actions = selectFightActionIds(abilityIds, { allowActiveFallback: true });
+  const skills = [];
   const normal = sourcedNormal(actions.abilityId);
-  return { ...actions, skills: normal?.implementation.tianjiGain === 0 ? [normal] : [] };
+  if (normal?.implementation.tianjiGain === 0) skills.push(normal);
+  const active = actions.activeAbilityId && actions.activeAbilityId !== actions.abilityId
+    ? sourcedNpcUltimate(actions.activeAbilityId, skillDatabase ?? loadSkillDatabase())
+    : null;
+  if (active) skills.push(active);
+  return { ...actions, skills };
 }
 
 // HeroTable.AbilityLevel.level is indexed over Ability.ability. HeroDevelopMgr

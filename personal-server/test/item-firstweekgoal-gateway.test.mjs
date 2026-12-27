@@ -210,3 +210,89 @@ test('first-week goal login follows realm days 1, 2 and 8 and keeps 67004/67005 
   const expired = await dayFifteen(67005, 2, await encodeEtf([201, 2101]));
   assert.equal(expired.err.err, 5);
 });
+
+test('clearing 30203 mid-session pushes both 7201 FunOpen 1030 and 3301 FirstWeekGoal enter data', { timeout: 30000 }, async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: (OPENED_AT + 2 * 3600) * 1000 });
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-first-week-push-'));
+  const game = createLocalGame({
+    databasePath: path.join(directory, 'game.sqlite'),
+    statePath: path.join(directory, 'absent.json'),
+    capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
+    resolveSession: (uid, code) => code === 'test-session' ? { userId: uid } : null,
+    serverOpenedAt: OPENED_AT,
+    launchProfileId: 'test-first-week-push',
+    missionFightPlayback: true,
+    emptyRealm: true,
+    localWallet: true
+  });
+  const sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    await game.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const address = await game.listen(0);
+  const socket = net.connect(address.port, address.host);
+  sockets.push(socket);
+  await once(socket, 'connect');
+  const decoder = new GameFrameDecoder({ maxPayloadBytes: 2 * 1024 * 1024 });
+  const frames = [], pushes = [];
+  let waiter = null;
+  socket.on('data', chunk => {
+    for (const payload of decoder.push(chunk)) {
+      if (waiter) { const fn = waiter; waiter = null; fn(payload); }
+      else frames.push(payload);
+    }
+  });
+  const nextRaw = () => frames.length ? Promise.resolve(frames.shift()) : new Promise(resolve => { waiter = resolve; });
+  socket.write(encodeGameFrame(Buffer.from('verify')));
+  const challenge = parseServerChallenge(await nextRaw());
+  const key = 'ClientKey1234567';
+  socket.write(encodeGameFrame(Buffer.concat([
+    Buffer.from(key),
+    localAesBeforeFinal(challenge.clientVerify, key, HANDSHAKE_FIXED_IV, { profile: LOCAL_AES_PROFILE }),
+    challenge.rawFlags,
+    Buffer.from('1.55.090365')
+  ])));
+  const sendReq = async (type, seq, data) => {
+    socket.write(encodeGameFrame(codec.pack('pb_c2s', { type, seq, data })));
+    for (;;) {
+      const frame = codec.unpack('pb_s2c', await nextRaw());
+      if (frame.seq === seq) return frame;
+      pushes.push(frame);
+    }
+  };
+  const login = await sendReq(909103, 1, codec.pack('login', {
+    server_id: 1, channel_uid: 'push-test-user', verify_code: 'test-session', channel_extra: ''
+  }));
+  assert.equal(login.err, undefined);
+  const roleId = game.store.roleForAccount('push-test-user');
+  game.store.runWithRole(roleId, () => game.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.get(8).value[0] = serializedBinary(codec.pack('pb_mission', { mission_id: '30202' }));
+    model.state.modules.value = [...modules];
+    for (const cell of model.heroInfo.cell_list) cell.level = 15;
+    for (const hero of model.heroInfo.hero_list) hero.level = 15;
+  }));
+
+  const start = await sendReq(201, 2, codec.pack('pb_fight_request', {
+    fight_tid: 303,
+    stm_type: 0,
+    req: codec.pack('mission_fight_req', { mission_id: 30203 })
+  }));
+  assert.equal(start.err, undefined);
+  const settled = await sendReq(207, 3, codec.pack('pb_fight_settlement_request', { stm_type: 0, stm_data: Buffer.alloc(0) }));
+  assert.equal(settled.err, undefined);
+  // Drain pushes arriving immediately after 207 commit
+  await new Promise(resolve => setTimeout(resolve, 150));
+  while (frames.length) pushes.push(codec.unpack('pb_s2c', frames.shift()));
+
+  const activityPush = pushes.find(p => Number(p.type) === 3301);
+  assert.ok(activityPush, '3301 LEGACY_STATE_CHANGE push must be sent when FunOpen 1030 unlocks on 30203 clear');
+  const change = codec.unpack('pb_act_state_change_back', Buffer.from(activityPush.data, 'base64')).change_back_data[0];
+  assert.equal(change?.id, 46003);
+  assert.equal(change.exit_state ?? 0, 0);
+  assert.equal(change.enter_state, 50);
+  assert.equal(change.enter_time, FIRST_DAY_START);
+  assert.ok(codec.unpack('pb_first_week_goal', Buffer.from(change.module_enter_data, 'base64')));
+});

@@ -1,5 +1,5 @@
 import { ACTIVITY_STATUS, evaluateActivity } from './activity-lifecycle.mjs';
-import { removeActivityLoginRows } from './activity-online-sync.mjs';
+import { ACTIVITY_PUSH_TYPES, removeActivityLoginRows } from './activity-online-sync.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { setBit } from './bit-block.mjs';
@@ -306,6 +306,25 @@ export function createFirstWeekGoalService({
     return { changes, activityId };
   }
 
+  function onlineEnterPush(at = now()) {
+    const active = visibleActivity(at);
+    if (!active) return null;
+    return {
+      type: ACTIVITY_PUSH_TYPES.LEGACY_STATE_CHANGE,
+      activityId: active.activityId,
+      data: codec.pack('pb_act_state_change_back', {
+        change_back_data: [{
+          id: active.activityId,
+          exit_state: 0,
+          enter_state: 50,
+          enter_time: active.window.start,
+          module_exit_data: Buffer.alloc(0),
+          module_enter_data: codec.pack('pb_first_week_goal', loginInfo(active))
+        }]
+      })
+    };
+  }
+
   function progressOf(model, task, db = null) {
     try {
       const value = progressForTask
@@ -446,6 +465,7 @@ export function createFirstWeekGoalService({
     execute,
     synchronizeLogin,
     legacyChanges,
+    onlineEnterPush,
     activityIds,
     isGift: productId => giftGoals.has(Number(productId)),
     validateGiftPurchase,

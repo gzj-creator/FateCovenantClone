@@ -1150,6 +1150,12 @@ export function createLocalGame({
     const notifications = store.inspect(db => features.onlineNotificationsForIds(added, model, db));
     eventBus.afterCommit(() => {
       for (const notification of notifications) publish(notification.type, notification.data, { kind: 'role', roleId });
+      if (added.includes(FIRST_WEEK_GOAL_FEATURE_ID)) {
+        store.runWithRole(roleId, () => {
+          const push = firstWeekGoal.onlineEnterPush(clock());
+          if (push) publish(push.type, push.data, { kind: 'role', roleId });
+        });
+      }
     });
   });
   eventBus.on('countStat.updated', ({ roleId, statTid, expandIds, data }) => {
