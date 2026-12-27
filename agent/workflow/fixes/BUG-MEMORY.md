@@ -1,5 +1,6 @@
 # Bug 记忆与防复发清单
 
+- [MF2](mission-settlement-subbattle-hijack-20261227.md) `mission-fight-service.mjs` 在 `201` 启动普通主线/恶龙悬赏/引导战或任意子战斗前，必须统一 `clearSubBattles` 清空其余全部 7 个子战斗的残留 `pending`，且 `207` 在 `fight_type === 1 && pending` 时优先走主线结算，严禁同连接中勇士之塔等子战斗的残留 `pending` 劫持主线 `207` 报 `code=1` 参数出错。
 - [AR1 / DB1 / DB2 / MS2](artifact-activation-diamond-bank-sweep-exp-20261227.md) 圣器 `37060`（`synthesis`）与精灵 `93701`（`upStar`）共用激活与升星入口，未拥有时须按 `ItemTable.Chip.need_num` 扣碎片激活（UR/SP 初始 5 星），严禁直接 `fail(5, 'is not owned')`；钻石储蓄罐每日特惠（`type=137`，`138001..138005`）须在 `daily_discount_list` 下发短 `VerRecharge.tid`（`1..5`）、按当日 `dayZero` 过滤并展开 `batch_update: [2,3,4]`、`wallet/welfare` 购买前校验 `307` 限购并回 `flag: 121`（`pb_diamond_bank_act_role_data`），任务 `110201` 须覆盖 `464/463/13` 与槽 `21` 钻石消耗；主线扫荡 `503` 须逐次调 `grantMissionExperience` 发放 `1140000` 团长经验并写入 `sweep_award`。
 - [SC3 / ET1](spirit-entrust-dup-and-daily-role-exp-20261227.md) 妖灵庭院 `generateSpiritEntrusts` 抽取 `EntrustOrderLib` 必须无放回按 `tid`/`fruit` 去重（并在 `spiritState` 幂等修复存量未完成重复 `lib`），严禁单委托出现重复果实导致客户端逐格判够而服务端合并扣倍报 `301`（`{0}不足`）；日常任务 `9000/9006` 须按 `DailyTask.is_award_role_exp === true` 与 `RoleTable.LvExpProduce[level].single_task_exp` 发放团长经验 `1140000`（`game-tables.mjs` 导出 `RoleLvExpProduce`），严禁只发 `task.award` 漏发团长经验。
 - [GR2](growth-road-login-20261227.md) 17001 检查未解锁 1035 的首次 909103 模块 92 并行组、暂停列表和第 1 期，覆盖 69002 后重登。

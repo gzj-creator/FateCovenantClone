@@ -958,6 +958,15 @@ export const MISSION_FIGHT_COMMAND_TYPES = Object.freeze([201, 202, 203, 204, 20
 export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, peakTowerBattle = null, pitLordBattle = null, soulTrialBattle = null, dreamTrialBattle = null, worldBossBattle = null, swapArenaBattle = null, onSettlementCommitted = null, combatSnapshot }) {
   const log = event => { try { logger(event); } catch {} };
   let pending = null, lastReport = null, lastSettlement = null, fightIds = 0;
+  const subBattles = [
+    swapArenaBattle, dreamTrialBattle, soulTrialBattle,
+    pitLordBattle, peakTowerBattle, worldBossBattle, eliteBattle
+  ].filter(Boolean);
+  function clearSubBattles(except = null) {
+    for (const battle of subBattles) {
+      if (battle !== except) battle.exit?.();
+    }
+  }
 
   function missionRequest(bytes) {
     if (typeof bytes === 'string') bytes = Buffer.from(bytes, 'base64');
@@ -1249,11 +1258,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       return { value: wb.value, data: wb.data };
     }
     if (peakTowerBattle && peakTowerBattle.matches(request)) {
-      if (swapArenaBattle) swapArenaBattle.exit();
-    if (dreamTrialBattle) dreamTrialBattle.exit();
-    if (soulTrialBattle) soulTrialBattle.exit();
-      if (pitLordBattle) pitLordBattle.exit();
-      if (eliteBattle) eliteBattle.exit();
+      clearSubBattles(peakTowerBattle);
       const applyTower = tower => {
         pending = null;
         lastSettlement = null;
@@ -1281,6 +1286,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     }
     const demo = guideDemoRequest(request);
     if (demo) {
+      clearSubBattles();
       const model = store.read();
       const reportBattleResult = reportGuideDemoBattle(codec, model, demo.fightTid, attributeTables, fightTables, guideTables);
       const { simulation, ...battle } = reportBattleResult;
@@ -1308,6 +1314,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     }
     const mission = missionRequest(request.req);
     if (!mission) throw new GameError(5, 'Only ordinary mission fights are implemented');
+    clearSubBattles();
     const model = store.read();
     const current = currentMission(model).value;
     const currentMissionId = Number(current.mission_id ?? 0);
@@ -1456,7 +1463,13 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
   }
 
   function settlement(bytes) {
-    if (swapArenaBattle && swapArenaBattle.hasPending()) return swapArenaBattle.settlement(bytes);
+    let requestedFightType = 0;
+    if (bytes?.length) {
+      try { requestedFightType = Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0); } catch {}
+    }
+    if (requestedFightType !== REPORT_TYPE_CLIENT || !pending) {
+      if (swapArenaBattle && swapArenaBattle.hasPending()) return swapArenaBattle.settlement(bytes);
+    }
     if (swapArenaBattle && !pending && !worldBossBattle?.hasPending?.() && !dreamTrialBattle?.hasPending?.() && !soulTrialBattle?.hasPending?.() && !pitLordBattle?.hasPending?.() && !peakTowerBattle?.hasPending?.() && !eliteBattle?.hasPending?.() && bytes?.length) {
       try {
         if (Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0) === 54 && swapArenaBattle.hasLastSettlement()) {
@@ -1464,47 +1477,49 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
         }
       } catch {}
     }
-    if (worldBossBattle && worldBossBattle.hasPending()) return worldBossBattle.settlement(bytes);
+    if (requestedFightType !== REPORT_TYPE_CLIENT || !pending) {
+      if (worldBossBattle && worldBossBattle.hasPending()) return worldBossBattle.settlement(bytes);
+    }
     if (worldBossBattle && !pending && !dreamTrialBattle?.hasPending?.() && !soulTrialBattle?.hasPending?.() && !pitLordBattle?.hasPending?.() && !peakTowerBattle?.hasPending?.() && !eliteBattle?.hasPending?.() && bytes?.length) {
-      try {
-        if (Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0) === 96 && worldBossBattle.hasLastSettlement()) {
-          return worldBossBattle.settlement(bytes);
-        }
-      } catch {}
+      if (requestedFightType === 96 && worldBossBattle.hasLastSettlement()) {
+        return worldBossBattle.settlement(bytes);
+      }
     }
-    if (dreamTrialBattle && dreamTrialBattle.hasPending()) return dreamTrialBattle.settlement(bytes);
+    if (requestedFightType !== REPORT_TYPE_CLIENT || !pending) {
+      if (dreamTrialBattle && dreamTrialBattle.hasPending()) return dreamTrialBattle.settlement(bytes);
+    }
     if (dreamTrialBattle && !pending && !soulTrialBattle?.hasPending?.() && !pitLordBattle?.hasPending?.() && !peakTowerBattle?.hasPending?.() && !eliteBattle?.hasPending?.() && bytes?.length) {
-      try {
-        if (Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0) === 203 && dreamTrialBattle.hasLastSettlement()) {
-          return dreamTrialBattle.settlement(bytes);
-        }
-      } catch {}
+      if (requestedFightType === 203 && dreamTrialBattle.hasLastSettlement()) {
+        return dreamTrialBattle.settlement(bytes);
+      }
     }
-    if (soulTrialBattle && soulTrialBattle.hasPending()) return soulTrialBattle.settlement(bytes);
+    if (requestedFightType !== REPORT_TYPE_CLIENT || !pending) {
+      if (soulTrialBattle && soulTrialBattle.hasPending()) return soulTrialBattle.settlement(bytes);
+    }
     if (soulTrialBattle && !pending && !pitLordBattle?.hasPending?.() && !peakTowerBattle?.hasPending?.() && !eliteBattle?.hasPending?.() && bytes?.length) {
-      try {
-        if (Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0) === 71 && soulTrialBattle.hasLastSettlement()) {
-          return soulTrialBattle.settlement(bytes);
-        }
-      } catch {}
+      if (requestedFightType === 71 && soulTrialBattle.hasLastSettlement()) {
+        return soulTrialBattle.settlement(bytes);
+      }
     }
-    if (pitLordBattle && pitLordBattle.hasPending()) return pitLordBattle.settlement(bytes);
+    if (requestedFightType !== REPORT_TYPE_CLIENT || !pending) {
+      if (pitLordBattle && pitLordBattle.hasPending()) return pitLordBattle.settlement(bytes);
+    }
     if (pitLordBattle && !pending && !peakTowerBattle?.hasPending?.() && !eliteBattle?.hasPending?.() && bytes?.length) {
-      try {
-        if (Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0) === 99 && pitLordBattle.hasLastSettlement()) {
-          return pitLordBattle.settlement(bytes);
-        }
-      } catch {}
+      if (requestedFightType === 99 && pitLordBattle.hasLastSettlement()) {
+        return pitLordBattle.settlement(bytes);
+      }
     }
-    if (peakTowerBattle && peakTowerBattle.hasPending()) return peakTowerBattle.settlement(bytes);
+    if (requestedFightType !== REPORT_TYPE_CLIENT || !pending) {
+      if (peakTowerBattle && peakTowerBattle.hasPending()) return peakTowerBattle.settlement(bytes);
+    }
     if (peakTowerBattle && !pending && !eliteBattle?.hasPending?.() && bytes?.length) {
-      try {
-        if (Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0) === 3 && peakTowerBattle.hasLastSettlement()) {
-          return peakTowerBattle.settlement(bytes);
-        }
-      } catch {}
+      if (requestedFightType === 3 && peakTowerBattle.hasLastSettlement()) {
+        return peakTowerBattle.settlement(bytes);
+      }
     }
-    if (eliteBattle && eliteBattle.hasPending()) return eliteBattle.settlement();
+    if (requestedFightType !== REPORT_TYPE_CLIENT || !pending) {
+      if (eliteBattle && eliteBattle.hasPending()) return eliteBattle.settlement();
+    }
     if (!pending && lastSettlement) return lastSettlement;
     if (!pending) throw new GameError(1, 'No pending fight settlement');
     if (pending.interrupted && codec.unpack('pb_fight_settlement_request', bytes).fight_type !== REPORT_TYPE_CLIENT) {

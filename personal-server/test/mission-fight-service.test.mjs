@@ -932,3 +932,31 @@ test('ordinary victory records the completed journey node and unlocks its succes
   assert.equal(missionModule(env.store).mission_id, '40210');
   assert.equal(Number(missionModule(env.store).pass_count.count), passCount + 2);
 });
+
+test('starting an ordinary mission clears stale sub-battle pending state so 207 fight_type=1 is never hijacked', t => {
+  let towerPending = true;
+  let towerExits = 0;
+  const fakeTower = {
+    matches: () => false,
+    hasPending: () => towerPending,
+    hasLastSettlement: () => false,
+    exit: () => { towerPending = false; towerExits += 1; },
+    settlement: () => { throw new GameError(1, 'Settlement fight type does not match peak tower'); }
+  };
+  const env = setup(t);
+  const service = createMissionFightService({
+    store: env.store,
+    codec,
+    playbackEnabled: true,
+    peakTowerBattle: fakeTower
+  });
+  setMission(env.store, 40208);
+  addResource(env.store, 100012900, 20);
+  const start = service.execute(201, fightRequest(40209, { fight_tid: 409 }));
+  assert.ok(start.data.length > 0);
+  assert.equal(towerExits, 1);
+  assert.equal(towerPending, false);
+  const settled = service.execute(207, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));
+  assert.ok(settled.data.length > 0);
+  assert.equal(missionModule(env.store).mission_id, '40209');
+});
