@@ -421,7 +421,7 @@ export const HANDLERS = {
           actionId,
           isTrueDamage: false,
           canCrit: true,
-          isStatusTick: true,
+          isStatusTick: false,
         });
       }
       return null;

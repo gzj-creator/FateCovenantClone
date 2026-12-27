@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { simulateBattle } from '../game/battle-engine.mjs';
 import { createGameCodec } from '../protocol/game-codec.mjs';
 import { actionList } from '../game/mission-fight-service.mjs';
+import { syncModifierReport } from '../game/effects/modifier-report.mjs';
 import {
   BUFF_CHANGE_REASON,
   BUFF_SIGN,
@@ -11,6 +12,46 @@ import {
 } from '../game/effects/report-codes.mjs';
 
 const codec = createGameCodec();
+
+test('modifier reports track both teams, capped layers, consumption and removal through 103', () => {
+  const ally = { id: 101, alive: true, buffs: [], debuffs: [], proprietary: { layers: new Map() } };
+  const foe = { id: 201, alive: true, buffs: [], debuffs: [] };
+  const state = { allUnits: [foe, ally], nextActionId: 1 };
+  ally.proprietary.layers.set('灵犀协狩', 5);
+  ally.proprietary.layers.set('共熠', 3);
+  ally.buffs.push(
+    { id: 'h3040101-gongyi-stats', stacks: 1 },
+    { id: 'h5040201-fox-bless', dispellable: false, stacks: 6 },
+    { id: 'h5040201-fox-pray', stacks: 1 },
+    { id: 'h5040201-fox-pray-atk-dmg', statType: 'damage-bonus', magnitude: 0.2 },
+    { statType: 'attack-percent', magnitude: 0.1 }
+  );
+  foe.debuffs.push(
+    { id: 'h4030501-condemn', source: 101, stacks: 2 },
+    { id: 'h4030501-divine-decree', source: 101, stacks: 6 },
+    { id: 'h3040101-rend', source: 101, stacks: 4 },
+    { statType: 'defense-percent', magnitude: -0.1, source: 101 }
+  );
+  const events = [];
+  syncModifierReport(events, state);
+  syncModifierReport(events, state);
+  ally.proprietary.layers.set('灵犀协狩', 4);
+  ally.buffs.splice(1, 1);
+  foe.alive = false;
+  syncModifierReport(events, state);
+  const packets = decode(actionList(codec, { events }));
+  assert.deepEqual(packets.map(p => p.proto), [101, 103, 102, 101, 103, 102]);
+  const added = packets[1].value.buff_list;
+  assert.deepEqual(added.map(b => [Number(b.aim_id), Number(b.tid), b.overlay]), [
+    [201, 22064, 2], [201, 21374, 6], [201, 11164, 4], [201, 12003, 1],
+    [101, 21347, 5], [101, 21349, 3], [101, 21751, 6], [101, 21758, 1], [101, 11011, 1]
+  ]);
+  assert.ok(added.every(b => b.sign && Number(b.caster_id) === 101));
+  const removed = packets[4].value.buff_list;
+  assert.ok(removed.every(b => !b.sign));
+  assert.deepEqual(removed.filter(b => b.change_reason === BUFF_CHANGE_REASON.DEAD).map(b => b.overlay), [2, 6, 4, 1]);
+  assert.deepEqual(removed.slice(-2).map(b => [Number(b.tid), b.overlay]), [[21347, 1], [21751, 6]]);
+});
 const SCHEMAS = {
   101: 'pb_fat_action_before', 102: 'pb_fat_action_after',
   103: 'pb_fat_buff_change', 104: 'pb_fat_battle_over',

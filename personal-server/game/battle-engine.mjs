@@ -46,6 +46,7 @@ import {
 } from './effects/proprietary-state.mjs';
 import { initProprietaryBattle, tianjiCostFor } from './effects/proprietary-rules.mjs';
 import { isTianjiAbility } from '../config/fight-ability-types.mjs';
+import { syncModifierReport } from './effects/modifier-report.mjs';
 
 let initAssistFetterBattle = null;
 try {
@@ -856,6 +857,7 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   }, events);
   emitAutoRevives(events, actionId, allUnits);
   emitAngerSync(events, actionId, beforeEnergy, allUnits, beforeTianji);
+  syncModifierReport(events, state, actionId);
   events.push({ kind: 'action-end', id: actionId });
   state.actionOpen = false;
   state.actionContext = null;
@@ -877,9 +879,14 @@ function runRoundTrigger(events, unit, triggerType, state) {
 }
 
 function startAction(state, events, actor, actionId, targets, abilityId, actionType, assistIds = []) {
-  const aimList = targets.map(target => target.id);
+  const primaryIds = targets.map(target => target.id);
   const context = state.actionContext;
-  context.targetIds = aimList;
+  context.targetIds = primaryIds;
+  // Wrath applies splash at ACTION_END. Its secondary aims must stay out of
+  // targetIds, which the hook uses to exclude the original hit.
+  const aimList = abilityId === 6403050101 || abilityId === 6403050103
+    ? [...new Set([...primaryIds, ...enemiesOf(actor, state.allUnits).map(unit => unit.id)])]
+    : primaryIds;
   const ordinaryUltimate = state.artifactCombat && context.actionType === 'ultimate' && !context.ultimateCounted;
   if (ordinaryUltimate) context.ultimateCounted = true;
   events.push({
@@ -904,6 +911,12 @@ function executeCatalogAction(events, actor, state, preparedSkill, actionId, abi
 
 function resolveCast(actor, units, skill, ultimate, tianji = false) {
   const abilityId = (tianji ? actor.tianjiAbilityId : ultimate ? actor.activeAbilityId : actor.abilityId) || 1;
+  if (!ultimate && !tianji && Number(abilityId) === 1403050101 && actor.skills.some(s => Number(s.id) === 3403050131)) {
+    // Both AbilityShow rows use 1688620148 on either side. Select the
+    // second variant with the same enhancement that raises splash to 35%.
+    const enhanced = actor.skills.some(s => Number(s.id) === 4403050163);
+    return { catalogSkill: skill, abilityId: enhanced ? 6403050103 : 6403050101, assistIds: [] };
+  }
   if (ultimate && !tianji && actor.role === 2010201 && /^220102011[1-3]$/.test(String(skill?.id))) {
     const evan = units.find(unit => unit.alive && unit.team === actor.team && unit.role === 2010101);
     if (evan) {
@@ -1029,6 +1042,7 @@ function executeTurn(events, actor, allUnits, state) {
   }, events);
   emitAutoRevives(events, actionId, allUnits);
   emitAngerSync(events, actionId, beforeEnergy, allUnits, beforeTianji);
+  syncModifierReport(events, state, actionId);
   events.push({ kind: 'action-end', id: actionId });
   state.actionOpen = false;
   state.actionContext = null;
@@ -1134,6 +1148,7 @@ function executeArtifactAction(events, state, side, slot, commit) {
   appendEffectResults(events, actionId, results, actor, state);
   emitAutoRevives(events, actionId, state.allUnits);
   emitAngerSync(events, actionId, beforeEnergy, state.allUnits, beforeTianji);
+  syncModifierReport(events, state, actionId);
   events.push({ kind: 'action-end', id: actionId });
   state.actionOpen = false;
   state.actionContext = null;
@@ -1220,6 +1235,7 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
       processRoundStartStatusTicks(unit, turnState, (caster, result) =>
         appendStandaloneResults(events, caster, [result], turnState, 0));
     }
+    syncModifierReport(events, turnState);
     runArtifactActions(events, turnState, executeArtifactAction, 'round-start');
     flushFullTianji(events, allUnits, turnState);
     if (!living(attackerTeam).length || !living(defenderTeam).length) {
@@ -1258,6 +1274,7 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
     runProprietary(turnState, PROPRIETARY_HOOKS.ROUND_END, { round }, events);
     emitAngerSync(events, 0, roundEndEnergy, allUnits, roundEndTianji);
     advanceDomains(turnState);
+    syncModifierReport(events, turnState);
     drainProprietaryActions(events, turnState);
     runArtifactActions(events, turnState, executeArtifactAction, 'round-end');
     flushFullTianji(events, allUnits, turnState);

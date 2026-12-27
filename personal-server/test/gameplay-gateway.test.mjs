@@ -186,7 +186,7 @@ test('gateway serves mission fights, box opening and activity reads on a tempora
   assert.equal(firstActionBody.some(message => message.proto === FAT_ACTION.SHIELD), false);
   assert.equal(decodeAction(actionMessages[firstActionEnd], 'pb_fat_action_after').id, firstAction.id);
   assert.deepEqual(fightActions.slice(-2), [112, 104]);
-  assert.ok(fightActions.every(type => [101, 102, 104, 105, 106, 107, 109, 112, 114, 116].includes(type)));
+  assert.ok(fightActions.every(type => [101, 102, 103, 104, 105, 106, 107, 109, 112, 114, 116].includes(type)));
   const fightPreview = codec.unpack('mission_to_client', Buffer.from(fight.stm.stm_data, 'base64'));
   assert.equal(fight.stm.exception ?? false, false);
   assert.equal(fightPreview.mission.mission_id, '20205');

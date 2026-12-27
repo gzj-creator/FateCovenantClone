@@ -1,5 +1,10 @@
 # 个人服务器 APK 快照
 
+## 2026-12-27 普通升星定位离线候选
+
+- 来源 `ge-dp-20261223.local-only.data/com.jzyx.ps.signed.apk`，独立备份 `release/com.jzyx.ps.before-hero-position-20261227.apk`，均 4,263,390,929 字节，SHA256 `63f2d637f32fe93e8017228b6de1ce3b8c64870079ed620c90a594b6df48a6f4`。
+- `hero-position-20261227.local-only.data/com.jzyx.ps.signed.apk`，4,269,977,333 字节，SHA256 `7beaae8c05b08a86af9c5039d7043300e5dcf2e37163925dfb2cacce80d3adbf`。`com.jzyx.ps` 1.55.090365（362155）。同证书 v1/v2/v3 与 16 KB 对齐通过。目录内 `signed-artifact.json`、`signature-verification.txt`、`signed-badging.txt` 及 [HP1](../agent/workflow/fixes/hero-position-battle-20261227.md) 记录验证。需 `SubDownloadFinish=1`，设备缓存、安装及 UI 待用户验收。
+
 2026-11-07 用户最终规则：**APK 只放在本目录，不进入 Git 历史，也不通过 Git LFS 提交**。每次修改前先保留上一版的独立备份并校验大小、SHA256，验收后再保存新版本。保留至少上一版，不覆盖唯一备份，不自动删除旧备份。只提交说明文档和代码；签名材料、密码和设备数据备份仍仅本地保存。
 
 ## 2026-12-23 命运回廊离线候选

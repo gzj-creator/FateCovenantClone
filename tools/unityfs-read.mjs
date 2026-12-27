@@ -123,7 +123,7 @@ export function parseBundle(bytes) {
   return { unityOffset, version, unity, revision, size, compressedInfoBytes, uncompressedInfoBytes, flags, headerEnd, blocks, nodes, data };
 }
 
-export function parseSerializedTextAssets(data) {
+export function serializedObjects(data) {
   if (data.length < 48) throw new Error('Serialized data is truncated');
   const version = data.readUInt32BE(8);
   const littleEndian = data[16] === 0;
@@ -175,7 +175,7 @@ export function parseSerializedTextAssets(data) {
 
   const objectCount = int32();
   if (objectCount < 0 || objectCount > 1000000) throw new Error('Invalid serialized object count');
-  const textAssets = [];
+  const objects = [];
   for (let index = 0; index < objectCount; index++) {
     position = Math.ceil(position / 4) * 4;
     const pathId = uint64();
@@ -183,7 +183,15 @@ export function parseSerializedTextAssets(data) {
     const size = int32();
     const typeId = int32();
     if (!types[typeId] || start < dataOffset || size < 0 || start + size > data.length) throw new Error('Serialized object is outside the file');
-    if (types[typeId].classId !== 49) continue;
+    objects.push({ pathId, start, size, classId: types[typeId].classId, offsetField: position - 16 });
+  }
+  return objects;
+}
+
+export function parseSerializedTextAssets(data) {
+  const textAssets = [];
+  for (const { pathId, start, size, classId } of serializedObjects(data)) {
+    if (classId !== 49) continue;
     let at = start;
     const nameLength = data.readInt32LE(at);
     at += 4;

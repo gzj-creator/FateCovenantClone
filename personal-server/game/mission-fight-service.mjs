@@ -184,8 +184,7 @@ export function actionList(codec, simulation) {
         shield: event.shield ?? 0
       }]);
     } else if (event.kind === 'buff-change') {
-      // pb_fat_buff_change (103). sign is the add/remove flag: false -> AddBuff,
-      // true -> RemoveBuff(change_reason), per BuffChangeStep._OnStart.
+      // BuffChangeStep._OnStart adds layers on true and removes them on false.
       events.push(action(codec, ACTION_BUFF_CHANGE, 'pb_fat_buff_change', {
         id: event.id,
         buff_list: event.buffs.map(buff => ({

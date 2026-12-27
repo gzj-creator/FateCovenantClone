@@ -17,6 +17,33 @@ const mod = HERO_MODULES_BY_ID.get(HERO_ID);
 const heroCfg = heroTables.Hero.get(HERO_ID);
 const abilityCfg = heroTables.Ability.get(HERO_ID);
 
+test('Valkyrie Wrath switches the normal animation and reports each target once', () => {
+  for (const [star, expected] of [[2, 1403050101], [3, 6403050101], [6, 6403050101], [10, 6403050103]]) {
+    const hero = { uid: '101', tid: HERO_ID, quality: heroCfg.quality, level: 80, star };
+    const loadout = buildHeroSkillLoadout({ hero, heroTables, skillDatabase: db });
+    const simulation = simulateBattle({
+      attackers: [{
+        id: 101, role: HERO_ID, loc: 1, maxHp: 50000, attack: 1000, defense: 100,
+        speed: 200, initialEnergy: 0, skills: loadout.skills, ...selectFightActionIds(loadout.abilityIds)
+      }],
+      defenders: [1, 2, 4].map(loc => ({
+        id: 200 + loc, role: 9002100, loc, maxHp: 80000, attack: 100, defense: 100, speed: 10
+      })),
+      seed: 23, maxRounds: 1
+    });
+    const packets = actionList(codec, simulation).map(bytes => codec.unpack('pb_generic', Buffer.from(bytes, 'base64')));
+    const before = packets.filter(p => p.proto === 101)
+      .map(p => codec.unpack('pb_fat_action_before', Buffer.from(p.bin, 'base64')))
+      .find(p => Number(p.src_id) === 101 && p.aim_list?.length);
+    assert.equal(Number(before.ab_tid), expected);
+    const aims = before.aim_list.map(Number);
+    assert.equal(aims.length, star < 3 ? 1 : 3);
+    const hits = simulation.events.filter(e => e.kind === 'damage' && e.id === Number(before.id))
+      .flatMap(e => e.harms).map(h => h.aimId);
+    assert.deepEqual(hits, aims);
+  }
+});
+
 test('hero 4030501 has a dedicated per-hero module synced with skill-database.json', () => {
   assert.ok(mod, 'hero module hero-4030501.mjs must be registered');
   assert.equal(Number(mod.HERO_ID), HERO_ID);

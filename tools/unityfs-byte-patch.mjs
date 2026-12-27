@@ -364,6 +364,24 @@ function replace(bundlePath, outputPath, offsetText, replacementPath) {
   };
 }
 
+export function growFirstNode(input, replacement) {
+  const parsed = parseBundle(input);
+  const first = parsed.nodes[0];
+  const growth = replacement.length - first.size;
+  if (first.offset !== 0 || growth <= 0 || parsed.nodes.slice(1).some(node => node.offset < first.size)) {
+    throw new Error('Expected a larger first node with no overlapping members');
+  }
+  const data = Buffer.concat([replacement, parsed.data.subarray(first.size)]);
+  first.size += growth;
+  for (const node of parsed.nodes.slice(1)) node.offset += growth;
+  parsed.blocks.push({ uncompressed: growth, flags: 0 });
+  parsed.data = data;
+  const result = encodeRawBlocks(parsed, data, input.subarray(0, parsed.unityOffset));
+  const verified = parseBundle(result);
+  if (!verified.data.equals(data)) throw new Error('Bundle data changed during encoding');
+  return result;
+}
+
 export function replaceTextAssets(input, replacements) {
   const parsed = parseBundle(input);
   const data = Buffer.from(parsed.data);

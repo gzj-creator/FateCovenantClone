@@ -229,7 +229,8 @@ test('passive action windows use unique nonzero ids in every round', () => {
   const passiveEnds = battle.events.filter(event => event.kind === 'passive-action-end');
   const passiveShields = battle.events.filter(event => event.kind === 'shield'
     && event.aimId === 101 && passiveStarts.some(start => start.id === event.id));
-  assert.equal(passiveStarts.length, 2);
+  const modifierIds = new Set(battle.events.filter(event => event.kind === 'buff-change').map(event => event.id));
+  assert.equal(passiveStarts.filter(event => !modifierIds.has(event.id)).length, 2);
   assert.deepEqual(passiveEnds.map(event => event.id), passiveStarts.map(event => event.id));
   assert.ok(passiveStarts.every(event => event.id > 0));
   assert.equal(new Set(passiveStarts.map(event => event.id)).size, passiveStarts.length);

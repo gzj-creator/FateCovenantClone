@@ -439,7 +439,7 @@ test('Holy Radiance weakens every hit enemy outgoing damage without making them 
     const hitsFor = action => harms.filter(packet => packet.id === action.id).flatMap(packet => packet.harm_list)
       .map(harm => [Number(harm.aim_id), Number(harm.value)]);
     assert.deepEqual(hitsFor(cast), [[201, damage], [202, damage]]);
-    const actions = packets(report, 101, 'pb_fat_action_before');
+    const actions = packets(report, 101, 'pb_fat_action_before').filter(action => Number(action.ab_tid) > 0);
     for (const foeId of [201, 202]) {
       assert.deepEqual(actions.filter(action => Number(action.src_id) === foeId).map(hitsFor),
         [[[101, 850]], [[101, 850]], [[101, 850]], [[101, 1000]]]);
@@ -449,7 +449,11 @@ test('Holy Radiance weakens every hit enemy outgoing damage without making them 
     const sync = packets(report, 116, 'pb_fat_attr_sync').find(packet => packet.id === cast.id);
     assert.deepEqual(sync.attr_list.map(attr => [Number(attr.aim_id), Number(attr.attr_val ?? 0)]),
       [[101, 0], [201, 80], [202, 80]]);
-    assert.equal(packets(report, 103, 'pb_fat_buff_change').length, 0, 'no invented weakness overlay');
+    const changes = packets(report, 103, 'pb_fat_buff_change').flatMap(packet => packet.buff_list);
+    for (const foeId of [201, 202]) {
+      const weakness = changes.filter(buff => Number(buff.aim_id) === foeId && Number(buff.tid) === 12012);
+      assert.deepEqual(weakness.map(buff => [Boolean(buff.sign), buff.overlay]), [[true, 1], [false, 1]]);
+    }
     assert.ok(lineupSkills(hero).includes(id));
     assert.equal(Number(firstActive(pvpFor(hero).battle)?.ab_tid), id);
   }
@@ -1845,7 +1849,9 @@ test('six injected elite NPCs use their own action IDs without registering playe
     const source = heroTables.Npc_Ability.get(tid).ability;
     assert.equal(fighter.role_type, 2);
     assert.deepEqual(fighter.ability_list, source);
-    const actions = packets(report, 101, 'pb_fat_action_before').filter(action => Number(action.src_id) === 201);
+    const modifierWindows = new Set(packets(report, 103, 'pb_fat_buff_change').map(packet => packet.id));
+    const actions = packets(report, 101, 'pb_fat_action_before').filter(action =>
+      Number(action.src_id) === 201 && (action.ab_tid || !modifierWindows.has(action.id)));
     assert.ok(actions.length > 0, `${tid} still performs compatibility actions`);
     const wrongIds = actions.flatMap(action => {
       const row = readFightAbilityTypes().get(Number(action.ab_tid));

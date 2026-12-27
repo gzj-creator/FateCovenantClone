@@ -52,7 +52,7 @@ function assertRepeatAction(report) {
   assert.ok(hero.ability_list.map(Number).includes(120001001));
   const actions = decodeActions(report);
   assert.equal(actions[0].proto, 107);
-  const ownActions = actions.filter(action => action.proto === 101
+  const ownActions = actions.filter(action => action.proto === 101 && Number(action.value.ab_tid) > 0
     && Number(action.value.src_id) === Number(hero.id));
   // Solo Evan gets a turn before a combination can clear the wave.
   assert.ok(ownActions[0].value.type === 1 || ownActions[0].value.type === 2,
