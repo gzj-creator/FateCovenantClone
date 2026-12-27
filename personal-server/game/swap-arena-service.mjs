@@ -1,5 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import {
   arenaAwardPairs,
@@ -724,6 +725,15 @@ export function createSwapArenaService({
       }
       const reward = awardPairs.length ? grantResources(model, awardPairs, resourceTables(), { codec }) : { changes: [] };
       writeState(db, state, nowMs);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 5,
+        expandIds: won ? [1, 2] : [2],
+        amount: 1,
+        seconds: nowSec
+      });
       const fightReport = {
         fight_id: String(reportFightId),
         before_fight_rank: startRank,

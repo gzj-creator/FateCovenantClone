@@ -1,5 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import {
   DEFAULT_RESET_HOUR,
   DEFAULT_TIMEZONE_OFFSET_SECONDS,
@@ -663,6 +664,15 @@ export function createShopService({
           request.unitPrice, Number(request.row.currency_type), source,
           JSON.stringify({ value, records: inserted }), new Date(nowSec * 1000).toISOString());
       }
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: tables,
+        slot: 3,
+        expandIds: [1000],
+        amount: stored.length,
+        seconds: nowSec
+      });
       return { value, data: packRes(value), duplicate: false, items: inserted, totalCost };
     });
     log({ event: 'shop_purchase_committed', type, items: result.items, duplicate: result.duplicate, cost: result.totalCost });

@@ -1,5 +1,6 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { emitModelEvent } from './event-bus.mjs';
 import { gameDayIndex } from './time.mjs';
 
 // The generic task activity (ActFrameTable ActType 1003) ships two task groups
@@ -259,4 +260,37 @@ export function backfillStatisticExpandId({ model, codec, gameTables, slot, from
   modules.set(STATISTICS_MODULE, module);
   model.state.modules.value = [...modules];
   return true;
+}
+
+export function recordCountStatistic({ model, codec, gameTables, slot, expandIds, amount = 1, seconds }) {
+  const delta = Number(amount);
+  if (!model?.state?.modules?.value || !codec || !gameTables) return null;
+  if (!Number.isSafeInteger(delta) || delta <= 0) return null;
+  const ids = (Array.isArray(expandIds) ? expandIds : [expandIds])
+    .map(Number)
+    .filter(id => Number.isSafeInteger(id) && id > 0);
+  if (!ids.length) return null;
+  let latestData = null;
+  for (const id of ids) {
+    try {
+      const recorded = addActivityVitality({
+        model,
+        codec,
+        gameTables,
+        statistic: { slot, ids: [String(id)] },
+        amount: delta,
+        seconds
+      });
+      if (recorded?.data) latestData = recorded.data;
+    } catch {
+      return null;
+    }
+  }
+  if (!latestData) return null;
+  emitModelEvent(model, 'countStat.updated', {
+    statTid: Number(slot),
+    expandIds: ids,
+    data: latestData
+  });
+  return { statTid: Number(slot), expandIds: ids, data: latestData };
 }

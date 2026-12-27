@@ -177,8 +177,12 @@ test('PitLord full TCP wiring: login module 530, 201/207 battle, 92804 free awar
   ]));
   let seq = 1;
   const request = async (type, data = Buffer.alloc(0)) => {
-    send(codec.pack('pb_c2s', { type, seq: seq++, data }));
-    return codec.unpack('pb_s2c', await next());
+    const currentSeq = seq++;
+    send(codec.pack('pb_c2s', { type, seq: currentSeq, data }));
+    while (true) {
+      const msg = codec.unpack('pb_s2c', await next());
+      if (Number(msg.seq) === currentSeq) return msg;
+    }
   };
 
   const login = await request(909103, codec.pack('login', {

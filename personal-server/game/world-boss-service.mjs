@@ -1,5 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import { setBit } from './bit-block.mjs';
 import { serverDay } from './time.mjs';
 import { serializedBinary } from '../protocol/game-codec.mjs';
@@ -557,6 +558,15 @@ export function createWorldBossService({
       state.lastAtkTime = nowSec;
       writeState(db, roleId, state, nowMs);
       if (Number(serverOpenedAt) > 0 || Number(bossTid) > 0) synchronizeModel(model, db);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 58,
+        expandIds: [1],
+        amount: 1,
+        seconds: nowSec
+      });
 
       const { order } = dailyTotal(db, day, boss);
       const idx = order.findIndex(r => r.roleId === String(roleId));

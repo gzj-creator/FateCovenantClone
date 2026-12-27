@@ -1,5 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import {
   arenaAwardPairs,
@@ -495,6 +496,15 @@ export function createHunterArenaService({
         state.recentFightResult = state.recentFightResult <= 0 ? state.recentFightResult - 1 : -1;
       }
       writeState(db, state, nowMs);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 37,
+        expandIds: won ? [1, 2] : [1],
+        amount: 1,
+        seconds: nowSec
+      });
       const newRank = selfRank(db, newScore);
       for (const rankId of [RANK_IDS.HUNTER_ARENA_LOCAL, RANK_IDS.HUNTER_ARENA_CROSS, RANK_IDS.HUNTER_ARENA_DOUBLE_CROSS]) {
         try { ranks?.recordScore?.(rankId, model.state.roleId, newScore, nowMs); } catch {}

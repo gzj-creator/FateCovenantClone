@@ -1,5 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readPitLordTables } from '../config/pit-lord-tables.mjs';
 import { gameDayIndex } from './time.mjs';
@@ -395,6 +396,15 @@ export function createPitLordService({
       state.lords[lordKey] = lordState;
       state.lastFightDayIndex = todayGameDay;
       writeState(db, roleId, state, nowMs);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 61,
+        expandIds: [1],
+        amount: 1,
+        seconds: nowSec
+      });
 
       if (damageBig > 0n) {
         const scope = `pit-lord:${openDay}`, period = `day:${openDay}`;

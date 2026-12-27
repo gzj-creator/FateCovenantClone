@@ -3,6 +3,7 @@ import { awardPairs, readMinigameActTables, rowsOfVersion, weightedPick } from '
 import { readHookTables } from '../config/hook-tables.mjs';
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import { currentTaskProgress } from './task-service.mjs';
 import { setBit } from './bit-block.mjs';
 import { INT64_MAX, int64 } from './develop-support.mjs';
@@ -3120,6 +3121,15 @@ export function createMinigameActService({
       hook.last_gather_time = ctx.at;
       hook.old_stage = [stageTid];
       saveHomelandHookState(ctx.db, ctx.roleId, hook, ctx.at);
+      recordCountStatistic({
+        model: ctx.model,
+        codec,
+        gameTables: tables,
+        slot: 4,
+        expandIds: [1000 + HOMELAND_HOOK_TYPE],
+        amount: 1,
+        seconds: ctx.at
+      });
       return {
         schema: 'pb_hook_gather_rsp',
         actKey: HOMELAND_HOOK_KEY,

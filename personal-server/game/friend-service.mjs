@@ -2,6 +2,8 @@ import { serverDayNumber } from './activity-calendar.mjs';
 import { GameError } from './hero-progression.mjs';
 import { binary, encodeEtf } from '../protocol/game-codec.mjs';
 import { readFriendTables } from '../config/friend-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 
 // FriendCmd 20001-20013 (see agent/workflow/gameplay-completion/SOC-FRIEND).
 // Requests are ETF; responses are the protobuf messages in
@@ -495,6 +497,17 @@ export function createFriendService({
       const actor = actorOf(model);
       const changed = presentCore(db, actor, day, ids, isoString(milliseconds));
       touchFriendship(db, actor.roleId, day, milliseconds);
+      if (changed.length) {
+        recordCountStatistic({
+          model,
+          codec,
+          gameTables: readGameTables(),
+          slot: 7,
+          expandIds: [1, 2],
+          amount: changed.length,
+          seconds: Math.floor(milliseconds / 1000)
+        });
+      }
       const data = codec.pack('res_friendship_change', friendshipChangeData(db, actor.roleId, day, changed));
       log({ event: 'friend_present_committed', roleId: actor.roleId, day, presented: changed.length });
       return {
@@ -515,6 +528,17 @@ export function createFriendService({
       const actor = actorOf(model);
       const changed = receiveCore(db, actor, day, ids, isoString(milliseconds));
       touchFriendship(db, actor.roleId, day, milliseconds);
+      if (changed.length) {
+        recordCountStatistic({
+          model,
+          codec,
+          gameTables: readGameTables(),
+          slot: 7,
+          expandIds: [3],
+          amount: changed.length,
+          seconds: Math.floor(milliseconds / 1000)
+        });
+      }
       const data = codec.pack('res_friendship_change', friendshipChangeData(db, actor.roleId, day, changed));
       log({ event: 'friend_receive_committed', roleId: actor.roleId, day, received: changed.length });
       return {

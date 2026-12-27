@@ -1,6 +1,7 @@
 import { GameError } from './hero-progression.mjs';
 import { hasBit, rawBitBlock, setBit } from './bit-block.mjs';
 import { grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readMatchPvpTables, stageForScore } from '../config/match-pvp-tables.mjs';
 import { buildFightReport, rosterFor, simulatePvpBattle } from './pvp-battle.mjs';
@@ -721,6 +722,15 @@ export function createTournamentService({
         state.stage, opponent.stage, nowSeconds, 0
       );
       writeState(db, state, nowMs);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 50,
+        expandIds: won ? [1, 2] : [1],
+        amount: 1,
+        seconds: nowSeconds
+      });
       const report = buildFightReport({
         id: fightUid,
         fightTid: type.fightTid,

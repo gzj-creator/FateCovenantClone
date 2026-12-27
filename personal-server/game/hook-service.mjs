@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { GameError } from './hero-progression.mjs';
-import { grantResources } from './resources.mjs';
+import { consumeResources, grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { tableAsset } from '../assets.mjs';
 import { gameDayIndex } from './time.mjs';
@@ -316,6 +317,15 @@ export function createHookService({
         };
         writeRow(db, roleId, updated);
         hooks.push(hookPb(updated));
+        recordCountStatistic({
+          model,
+          codec,
+          gameTables: resourceTables(),
+          slot: 4,
+          expandIds: [1000 + hookType],
+          amount: 1,
+          seconds: currentSec
+        });
       }
       const changes = awards.length
         ? grantResources(model, awards, resourceTables(), { codec }).changes
@@ -362,12 +372,12 @@ export function createHookService({
         } else if (paidUsed < maxPaid) {
           const price = prices[Math.min(paidUsed, Math.max(0, prices.length - 1))] ?? 0;
           if (price > 0) {
-            const currentQty = Number(model.resourceQuantity?.(costItem) ?? 0);
+            const currentQty = Number(model.resources?.get?.(String(costItem))?.num ?? 0);
             if (currentQty < price) {
               if (executed > 0) break;
               fail(301, 'Insufficient currency for fast hook');
             }
-            const deducted = grantResources(model, [[costItem, -price]], resourceTables(), { codec });
+            const deducted = consumeResources(model, [[costItem, price]]);
             changes.push(...deducted.changes);
           }
           paidUsed += 1;
@@ -388,6 +398,17 @@ export function createHookService({
         fastCount: { day, free: freeUsed, paid: paidUsed, time: currentSec }
       };
       writeRow(db, roleId, updated);
+      if (executed > 0) {
+        recordCountStatistic({
+          model,
+          codec,
+          gameTables: resourceTables(),
+          slot: 4,
+          expandIds: [2000 + Number(fastCfg.tid)],
+          amount: executed,
+          seconds: currentSec
+        });
+      }
       const value = {
         res_changes: { changes, is_overflow: false },
         hooks: [hookPb(updated)],
