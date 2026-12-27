@@ -42,3 +42,11 @@
 ## 6. 防复发措施
 - `bot-ecosystem.test.mjs` 永久断言真实 bot 会话后必须存在 `shop_purchases(shop_id=207, shop_item_id=2070101001) >= 1`、`hero_cells(break_level >= 1) >= 1` 与 `first_week_goal_claims >= 1`，防止 `638` 参数类型或 `1201` `cell_index` 再次静默失败。
 - 写入 `BUG-MEMORY.md` `[BOT3]`。
+
+---
+
+## 7. 二期扩展（`BOT4`：模块化拆分 + 魔王讨伐战/深渊首领/全免费活动 + 零跳过策略）
+- **模块化拆分**：新增 [bot-pve.mjs](../../../personal-server/bots/bot-pve.mjs)（恶龙悬赏、勇士之塔+领奖、魔王讨伐战 `91801→201→91803/91805→91802`、深渊首领 `92804→201→92801`）与 [bot-activities.mjs](../../../personal-server/bots/bot-activities.mjs)（在线礼包 `37010`、开服宝箱 `69301/69302`、功能手册 `82301`、排行成就 `43101`、公主历练 `69007/69006`、钻石储蓄罐 `110201/110202`、免费特权 `110601`）。
+- **零跳过最优策略**：[bot-persona.mjs](../../../personal-server/bots/bot-persona.mjs) 全档位 `skipStaminaBuyChance = 0`、`skipArenaChance = 0`，保证全档位策略最优、仅由预算差异产生战力与排行梯队。
+- **登录快照扩展**：[bot-client.mjs](../../../personal-server/bots/bot-client.mjs) 透出模块 `164`（`worldBoss`）、模块 `183`（`actFrameIds`）、模块 `530`（`pitLord`）并导出 `encodeEtf`。
+- **验证**：`node --test personal-server/test/bot-ecosystem.test.mjs` 3/3 通过（新增端到端断言 `world_boss_daily(damage > 0) >= 1`、`pit_lord_state >= 1` 与全档位零跳过不变量）；`check:command-dispatch` 通过（`unrouted: 0`）。

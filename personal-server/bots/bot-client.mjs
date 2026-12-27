@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { binary, createGameCodec, decodeEtf, encodeEtf } from '../protocol/game-codec.mjs';
 import { openFeatureIds } from '../game/feature-service.mjs';
 
-export { binary };
+export { binary, encodeEtf };
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
 import { HANDSHAKE_FIXED_IV, LOCAL_AES_PROFILE, localAesBeforeFinal } from '../game-handshake.mjs';
 import { signSdkParameters } from '../sdk-signing.mjs';
@@ -299,6 +299,18 @@ export function parseLoginSnapshot(modules, codec) {
   // Module 162: mystery shop
   const mysteryShop = safeUnpack('pb_mystery_shop_login', moduleBuffer(modules.get(162), 0)) ?? null;
 
+  // Module 164: world boss (slot 0 is pb_world_boss_server)
+  const worldBoss = safeUnpack('pb_world_boss_server', moduleBuffer(modules.get(164), 0)) ?? null;
+
+  // Module 183: ActFrame active activity IDs (pb_act_role_login)
+  const actFrameLogin = safeUnpack('pb_act_role_login', moduleBuffer(modules.get(183), 0));
+  const actFrameIds = (actFrameLogin?.data_list ?? [])
+    .map(entry => Number(entry?.act_stage?.act_id ?? entry?.act_stage?.tid ?? 0))
+    .filter(id => Number.isSafeInteger(id) && id > 0);
+
+  // Module 530: pit lord (pb_pit_lord_sys)
+  const pitLord = safeUnpack('pb_pit_lord_sys', moduleBuffer(modules.get(530), 0)) ?? null;
+
   return {
     roleId,
     nickname,
@@ -317,6 +329,9 @@ export function parseLoginSnapshot(modules, codec) {
     guildId: guildId && guildId !== '0' ? guildId : null,
     artifacts,
     artifactFetters,
-    mysteryShop
+    mysteryShop,
+    worldBoss,
+    actFrameIds,
+    pitLord
   };
 }

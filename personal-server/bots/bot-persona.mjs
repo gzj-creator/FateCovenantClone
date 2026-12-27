@@ -17,18 +17,18 @@ export const BOT_ACTIVITY_ARCHETYPES = Object.freeze([
     label: '规律上班族',
     intervalScale: 1.0,
     maxMissionSteps: 30,
-    maxTowerSteps: 12,
-    skipStaminaBuyChance: 0.1,
-    skipArenaChance: 0.1
+    maxTowerSteps: 14,
+    skipStaminaBuyChance: 0.0,
+    skipArenaChance: 0.0
   }),
   Object.freeze({
     id: 'casual',
     label: '佛系摸鱼型',
     intervalScale: 1.45,
-    maxMissionSteps: 20,
-    maxTowerSteps: 8,
-    skipStaminaBuyChance: 0.3,
-    skipArenaChance: 0.25
+    maxMissionSteps: 24,
+    maxTowerSteps: 10,
+    skipStaminaBuyChance: 0.0,
+    skipArenaChance: 0.0
   })
 ]);
 

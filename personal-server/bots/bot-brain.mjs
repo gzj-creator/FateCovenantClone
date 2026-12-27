@@ -1,11 +1,14 @@
 import { readMissionTables } from '../config/mission-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
-import { readTaskActivityTables } from '../config/item-task-tables.mjs';
+import { readTaskActivityTables, readFunctionManualTables } from '../config/item-task-tables.mjs';
 import { readArtifactTables } from '../config/artifact-tables.mjs';
 import { readFirstWeekGoalTables } from '../config/first-week-goal-tables.mjs';
 import { readGrowthRoadTables } from '../config/growth-road-tables.mjs';
+import { readGrowthTargetTables } from '../config/growth-target-tables.mjs';
 import { readMysteryShopTables } from '../config/mystery-shop-tables.mjs';
+import { readWorldBossTables } from '../config/world-boss-tables.mjs';
+import { readPitLordTables } from '../config/pit-lord-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { serverDayNumber } from '../game/activity-calendar.mjs';
 import {
@@ -14,6 +17,16 @@ import {
 } from './bot-config.mjs';
 import { binary } from './bot-client.mjs';
 import { evaluateBotGates } from './bot-gates.mjs';
+import {
+  runDragonBounty,
+  runPeakTower,
+  runWorldBoss,
+  runPitLord
+} from './bot-pve.mjs';
+import {
+  claimFreeGiftsAndManuals,
+  claimGrowthTargetAndActivities
+} from './bot-activities.mjs';
 import {
   resolveBotPersona,
   scoreProductWeight,
@@ -55,7 +68,11 @@ function loadStaticTables() {
   const artifact = readArtifactTables();
   const firstWeekGoal = readFirstWeekGoalTables();
   const growthRoad = readGrowthRoadTables();
+  const growthTarget = readGrowthTargetTables();
+  const functionManual = readFunctionManualTables();
   const mysteryShop = readMysteryShopTables();
+  const worldBoss = readWorldBossTables();
+  const pitLord = readPitLordTables();
   const game = readGameTables();
 
   const orderedSections = [...mission.sections.values()]
@@ -141,11 +158,33 @@ function loadStaticTables() {
     if (tid > 0) mysteryShopItemLib.set(tid, row);
   }
 
+  const firstGtVersion = [...(growthTarget.phasesByVersion?.keys?.() ?? [])][0];
+  const rawPhases = firstGtVersion != null ? growthTarget.phasesByVersion.get(firstGtVersion) : [];
+  const rawTasks = firstGtVersion != null ? growthTarget.tasksByVersion?.get?.(firstGtVersion) : [];
+  const growthTargetPhaseTids = [...(rawPhases?.values?.() ?? rawPhases ?? [])]
+    .map(row => Number(row?.tid ?? row))
+    .filter(id => Number.isSafeInteger(id) && id > 0)
+    .sort((a, b) => a - b);
+  const growthTargetTaskTids = [...(rawTasks?.values?.() ?? rawTasks ?? [])]
+    .map(row => Number(row?.tid ?? row))
+    .filter(id => Number.isSafeInteger(id) && id > 0)
+    .sort((a, b) => a - b);
+  const functionManualTids = [...(functionManual.tasks?.keys?.() ?? [])]
+    .map(Number)
+    .filter(id => Number.isSafeInteger(id) && id > 0)
+    .sort((a, b) => a - b);
+  const rankAchieveTids = [...(game.RankAchieve?.keys?.() ?? game.RankAchieveAward?.keys?.() ?? [])]
+    .map(Number)
+    .filter(id => Number.isSafeInteger(id) && id > 0)
+    .sort((a, b) => a - b);
+
   cachedTables = {
     mission,
     hero,
     peakTower,
     artifact,
+    worldBoss,
+    pitLord,
     orderedSections,
     sectionOrderIndex,
     orderedSweeps,
@@ -160,6 +199,10 @@ function loadStaticTables() {
     firstWeekGoals,
     growthRoadTasks,
     growthRoadProgress,
+    growthTargetTaskTids,
+    growthTargetPhaseTids,
+    functionManualTids,
+    rankAchieveTids,
     mysteryShopItemLib
   };
   return cachedTables;
@@ -1016,8 +1059,10 @@ export async function runBotSession({
       });
     }
 
-    // Claim daily tasks, first-week goals & growth road early so Captain EXP immediately raises level cap!
+    // Claim daily tasks, first-week goals, growth road & zero-cost free gifts early so Captain EXP immediately raises level cap!
+    await safeStep('free_gifts_and_manuals', () => claimFreeGiftsAndManuals({ client, tables }));
     await safeStep('early_tasks_and_goals', claimAllTasksAndGoals);
+    await safeStep('growth_target_and_activities', () => claimGrowthTargetAndActivities({ client, tables, snapshot }));
     await safeStep('boxes_and_chips_post', openBoxesAndComposeChips);
 
     // Post-sweep develop (levels, breakthrough with newly farmed mats, star-up, artifacts) & follow-up mainline push
@@ -1047,33 +1092,19 @@ export async function runBotSession({
 
     // Dragon Bounty (恶龙悬赏: MissionTable.Boss 1..10)
     if (activeLoc.length > 0 && tables.orderedBosses.length > 0) {
-      await safeStep('dragon_bounty', async () => {
-        const currentChapter = Math.floor(Number(missionId || 0) / 10000);
-        let clearedAny = false;
-        for (const boss of tables.orderedBosses) {
-          const bossTid = Number(boss.tid);
-          const openChapter = Number(boss.open_chapter ?? 0);
-          const openServerDay = Number(boss.open_server_day ?? 0);
-          if (openChapter > 0 && currentChapter < openChapter) continue;
-          if (openServerDay > 0 && serverDay < openServerDay) continue;
-          if (isBossClearedFromBin(snapshot.mission?.boss_bin, bossTid)) continue;
-          const startRes = await client.pbRpc(201, 'pb_fight_request', {
-            fight_tid: Number(boss.fight),
-            stm_type: 1,
-            req: client.codec.pack('mission_fight_req', { mission_id: 0, boss_tid: bossTid }),
-            loc: [{ team_id: 1, loc: activeLoc }]
-          });
-          if (startRes.err) continue;
-          const fightRsp = client.codec.unpack('pb_fight_response', startRes.bytes);
-          const result = Number(fightRsp?.report?.final_result ?? fightRsp?.stm?.result ?? 1);
-          if (result === 1) {
-            clearedAny = true;
-          } else {
-            break;
-          }
-        }
-        return clearedAny;
-      });
+      await safeStep('dragon_bounty', () => runDragonBounty({
+        client, tables, snapshot, activeLoc, missionId, serverDay
+      }));
+    }
+
+    // World Boss (魔王讨伐战: 91801 -> 201 -> 91803/91805 -> 91802)
+    if (activeLoc.length > 0 && gates.captainRank) {
+      await safeStep('world_boss', () => runWorldBoss({ client, tables, snapshot, activeLoc }));
+    }
+
+    // Pit Lord (深渊首领: 92804 -> 201 -> 92801)
+    if (activeLoc.length > 0 && gates.peakTower) {
+      await safeStep('pit_lord', () => runPitLord({ client, tables, snapshot, activeLoc }));
     }
 
     // Retry UTF-8 rename if bot just earned enough diamonds from tasks/missions
@@ -1094,26 +1125,15 @@ export async function runBotSession({
     // Stage 4: Peak Tower (FunOpen 1056: Lv.15 + 3-3)
     if (activeLoc.length > 0 && gates.peakTower) {
       await safeStep('peak_tower', async () => {
-        let cleared = 0;
-        for (let step = 0; step < persona.activity.maxTowerSteps; step++) {
-          const nextLayer = peakTowerLayer + 1;
-          const row = tables.orderedTower[nextLayer - 1];
-          if (!row) break;
-          const fightTid = Number(row.fight ?? (1010000 + nextLayer));
-          const startRes = await client.pbRpc(201, 'pb_fight_request', {
-            fight_tid: fightTid,
-            stm_type: 1,
-            req: client.codec.pack('peak_tower_req', { challenge_tid: nextLayer }),
-            loc: [{ team_id: 1, loc: activeLoc }]
-          });
-          if (startRes.err) break;
-          const fightRsp = client.codec.unpack('pb_fight_response', startRes.bytes);
-          const result = Number(fightRsp?.report?.final_result ?? fightRsp?.stm?.result ?? 1);
-          if (result !== 1) break;
-          peakTowerLayer = nextLayer;
-          cleared++;
-        }
-        return cleared > 0;
+        const res = await runPeakTower({
+          client,
+          tables,
+          activeLoc,
+          peakTowerLayer,
+          maxSteps: persona.activity.maxTowerSteps
+        });
+        peakTowerLayer = res.peakTowerLayer;
+        return res.cleared > 0;
       });
     }
 

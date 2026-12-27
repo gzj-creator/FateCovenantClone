@@ -439,4 +439,19 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
     db.prepare('SELECT COUNT(*) AS c FROM first_week_goal_claims WHERE role_id != ?').get(humanRoleId).c
   );
   assert.ok(fwClaims >= 1, 'bots past 3-3 must claim First-Week Goal (67005) rewards');
+
+  // 6. Verify Phase 2 modular PVE & activities: World Boss (魔王讨伐战), Pit Lord (深渊首领), and zero-skip optimal personas.
+  const wbFights = game.store.inspect(db =>
+    db.prepare('SELECT COUNT(*) AS c FROM world_boss_daily WHERE role_id != ? AND damage > 0').get(humanRoleId).c
+  );
+  assert.ok(wbFights >= 1, 'bots must participate in World Boss (魔王讨伐战 91801->201) and record real damage');
+  const plRows = game.store.inspect(db =>
+    db.prepare('SELECT COUNT(*) AS c FROM pit_lord_state WHERE role_id != ?').get(humanRoleId).c
+  );
+  assert.ok(plRows >= 1, 'bots must participate in Pit Lord (深渊首领 201/92804) battles');
+  for (const tier of ['f2p', 'monthly', 'dolphin', 'whale']) {
+    const p = resolveBotPersona(`bot-opt-${tier}`, tier);
+    assert.equal(p.activity.skipStaminaBuyChance, 0, 'all tiers must follow zero-skip optimal stamina policy');
+    assert.equal(p.activity.skipArenaChance, 0, 'all tiers must follow zero-skip optimal arena policy');
+  }
 });
