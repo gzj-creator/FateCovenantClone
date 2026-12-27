@@ -307,3 +307,35 @@ test('SQLite write rejection rolls back artifact state and resources', t => {
   assert.equal(Number(artifactRow(env.store, 200110).star ?? 0), 0);
   assert.equal(resourceNum(env.store, CHIP_LOW), 100);
 });
+
+test('37060 activates unowned SSR/UR artifacts from ItemTable.Chip need_num and then stars them up', t => {
+  const env = setup(t);
+  // SSR 300410 (chip 426002, need_num=60, init_star=0) fails with 301 when chips are insufficient.
+  addResource(env.store, 426002, 59);
+  assert.throws(
+    () => env.service.execute(ARTIFACT_COMMANDS.synthesis, { tid: 300410, times: 1 }),
+    error => error.code === 301
+  );
+  assert.equal(artifactRow(env.store, 300410), undefined);
+
+  // With 70 chips: activates 300410 spending 60 chips (leaving 10), then 1 star node spends the remaining 10.
+  addResource(env.store, 426002, 70);
+  const actRes = codec.unpack('pb_artifact_back', env.service.execute(ARTIFACT_COMMANDS.synthesis, { tid: 300410, times: 1 }).data);
+  assert.equal(Number(actRes.artifact.tid), 300410);
+  assert.equal(Number(actRes.artifact.num), 1);
+  assert.equal(Number(actRes.artifact.quality), 50);
+  assert.equal(Number(actRes.artifact.star ?? 0), 0);
+  assert.equal(resourceNum(env.store, 426002), 10);
+
+  const starRes = codec.unpack('pb_artifact_back', env.service.execute(ARTIFACT_COMMANDS.synthesis, { tid: 300410, times: 1 }).data);
+  assert.equal(Number(starRes.artifact.star_node), 1);
+  assert.equal(resourceNum(env.store, 426002), 0);
+
+  // UR 400110 (chip 7001002, need_num=80, init_star=5) activates directly at star 5 without requiring UR stones.
+  addResource(env.store, 7001002, 80);
+  const urRes = codec.unpack('pb_artifact_back', env.service.execute(ARTIFACT_COMMANDS.synthesis, { tid: 400110, times: 1 }).data);
+  assert.equal(Number(urRes.artifact.tid), 400110);
+  assert.equal(Number(urRes.artifact.quality), 60);
+  assert.equal(Number(urRes.artifact.star), 5);
+  assert.equal(resourceNum(env.store, 7001002), 0);
+});

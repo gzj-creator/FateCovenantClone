@@ -1710,10 +1710,26 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       if (currentPosition < 0 || sectionPosition > currentPosition) throw new GameError(5, 'Mission sweep node is not cleared');
       const spent = consumeStamina(model, costItem, totalCost, 301);
       const reward = grantResources(model, totalAwards, gameTables);
+      let totalRoleExp = 0;
+      let lastExpChange = null;
+      const perSweepExpList = [];
+      for (let i = 0; i < times; i += 1) {
+        const expChange = grantMissionExperience(model, gameTables);
+        const amount = Number(expChange.diff_num);
+        totalRoleExp += amount;
+        lastExpChange = expChange;
+        perSweepExpList.push(amount);
+      }
+      const combinedExpChanges = lastExpChange && totalRoleExp > 0
+        ? [{ ...lastExpChange, diff_num: String(totalRoleExp) }]
+        : [];
       const value = {
-        changes: { changes: combinedChanges(spent.changes, reward.changes), is_overflow: false },
-        sweep_award: Array.from({ length: times }, () => ({
-          award: awards.map(([id, count]) => ({ tid: String(id), num: String(count) }))
+        changes: { changes: combinedChanges(spent.changes, [...reward.changes, ...combinedExpChanges]), is_overflow: false },
+        sweep_award: perSweepExpList.map(expAmount => ({
+          award: [
+            ...awards.map(([id, count]) => ({ tid: String(id), num: String(count) })),
+            ...(expAmount > 0 ? [{ tid: '1140000', num: String(expAmount) }] : [])
+          ]
         }))
       };
       return { value, data: codec.pack('pb_mission_sweep_passed_rsp', value) };

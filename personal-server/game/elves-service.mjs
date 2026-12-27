@@ -90,7 +90,38 @@ export function createElvesService({ store, codec, tables = readGameTables(), no
 
       if (command === ELVES_COMMANDS.upStar) {
         const tid = integer(input?.elves_tid, 'elf tid', { min: 1 });
-        const elf = elfOf(tid);
+        const existing = data.elves.find(entry => numeric(entry.tid) === tid);
+        if (!existing) {
+          // Elves has no separate activation command (93701-93707); 93701 also
+          // activates an unowned elf using ItemTable.Chip (type 191, need_num).
+          const chipTid = chipOf(tid);
+          const chipRow = tables?.Chip?.get?.(chipTid);
+          const needNum = Number(chipRow?.need_num ?? 0);
+          if (!Number.isSafeInteger(needNum) || needNum <= 0 || Number(chipRow?.point_item) !== tid) {
+            fail(5, 'Elf activation chip is not configured');
+          }
+          const consumed = consumeResources(model, [[chipTid, needNum]], 301, { codec });
+          const baseQ = elfBaseQuality(tid, tables);
+          const initStar = baseQ >= 60 ? BOOK_FIRST_STAGE_STAR : 0;
+          const elf = {
+            tid,
+            star: initStar,
+            level: 1,
+            quality: baseQ,
+            book_level: initStar,
+            book_quality: baseQ,
+            break_lv: 0,
+            is_mutant: false,
+            skin_tid: 0,
+            talent_pages: [],
+            beads: []
+          };
+          data.elves.push(elf);
+          save();
+          const body = { elves: elf, res_change: resourceChange(consumed.changes) };
+          return { schema: 'pb_elves_develop_rsp', value: body, data: codec.pack('pb_elves_develop_rsp', body), valueForLog: { elfTid: tid, activated: true, star: elf.star } };
+        }
+        const elf = existing;
         const star = numeric(elf.star);
         if (star >= STAR_MAX) fail(305, 'Elf star limit reached');
         const consumed = consumeResources(model, [[chipOf(tid), star + 2]]);

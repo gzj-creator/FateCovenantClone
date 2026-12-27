@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [AR1 / DB1 / DB2 / MS2 圣器激活、钻石储蓄罐特惠与任务、扫荡经验](artifact-activation-diamond-bank-sweep-exp-20261227.md) 圣器 `37060` 与精灵 `93701` 补齐未拥有碎片激活；钻石储蓄罐每日特惠接入短 `tid`、`batch_update` 限购 `307` 与 `flag: 121` 同步并打通全部 14 项任务（`464/463/13`/槽 `21`）；主线扫荡 `503` 补发 `1140000` 团长经验。
 - [SC3 / ET1 妖灵庭院委托去重与日常任务团长经验](spirit-entrust-dup-and-daily-role-exp-20261227.md) 妖灵庭院委托 `EntrustOrderLib` 改为无放回抽样并自动去重存量未完成重复果实；日常任务 `9000/9006` 按 `RoleTable.LvExpProduce[level].single_task_exp` 发放 `1140000` 团长经验。
 - [GR2 全员 UR 首登空白](growth-road-login-20261227.md) 17001 同连接解锁前初始化第 1 期。
 - [CE1 冲锋型开场能量](charge-opening-energy-20261227.md) 201 和 PvP 开场职业加成。

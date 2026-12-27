@@ -59,7 +59,7 @@ const parseStoredPayload = json => reviveJsonBuffers(JSON.parse(json ?? '{}'));
 export function createWalletService({
   store, codec, tables, voucher, monthPermit, permitService, monthlyCard, diamondFund, permanentCard, petActivity, premiumActivity, heroDrawActivity,
   groupBuyActivity, buySkinActivity, hundredDrawActivity, upStarGift, wishTreasure, wishTree, weekHunt, rechargeBonus, lineFirstRecharge, rechargeExtraAward, minigameActivity,
-  regularGift, firstWeekGoal,
+  regularGift, firstWeekGoal, diamondBankActivity,
   serverOpenedAt = store.serverOpenedAt, accountId = 'local-1', phone = '19900000000', publish = () => {}, logger = () => {}, now = () => Math.floor(Date.now() / 1000)
 }) {
   const log = event => { try { logger(event); } catch {} };
@@ -659,6 +659,16 @@ export function createWalletService({
       });
       return;
     }
+    if (diamondBankActivity?.isGiftProduct?.(product_id)) {
+      store.inspect(db => diamondBankActivity.assertGiftAvailable({
+        db,
+        roleId: store.state().roleId,
+        productId: product_id,
+        at: now(),
+        buyNum: 1
+      }));
+      return;
+    }
     if (!(product.can_buy_times > 0)) return;
     if (product.type === DAILY_DISCOUNT_RECHARGE) {
       const state = store.state(), at = now();
@@ -949,6 +959,13 @@ export function createWalletService({
         res.changes.push(...extra.changes);
         extraRetList.push(...extra.extraRetList);
       }
+      const diamondBankRecord = diamondBankActivity?.isGiftProduct?.(product_id)
+        ? diamondBankActivity.recordGiftPurchase({ model, db, roleId: model.state.roleId, productId: product_id, at: purchasedAt })
+        : null;
+      if (diamondBankRecord?.extra) {
+        modules = new Map(model.state.modules.value);
+        extraRetList.push(diamondBankRecord.extra);
+      }
       if (regularGifts.supportsProduct(product_id)) {
         modules = new Map(model.state.modules.value);
         const regularGiftInfo = regularGifts.purchaseExtra({ modules, db, at: purchasedAt });
@@ -979,6 +996,7 @@ export function createWalletService({
         ?? groupBuyGift?.activityId
         ?? hundredDrawGift?.activityId
         ?? upStarGiftRecord?.activityId
+        ?? diamondBankRecord?.activityId
         ?? (product.type !== DAILY_DISCOUNT_RECHARGE ? requestedActivityId : 0);
       // RegularGiftMgr reads the purchased group ID from extra_params[1]. The
       // client derives the mall tab from floor(groupId / 1000000), then emits
@@ -1189,6 +1207,14 @@ export function createWalletService({
         } else if (hundredDrawGift) {
           const purchaseCount = hundredDrawActivity.giftPurchaseCount(product_id, db, hundredDrawGift.activityId);
           if (purchaseCount + buy_num > product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
+        } else if (diamondBankActivity?.isGiftProduct?.(product_id)) {
+          diamondBankActivity.assertGiftAvailable({
+            db,
+            roleId: model.state.roleId,
+            productId: product_id,
+            at: purchasedAt,
+            buyNum: buy_num
+          });
         } else if (product.type === DAILY_DISCOUNT_RECHARGE && dailyRechargeRowByProductId.has(product_id)) {
           if (buy_num !== 1) throw new GameError(307, 'Product purchase limit reached');
           dailyPlan = planDailyDiscountPurchase(new Map(model.state.modules.value), product, purchasedAt, {
@@ -1321,6 +1347,10 @@ export function createWalletService({
         extraRetList.push(heroDrawActivity.rechargeExtra(heroGift.activityId, db));
       }
       if (firstWeekGift) extraRetList.push(firstWeekGoal.giftPurchaseExtra(db, model.state.roleId, firstWeekGift));
+      const diamondBankGiftRecord = diamondBankActivity?.isGiftProduct?.(product_id)
+        ? diamondBankActivity.recordGiftPurchase({ model, db, roleId: model.state.roleId, productId: product_id, at: purchasedAt })
+        : null;
+      if (diamondBankGiftRecord?.extra) extraRetList.push(diamondBankGiftRecord.extra);
       if (regularGifts.supportsProduct(product_id)) {
         const latestModules = new Map(model.state.modules.value);
         const regularGiftInfo = regularGifts.purchaseExtra({ modules: latestModules, db, at: purchasedAt });
@@ -1399,6 +1429,7 @@ export function createWalletService({
     isPremiumGift: productId => Boolean(premiumActivity?.isConfiguredGift(productId)),
     isHundredDrawGift: productId => Boolean(hundredDrawActivity?.isConfiguredGift?.(productId)),
     isUpStarGift: productId => Boolean(upStarGift?.isConfiguredGift?.(productId)),
+    isDiamondBankGift: productId => Boolean(diamondBankActivity?.isGiftProduct?.(productId)),
     isBuySkinProduct: productId => Boolean(buySkinActivity?.isConfiguredProduct?.(tables.Recharge.get(productId)))
   };
 }

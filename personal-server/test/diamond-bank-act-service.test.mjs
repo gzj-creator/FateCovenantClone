@@ -239,30 +239,70 @@ test('DiamondBankActCmd 110201 rejects an unfinished task and an unknown task', 
   assert.throws(() => service.execute(TASK_TYPE, unknown), error => error.code === 5);
 });
 
-test('DiamondBankActCmd 110201 keeps unevidenced progress tasks unavailable', t => {
+test('DiamondBankActCmd 110201 evaluates recharge, login, and diamond-spend tasks and enforces daily gift limits with flag 121', t => {
   const harness = setup(t);
   const service = harness.service;
-  seedDiamonds(harness.store);
+  seedDiamonds(harness.store, 5000);
   open(service);
-  assert.throws(
-    () => claimTasks(service, [105]),
-    error => error.code === 5 && /progress_fun 464/.test(error.message)
-  );
-  assert.throws(
-    () => claimTasks(service, [107]),
-    error => error.code === 5 && /progress_fun 463/.test(error.message)
-  );
-  assert.throws(
-    () => claimTasks(service, [111]),
-    error => error.code === 5 && /progress_fun 13/.test(error.message)
-  );
-  // Task 103 reads Core custom_login statistics slot 21, which the personal
-  // server cannot rebuild from the module-21 block.
-  assert.throws(
-    () => claimTasks(service, [103]),
-    error => error.code === 5 && /custom statistics slot 21/.test(error.message)
-  );
-  assert.equal(Number(resource(harness.store, ACT_ITEM)), 1000);
+
+  // Opening the bank spent 1000 diamonds, so diamond-spend tasks 103 (500) and 104 (1000) are claimable,
+  // and day-1 login task 111 (1 day) is claimable; recharge tasks 105/107 still reject with 311 before payment.
+  assert.throws(() => claimTasks(service, [105]), error => error.code === 311);
+  assert.throws(() => claimTasks(service, [107]), error => error.code === 311);
+
+  const spendAndLogin = claimTasks(service, [103, 104, 111]);
+  assert.ok(spendAndLogin.value.role_data.task_get.some(entry => Number(entry.tid) === 103));
+  assert.ok(spendAndLogin.value.role_data.task_get.some(entry => Number(entry.tid) === 104));
+  assert.ok(spendAndLogin.value.role_data.task_get.some(entry => Number(entry.tid) === 111));
+
+  // Seed local_wallets & recharge_orders for today's paid bundle 138005 (3000 cents, batch_update [2,3,4]).
+  const roleId = harness.store.state().roleId;
+  harness.store.transaction((model, db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS local_wallets (account_id TEXT PRIMARY KEY, role_id INTEGER NOT NULL, balance_cents INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS recharge_orders (order_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, request_id TEXT NOT NULL, product_id INTEGER NOT NULL, price_cents INTEGER NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL);`);
+    db.prepare('INSERT OR REPLACE INTO local_wallets (account_id, role_id, balance_cents) VALUES (?,?,?)')
+      .run('acc-db', roleId, 0);
+    db.prepare('INSERT INTO recharge_orders (order_id, account_id, request_id, product_id, price_cents, payload_json, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run('ord-138005', 'acc-db', 'req-138005', 138005, 3000, '{}', new Date(DAY_ONE * 1000).toISOString());
+  });
+
+  // Recharge tasks 105 (600 cents), 106 (3000 cents), and 107 (1 recharge day) now succeed.
+  const rechargeClaims = claimTasks(service, [105, 106, 107]);
+  assert.ok(rechargeClaims.value.role_data.task_get.some(entry => Number(entry.tid) === 105));
+  assert.ok(rechargeClaims.value.role_data.task_get.some(entry => Number(entry.tid) === 106));
+  assert.ok(rechargeClaims.value.role_data.task_get.some(entry => Number(entry.tid) === 107));
+
+  // Daily discount list uses VerRecharge short tids (1..5), marks 5 + batch_update [2,3,4] sold out,
+  // blocks duplicate 138005 or child 138002 with 307, and emits flag 121 sync payload.
+  const sync = harness.store.transaction((model, db) => {
+    assert.throws(
+      () => service.assertGiftAvailable({ db, roleId, productId: 138005, at: DAY_ONE }),
+      error => error.code === 307
+    );
+    assert.throws(
+      () => service.assertGiftAvailable({ db, roleId, productId: 138002, at: DAY_ONE }),
+      error => error.code === 307
+    );
+    // Free gift 138001 (tid 1) is still available once.
+    const freeAvail = service.assertGiftAvailable({ db, roleId, productId: 138001, at: DAY_ONE });
+    assert.equal(freeAvail.gift.tid, 1);
+    return service.recordGiftPurchase({ model, db, roleId, productId: 138005, at: DAY_ONE });
+  });
+  assert.equal(sync.extra.flag, 121);
+  const rolePb = codec.unpack('pb_diamond_bank_act_role_data', sync.extra.data);
+  const byTid = new Map(rolePb.daily_discount_list.map(row => [Number(row.recharge_tid), Number(row.buy_times ?? 0)]));
+  assert.equal(byTid.get(1), 0);
+  assert.equal(byTid.get(2), 1);
+  assert.equal(byTid.get(3), 1);
+  assert.equal(byTid.get(4), 1);
+  assert.equal(byTid.get(5), 1);
+
+  // Next day resets daily gift limits.
+  harness.setTime(DAY_TWO);
+  harness.store.inspect(db => {
+    const nextDayAvail = service.assertGiftAvailable({ db, roleId, productId: 138005, at: DAY_TWO });
+    assert.equal(nextDayAvail.gift.tid, 5);
+  });
 });
 
 // Use a configured item without a handler to exercise the pending list.

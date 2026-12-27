@@ -1240,8 +1240,9 @@ export function createLocalGame({
   const minigameAct=createMinigameActService({store,codec,tables,minigameTables:readMinigameActTables(),calendar,now:clock,random,logger});
   const upStarGift=createUpStarGiftService({store,codec,tables,upStarTables:readUpStarGiftTables(),calendar,now:clock,logger});
   const hundredDraw=createHundredDrawService({store,codec,tables,calendar,now:clock,random,logger});
+  const diamondBankAct=createDiamondBankActService({store,codec,tables,diamondBankTables:readDiamondBankActTables(),calendar,canOperate:canAccessBenefitActivity,now:clock,logger});
   const wallet=localWallet?createWalletService({
-    store,codec,tables,voucher,monthPermit,monthlyCard,permitService:standardPermit,publish,logger,petActivity,premiumActivity:premiumAct,heroDrawActivity,groupBuyActivity:groupBuyAct,buySkinActivity:buySkinAct,hundredDrawActivity:hundredDraw,upStarGift,wishTreasure,wishTree,weekHunt,
+    store,codec,tables,voucher,monthPermit,monthlyCard,permitService:standardPermit,publish,logger,petActivity,premiumActivity:premiumAct,heroDrawActivity,groupBuyActivity:groupBuyAct,buySkinActivity:buySkinAct,hundredDrawActivity:hundredDraw,upStarGift,wishTreasure,wishTree,weekHunt,diamondBankActivity:diamondBankAct,
     serverOpenedAt: calendar.serverOpenedAt,
     rechargeBonus,lineFirstRecharge,rechargeExtraAward,firstWeekGoal,minigameActivity:minigameAct,now:() => Math.floor(clock() / 1000)
   }):undefined;
@@ -1311,7 +1312,6 @@ export function createLocalGame({
   const missionExtra = createMissionExtraService({ store, codec, now: clock, logger });
   const accRecharge=createAccRechargeService({store,codec,tables,calendar,logger});
   const dragonLandAct=createDragonLandActService({store,codec,tables,dragonLandTables:readDragonLandTables(),calendar,now:clock,logger});
-  const diamondBankAct=createDiamondBankActService({store,codec,tables,diamondBankTables:readDiamondBankActTables(),calendar,canOperate:canAccessBenefitActivity,now:clock,logger});
   const freePrivilegeAct=createFreePrivilegeActService({store,codec,tables,freePrivilegeTables:readFreePrivilegeActTables(),calendar,canOperate:canAccessBenefitActivity,monthlyCard,now:clock,logger});
   const slotGameAct=createSlotGameActService({store,codec,tables,slotGameTables:readSlotGameActTables(),calendar,now:clock,random,logger});
   // Festival, sign-in, limited-target and co-op activity commands (#180-#211).

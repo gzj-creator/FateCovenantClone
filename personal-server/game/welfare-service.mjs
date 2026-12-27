@@ -160,6 +160,7 @@ export function createWelfareService({ store, codec, tables, wallet, calendar, n
     const isPremiumGift = Boolean(wallet.isPremiumGift?.(productId));
     const isHundredDrawGift = Boolean(wallet.isHundredDrawGift?.(productId));
     const isUpStarGift = Boolean(wallet.isUpStarGift?.(productId));
+    const isDiamondBankGift = Boolean(wallet.isDiamondBankGift?.(productId));
     const requestedText = String(request.extra_param ?? '').trim();
     let numericActivityId = /^\d+$/.test(requestedText) ? Number(requestedText) : 0;
     if (!numericActivityId && requestedText.startsWith('[') && requestedText.endsWith(']')) {
@@ -167,6 +168,9 @@ export function createWelfareService({ store, codec, tables, wallet, calendar, n
         const parsed = JSON.parse(requestedText);
         if (Array.isArray(parsed) && parsed.length === 1 && Number.isSafeInteger(Number(parsed[0])) && Number(parsed[0]) > 0) {
           numericActivityId = Number(parsed[0]);
+        } else if (Array.isArray(parsed) && parsed.length === 1 && Array.isArray(parsed[0])
+          && Number.isSafeInteger(Number(parsed[0][0])) && Number(parsed[0][0]) > 0) {
+          numericActivityId = Number(parsed[0][0]);
         } else if (Array.isArray(parsed) && parsed.length >= 2
           && parsed[0] && typeof parsed[0] === 'object' && !Array.isArray(parsed[0])) {
           const param = parsed[1];
@@ -186,7 +190,7 @@ export function createWelfareService({ store, codec, tables, wallet, calendar, n
     // id therefore means the product has no [is_extra_buy, period, day] context,
     // even when its buy_cycle_limit is 5. Keep type 46 on the tuple parser for
     // DailyDiscount.
-    const activityGift = isPetGift || isPremiumGift || isHundredDrawGift || isUpStarGift
+    const activityGift = isPetGift || isPremiumGift || isHundredDrawGift || isUpStarGift || isDiamondBankGift
       || (requestedActivityId > 0 && Number(product.type) !== 46);
     if (isHundredSchoolsFreeGift || activityGift) {
       // HeroDrawActGiftForm buys 880101 through the shared 16005 command and

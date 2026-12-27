@@ -738,33 +738,49 @@ test('mission sweep consumes configured stamina and repeats every reward group',
   assert.equal(env.service.supports(503), true);
 
   const request = times => codec.pack('pb_mission_sweep_passed_req', { tid: 30202, times });
+  const levelBefore = Number(env.store.read().role.level);
   const first = codec.unpack('pb_mission_sweep_passed_rsp', env.service.execute(503, request(1)).data);
   assert.deepEqual(first.changes.changes.map(change => ({ tid: change.tid, diff_num: change.diff_num, new_num: change.new_num })), [
     { tid: '100012900', diff_num: '-5', new_num: '15' },
     { tid: '201500', diff_num: '200', new_num: String(before['201500'] + 200n) },
     { tid: '101800', diff_num: '100', new_num: String(before['101800'] + 100n) },
-    { tid: '122802', diff_num: '1', new_num: String(before['122802'] + 1n) }
+    { tid: '122802', diff_num: '1', new_num: String(before['122802'] + 1n) },
+    { tid: '1140000', diff_num: '45', new_num: '45' }
   ]);
   assert.notEqual(first.changes.is_overflow, true);
   assert.deepEqual(first.sweep_award, [{
     award: [
       { tid: '201500', num: '200' },
       { tid: '101800', num: '100' },
-      { tid: '122802', num: '1' }
+      { tid: '122802', num: '1' },
+      { tid: '1140000', num: '45' }
     ]
   }]);
   assert.equal(env.store.read().resources.get('100012900').num, '15');
 
   const second = codec.unpack('pb_mission_sweep_passed_rsp', env.service.execute(503, request(2)).data);
   assert.equal(second.sweep_award.length, 2);
-  assert.deepEqual(second.sweep_award[0], second.sweep_award[1]);
-  assert.deepEqual(second.sweep_award[0].award, first.sweep_award[0].award);
-  assert.deepEqual(second.changes.changes.map(change => [change.tid, change.diff_num, change.new_num]), [
+  // Sweep 1 crosses Lv 9 (45 + 45 = 90 -> Lv 10 exp 0), sweep 2 at Lv 10 awards 50 -> Lv 11 exp 0.
+  assert.deepEqual(second.sweep_award[0].award, [
+    { tid: '201500', num: '200' },
+    { tid: '101800', num: '100' },
+    { tid: '122802', num: '1' },
+    { tid: '1140000', num: '45' }
+  ]);
+  assert.deepEqual(second.sweep_award[1].award, [
+    { tid: '201500', num: '200' },
+    { tid: '101800', num: '100' },
+    { tid: '122802', num: '1' },
+    { tid: '1140000', num: '50' }
+  ]);
+  assert.deepEqual(second.changes.changes.map(change => [change.tid, change.diff_num, change.new_num ?? '0']), [
     ['100012900', '-10', '5'],
     ['201500', '400', String(before['201500'] + 600n)],
     ['101800', '200', String(before['101800'] + 300n)],
-    ['122802', '2', String(before['122802'] + 3n)]
+    ['122802', '2', String(before['122802'] + 3n)],
+    ['1140000', '95', '0']
   ]);
+  assert.ok(Number(env.store.read().role.level) > levelBefore, 'mission sweep role EXP levels up role');
   assert.equal(env.store.read().resources.get('100012900').num, '5');
 
   env.reopen();

@@ -631,8 +631,8 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
         skipped.push(request.tid);
         continue;
       }
-      changes.push(...consumeResources(model, [[request.tid, cost]], 301).changes);
-      changes.push(...grantResources(model, [[chip.point, request.num]], grantTables, { db }).changes);
+      changes.push(...consumeResources(model, [[request.tid, cost]], 301, { codec }).changes);
+      changes.push(...grantResources(model, [[chip.point, request.num]], grantTables, { db, codec }).changes);
       addComposeCount(model, db, request.tid, request.num);
       composed.push(request.tid);
     }

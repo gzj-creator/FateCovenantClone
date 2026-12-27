@@ -11,6 +11,7 @@ import {
 import { GameError } from './hero-progression.mjs';
 import { isRetiredHeroReward } from '../config/retired-heroes.mjs';
 import { addRoleExp } from './role-level.mjs';
+import { gameDayIndex } from './time.mjs';
 import { emitModelEvent, emitRoleLevelUp } from './event-bus.mjs';
 import { readArtifactTables } from '../config/artifact-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
@@ -940,6 +941,15 @@ export function consumeResources(model, costs, insufficientCode = 301, options =
           } catch {}
         }
       }
+    }
+    if (id === '101500' && amount > 0n && model?.state) {
+      const dayKey = String(gameDayIndex(now));
+      model.state.diamondSpendDaily ??= {};
+      const prev = Number(model.state.diamondSpendDaily[dayKey] ?? 0);
+      model.state.diamondSpendDaily[dayKey] = prev + Number(amount);
+      // Keep only recent 14 days so metadata stays compact.
+      const keys = Object.keys(model.state.diamondSpendDaily).sort((a, b) => Number(a) - Number(b));
+      while (keys.length > 14) delete model.state.diamondSpendDaily[keys.shift()];
     }
     changes.push(change);
   }

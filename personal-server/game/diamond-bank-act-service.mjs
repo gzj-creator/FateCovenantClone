@@ -1,4 +1,5 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { gameDayIndex } from './time.mjs';
 import {
   readDiamondBankActTables,
   diamondBankLiveTasksForVersion,
@@ -25,6 +26,8 @@ const ROLE_STATISTICS_TYPE = 0;
 const TASK_TYPE = 110201;
 const AWARD_TYPE = 110202;
 const BUY_TYPE = 110203;
+export const DIAMOND_BANK_RECHARGE_TYPE = 137;
+export const DIAMOND_BANK_RECHARGE_HANDLE = 121;
 const SOURCE_PREFIX = 'diamond_bank_act:';
 // ActFrameTable rows of this activity family reference DiamondBankActMgr through
 // ActFrameType.lua_module; ActFrameTable.TID_DIAMOND_BANK_ACT resolves to 1069 in
@@ -224,27 +227,95 @@ export function createDiamondBankActService({
   }
 
   // DiamondBankActMgr.GetNormalGiftList expands Ver.gift through the VerRecharge
-  // rows of that version. buy_times mirrors RechargeMgr.GetDailyDiscountData and
-  // is derived from the local wallet's paid orders so the gift form's
-  // can_buy_times check and the server agree.
-  function dailyDiscountList(db, roleId, act) {
+  // rows of that version. pb_diamond_bank_daily_discount_data mirrors
+  // pb_daily_discount_data: recharge_tid is VerRecharge.tid (1..5, matching
+  // batch_update: [2, 3, 4]), buy_times counts today's orders including
+  // batch_update bundles, and refresh_time is tomorrow's 05:00 reset.
+  function dailyDiscountList(db, roleId, act, at = currentSeconds()) {
     const gifts = diamondBankGiftsForVersion(diamondBankTables, act.version);
     if (!gifts.length) return [];
-    if (!hasTable(db, 'recharge_orders') || !hasTable(db, 'local_wallets')) return [];
-    const products = gifts.map(row => Number(row.recharge_id));
-    const placeholders = products.map(() => '?').join(',');
-    const rows = db.prepare(`SELECT o.product_id AS product_id, COUNT(*) AS buy_times
-      FROM recharge_orders o JOIN local_wallets w ON w.account_id=o.account_id
-      WHERE w.role_id=? AND o.product_id IN (${placeholders})
-      GROUP BY o.product_id`).all(Number(roleId), ...products);
-    const counts = new Map(rows.map(row => [Number(row.product_id), Number(row.buy_times) || 0]));
+    const dayStart = dayZero(at);
+    const nextRefresh = dayStart + DAY_SECONDS;
+    const directCounts = new Map();
+    if (hasTable(db, 'recharge_orders') && hasTable(db, 'local_wallets')) {
+      const products = gifts.map(row => Number(row.recharge_id));
+      const placeholders = products.map(() => '?').join(',');
+      const dayStartIso = new Date(dayStart * 1000).toISOString();
+      const rows = db.prepare(`SELECT o.product_id AS product_id, COUNT(*) AS buy_times
+        FROM recharge_orders o JOIN local_wallets w ON w.account_id=o.account_id
+        WHERE w.role_id=? AND o.product_id IN (${placeholders}) AND o.created_at >= ?
+        GROUP BY o.product_id`).all(Number(roleId), ...products, dayStartIso);
+      for (const row of rows) {
+        directCounts.set(Number(row.product_id), Number(row.buy_times) || 0);
+      }
+    }
+    const effectiveByTid = new Map();
+    for (const row of gifts) {
+      const tid = Number(row.tid);
+      const count = directCounts.get(Number(row.recharge_id)) ?? 0;
+      if (count > 0) {
+        effectiveByTid.set(tid, (effectiveByTid.get(tid) ?? 0) + count);
+        for (const depTid of row.batch_update ?? []) {
+          const dep = Number(depTid);
+          effectiveByTid.set(dep, (effectiveByTid.get(dep) ?? 0) + count);
+        }
+      }
+    }
     return gifts.map(row => ({
-      recharge_tid: Number(row.recharge_id),
-      buy_times: counts.get(Number(row.recharge_id)) ?? 0
+      recharge_tid: Number(row.tid),
+      buy_times: effectiveByTid.get(Number(row.tid)) ?? 0,
+      refresh_time: String(nextRefresh),
+      buy_additionally: 0
     }));
   }
 
-  function rolePayload(db, roleId, act) {
+  const giftProductIds = new Set(
+    (diamondBankTables.verRechargeRows ?? []).map(row => Number(row.recharge_id))
+  );
+
+  function isGiftProduct(productId) {
+    return giftProductIds.has(Number(productId));
+  }
+
+  function assertGiftAvailable({ db, roleId, productId, at = currentSeconds(), buyNum = 1 }) {
+    const act = selectActivity(loadActivity(), at);
+    if (!act) throw new GameError(309, 'Diamond bank activity is not active');
+    const gifts = diamondBankGiftsForVersion(diamondBankTables, act.version);
+    const gift = gifts.find(row => Number(row.recharge_id) === Number(productId));
+    if (!gift) throw new GameError(5, 'Diamond bank gift is not configured');
+    const limit = Math.max(1, Number(gift.day_buy_times ?? 1));
+    const list = dailyDiscountList(db, roleId, act, at);
+    const byTid = new Map(list.map(entry => [Number(entry.recharge_tid), Number(entry.buy_times ?? 0)]));
+    const ownBought = byTid.get(Number(gift.tid)) ?? 0;
+    if (ownBought + Number(buyNum) > limit) {
+      throw new GameError(307, 'Diamond bank daily gift purchase limit reached');
+    }
+    for (const depTid of gift.batch_update ?? []) {
+      const depRow = gifts.find(row => Number(row.tid) === Number(depTid));
+      const depLimit = Math.max(1, Number(depRow?.day_buy_times ?? 1));
+      const depBought = byTid.get(Number(depTid)) ?? 0;
+      if (depBought + Number(buyNum) > depLimit) {
+        throw new GameError(307, 'Diamond bank daily gift purchase limit reached');
+      }
+    }
+    return { activityId: act.actId, version: act.version, gift };
+  }
+
+  function recordGiftPurchase({ model, db, roleId, productId, at = currentSeconds() }) {
+    const act = selectActivity(loadActivity(), at);
+    if (!act) return null;
+    refreshStoredLogin(model, db, act, roleId, at);
+    const rolePb = rolePayload(db, roleId, act, at);
+    return {
+      activityId: act.actId,
+      extra: {
+        flag: DIAMOND_BANK_RECHARGE_HANDLE,
+        data: codec.pack('pb_diamond_bank_act_role_data', rolePb)
+      }
+    };
+  }
+
+  function rolePayload(db, roleId, act, at = currentSeconds()) {
     const state = roleState(db, roleId, act);
     return {
       act_tid: String(act.actId),
@@ -253,11 +324,11 @@ export function createDiamondBankActService({
       })),
       is_buy: state.is_buy,
       is_get: state.is_get,
-      daily_discount_list: dailyDiscountList(db, roleId, act)
+      daily_discount_list: dailyDiscountList(db, roleId, act, at)
     };
   }
 
-  function rolePayloadOf(db, roleId, act, state) {
+  function rolePayloadOf(db, roleId, act, state, at = currentSeconds()) {
     return {
       act_tid: String(act.actId),
       task_get: parseClaims(state.task_get_json).map(entry => ({
@@ -265,7 +336,7 @@ export function createDiamondBankActService({
       })),
       is_buy: state.is_buy,
       is_get: state.is_get,
-      daily_discount_list: dailyDiscountList(db, roleId, act)
+      daily_discount_list: dailyDiscountList(db, roleId, act, at)
     };
   }
 
@@ -306,7 +377,7 @@ export function createDiamondBankActService({
     return { actId: act.actId, version: act.version, start: act.start };
   }
 
-  function refreshStoredLogin(model, db, act, roleId) {
+  function refreshStoredLogin(model, db, act, roleId, at = currentSeconds()) {
     const modules = new Map(model.state.modules.value);
     const stored = modules.get(ACTIVITY_LOGIN_MODULE);
     if (!stored) return;
@@ -314,7 +385,7 @@ export function createDiamondBankActService({
     if (!bytes.length) return;
     try {
       const activity = codec.unpack('pb_act_login', bytes);
-      applyLoginEntry(activity, act, rolePayload(db, roleId, act));
+      applyLoginEntry(activity, act, rolePayload(db, roleId, act, at));
       modules.set(ACTIVITY_LOGIN_MODULE, serializedBinary(codec.pack('pb_act_login', activity)));
       model.state.modules.value = [...modules];
     } catch (error) {
@@ -339,22 +410,67 @@ export function createDiamondBankActService({
 
   activatePendingRewards();
 
-  // TaskTable.TaskType.progress_type=2 rows can be rebuilt from the module-21
-  // statistics block. The remaining rows rely on client progress_fun callbacks
-  // (464/463/13) that the personal server has no authoritative producer for, so
-  // their claims stay unavailable instead of being credited from guessed values.
-  function taskProgress(model, task) {
+  function taskProgress(model, db, act, state, task, at) {
     const typeConfig = tables?.TaskType?.get(Number(task.type));
     if (!typeConfig) throw new GameError(5, 'Diamond bank task type is not configured');
-    if (Number(typeConfig.progress_type) !== 2 || !Array.isArray(typeConfig.stat_expand)) {
-      throw new GameError(5, `Diamond bank task progress_fun ${typeConfig.progress_fun ?? 0} is unavailable`);
+    const progressType = Number(typeConfig.progress_type);
+    const progressFun = Number(typeConfig.progress_fun ?? 0);
+
+    // Direct progress callbacks used by DiamondBankActTable.LiveTask:
+    //   464 (TaskType 2604): today's paid recharge amount in cents (600 / 3000)
+    //   463 (TaskType 2603): distinct paid recharge game-days during the activity
+    //    13 (TaskType 1802): cumulative login game-days during the activity
+    if (progressType === 1) {
+      if (progressFun === 464) {
+        if (!hasTable(db, 'recharge_orders') || !hasTable(db, 'local_wallets')) return 0;
+        const dayStartIso = new Date(dayZero(at) * 1000).toISOString();
+        const row = db.prepare(`SELECT COALESCE(SUM(o.price_cents), 0) AS total_cents
+          FROM recharge_orders o JOIN local_wallets w ON w.account_id=o.account_id
+          WHERE w.role_id=? AND o.price_cents > 0 AND o.created_at >= ?`)
+          .get(Number(model.state.roleId), dayStartIso);
+        return Number(row?.total_cents ?? 0);
+      }
+      if (progressFun === 463) {
+        if (!hasTable(db, 'recharge_orders') || !hasTable(db, 'local_wallets')) return 0;
+        const actStartIso = new Date(dayZero(Number(act.start ?? at)) * 1000).toISOString();
+        const rows = db.prepare(`SELECT o.created_at AS created_at
+          FROM recharge_orders o JOIN local_wallets w ON w.account_id=o.account_id
+          WHERE w.role_id=? AND o.price_cents > 0 AND o.created_at >= ?`)
+          .all(Number(model.state.roleId), actStartIso);
+        const days = new Set();
+        for (const r of rows) {
+          const ts = Math.floor(Date.parse(r.created_at) / 1000);
+          if (Number.isFinite(ts) && ts > 0) days.add(dayZero(ts));
+        }
+        return days.size;
+      }
+      if (progressFun === 13) {
+        const startDay = dayZero(Math.max(Number(act.start ?? at), Number(model.state.createdAt ?? at)));
+        const curDay = dayZero(at);
+        return Math.max(1, Math.floor((curDay - startDay) / DAY_SECONDS) + 1);
+      }
+      throw new GameError(5, `Diamond bank task progress_fun ${progressFun} is unavailable`);
+    }
+
+    if (progressType !== 2 || !Array.isArray(typeConfig.stat_expand)) {
+      throw new GameError(5, `Diamond bank task progress_fun ${progressFun} is unavailable`);
     }
     const statisticsType = Number(typeConfig.data);
-    // custom_login statistics rows are pushed through a dedicated reply instead
-    // of the module-21 block, so their value cannot be rebuilt here.
     const statisticsRow = tables?.CountStatistics?.get?.(statisticsType);
     if (!statisticsRow) throw new GameError(5, 'Diamond bank statistics slot is not configured');
+    // Slot 21 (TaskType 1, stat_expand [1015001]): daily diamond consumption.
     if (statisticsRow.custom_login) {
+      if (statisticsType === 21 && typeConfig.stat_expand.map(Number).includes(1015001)) {
+        const dayKey = String(gameDayIndex(at));
+        const tracked = Number(model.state?.diamondSpendDaily?.[dayKey] ?? 0);
+        // Legacy fallback: opening the diamond bank itself spends Ver.open_use_item (1000 diamonds).
+        const openSpent = state?.is_buy
+          ? (configFor(act)?.open_use_item ?? [])
+            .filter(([tid]) => Number(tid) === 101500)
+            .reduce((sum, [, count]) => sum + Number(count || 0), 0)
+          : 0;
+        return Math.max(tracked, openSpent);
+      }
       throw new GameError(5, `Diamond bank custom statistics slot ${statisticsType} is unavailable`);
     }
     const roleStatistics = [...(tables.CountStatistics?.values?.() ?? [])]
@@ -433,14 +549,14 @@ export function createDiamondBankActService({
       const claimed = [];
       for (const { row, tid, target, award } of rows) {
         if (isTaked(claims, row, at)) continue;
-        const progress = taskProgress(model, row);
+        const progress = taskProgress(model, db, act, state, row, at);
         if (progress < target) throw new GameError(311, 'Diamond bank task has not been completed');
         claimed.push({ tid, award });
       }
       if (!claimed.length) {
         const res = { changes: [] };
         log({ event: 'diamond_bank_task_duplicate_acknowledged', actId, ids });
-        const value = { role_data: rolePayloadOf(db, roleId, act, state), res };
+        const value = { role_data: rolePayloadOf(db, roleId, act, state, at), res };
         return { value, data: codec.pack('pb_diamond_bank_act_task_rsp', value) };
       }
       // Each task keeps its own partition so a reward without a server handler
@@ -564,6 +680,9 @@ export function createDiamondBankActService({
     currentActivity: (at = currentSeconds()) => selectActivity(loadActivity(), at),
     activityIds,
     isBankActivity: actId => activityIds.includes(Number(actId)),
+    isGiftProduct,
+    assertGiftAvailable,
+    recordGiftPurchase,
     stageLoginData,
     synchronizeLogin,
     execute(type, data, argument = null) {

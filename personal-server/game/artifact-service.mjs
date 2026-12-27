@@ -1,6 +1,7 @@
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { readArtifactTables, UR_STAR_STONE_TID } from '../config/artifact-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 import { serializedBinary } from '../protocol/game-codec.mjs';
 import {
   ARTIFACT_FORGE_TYPES, artifactFetterMet, artifactResourceRow, artifactStar, readArtifactInfo
@@ -71,6 +72,11 @@ function emptyInfo() {
 export function createArtifactService({ store, codec, tables = readArtifactTables(), gameTables = null, logger = () => {} }) {
   if (!store?.transaction || !store?.inspect) throw new Error('Artifact store is unavailable');
   const log = event => { try { logger(event); } catch {} };
+  let cachedGameTables = gameTables;
+  const chipTable = () => {
+    if (!cachedGameTables) cachedGameTables = readGameTables();
+    return cachedGameTables?.Chip ?? null;
+  };
 
   function readInfo(model) {
     const modules = new Map(model.state.modules.value);
@@ -107,10 +113,39 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
 
   function synthesis(input) {
     const tid = positiveInteger(input?.tid, 'tid');
-    const times = positiveInteger(input?.times, 'star count', 100);
+    const times = positiveInteger(input?.times ?? 1, 'star count', 100);
     return store.transaction(model => {
       const { modules, info } = readInfo(model);
-      const { row, config } = ownedRow(info, tid);
+      const config = tables.artifact(tid);
+      if (!config) fail(UNAVAILABLE, 'Unknown artifact ' + tid);
+      const existing = (info.artifact_list ?? []).find(entry => Number(entry.tid) === tid);
+      if (!existing) {
+        // 37060 (req_artifact_synthesis) also activates an unowned artifact from
+        // its configured ItemTable.Chip (need_num: 60 for SR/SSR, 80 for UR/SP).
+        const chip = Number(config.chip);
+        if (!Number.isSafeInteger(chip) || chip <= 0) fail(UNAVAILABLE, 'Artifact chip is not configured');
+        const chipRow = chipTable()?.get?.(chip);
+        const needNum = Number(chipRow?.need_num ?? 0);
+        if (!Number.isSafeInteger(needNum) || needNum <= 0) fail(UNAVAILABLE, 'Artifact activation chip cost is missing');
+        const consumed = consumeResources(model, [[chip, needNum]], INSUFFICIENT, { codec });
+        const row = artifactResourceRow({
+          tid,
+          num: 1,
+          star: Number(config.init_star ?? 0),
+          star_node: 0,
+          level: 0,
+          break_level: 0,
+          stage: 1,
+          forge_list: [0, 0, 0, 0]
+        }, config, tables.qualityOf(tid));
+        if (!row.quality) fail(UNAVAILABLE, 'Artifact quality is not recovered for ' + tid);
+        info.artifact_list ??= [];
+        info.artifact_list.push(row);
+        writeInfo(model, modules, info);
+        log({ event: 'artifact_activated', tid, chip, cost: needNum, star: row.star, quality: row.quality });
+        return { data: codec.pack('pb_artifact_back', { res: resOf(consumed), artifact: row }), valueForLog: { tid, activated: true, star: row.star } };
+      }
+      const { row } = ownedRow(info, tid);
       const maxStar = tables.maxStarOf(tid);
       if (maxStar == null) fail(UNAVAILABLE, 'Artifact star limit is unavailable');
       if (row.star >= maxStar) fail(UNAVAILABLE, 'Artifact ' + tid + ' is already at max star');
