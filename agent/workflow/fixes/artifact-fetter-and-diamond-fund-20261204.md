@@ -34,3 +34,17 @@
 
 - `37069` 回归测试同时覆盖客户端真实传参（`Fetter.tid`）与条件未满足拒绝，不以旧的圣器 `tid` 测试代替。
 - 钻石基金购买与登录回填必须同步生成当前已解锁天数的 `day_award` 且不覆盖已写入 `day_award_history` 的领取记录。
+
+## 2026-12-27 复发复盘（AF1 线上发布漂移）
+
+### 复发现象
+- 2026-12-27 13:15:25 / 13:15:54（CST，UTC `05:15:25Z`/`05:15:54Z`），命运一服角色 `700001` 点击圣器共鸣（`type: 37069`，`seq: 273/276`），服务端再次返回 `errCode: 5`（`Unknown artifact 1`）。
+
+### 为什么上一条记录（AF1）没有拦住
+1. `origin/main` 源码与回归测试本身未回退：`personal-server/game/artifact-service.mjs`（含 `a233b50` AF1 与 `a5d0e31` 重复圣器转碎片补偿）及 `personal-server/test/artifact-service.test.mjs`（14/14 通过，含 `37069` 直传 `Fetter.tid = 1`）一直正确。
+2. 真正原因是 **线上发布文件漂移**：`/data/game/realms/1/release/game/artifact-service.mjs`（修改时间 `2026-12-06 14:00:09 +0800`，CRLF）在 2026-12-06 并行合入 `bcfd729`（`14:14:42`）之前，被一份尚未包含 `a233b50`（12-04 AF1）与 `a5d0e31`（12-03）的分支副本覆盖，回退为旧版 `ownedRow(info, tid)`；后续增量发布未覆盖该文件，导致线上一直运行旧实现。
+
+### 补救与防复发措施
+- 本轮不改业务语义，先将复发复盘提交推送 `origin/main`，再从 `origin/main` 精确同步 `game/artifact-service.mjs` 与 `test/artifact-service.test.mjs` 到 `/data/game/realms/1/release/`（同步前备份原文件与 SQLite 在线一致快照）。
+- 重启前直接在 `/data/game/realms/1/release/` 运行远端 `node --test /data/game/realms/1/release/test/artifact-service.test.mjs`（14/14 通过），确保发布目录实际运行代码通过 `37069` `Fetter.tid` 断言，不再只跑工作区本地测试。
+- 严格执行“先合并 `origin/main` 再从 `main` 部署”，禁止用未合入 `main` 的并行工作树覆盖 `/data/game/realms/1/release/`。
