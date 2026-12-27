@@ -1,6 +1,6 @@
 # 个人服务器修复记录
 
-- [WB3 魔王讨伐战一回合退出、历史伤害 94485 及排行无法上榜](world-boss-hp-damage-rank92-20261227.md) `world-boss-battle.mjs` 传入大血量 `defenderTotalHp`（`>= 1e14`）并修复 `sumSimulationDamage` 读取 `event.harms`，`rank-tables`/`rank-service` 补齐单服魔王讨伐榜 `rank_id=92` 并取 `max(world_boss_daily, maxDamage)`，结算后即时同步榜单。
+- [WB3 魔王讨伐战一回合退出、历史伤害 94485、排行无法上榜与伤害宝箱漏发](world-boss-hp-damage-rank92-20261227.md) `world-boss-battle.mjs` 传入大血量 `defenderTotalHp`（`>= 1e14`）并修复 `sumSimulationDamage` 读取 `event.harms`，`rank-tables`/`rank-service` 补齐单服魔王讨伐榜 `rank_id=92` 并取 `max(world_boss_daily, maxDamage)`，`world-boss-service.mjs` 有效攻击补发 `WorldBossTable.Damage` 伤害宝箱（`1621200/1521200/1511200`）并按 `schedule.day` 每日重置 `atk_count`。
 - [BOT3 人机面包/体力优先级、638 突破、商店 207 与恶龙悬赏全链路补全](bot-progression-bread-boss-breakthrough-20261227.md) 修复 `638` 裸整数传参与商店 `207` `cell_index: 0` 解析，补齐商店 `207` 每日面包优先购、突破材料定向扫荡、恶龙悬赏、神秘商店、开箱合片、圣器激活共鸣及七日指引/成长之路领取。
 - [DB3 钻石储蓄罐等 ActFrame 活动重连状态回退](artifact-activation-diamond-bank-sweep-exp-20261227.md) `gateway.mjs` `actFrameModule92Ids` 补齐 `diamondBank`/`freePrivilege`/`slotGame`/`buySkin`/`groupBuy`/`dragonLand` 同步写入模块 `183`，防止重连被模块 `183` 空载荷覆盖。
 - [AR2 圣器共鸣 37069 返回增量导致覆盖清空旧共鸣](artifact-fetter-full-list-20261227.md) `artifact-service.mjs` `37069` 改为返回完整 `info.fetter_list`，避免客户端覆盖丢失旧共鸣或重复点击被清空。

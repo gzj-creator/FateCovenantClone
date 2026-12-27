@@ -24,6 +24,7 @@
 1. **Boss 战斗血量未放大导致第 1 回合被打死退出**：`world-boss-battle.mjs` 构造 `encounter` 时未传 `defenderTotalHp`，导致世界 Boss 直接沿用 `NpcAttr[300]` 静态血量 `94,485`；玩家 6 人队第一回合打出约 20 万伤害即把 Boss 击杀，触发 `!living(defenderTeam).length` 提前结束战斗退出。
 2. **伤害汇总读错事件字段导致历史伤害卡在 `94485`**：`world-boss-battle.mjs` 的 `sumSimulationDamage(simulation)` 读取了不存在的 `event.targetId` / `event.damage`，未遍历 `battle-engine.mjs` 输出的 `event.kind === 'damage'` 下的 `event.harms`（`harm.aimId` / `harm.value`），事件累加恒为 `0`，被迫回退到 `def.maxHp - def.hp = 94485 - 0 = 94485`。
 3. **单服排行榜 `rank_id = 92` 漏同步**：`rank-tables.mjs` / `rank-service.mjs` 只写了跨服榜 `WORLD_BOSS (187)` 与 `CROSS_WORLD_BOSS (188)`，遗漏了单服魔王讨伐榜 `WORLD_BOSS_LOCAL (92)`；同时 `rank-service.mjs` 在 `world_boss_daily > 0` 时未再取 `world_boss_state.maxDamage` 较大值（导致当日无效攻击刷高伤害后排行不更新），且 `world-boss-battle.mjs` 结算后未主动调用 `rankService.synchronize()`。
+4. **伤害宝箱漏发与跨日攻击次数未重置（追加修复）**：`world-boss-service.mjs` 的 `recordFight` 在有效攻击（`isEffectAtk === true`）时仅发放了 `boss.alive_award`，未按 `WorldBossTable.Damage`（576 行全为确定性权重）与 `Const.damage_box`（`[1621200, 1521200, 1511200]` 蓝/紫/橙宝箱）结算发放伤害宝箱；同时 `atkDay` 误用 `schedule.refreshDay`（期号起始日）而非 `schedule.day`（当前业务日），导致多日 Boss 期间每日 1 次有效攻击次数不会跨日重置。
 
 ## 修复内容与影响范围
 
@@ -34,6 +35,7 @@
 - [personal-server/config/rank-tables.mjs](../../../personal-server/config/rank-tables.mjs)：新增 `RANK_IDS.WORLD_BOSS_LOCAL = 92`。
 - [personal-server/game/rank-service.mjs](../../../personal-server/game/rank-service.mjs)：世界 Boss 伤害取 `world_boss_daily` 与 `world_boss_state.maxDamage` 的较大值，并同步写入 `WORLD_BOSS_LOCAL (92)`、`WORLD_BOSS (187)` 与 `CROSS_WORLD_BOSS (188)`。
 - [personal-server/game/gateway.mjs](../../../personal-server/game/gateway.mjs)：创建 `worldBossBattle` 时注入 `rankService: ranks`；同步刷新 `personal-server/config/command-dispatch-audit.json`。
+- [personal-server/game/world-boss-service.mjs](../../../personal-server/game/world-boss-service.mjs)：新增 `damageBoxAwards(boss, dmgBig)`，在有效攻击（`isEffectAtk === true`）时按 `WorldBossTable.Damage` + `Const.damage_box`（`[1621200, 1521200, 1511200]`）与 `boss.alive_award` 一并发放并返回 `pb_world_boss_atk_back.res.changes`；将 `atkDay` 及 `personPb.atk_count` 改为按 `schedule.day` 每日刷新（保留 `world_boss_daily.day_index = schedule.refreshDay`）。
 
 ## 验证等级
 

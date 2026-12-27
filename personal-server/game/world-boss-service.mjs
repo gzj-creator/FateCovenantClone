@@ -242,13 +242,39 @@ export function createWorldBossService({
     return bits;
   }
 
-  function personPb(db, roleId, state, { fallbackBossTid = 0, fallbackDamage = null } = {}) {
+  function damageBoxAwards(boss, damage) {
+    const boxIds = Array.isArray(constant.damage_box) ? constant.damage_box.map(Number) : [];
+    if (!boxIds.length) return [];
+    const dmgBig = BigInt(Math.max(0, Math.floor(Number(damage) || 0)));
+    const counts = new Map();
+    for (const row of tables.damages.values()) {
+      if (Number(row.boss) !== Number(boss.tid)) continue;
+      const threshold = BigInt(Math.max(0, Number(row.damage ?? 0)));
+      if (dmgBig < threshold) continue;
+      const weights = Array.isArray(row.box_weight) ? row.box_weight.map(Number) : [];
+      let bestIdx = -1;
+      let bestWeight = 0;
+      for (let i = 0; i < weights.length; i++) {
+        if (weights[i] > bestWeight) {
+          bestWeight = weights[i];
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0 && Number.isSafeInteger(boxIds[bestIdx]) && boxIds[bestIdx] > 0) {
+        counts.set(boxIds[bestIdx], (counts.get(boxIds[bestIdx]) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()].filter(([, count]) => count > 0);
+  }
+
+  function personPb(db, roleId, state, { fallbackBossTid = 0, fallbackDamage = null, currentDay = dayIndex() } = {}) {
     const maxDamage = String(state.maxDamage ?? '0');
     const historyMax = BigInt(String(state.historyMaxDamage ?? '0')) >= BigInt(maxDamage)
       ? String(state.historyMaxDamage ?? '0')
       : maxDamage;
+    const sameAtkDay = Number(state.atkDay ?? 0) === Number(currentDay);
     return {
-      atk_count: { count: Number(state.atkCount ?? 0), time: String(state.atkTime ?? '0') },
+      atk_count: { count: sameAtkDay ? Number(state.atkCount ?? 0) : 0, time: String(state.atkTime ?? '0') },
       receive_boss_tid: Number(state.receiveBossTid ?? 0),
       attach_skill: '0',
       max_damage: maxDamage,
@@ -276,7 +302,7 @@ export function createWorldBossService({
     const schedule = resolveSchedule(now());
     const state = readState(db, model.state.roleId);
     const serverValue = serverPb(db, schedule);
-    const personValue = personPb(db, model.state.roleId, state);
+    const personValue = personPb(db, model.state.roleId, state, { currentDay: schedule.day });
     const serverBytes = codec.pack('pb_world_boss_server', serverValue);
     const personBytes = codec.pack('pb_world_boss_person', personValue);
     writeLoginModule(model, serverBytes, personBytes);
@@ -327,7 +353,7 @@ export function createWorldBossService({
       writeState(db, model.state.roleId, state, now());
       const value = serverPb(db, schedule);
       const serverBytes = codec.pack('pb_world_boss_server', value);
-      const personBytes = codec.pack('pb_world_boss_person', personPb(db, model.state.roleId, state));
+      const personBytes = codec.pack('pb_world_boss_person', personPb(db, model.state.roleId, state, { currentDay: schedule.day }));
       writeLoginModule(model, serverBytes, personBytes);
       log({ event: 'world_boss_map_entered', day: schedule.day, refreshDay: schedule.refreshDay, bossTid: Number(schedule.boss?.tid ?? 0) });
       return { value, data: serverBytes };
@@ -445,14 +471,15 @@ export function createWorldBossService({
     const nowMs = now();
     const nowSec = Math.floor(nowMs / 1000);
     const schedule = resolveSchedule(nowMs);
-    const day = Number(schedule.refreshDay || dayIndex(nowMs));
+    const currentDay = Number(schedule.day || dayIndex(nowMs));
+    const day = Number(schedule.refreshDay || currentDay);
     const dmgBig = BigInt(Math.max(1, Math.floor(Number(damage) || 1)));
     return store.inspect(db => {
       ensureTables(db);
       const roleId = store.read().state.roleId;
       const state = readState(db, roleId);
       const maxAtk = Math.max(1, Number(constant.atk_n ?? 1));
-      const sameDay = Number(state.atkDay ?? 0) === day;
+      const sameDay = Number(state.atkDay ?? 0) === currentDay;
       const curAtk = sameDay ? Number(state.atkCount ?? 0) : 0;
       const { total, order } = dailyTotal(db, day, boss);
       const isEffectAtk = total < BigInt(String(boss.base_hp ?? 0)) && curAtk < maxAtk;
@@ -478,13 +505,14 @@ export function createWorldBossService({
     const nowMs = now();
     const nowSec = Math.floor(nowMs / 1000);
     const schedule = resolveSchedule(nowMs);
-    const day = Number(schedule.refreshDay || dayIndex(nowMs));
+    const currentDay = Number(schedule.day || dayIndex(nowMs));
+    const day = Number(schedule.refreshDay || currentDay);
     return store.transaction((model, db) => {
       ensureTables(db);
       const roleId = model.state.roleId;
       const state = readState(db, roleId);
       const maxAtk = Math.max(1, Number(constant.atk_n ?? 1));
-      const sameDay = Number(state.atkDay ?? 0) === day;
+      const sameDay = Number(state.atkDay ?? 0) === currentDay;
       let curAtk = sameDay ? Number(state.atkCount ?? 0) : 0;
       const beforeRaid = dailyTotal(db, day, boss);
       const maxHp = BigInt(String(boss.base_hp ?? 0));
@@ -504,7 +532,10 @@ export function createWorldBossService({
             .run(day, Number(boss.tid), Number(roleId), nextTotal.toString(), new Date(nowMs).toISOString());
           log({ event: 'world_boss_kill_recorded', day, bossTid: Number(boss.tid), roleId: String(roleId) });
         }
-        const awards = pairs(boss.alive_award, 'World boss alive reward');
+        const awards = [
+          ...pairs(boss.alive_award, 'World boss alive reward'),
+          ...damageBoxAwards(boss, dmgBig)
+        ];
         if (awards.length) {
           const granted = grantResources(model, awards, resourceTables(), { codec });
           changes = granted.changes;
@@ -516,7 +547,7 @@ export function createWorldBossService({
       const prevHist = BigInt(String(state.historyMaxDamage ?? state.maxDamage ?? '0'));
       const nextMax = dmgBig > prevMax ? dmgBig : prevMax;
       const nextHist = nextMax > prevHist ? nextMax : prevHist;
-      state.atkDay = day;
+      state.atkDay = currentDay;
       state.atkCount = curAtk;
       state.atkTime = nowSec;
       state.maxDamage = nextMax.toString();

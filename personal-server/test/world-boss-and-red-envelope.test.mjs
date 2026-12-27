@@ -266,3 +266,32 @@ test('sumSimulationDamage sums battle-engine kind=damage harms against defenders
   };
   assert.equal(sumSimulationDamage(sim), 205000);
 });
+
+test('WorldBoss recordFight grants WorldBossTable.Damage boxes on effective attack and resets atkCount next day', async t => {
+  const serverOpenedAt = Date.parse('2026-12-27T05:00:00+08:00') / 1000;
+  let nowMs = Date.parse('2026-12-27T13:00:00.000Z'); // server day 1 (boss 1)
+  const fixture = createGameFixture(t, codec, { prefix: 'fc-wb-boxes-', serverOpenedAt });
+  const worldBoss = createWorldBossService({ store: fixture.store, codec, serverOpenedAt, now: () => nowMs });
+  const boss1 = worldBoss.tables.bosses.get(1);
+
+  const first = worldBoss.recordFight({ boss: boss1, damage: 10000000 });
+  assert.equal(first.value.isEffectAtk, true);
+  const diffByTid = new Map(first.value.changes.map(c => [Number(c.tid), Number(c.diff_num)]));
+  assert.equal(diffByTid.get(1621200), 12, 'Boss 1 max damage should grant 12 blue boxes');
+  assert.equal(diffByTid.get(1521200), 8, 'Boss 1 max damage should grant 8 purple boxes');
+  assert.equal(diffByTid.get(1511200), 4, 'Boss 1 max damage should grant 4 orange boxes');
+
+  // Same day second attack: non-effective attack grants 0 boxes
+  const second = worldBoss.recordFight({ boss: boss1, damage: 20000000 });
+  assert.equal(second.value.isEffectAtk, false);
+  assert.equal(second.value.changes.length, 0);
+
+  // Next server day (same boss 1 period on day 2): atkCount resets and effective attack grants boxes again
+  nowMs += 24 * 3600 * 1000;
+  const nextDay = worldBoss.recordFight({ boss: boss1, damage: 30000 });
+  assert.equal(nextDay.value.isEffectAtk, true);
+  const nextDiff = new Map(nextDay.value.changes.map(c => [Number(c.tid), Number(c.diff_num)]));
+  assert.equal(nextDiff.get(1621200), 2, '30,000 damage crosses 10k and 20k blue boxes');
+  assert.equal(nextDiff.get(1521200), 1, '30,000 damage crosses 30k purple box');
+  assert.equal(nextDiff.get(1511200), undefined);
+});
