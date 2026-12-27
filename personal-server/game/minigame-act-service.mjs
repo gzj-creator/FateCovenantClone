@@ -759,8 +759,14 @@ export function createMinigameActService({
       const order = weightedPick(fallbackPool, { random, label: 'Spirit courtyard entrust' });
       const libRows = t.spirit.EntrustOrderLib.rows.filter(candidate => Number(candidate.lib) === Number(order.lib));
       const libs = [];
+      const pickedFruits = new Set();
+      let remaining = [...libRows];
       for (let pick = 0; pick < Number(order.num ?? 1); pick += 1) {
-        libs.push(Number(weightedPick(libRows, { random, label: 'Spirit courtyard entrust lib' }).tid));
+        const poolToPick = remaining.length ? remaining : libRows;
+        const chosen = weightedPick(poolToPick, { random, label: 'Spirit courtyard entrust lib' });
+        libs.push(Number(chosen.tid));
+        pickedFruits.add(Number(chosen.fruit));
+        remaining = remaining.filter(candidate => Number(candidate.tid) !== Number(chosen.tid) && !pickedFruits.has(Number(candidate.fruit)));
       }
       nextUid += 1n;
       generated.push({
@@ -776,6 +782,48 @@ export function createMinigameActService({
     state.next_entrust_uid = nextUid.toString();
     state.entrusts = generated;
     return generated;
+  }
+
+  function dedupeSpiritEntrustLibs(state) {
+    let repaired = false;
+    for (const entrust of state.entrusts ?? []) {
+      if (entrust.is_finish || !Array.isArray(entrust.lib) || entrust.lib.length <= 1) continue;
+      const order = t.spirit.EntrustOrder.byTid.get(Number(entrust.tid));
+      if (!order) continue;
+      const libRows = t.spirit.EntrustOrderLib.rows.filter(candidate => Number(candidate.lib) === Number(order.lib));
+      if (!libRows.length) continue;
+      const seenTids = new Set();
+      const seenFruits = new Set();
+      let changed = false;
+      const nextLib = [];
+      for (const rawTid of entrust.lib) {
+        const libTid = Number(rawTid);
+        const row = t.spirit.EntrustOrderLib.byTid.get(libTid);
+        const fruit = Number(row?.fruit ?? 0);
+        if (row && !seenTids.has(libTid) && (!fruit || !seenFruits.has(fruit))) {
+          seenTids.add(libTid);
+          if (fruit) seenFruits.add(fruit);
+          nextLib.push(libTid);
+          continue;
+        }
+        const candidates = libRows.filter(candidate => !seenTids.has(Number(candidate.tid)) && !seenFruits.has(Number(candidate.fruit)));
+        const replacement = candidates.length
+          ? weightedPick(candidates, { random, label: 'Spirit courtyard entrust lib repair' })
+          : row ?? libRows[0];
+        if (replacement) {
+          const repTid = Number(replacement.tid);
+          seenTids.add(repTid);
+          if (Number(replacement.fruit)) seenFruits.add(Number(replacement.fruit));
+          nextLib.push(repTid);
+          if (repTid !== libTid) changed = true;
+        }
+      }
+      if (changed) {
+        entrust.lib = nextLib;
+        repaired = true;
+      }
+    }
+    return repaired;
   }
 
   function spiritLevelForExp(intimacyExp) {
@@ -828,6 +876,7 @@ export function createMinigameActService({
       ...entrust,
       uid: int64(entrust?.uid, 'spirit courtyard entrust uid', { min: 1n })
     })) : [];
+    if (dedupeSpiritEntrustLibs(state)) dirty = true;
     state.task_claims = Array.isArray(state.task_claims) ? state.task_claims.map(Number) : [];
     state.publish_count = Number(state.publish_count ?? 0);
     state.entrust_count = Number(state.entrust_count ?? 0);

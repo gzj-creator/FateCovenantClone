@@ -203,12 +203,13 @@ export function readGameTables() {
     // RoleTable.Level is the authoritative role experience curve consumed by
     // RoleMgr.CalcLvAndExp and the post-battle RoleExpUpForm.
     ...pick(readGeneratedTables(table('RoleTable.data.lua.json'), [
-      'Level', 'LevelSetting', 'FigureHead', 'FigureFrame', 'FigureTitle', 'FigureChatBubble', 'Sundry',
+      'Level', 'LevelSetting', 'LvExpProduce', 'FigureHead', 'FigureFrame', 'FigureTitle', 'FigureChatBubble', 'Sundry',
       'FigureConst', 'FigureRank', 'WatchVideoAward', 'ChangeName', 'NamePrefix', 'NameSuffix',
       'VeteranConst'
     ]), {
       Level: 'RoleLevel',
       LevelSetting: 'RoleLevelSetting',
+      LvExpProduce: 'RoleLvExpProduce',
       FigureHead: 'FigureHead',
       FigureFrame: 'FigureFrame',
       FigureTitle: 'FigureTitle',

@@ -15,6 +15,7 @@ import { gameDay, gameDayIndex, gameWeek, localWeekday } from './time.mjs';
 
 export const EVERY_TASK_MODULE = 91;
 
+const ROLE_EXP_ITEM_ID = 1140000;
 const DAY_SECONDS = 86400;
 const SLOTS = Object.freeze({ daily: 0, main: 1, weekly: 2 });
 const SCOPES = new Set(['daily', 'main', 'weekly', 'daily_active']);
@@ -273,6 +274,19 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
     return store.transaction((model, db) => rebuildLoginState(model, db, milliseconds));
   }
 
+  function dailyRoleExpAmount(model) {
+    const map = tables.RoleLvExpProduce;
+    if (!map?.get) return 0;
+    const level = Math.max(1, Number(model?.role?.level ?? 1));
+    let row = map.get(level);
+    if (!row && map.size > 0) {
+      const maxTid = Math.max(...map.keys());
+      row = map.get(Math.min(level, maxTid));
+    }
+    const exp = Number(row?.single_task_exp ?? 0);
+    return Number.isSafeInteger(exp) && exp > 0 ? exp : 0;
+  }
+
   function claimTasks(scope, requestedId) {
     const all = requestedId == null;
     if (!all && (!Number.isSafeInteger(Number(requestedId)) || Number(requestedId) <= 0)) {
@@ -292,6 +306,7 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
       const claimed = [], skipped = [];
       const awards = [];
       let vitality = 0;
+      const dailyRoleExp = scope === 'daily' ? dailyRoleExpAmount(model) : 0;
       for (const task of tasks) {
         const taskId = Number(task.tid);
         if (already.has(taskId)) { skipped.push({ taskId, reason: 'claimed' }); continue; }
@@ -312,16 +327,23 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
         );
         claimed.push({ taskId, progress, type: Number(task.type) });
         awards.push(...configuredAwards(task, `${scope} task`));
+        if (scope === 'daily' && task.is_award_role_exp === true && dailyRoleExp > 0) {
+          awards.push([ROLE_EXP_ITEM_ID, dailyRoleExp]);
+        }
         if (scope === 'daily') vitality += Math.max(0, Number(task.vitality) || 0);
       }
 
       // Daily task vitality also feeds the task-permit experience item 401600
-      // (PermitBase 1101 / 2501); keep normal_res_list limited to task.award.
+      // (PermitBase 1101 / 2501); keep normal_res_list limited to task.award
+      // plus daily role EXP.
       const grantList = scope === 'daily' && vitality > 0 && tables.Item?.has?.(401600)
         ? [...awards, [401600, vitality]]
         : awards;
 
-      const reward = grantResources(model, grantList, tables, { codec });
+      const reward = grantResources(model, grantList, tables, {
+        codec,
+        roleExpSource: `${scope}_task`
+      });
       const state = rebuildLoginState(model, db, milliseconds);
       const seconds = Math.floor(milliseconds / 1000);
       const vitalityTargets = scope === 'daily' && vitality > 0

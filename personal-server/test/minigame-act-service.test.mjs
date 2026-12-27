@@ -1407,3 +1407,50 @@ test('spirit courtyard auto-unlocks free lands for intimacy level and active ble
   }));
   assert.throws(() => world.service.execute(105001, lockedReq), error => error instanceof GameError && error.code === 311);
 });
+
+test('spirit courtyard entrust generation never duplicates fruits and repairs legacy duplicate libs on login/submit', async t => {
+  const world = setup(t);
+  seed(world.store, [[101500, 5000]]);
+
+  // Repeated refreshes must never emit duplicate lib tids within a single entrust.
+  for (let round = 0; round < 10; round += 1) {
+    const refreshed = codec.unpack('pb_res_spirit_courtyard_update_task', world.service.execute(105006, null).data);
+    assert.ok(refreshed.role_info.entrust_task_list.length >= 4);
+    for (const entrust of refreshed.role_info.entrust_task_list) {
+      const libs = (entrust.lib_tid_list ?? []).map(Number);
+      assert.equal(new Set(libs).size, libs.length, `entrust ${entrust.uid} must not duplicate lib tids: ${libs}`);
+    }
+  }
+
+  // Inject legacy duplicate entrust [105, 105] (unfinished) and [105, 105] (finished).
+  setMiniState(world.store, 'spirit:1', {
+    intimacy: 0,
+    intimacy_lv: 1,
+    lands: [{ id: 1, crop_tid: 0, update_time: 0, mature_time: 0, fix_award_list: [] }],
+    entrusts: [
+      { uid: '8', tid: 109, lib: [105, 105], is_public: false, is_finish: false, role_id: '100001', assist_role_id: '0' },
+      { uid: '9', tid: 109, lib: [105, 105], is_public: false, is_finish: true, role_id: '100001', assist_role_id: '0' }
+    ],
+    task_claims: [],
+    publish_count: 0,
+    day_update_time: Math.floor(Date.now() / 1000)
+  });
+
+  // Login payload repairs unfinished duplicate libs and persists them; finished entrust stays untouched.
+  const login = codec.unpack('pb_spirit_courtyard_login', world.service.spiritLoginPayload(world.store.state().roleId));
+  const repaired8 = login.role_info.entrust_task_list.find(e => String(e.uid) === '8');
+  const untouched9 = login.role_info.entrust_task_list.find(e => String(e.uid) === '9');
+  assert.equal(repaired8.lib_tid_list.length, 2);
+  assert.equal(Number(repaired8.lib_tid_list[0]), 105);
+  assert.notEqual(Number(repaired8.lib_tid_list[1]), 105);
+  assert.deepEqual(untouched9.lib_tid_list.map(Number), [105, 105]);
+
+  // Seed 15 of every lib-1 fruit (matching live role 700001) and submit entrust 8 -> succeeds instead of 301.
+  seed(world.store, [
+    [20014100, 15], [20024100, 15], [20034100, 15],
+    [20044100, 15], [20054100, 15], [20064100, 15], [20074100, 15]
+  ]);
+  const submitReq = await world.service.decode(105005, codec.pack('pb_req_spirit_courtyard_submit_entrust', { uid: 8 }));
+  const submitted = codec.unpack('pb_res_spirit_courtyard_submit_entrust', world.service.execute(105005, submitReq).data);
+  assert.equal(submitted.role_info.entrust_task_list.find(e => String(e.uid) === '8').is_finish, true);
+});

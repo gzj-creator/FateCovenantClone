@@ -146,11 +146,17 @@ test('daily claim rejects unfinished work, then pays once and survives reopen', 
 
   setStatistics(env.store, 1, 1, 10);
   const rewarded = resource(env.store, 101500);
+  const levelBefore = Number(env.store.read().role.level);
+  const expectedRoleExp = Number(tables.RoleLvExpProduce.get(levelBefore).single_task_exp);
   const result = env.service.execute(9000, 3);
   const response = codec.unpack('daily_receive_back', result.data);
   assert.equal(hasBit(Buffer.from(response.daily_task.finish_tid_list, 'base64'), 3), true);
   assert.equal(response.daily_task.vitality, 20);
-  assert.deepEqual(response.normal_res_list, [{ tid: '101500', num: '10' }]);
+  assert.deepEqual(response.normal_res_list, [
+    { tid: '101500', num: '10' },
+    { tid: '1140000', num: String(expectedRoleExp) }
+  ]);
+  assert.ok(Number(env.store.read().role.level) > levelBefore, 'daily task role EXP levels up role');
   assert.equal(resource(env.store, 101500), rewarded + 10n);
   assert.equal(claimCount(env.store), 1);
   assert.throws(() => env.service.execute(9000, 3), error => error.code === 310);
@@ -382,13 +388,24 @@ test('real TCP request updates the response and module-91 login state', async t 
   const login = await request(909103, 1, loginData);
   assert.equal(login.err, undefined);
 
-  // Claim daily task 1 (daily login, vitality=20) over real TCP and verify the
-  // live 2000 push carries slot 29 expand_id_list [1, 2] with both rows at 20.
+  // Claim daily task 1 (daily login, vitality=20, is_award_role_exp=true) over real TCP
+  // and verify the live 2000 push carries slot 29 expand_id_list [1, 2] with both rows at 20,
+  // while role EXP 1140000 is granted and reflected in res.changes and role level.
   send(codec.pack('pb_c2s', { type: 9000, seq: 2, data: await encodeEtf(1) }));
-  const frames = [codec.unpack('pb_s2c', await next()), codec.unpack('pb_s2c', await next())];
-  const dailyRsp = frames.find(frame => Number(frame.seq) === 2);
-  const statPush = frames.find(frame => Number(frame.type) === 2000);
-  assert.ok(dailyRsp && dailyRsp.err === undefined, '9000 response succeeded');
+  let dailyRsp = null;
+  let statPush = null;
+  const seenFrames = [];
+  for (let i = 0; i < 40 && (!dailyRsp || !statPush); i += 1) {
+    const frame = codec.unpack('pb_s2c', await next());
+    seenFrames.push({ seq: frame.seq, type: frame.type, err: frame.err });
+    if (Number(frame.seq) === 2) dailyRsp = frame;
+    if (Number(frame.type) === 2000) statPush = frame;
+  }
+  assert.ok(dailyRsp && dailyRsp.err === undefined, `9000 response succeeded (seen: ${JSON.stringify(seenFrames)})`);
+  const dailyBody = codec.unpack('daily_receive_back', Buffer.from(dailyRsp.data, 'base64'));
+  const expChange = dailyBody.res.changes.find(change => String(change.tid) === '1140000');
+  assert.ok(expChange && Number(expChange.diff_num) > 0, 'daily 9000 emits 1140000 role EXP change');
+  assert.ok(Number(game.store.read().role.level) > 1, 'daily 9000 levels up starter role');
   assert.ok(statPush, '2000 statistics push received');
   const statBytes = Buffer.from(statPush.data, 'base64');
   assert.equal(statBytes[0], 0x83);
@@ -401,16 +418,75 @@ test('real TCP request updates the response and module-91 login state', async t 
   assert.equal(Number(slot29Push.data.list.find(row => String(row.id) === '2')?.total), 20);
 
   setStatistics(game.store, 29, 1, 300);
-  const response = await request(9008, 3, await encodeEtf(1));
+  send(codec.pack('pb_c2s', { type: 9008, seq: 3, data: await encodeEtf(1) }));
+  let response = null;
+  for (let i = 0; i < 10 && !response; i += 1) {
+    const frame = codec.unpack('pb_s2c', await next());
+    if (Number(frame.seq) === 3) response = frame;
+  }
+  assert.ok(response, '9008 response received');
   assert.equal(response.seq, 3);
   assert.equal(response.err, undefined);
   const weekly = codec.unpack('weekly_receive_back', Buffer.from(response.data, 'base64')).weekly_task;
   assert.equal(hasBit(Buffer.from(weekly.finish_tid_list, 'base64'), 1), true);
 
-  const relogin = await request(909103, 4, loginData);
+  send(codec.pack('pb_c2s', { type: 909103, seq: 4, data: loginData }));
+  let relogin = null;
+  for (let i = 0; i < 10 && !relogin; i += 1) {
+    const frame = codec.unpack('pb_s2c', await next());
+    if (Number(frame.seq) === 4) relogin = frame;
+  }
+  assert.ok(relogin, 'relogin response received');
   const loginValue = await decodeEtf(Buffer.from(relogin.data, 'base64'));
   const module = loginValue[2].value.find(entry => Number(entry[0]) === EVERY_TASK_MODULE);
   assert.ok(module, 'login module 91 is present');
   const persistedWeekly = codec.unpack('pb_weekly_task', Buffer.from(module[1].value[2].value));
   assert.equal(hasBit(Buffer.from(persistedWeekly.finish_tid_list, 'base64'), 1), true);
+});
+
+test('daily task grants RoleTable.LvExpProduce single_task_exp when is_award_role_exp is true and skips when false', async t => {
+  const customTables = {
+    ...tables,
+    DailyTask: new Map([
+      [3001, { tid: 3001, day_range: [1, 999999], type: 1803, target_count: 1, sortOrder: 1, vitality: 20, award: [[101500, 10]], is_award_role_exp: true }],
+      [3002, { tid: 3002, day_range: [1, 999999], type: 1803, target_count: 1, sortOrder: 2, vitality: 20, award: [[101500, 10]], is_award_role_exp: true }],
+      [3003, { tid: 3003, day_range: [1, 999999], type: 1803, target_count: 1, sortOrder: 3, vitality: 20, award: [[201500, 1000]], is_award_role_exp: false }]
+    ])
+  };
+  const env = setup(t, { tables: customTables });
+  env.store.transaction(model => {
+    model.role.level = 18;
+    model.role.exp = 0;
+  });
+
+  // Single claim on is_award_role_exp=false grants no role EXP.
+  const noExpResult = env.service.execute(9000, 3003);
+  const noExpBody = codec.unpack('daily_receive_back', noExpResult.data);
+  assert.equal(noExpBody.res.changes.some(c => String(c.tid) === '1140000'), false);
+  assert.equal(Number(env.store.read().role.level), 18);
+  assert.equal(Number(env.store.read().role.exp), 0);
+
+  // Single claim on is_award_role_exp=true at Lv 18 grants LvExpProduce[18].single_task_exp = 1800 -> Lv 19 exp 0.
+  const oneResult = env.service.execute(9000, 3001);
+  const oneBody = codec.unpack('daily_receive_back', oneResult.data);
+  const oneChange = oneBody.res.changes.find(c => String(c.tid) === '1140000');
+  assert.ok(oneChange);
+  assert.equal(oneChange.diff_num, '1800');
+  const oneExtra = await decodeEtf(Buffer.from(oneChange.extra, 'base64'));
+  assert.deepEqual((Array.isArray(oneExtra) ? oneExtra : oneExtra.value).map(Number), [19, 0]);
+  assert.equal(Number(env.store.read().role.level), 19);
+  assert.equal(Number(env.store.read().role.exp), 0);
+
+  // One-key claim for remaining task 3002 at Lv 19 grants LvExpProduce[19].single_task_exp = 1900 -> Lv 20 exp 0.
+  const allResult = env.service.execute(9006);
+  const allBody = codec.unpack('daily_receive_back', allResult.data);
+  const allChange = allBody.res.changes.find(c => String(c.tid) === '1140000');
+  assert.ok(allChange);
+  assert.equal(allChange.diff_num, '1900');
+  assert.equal(Number(env.store.read().role.level), 20);
+  assert.equal(Number(env.store.read().role.exp), 0);
+
+  env.reopen();
+  assert.equal(Number(env.store.read().role.level), 20);
+  assert.equal(Number(env.store.read().role.exp), 0);
 });

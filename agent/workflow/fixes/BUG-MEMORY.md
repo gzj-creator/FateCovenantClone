@@ -1,5 +1,6 @@
 # Bug 记忆与防复发清单
 
+- [SC3 / ET1](spirit-entrust-dup-and-daily-role-exp-20261227.md) 妖灵庭院 `generateSpiritEntrusts` 抽取 `EntrustOrderLib` 必须无放回按 `tid`/`fruit` 去重（并在 `spiritState` 幂等修复存量未完成重复 `lib`），严禁单委托出现重复果实导致客户端逐格判够而服务端合并扣倍报 `301`（`{0}不足`）；日常任务 `9000/9006` 须按 `DailyTask.is_award_role_exp === true` 与 `RoleTable.LvExpProduce[level].single_task_exp` 发放团长经验 `1140000`（`game-tables.mjs` 导出 `RoleLvExpProduce`），严禁只发 `task.award` 漏发团长经验。
 - [GR2](growth-road-login-20261227.md) 17001 检查未解锁 1035 的首次 909103 模块 92 并行组、暂停列表和第 1 期，覆盖 69002 后重登。
 - [CE1](charge-opening-energy-20261227.md) 120001026 入场加 600 封顶 1000，核查 201、PvP 双侧、NPC 属性 67 和首招。
 
