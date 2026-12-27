@@ -7,6 +7,7 @@ export const DEFAULT_BOT_CONFIG = Object.freeze({
   botCount: 28,
   whaleBudgetMinYuan: 3000,
   whaleBudgetMaxYuan: 8000,
+  topWhaleDailyYuan: 10000,
   tiers: Object.freeze({
     f2p: Object.freeze({ label: '零氪/微氪', ratio: 0.45, minYuan: 0, maxYuan: 30 }),
     monthly: Object.freeze({ label: '月卡/战令党', ratio: 0.30, minYuan: 100, maxYuan: 300 }),
@@ -75,6 +76,7 @@ export function normalizeBotConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const whaleMin = clampInt(src.whaleBudgetMinYuan ?? src.tiers?.whale?.minYuan, 0, 1000000, DEFAULT_BOT_CONFIG.whaleBudgetMinYuan);
   const whaleMax = clampInt(src.whaleBudgetMaxYuan ?? src.tiers?.whale?.maxYuan, whaleMin, 1000000, Math.max(whaleMin, DEFAULT_BOT_CONFIG.whaleBudgetMaxYuan));
+  const topWhaleDailyYuan = clampInt(src.topWhaleDailyYuan, 0, 1000000, DEFAULT_BOT_CONFIG.topWhaleDailyYuan);
 
   const tierDef = (key, defaults, overrideMin, overrideMax) => {
     const incoming = src.tiers?.[key] ?? {};
@@ -115,6 +117,7 @@ export function normalizeBotConfig(raw = {}) {
     botCount: clampInt(src.botCount, 1, 100, DEFAULT_BOT_CONFIG.botCount),
     whaleBudgetMinYuan: whaleMin,
     whaleBudgetMaxYuan: whaleMax,
+    topWhaleDailyYuan,
     tiers,
     social: {
       autoJoinRealPlayerGuilds: incomingSocial.autoJoinRealPlayerGuilds !== false,
@@ -135,15 +138,23 @@ export function normalizeBotConfig(raw = {}) {
 
 // Compute allowed cumulative spend (in cents) by serverDay (1-based) so bots
 // spend their fixed budget gradually across the opening week rather than all
-// in the first minute.
-export function allowedCumulativeBudgetCents(totalBudgetCents, serverDay, weights = DEFAULT_BOT_CONFIG.pacing.dailyBudgetWeights) {
+// in the first minute. When `dailySupportCents > 0` (e.g. top whale daily
+// support), cumulative allowance is at least `serverDay * dailySupportCents`.
+export function allowedCumulativeBudgetCents(
+  totalBudgetCents,
+  serverDay,
+  weights = DEFAULT_BOT_CONFIG.pacing.dailyBudgetWeights,
+  { dailySupportCents = 0 } = {}
+) {
   const total = Math.max(0, Math.floor(Number(totalBudgetCents) || 0));
-  if (total === 0) return 0;
   const day = Math.max(1, Math.floor(Number(serverDay) || 1));
-  if (!Array.isArray(weights) || weights.length === 0 || day >= weights.length) return total;
+  const dailySupport = Math.max(0, Math.floor(Number(dailySupportCents) || 0));
+  const supportCap = dailySupport > 0 ? day * dailySupport : 0;
+  if (total === 0) return supportCap;
+  if (!Array.isArray(weights) || weights.length === 0 || day >= weights.length) return Math.max(total, supportCap);
   let share = 0;
   for (let i = 0; i < day; i++) share += Number(weights[i]) || 0;
-  return Math.min(total, Math.floor(total * Math.min(1, share)));
+  return Math.max(Math.min(total, Math.floor(total * Math.min(1, share))), supportCap);
 }
 
 // Pick realistic active hours (UTC+8 local hours) for a bot persona.

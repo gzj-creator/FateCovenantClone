@@ -77,7 +77,7 @@ function bestSweepTid(tables, currentMissionId) {
 function selectCandidateProducts(catalog, remainingCents, tier, maxCandidates = 16) {
   if (!Array.isArray(catalog) || remainingCents <= 0) return [];
   const affordable = catalog
-    .filter(p => Number(p.price_cents) > 0 && Number(p.price_cents) <= remainingCents)
+    .filter(p => Number(p.price_cents) > 0 && Number(p.price_cents) <= remainingCents && Number(p.type) !== 7)
     .sort((a, b) => {
       // Prefer standard diamond top-ups (type=1), monthly/permanent cards, and general packs first.
       const rankType = t => (t === 1 ? 0 : (t === 2 || t === 3 || t === 25 ? 1 : 2));
@@ -287,29 +287,32 @@ export async function runBotSession({
       return !res.err;
     });
 
-    // 4. Budget-controlled spending (fixed budget + daily release curve)
+    // 4. Budget-controlled spending (fixed budget + daily release curve + top-whale daily support)
+    const isTopWhale = bot.bot_id === 'bot-001' && bot.tier === 'whale';
+    const topWhaleDailyCents = isTopWhale ? Math.round((Number(config.topWhaleDailyYuan ?? 0) || 0) * 100) : 0;
     const serverDay = serverDayNumber(serverOpenedAt, nowSec);
     const allowedCents = allowedCumulativeBudgetCents(
       bot.total_budget_cents,
       serverDay,
-      config.pacing.dailyBudgetWeights
+      config.pacing.dailyBudgetWeights,
+      { dailySupportCents: topWhaleDailyCents }
     );
     const remainingForToday = Math.max(0, allowedCents - spentCents);
+    const maxBuysPerSession = isTopWhale ? 18 : 4;
     let boughtAny = false;
     if (remainingForToday >= 600) {
       await safeStep('spend_budget', async () => {
         const state = await client.adminGet('/api/state');
         const catalog = state?.products ?? [];
-        const candidates = selectCandidateProducts(catalog, remainingForToday, bot.tier, 16);
+        const candidates = selectCandidateProducts(catalog, remainingForToday, bot.tier, 24);
         if (!candidates.length) return false;
         let boughtCount = 0;
         let left = remainingForToday;
-        for (let i = 0; i < candidates.length && boughtCount < 4; i++) {
-          const product = candidates[i];
+        const attemptBuy = async (product, tag) => {
           const productId = Number(product.id ?? product.product_id ?? product.tid);
           const priceCents = Number(product.price_cents);
-          if (!Number.isSafeInteger(productId) || priceCents <= 0 || priceCents > left) continue;
-          const reqSuffix = `${bot.bot_id}-d${serverDay}-${nowSec}-${i}`;
+          if (!Number.isSafeInteger(productId) || priceCents <= 0 || priceCents > left) return false;
+          const reqSuffix = `${bot.bot_id}-d${serverDay}-${nowSec}-${tag}`;
           try {
             const accountRow = (state?.accounts ?? []).find(a => a.account_id === bot.account_id);
             const currentBalance = Number(accountRow?.balance_cents ?? 0);
@@ -334,8 +337,22 @@ export async function runBotSession({
             if (accountRow) accountRow.balance_cents = Math.max(0, Number(accountRow.balance_cents) - priceCents);
             boughtCount++;
             boughtAny = true;
+            return true;
           } catch {
-            // Product may be activity-gated or hit purchase limit; skip cleanly.
+            return false;
+          }
+        };
+        for (let i = 0; i < candidates.length && boughtCount < maxBuysPerSession; i++) {
+          await attemptBuy(candidates[i], `c${i}`);
+        }
+        // For top whale daily support (e.g. ¥10,000/day), repeat standard type=1 ¥648 diamond packs until daily cap is used.
+        const topDiamondPack = isTopWhale
+          ? candidates.find(p => Number(p.type) === 1 && Number(p.price_cents) >= 64800) ?? candidates.find(p => Number(p.type) === 1)
+          : null;
+        if (topDiamondPack) {
+          for (let r = 0; boughtCount < maxBuysPerSession && left >= Number(topDiamondPack.price_cents); r++) {
+            const ok = await attemptBuy(topDiamondPack, `rep${r}`);
+            if (!ok) break;
           }
         }
         return boughtCount > 0;
@@ -379,13 +396,12 @@ export async function runBotSession({
     }
 
     // 6. Recruit heroes (1201 buy adventure tickets with surplus diamonds + 601 draw)
-    let pulledAny = false;
-    await safeStep('recruit', async () => {
+    const runRecruitPass = async () => {
+      await fetchHints();
       let advTickets = Number(snapshot.resources.get(ADVENTURE_TICKET_TID) ?? 0n);
       let eliteTickets = Number(snapshot.resources.get(ELITE_TICKET_TID) ?? 0n);
       let diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
-      // Keep >= 1000 diamonds in reserve for guild creation & stamina buys.
-      const maxPullRounds = bot.tier === 'whale' ? 4 : bot.tier === 'dolphin' ? 3 : 2;
+      const maxPullRounds = isTopWhale ? 10 : bot.tier === 'whale' ? 5 : bot.tier === 'dolphin' ? 3 : 2;
       let pulled = false;
 
       for (let round = 0; round < maxPullRounds; round++) {
@@ -399,7 +415,6 @@ export async function runBotSession({
           if (!r.err) {
             eliteTickets -= 10;
             pulled = true;
-            pulledAny = true;
             continue;
           }
         }
@@ -426,7 +441,6 @@ export async function runBotSession({
           if (!r.err) {
             advTickets -= 10;
             pulled = true;
-            pulledAny = true;
             continue;
           }
         }
@@ -440,18 +454,24 @@ export async function runBotSession({
           if (!r.err) {
             advTickets -= 1;
             pulled = true;
-            pulledAny = true;
             continue;
           }
         }
         break;
       }
+      if (pulled) {
+        await refreshSnapshot();
+        await fetchHints();
+      }
       return pulled;
-    });
+    };
 
-    if (pulledAny) {
-      await refreshSnapshot();
-    }
+    let pulledAny = false;
+    await safeStep('recruit', async () => {
+      const ok = await runRecruitPass();
+      if (ok) pulledAny = true;
+      return ok;
+    });
 
     // 7. Pick best 6 heroes for lineup (209) & develop (636/638/639/1002)
     let { activeLoc } = buildActiveLineup(snapshot, tables.hero.Hero);
@@ -526,6 +546,20 @@ export async function runBotSession({
       });
     }
 
+    // 8b. Post-mission recruit pass: Shop 207 (FunOpen 1227) unlocks during early chapters,
+    // so try recruiting again now that new bots have cleared Chapter 1-4+.
+    if (!pulledAny) {
+      await safeStep('recruit_post_mission', async () => {
+        const ok = await runRecruitPass();
+        if (ok) {
+          pulledAny = true;
+          const upRes = await syncLineupAndDevelop(tables.hero.Hero);
+          activeLoc = upRes.activeLoc;
+        }
+        return ok;
+      });
+    }
+
     // 9. Daily Stamina (504 meal, 505 bread, 510 buy energy) + Mission Sweep (503)
     await safeStep('stamina_and_sweep', async () => {
       let didWork = false;
@@ -541,8 +575,8 @@ export async function runBotSession({
         if (!exRes.err) didWork = true;
       }
 
-      // Daily diamond stamina buys scaled by tier (f2p 1, monthly 2, dolphin 3, whale 5).
-      const buyLimit = bot.tier === 'whale' ? 5 : bot.tier === 'dolphin' ? 3 : bot.tier === 'monthly' ? 2 : 1;
+      // Daily diamond stamina buys scaled by tier (f2p 1, monthly 2, dolphin 3, whale 5, top whale 10).
+      const buyLimit = isTopWhale ? 10 : bot.tier === 'whale' ? 5 : bot.tier === 'dolphin' ? 3 : bot.tier === 'monthly' ? 2 : 1;
       const diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
       if (diamonds >= 1200) {
         for (let i = 0; i < buyLimit; i++) {

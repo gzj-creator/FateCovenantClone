@@ -40,6 +40,12 @@ test('bot config defaults, tier allocation, and daily budget release curve', () 
   assert.ok(day1 > 0 && day1 < day3 && day3 < day7);
   assert.equal(day7, total);
   assert.equal(day30, total);
+
+  // Top whale daily support: ¥10,000/day cumulative (Day 1 = 10k, Day 2 = 20k, Day 3 = 30k).
+  assert.equal(cfg.topWhaleDailyYuan, 10000);
+  assert.equal(allowedCumulativeBudgetCents(total, 1, cfg.pacing.dailyBudgetWeights, { dailySupportCents: 1000000 }), 1000000);
+  assert.equal(allowedCumulativeBudgetCents(total, 2, cfg.pacing.dailyBudgetWeights, { dailySupportCents: 1000000 }), 2000000);
+  assert.equal(allowedCumulativeBudgetCents(total, 3, cfg.pacing.dailyBudgetWeights, { dailySupportCents: 1000000 }), 3000000);
 });
 
 test('bot store generates unique natural nicknames and respects admin config updates', t => {
@@ -215,7 +221,7 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
   // recruited heroes via 1201+601, pushed past Chapter 1, and recorded real level/power.
   const whale = tick1.processed.find(p => p.bot.tier === 'whale')?.bot;
   assert.ok(whale, 'roster must contain a whale bot');
-  const day1Cap = allowedCumulativeBudgetCents(whale.total_budget_cents, 1);
+  const day1Cap = allowedCumulativeBudgetCents(whale.total_budget_cents, 1, undefined, { dailySupportCents: 1000000 });
   assert.ok(whale.spent_cents > 0, 'whale bot should have made Day 1 purchases');
   assert.ok(whale.spent_cents <= day1Cap, `whale spent ${whale.spent_cents} > Day 1 cap ${day1Cap}`);
   assert.ok(whale.last_mission_id >= 20201, `whale should push past Chapter 1, got ${whale.last_mission_id}`);
