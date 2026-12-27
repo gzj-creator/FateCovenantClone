@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [PT6 试炼之塔首通仍显示“虚位以待”](peak-tower-first-clear-pass-record-20261227.md) `battle-record-service.mjs` 对 `pass_tid=3` 补齐 `pass_type: 1/2/3` 与真实 `show_info.power`/`level`/`pass_time`（支持 `battle_pass_records` 与存量 `peak_tower_state`），`gateway.mjs` 接入 `peakTowerBattle.onWin` 落库。
 - [WB3 魔王讨伐战一回合退出、历史伤害 94485、排行无法上榜与伤害宝箱漏发](world-boss-hp-damage-rank92-20261227.md) `world-boss-battle.mjs` 传入大血量 `defenderTotalHp`（`>= 1e14`）并修复 `sumSimulationDamage` 读取 `event.harms`，`rank-tables`/`rank-service` 补齐单服魔王讨伐榜 `rank_id=92` 并取 `max(world_boss_daily, maxDamage)`，`world-boss-service.mjs` 有效攻击补发 `WorldBossTable.Damage` 伤害宝箱（`1621200/1521200/1511200`）并按 `schedule.day` 每日重置 `atk_count`。
 - [BOT3 / BOT4 人机面包/体力优先级、638 突破、商店 207、魔王讨伐战与深渊首领全链路补全](bot-progression-bread-boss-breakthrough-20261227.md) 修复 `638` 裸整数传参与商店 `207` `cell_index: 0` 解析，补齐商店 `207` 每日面包优先购、突破材料定向扫荡、恶龙悬赏、神秘商店、开箱合片、圣器激活共鸣、七日指引/成长之路，以及二期模块化的魔王讨伐战、深渊首领、在线礼包/开服宝箱/功能手册/公主历练/钻石储蓄罐/免费特权与零跳过策略。
 - [DB3 钻石储蓄罐等 ActFrame 活动重连状态回退](artifact-activation-diamond-bank-sweep-exp-20261227.md) `gateway.mjs` `actFrameModule92Ids` 补齐 `diamondBank`/`freePrivilege`/`slotGame`/`buySkin`/`groupBuy`/`dragonLand` 同步写入模块 `183`，防止重连被模块 `183` 空载荷覆盖。

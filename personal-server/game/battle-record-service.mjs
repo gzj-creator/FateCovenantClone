@@ -77,6 +77,27 @@ export function createBattleRecordService({ store, codec, logger = () => {}, now
     }]));
   }
 
+  function roleShowInfo(db, roleId, passTimeSec) {
+    let level = 1;
+    let rankTid = 0;
+    try {
+      const roleRow = db.prepare('SELECT profile_json FROM roles WHERE role_id=?').get(Number(roleId));
+      const profile = JSON.parse(roleRow?.profile_json ?? '{}');
+      level = Number(profile?.level ?? 1) || 1;
+      rankTid = Number(profile?.figure_simple_info?.rank ?? profile?.rank ?? 0) || 0;
+    } catch {}
+    let power = '0';
+    try {
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rank_entries'").get()) {
+        const powerRow = db.prepare(
+          'SELECT value FROM rank_entries WHERE rank_id=3 AND participant_id=? ORDER BY updated_at DESC LIMIT 1'
+        ).get(String(roleId));
+        if (powerRow?.value && /^\d+$/.test(String(powerRow.value))) power = String(powerRow.value);
+      }
+    } catch {}
+    return { pass_time: Math.max(1, Number(passTimeSec) || Math.floor(now() / 1000)), level, power, rank_tid: rankTid };
+  }
+
   function passRecord(request) {
     const passTid = positiveInteger(request?.pass_tid, 'pass record tid', { allowZero: true });
     const businessId = persistedIntegerText(request?.id ?? 0, 'pass record business id', { allowZero: true });
@@ -90,6 +111,56 @@ export function createBattleRecordService({ store, codec, logger = () => {}, now
           show_json
         FROM battle_pass_records WHERE pass_tid=? AND business_id=? ORDER BY pass_score, fight_id`
       ).all(passTid, businessId);
+      // PeakTower (pass_tid=3) queries 211 for first-clear / lowest-power / recent slots.
+      // Populate from committed battle_pass_records or authoritative peak_tower_state so
+      // cleared layers do not show "虚位以待" when a specific pass_type slot is requested.
+      if (passTid === 3 && Number(businessId) > 0) {
+        try {
+          let anchor = records[0] ?? null;
+          if (!anchor && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='peak_tower_state'").get()) {
+            const firstClear = db.prepare(
+              `SELECT CAST(role_id AS TEXT) AS role_id, max_layer_time
+               FROM peak_tower_state WHERE max_layer >= ? ORDER BY max_layer_time ASC, role_id ASC LIMIT 1`
+            ).get(Number(businessId));
+            if (firstClear) {
+              const passTime = Math.floor((Date.parse(firstClear.max_layer_time) || now()) / 1000);
+              const showInfo = roleShowInfo(db, firstClear.role_id, passTime);
+              anchor = {
+                pass_type: 1,
+                fight_id: String(3 * 1000000 + (Number(businessId) % 1000000)),
+                role_id: String(firstClear.role_id),
+                pass_score: String(showInfo.power && showInfo.power !== '0' ? showInfo.power : passTime),
+                sub_pass_score: '0',
+                show_json: JSON.stringify(showInfo)
+              };
+            }
+          }
+          if (anchor) {
+            const existingTypes = new Set(records.map(r => Number(r.pass_type ?? 0)));
+            const baseShow = (() => {
+              try {
+                const parsed = JSON.parse(anchor.show_json ?? '{}');
+                if (parsed?.power && String(parsed.power) !== '0') return parsed;
+                return { ...roleShowInfo(db, anchor.role_id, parsed?.pass_time), ...parsed, power: roleShowInfo(db, anchor.role_id, parsed?.pass_time).power };
+              } catch {
+                return roleShowInfo(db, anchor.role_id, Math.floor(now() / 1000));
+              }
+            })();
+            const baseFightId = BigInt(String(anchor.fight_id));
+            for (const passType of [1, 2, 3]) {
+              if (existingTypes.has(passType)) continue;
+              records.push({
+                pass_type: passType,
+                fight_id: String(passType === 1 ? baseFightId : baseFightId + BigInt(passType * 100000000)),
+                role_id: String(anchor.role_id),
+                pass_score: passType === 1 ? String(baseShow.pass_time) : String(baseShow.power && baseShow.power !== '0' ? baseShow.power : baseShow.pass_time),
+                sub_pass_score: '0',
+                show_json: JSON.stringify(baseShow)
+              });
+            }
+          }
+        } catch {}
+      }
       const votes = votesFor(db, passTid, businessId);
       return records.map(row => ({ row, vote: votes.get(String(row.fight_id)) ?? null }));
     });

@@ -143,3 +143,37 @@ test('pass records preserve adjacent int64 fight and business IDs through vote a
     [SECOND_LONG_ID, '1']
   ]);
 });
+
+test('211 for PeakTower (pass_tid=3) populates pass_type 1/2/3 with power from peak_tower_state', t => {
+  const env = setup(t);
+  const store = env.fixture.store;
+  const roleId = store.read().state.roleId;
+  store.inspect(db => {
+    db.exec(`CREATE TABLE IF NOT EXISTS peak_tower_state (
+      role_id INTEGER PRIMARY KEY, layer INTEGER NOT NULL, max_layer INTEGER NOT NULL,
+      max_layer_time TEXT NOT NULL, award_time TEXT NOT NULL, buy_goods TEXT NOT NULL,
+      sweep_day TEXT NOT NULL, sweep_used INTEGER NOT NULL, tower_award TEXT NOT NULL, updated_at TEXT NOT NULL
+    )`);
+    db.prepare('INSERT INTO peak_tower_state VALUES (?,?,?,?,?,?,?,?,?,?)').run(
+      roleId, 60, 60, new Date(FIXED_NOW).toISOString(), new Date(0).toISOString(), '[]', '2026-12-27', 0, '', new Date(FIXED_NOW).toISOString()
+    );
+    db.exec(`CREATE TABLE IF NOT EXISTS rank_entries (
+      rank_id INTEGER NOT NULL, scope_key TEXT NOT NULL, period_key TEXT NOT NULL,
+      participant_id TEXT NOT NULL, server_id INTEGER NOT NULL, value TEXT NOT NULL,
+      extra BLOB NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY(rank_id,scope_key,period_key,participant_id)
+    )`);
+    db.prepare('INSERT INTO rank_entries VALUES (3, ?, ?, ?, 1, ?, ?, ?)').run(
+      'server:1', 'persistent', String(roleId), '415346', Buffer.alloc(0), FIXED_NOW
+    );
+  });
+  const service = env.open();
+  const listed = codec.unpack('pb_pass_record', service.execute(211, { pass_tid: 3, id: 60 }).data);
+  const types = listed.pass_info_list.map(entry => Number(entry.pass_type)).sort((a, b) => a - b);
+  assert.deepEqual(types, [1, 2, 3]);
+  for (const entry of listed.pass_info_list) {
+    assert.equal(String(entry.role_id), String(roleId));
+    assert.equal(String(entry.show_info.power), '415346');
+    assert.ok(Number(entry.show_info.pass_time) > 0);
+  }
+});

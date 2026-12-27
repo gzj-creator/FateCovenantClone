@@ -2138,7 +2138,30 @@ export function createLocalGame({
       playbackEnabled: missionFightPlayback,
       combatSnapshot,
       eliteBattle: createEliteMissionBattle({ store, codec, logger: log, now: clock, enemyProvider: eliteEnemies }),
-      peakTowerBattle: createPeakTowerBattle({ store, codec, peakTower, logger: log, now: clock }),
+      peakTowerBattle: createPeakTowerBattle({
+        store,
+        codec,
+        peakTower,
+        logger: log,
+        now: clock,
+        onWin: ({ layer }) => {
+          const model = store.read();
+          const passTime = Math.floor(clock() / 1000);
+          const fightId = 3 * 1000000 + (Number(layer) % 1000000);
+          battleRecords.recordPass({
+            passTid: 3,
+            businessId: Number(layer),
+            passType: 1,
+            fightId,
+            passScore: passTime,
+            show: {
+              pass_time: passTime,
+              level: Number(model.role?.level ?? 1),
+              rank_tid: Number(model.role?.figure_simple_info?.rank ?? 0)
+            }
+          });
+        }
+      }),
       pitLordBattle: createPitLordBattle({ store, codec, pitLord, logger: log, now: clock }),
       soulTrialBattle: createSoulTrialBattle({ store, codec, soulTrial, logger: log, now: clock }),
       dreamTrialBattle: createDreamTrialBattle({ store, codec, rankService: ranks, gameTables: tables, logger: log, now: clock }),
