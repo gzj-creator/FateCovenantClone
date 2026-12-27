@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGameCodec, E, binary, encodeEtf, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { createGameCodec, E, binary, encodeEtf, decodeEtf, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { createSprintService } from '../game/sprint-service.mjs';
 import { createRankService } from '../game/rank-service.mjs';
@@ -75,6 +75,50 @@ test('SprintRankTask 53036 (101003 / progress_fun 469) checks hundred_draw_act_s
   assert.ok(res.value.res.changes.length >= 2);
 
   await assert.rejects(() => sprint.execute({ act_id: 180015, task_tid_list: [53036] }), err => err.code === 310);
+});
+
+test('SprintRankTask 49001 (Warrior Sprint 12014 / progress_fun 12) reads peak_tower_state max_layer instead of role.level', async t => {
+  const fixture = createGameFixture(t, codec, { seed: { freshAccount: true } });
+  await seedSprintActivity(fixture, 12014);
+  const sprint = createSprintService({ store: fixture.store, codec, tables, now: () => NOW });
+
+  // Role Lv.25 with Peak Tower layer 43 (< 60) must be rejected with 311.
+  fixture.store.transaction((model, db) => {
+    model.role.level = 25;
+    db.exec(`CREATE TABLE IF NOT EXISTS peak_tower_state (
+      role_id INTEGER PRIMARY KEY, layer INTEGER NOT NULL DEFAULT 0, max_layer INTEGER NOT NULL DEFAULT 0
+    )`);
+    db.prepare('INSERT OR REPLACE INTO peak_tower_state(role_id, layer, max_layer) VALUES (?, ?, ?)').run(model.state.roleId, 43, 43);
+  });
+  await assert.rejects(() => sprint.execute({ act_id: 12014, task_tid_list: [49001] }), err => err.code === 311);
+
+  // Reaching Peak Tower layer 60 (>= 60) must succeed even at Role Lv.25 and set 0-based bit 0 (0x80).
+  fixture.store.transaction((model, db) => {
+    db.prepare('UPDATE peak_tower_state SET layer = 60, max_layer = 60 WHERE role_id = ?').run(model.state.roleId);
+  });
+  const res = await sprint.execute({ act_id: 12014, task_tid_list: [49001] });
+  assert.equal(res.value.task_data.type_tid, 12014);
+  const bits = Buffer.from(res.value.task_data.receive_data, 'base64');
+  assert.equal(bits[0] & 0x80, 0x80, '49001 (pos 1) must set bit 0 (0x80) for Core.BitBlock:Get(1)');
+});
+
+test('SprintRankTask synchronizeLogin heals legacy +1-shifted receive_data bits from authoritative activity_claims', async t => {
+  const fixture = createGameFixture(t, codec, { seed: { freshAccount: true } });
+  await seedSprintActivity(fixture, 180015);
+  // Seed legacy shifted receive_data and authoritative activity_claims for 53001 & 53007.
+  fixture.store.transaction((model, db) => {
+    db.prepare('INSERT INTO activity_claims VALUES (?,?,?,?,?)').run(model.state.roleId, 180015, 53001, 'once', new Date(NOW).toISOString());
+    db.prepare('INSERT INTO activity_claims VALUES (?,?,?,?,?)').run(model.state.roleId, 180015, 53007, 'once', new Date(NOW).toISOString());
+  });
+  const sprint = createSprintService({ store: fixture.store, codec, tables, now: () => NOW });
+  const act = codec.unpack('pb_act_login', rawBinary(new Map(fixture.store.state().modules.value).get(92)));
+  await sprint.synchronizeLogin(act, Math.floor(NOW / 1000));
+  const group = act.act_parallel_list.find(g => g.states_data.some(s => s.act_id === 180015));
+  const tuple = await decodeEtf(Buffer.from(group.module_login_data, 'base64'));
+  const td = codec.unpack('pb_sprint_task_data', Buffer.from(tuple.value[1].value));
+  const row = td.rank_task_list.find(r => r.type_tid === 180015);
+  const bits = Buffer.from(row.receive_data, 'base64');
+  assert.equal(bits[0], 0x80 | 0x02, '53001 (bit 0 = 0x80) and 53007 (bit 6 = 0x02) must be set without +1 shift');
 });
 
 test('all SprintRankTask non-statistic progress_fun values are handled without code 5 handler gaps', async t => {

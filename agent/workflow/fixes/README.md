@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [SR3 / SR4 招募冲榜位图偏移与勇士冲榜 progress_fun=12 误读角色等级](sprint-bitblock-offset-and-peak-tower-fun12-20261227.md) 修复 `sprint-service.mjs` `receive_data` 位索引 `tid%1000 - 1` 并在 `909103` 登录从 `activity_claims` 自愈重建；修复 `progress_fun=12` 改读 `peak_tower_state.max_layer`/模块 `13` 解决勇士冲榜 `49001` 报 `311`（客户端显“已过期”）。
 - [SA2 抢占天梯挑战跨度固定 20/格与初始 5000 名提前领首达奖](swap-arena-gradient-and-award-20261227.md) `swap-arena-service.mjs` 按 `SwapArenaTable.Match` 13 档排名区间实现梯度对手跨度（`swapArenaTierStep`，5000 名可跨 1200 名、`4032` 支持区间内刷新），并将未胜角色初始 `historyRank` 设为 `initRank + 1`（`5001`）、`4038` 严禁以初始 `rank=5000` 放行 `FirstRankAward[1]`。
 - [PT6 试炼之塔首通仍显示“虚位以待”](peak-tower-first-clear-pass-record-20261227.md) `battle-record-service.mjs` 对 `pass_tid=3` 补齐 `pass_type: 1/2/3` 与真实 `show_info.power`/`level`/`pass_time`（支持 `battle_pass_records` 与存量 `peak_tower_state`），`gateway.mjs` 接入 `peakTowerBattle.onWin` 落库。
 - [WB3 魔王讨伐战一回合退出、历史伤害 94485、排行无法上榜与伤害宝箱漏发](world-boss-hp-damage-rank92-20261227.md) `world-boss-battle.mjs` 传入大血量 `defenderTotalHp`（`>= 1e14`）并修复 `sumSimulationDamage` 读取 `event.harms`，`rank-tables`/`rank-service` 补齐单服魔王讨伐榜 `rank_id=92` 并取 `max(world_boss_daily, maxDamage)`，`world-boss-service.mjs` 有效攻击补发 `WorldBossTable.Damage` 伤害宝箱（`1621200/1521200/1511200`）并按 `schedule.day` 每日重置 `atk_count`。

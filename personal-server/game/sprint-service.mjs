@@ -54,10 +54,55 @@ function hundredDrawCumulativeTimes(db, roleId, actId) {
   }
 }
 
+function peakTowerMaxLayer(model, db, codec) {
+  let layer = 0;
+  if (db) {
+    try {
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='peak_tower_state'").get()) {
+        const row = db.prepare('SELECT layer, max_layer FROM peak_tower_state WHERE role_id=?').get(model.state.roleId);
+        layer = Math.max(layer, Number(row?.max_layer ?? 0), Number(row?.layer ?? 0));
+      }
+    } catch {}
+  }
+  try {
+    const mod = new Map(model.state.modules.value).get(13);
+    if (mod) {
+      const bytes = Array.isArray(mod.value) && mod.value.length ? rawBinary(mod.value[0]) : rawBinary(mod);
+      if (bytes.length) {
+        const decoded = codec.unpack('pb_peak_tower_data', bytes);
+        layer = Math.max(layer, Number(decoded?.max_layer ?? 0), Number(decoded?.layer ?? 0));
+      }
+    }
+  } catch {}
+  return layer;
+}
+
+function sprintBitPosition(tid) {
+  // Core.BitBlock:Get(pos) is 1-based (pos = tid % 1000 >= 1), MSB-first:
+  // pos 1 -> byte 0, bit 0 (0x80); pos 7 -> byte 0, bit 6 (0x02).
+  const index = Math.max(0, (Number(tid) % 1000) - 1);
+  return { byte: Math.floor(index / 8), mask: 0x80 >> (index % 8) };
+}
+
+function encodeSprintReceiveBits(taskIds) {
+  if (!taskIds.length) return Buffer.alloc(0);
+  let maxByte = 0;
+  for (const tid of taskIds) {
+    const { byte } = sprintBitPosition(tid);
+    if (byte > maxByte) maxByte = byte;
+  }
+  const buf = Buffer.alloc(maxByte + 1);
+  for (const tid of taskIds) {
+    const { byte, mask } = sprintBitPosition(tid);
+    buf[byte] |= mask;
+  }
+  return buf;
+}
+
 function sprintFunctionProgress(model, db, task, cfg, currentDay, codec, tables) {
   const fun = Number(task.progress_fun ?? 0);
   const param = Number(cfg.task_param ?? 0);
-  if (fun === 12) return Number(model.role.level ?? 1);
+  if (fun === 12) return peakTowerMaxLayer(model, db, codec);
   if (fun === 469) return hundredDrawCumulativeTimes(db, model.state.roleId, param);
   if ([452, 453, 454, 455].includes(fun)) {
     const hunter = fun < 454;
@@ -156,10 +201,19 @@ export function createSprintService({ store, codec, tables, calendar, now = Date
     if(!sprint||sprint.activity!==request.act_id||configs.some(row=>!row||row.type!==sprint.tid))throw new GameError(1,'Task does not belong to this activity');
     const row=taskData.rank_task_list.find(row=>row.type_tid===request.act_id)??{type_tid:request.act_id,receive_data:'',day_tasks:[],day_scores:[]};
     const currentDay=dayIndex(now());
-    const bits=Buffer.from(row.receive_data??'','base64');
-    if(row.refresh_day!==currentDay)for(const cfg of tables.SprintRankTask.values())if(cfg.type===sprint.tid&&cfg.reset_type===1&&Math.floor(cfg.tid%1000/8)<bits.length)bits[Math.floor(cfg.tid%1000/8)]&=~(128>>(cfg.tid%8));
-    const next=Buffer.alloc(Math.max(bits.length,Math.floor(Math.max(...ids.map(id=>id%1000))/8)+1));bits.copy(next);
-    for(const cfg of configs)next[Math.floor(cfg.tid%1000/8)]|=128>>(cfg.tid%8);
+    const claimedTaskIds = store.inspect(db => {
+      const rows = db.prepare('SELECT task_id, period FROM activity_claims WHERE role_id=? AND act_id=?')
+        .all(store.read().state.roleId, request.act_id);
+      const active = [];
+      for (const entry of rows) {
+        const taskCfg = tables.SprintRankTask.get(Number(entry.task_id));
+        if (!taskCfg || taskCfg.type !== sprint.tid) continue;
+        const expectedPeriod = taskCfg.reset_type === 1 ? String(currentDay) : 'once';
+        if (String(entry.period) === expectedPeriod) active.push(Number(entry.task_id));
+      }
+      return active;
+    });
+    const next = encodeSprintReceiveBits([...claimedTaskIds, ...ids]);
     row.receive_data=next.toString('base64');row.refresh_day=currentDay;
     if(!taskData.rank_task_list.some(x=>x.type_tid===request.act_id))taskData.rank_task_list.push(row);
     tuple.value[1]=binary(codec.pack('pb_sprint_task_data',taskData));
@@ -174,7 +228,7 @@ export function createSprintService({ store, codec, tables, calendar, now = Date
       for(const cfg of configs){
         const task=tables.TaskType.get(cfg.task_type),period=cfg.reset_type===1?String(currentDay):'once';
         if(!task||![0,1].includes(cfg.reset_type))throw new GameError(5,'Unsupported task reset policy');
-        if(db.prepare('SELECT 1 FROM activity_claims WHERE role_id=? AND act_id=? AND task_id=? AND period=?').get(model.state.roleId,request.act_id,cfg.tid,period)||(bits[Math.floor(cfg.tid%1000/8)]&(128>>(cfg.tid%8))))throw new GameError(310,'Reward already claimed');
+        if(db.prepare('SELECT 1 FROM activity_claims WHERE role_id=? AND act_id=? AND task_id=? AND period=?').get(model.state.roleId,request.act_id,cfg.tid,period))throw new GameError(310,'Reward already claimed');
         let progress;
         if(task.progress_type===2){
           progress=statisticProgress(model,task,cfg.stat_expand,cfg.reset_type,currentDay,codec,tables);
@@ -192,5 +246,103 @@ export function createSprintService({ store, codec, tables, calendar, now = Date
     });
     return result;
   }
-  return { supports:type=>type===79104, execute };
+
+function decodeBinaryEtfListSync(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 7 || buf[0] !== 0x83 || buf[1] !== 0x6c) return null;
+  const count = buf.readUInt32BE(2);
+  let pos = 6;
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    if (pos + 5 > buf.length || buf[pos] !== 0x6d) return null;
+    const len = buf.readUInt32BE(pos + 1);
+    pos += 5;
+    if (pos + len > buf.length) return null;
+    items.push(Buffer.from(buf.subarray(pos, pos + len)));
+    pos += len;
+  }
+  if (pos >= buf.length || buf[pos] !== 0x6a) return null;
+  return items;
+}
+
+function encodeBinaryEtfListSync(items) {
+  const parts = [Buffer.alloc(6)];
+  parts[0][0] = 0x83;
+  parts[0][1] = 0x6c;
+  parts[0].writeUInt32BE(items.length, 2);
+  for (const item of items) {
+    const hdr = Buffer.alloc(5);
+    hdr[0] = 0x6d;
+    hdr.writeUInt32BE(item.length, 1);
+    parts.push(hdr, item);
+  }
+  parts.push(Buffer.from([0x6a]));
+  return Buffer.concat(parts);
+}
+
+  function synchronizeLogin(activity, atSeconds = Math.floor(now() / 1000)) {
+    const groups = activity?.act_parallel_list;
+    if (!Array.isArray(groups) || !groups.length) return;
+    const roleId = store.read().state.roleId;
+    const currentDay = dayIndex(Number(atSeconds) * 1000);
+    const sprintByAct = new Map();
+    for (const sprint of tables.SprintType?.values?.() ?? []) {
+      if (Number(sprint.activity) > 0) sprintByAct.set(Number(sprint.activity), sprint);
+    }
+    const claimsByAct = store.inspect(db => {
+      const map = new Map();
+      const rows = db.prepare('SELECT act_id, task_id, period FROM activity_claims WHERE role_id=?').all(roleId);
+      for (const r of rows) {
+        const actId = Number(r.act_id);
+        if (!sprintByAct.has(actId)) continue;
+        const taskCfg = tables.SprintRankTask.get(Number(r.task_id));
+        if (!taskCfg || taskCfg.type !== sprintByAct.get(actId).tid) continue;
+        const expectedPeriod = taskCfg.reset_type === 1 ? String(currentDay) : 'once';
+        if (String(r.period) !== expectedPeriod) continue;
+        if (!map.has(actId)) map.set(actId, []);
+        map.get(actId).push(Number(r.task_id));
+      }
+      return map;
+    });
+    for (const group of groups) {
+      const groupActIds = (group.states_data ?? []).map(s => Number(s.act_id)).filter(id => sprintByAct.has(id));
+      if (!groupActIds.length || !group.module_login_data) continue;
+      const items = decodeBinaryEtfListSync(Buffer.from(group.module_login_data, 'base64'));
+      if (!items || items.length < 2) continue;
+      let taskData;
+      try {
+        taskData = codec.unpack('pb_sprint_task_data', items[1]);
+      } catch {
+        continue;
+      }
+      let changed = false;
+      taskData.rank_task_list ??= [];
+      for (const actId of groupActIds) {
+        const claimed = claimsByAct.get(actId) ?? [];
+        const existing = taskData.rank_task_list.find(x => Number(x.type_tid) === actId);
+        const rebuilt = encodeSprintReceiveBits(claimed).toString('base64');
+        if (existing) {
+          if ((existing.receive_data ?? '') !== rebuilt || Number(existing.refresh_day ?? 0) !== currentDay) {
+            existing.receive_data = rebuilt;
+            existing.refresh_day = currentDay;
+            changed = true;
+          }
+        } else if (claimed.length > 0) {
+          taskData.rank_task_list.push({
+            type_tid: actId,
+            receive_data: rebuilt,
+            day_tasks: [],
+            day_scores: [],
+            refresh_day: currentDay
+          });
+          changed = true;
+        }
+      }
+      if (changed) {
+        items[1] = codec.pack('pb_sprint_task_data', taskData);
+        group.module_login_data = encodeBinaryEtfListSync(items).toString('base64');
+      }
+    }
+  }
+
+  return { supports:type=>type===79104, execute, synchronizeLogin };
 }

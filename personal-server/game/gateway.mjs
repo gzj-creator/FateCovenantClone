@@ -1633,6 +1633,7 @@ export function createLocalGame({
       }
       const growthRoadLoginIds = growthRoad.synchronizeLogin(activity, loginSeconds);
       for (const service of itemCommandServices) service.synchronizeLogin?.(activity, loginSeconds);
+      sprint.synchronizeLogin?.(activity, loginSeconds);
       calendar.applyLoginSchedule(activity, loginSeconds);
       const managedLogin = new Map();
       const actFrameModule92Ids = new Set([
