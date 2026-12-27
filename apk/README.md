@@ -1,6 +1,9 @@
 # 个人服务器 APK 快照
 
-## 2026-12-27 普通升星定位离线候选
+## 2026-12-27 普通升星定位候选，PKR110 保数据覆盖通过
+
+- 真机更新前核对设备 `com.jzyx.ps` 的 base.apk 与 `private-http-20261205-voucher.local-only.data/com.jzyx.ps.signed.apk` 一致，独立备份 `release/com.jzyx.ps.before-pkr110-hp1-20261227.apk`，三者均为 4,263,390,929 字节，SHA256 `3a9014a7272736ef6d3631effd7813fa9efc078cb4b9a7846ffe7670f014aa59`。
+- 2026-12-27 18:28:36 设备时间，ADB 增量模式读取本地包时报 `Bad file descriptor`，改用 `install --no-incremental -r --streaming` 成功。安装后设备包大小、SHA256 与下方候选一致，appId 10454、用户 0 的 ceDataInode 2662625、deDataInode 2662774、首次安装时间 2026-11-10 21:33:03 均与原记录一致。保留数据覆盖通过，游戏内缓存、登录及界面待验收。
 
 - 来源 `ge-dp-20261223.local-only.data/com.jzyx.ps.signed.apk`，独立备份 `release/com.jzyx.ps.before-hero-position-20261227.apk`，均 4,263,390,929 字节，SHA256 `63f2d637f32fe93e8017228b6de1ce3b8c64870079ed620c90a594b6df48a6f4`。
 - `hero-position-20261227.local-only.data/com.jzyx.ps.signed.apk`，4,269,977,333 字节，SHA256 `7beaae8c05b08a86af9c5039d7043300e5dcf2e37163925dfb2cacce80d3adbf`。`com.jzyx.ps` 1.55.090365（362155）。同证书 v1/v2/v3 与 16 KB 对齐通过。目录内 `signed-artifact.json`、`signature-verification.txt`、`signed-badging.txt` 及 [HP1](../agent/workflow/fixes/hero-position-battle-20261227.md) 记录验证。需 `SubDownloadFinish=1`，设备缓存、安装及 UI 待用户验收。

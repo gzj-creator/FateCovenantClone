@@ -2,6 +2,8 @@
 
 ## 普通升星
 
+2026-12-27 PKR110 用户 0 同证书保数据覆盖成功。ADB 增量模式读取本地文件失败后使用流式覆盖，装后包 SHA256 和大小与 HP1 一致，原 appId、数据目录 inode 和首次安装时间保留。独立回退包见 `apk/README.md`。未启动游戏，升星定位仍待用户视觉验收。
+
 用户反馈 639 普通升星界面三个“回复”。`analysis/scratchpad/time-temple-20261108/project` 的 `HeroUpStarForm` 通过 `_ndmHeroName.ShowName` 更新，`HeroNameExtraInfo` 才调 `_ndmPosition.SetDataByHeroTid`，`HeroPosition` 按 `hero_position` 设置文本和可见性。APK 的 `Android/ui/project/hero/cultivate.bundle` 内该节点名称为 HeroNameExtraInfo，实际脚本却为 HeroNameInfo。另两处同名模块绑定正常。
 
 `tools/stage-hero-position.mjs` 校验表单、名称和定位组件双向引用，将偏移 3856720 的脚本绑定改成 HeroNameExtraInfo，调整长度、对象偏移和清单。回读 14356 个对象，其余对象及 resS 一致。签名包 11906 个非 META-INF 条目按大小和 CRC 对比仅 bundle 与 update.txt 变化，二者内容与 staging 一致。32/64 位脚本读取器回归各 10928 项。备份、签名和前置见 `apk/README.md`。待用户确认 0–5 星两个标签、切人、高星与缓存覆盖。

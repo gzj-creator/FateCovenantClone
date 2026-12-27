@@ -8,6 +8,12 @@
 
 ## 原表与处理
 
+### 千千结身份复核
+
+`docs/gameplay-operations/rules/tables/` 的 HeroTable.Hero、HandbookPrefabConfig、Mastery、ItemTable.Chip、NewHeroExclusiveTable.WishDrawHero/WishDraw、HundredDrawActTable.Version 及 `../activities.md` 有两条独立链路。二者同名 560010061。4040401 对应 SP 千千结，品质 60、阵营 4、图鉴 4 组 6 页、精通组 16，碎片 24400404 ×80。活动 77051 → 版本 58 → 心愿行 23，server_day=99999。5040301 对应超凡千千结，品质 70、阵营 9、图鉴 5 组 1 页、精通组 17，碎片 25500304 ×80，活动 77066/77074 → 版本 73/81 → 心愿行 38，百抽 1102003 版本 3 也指向 5040301。六个可选箱、六个自选资源配置仅含后一款碎片。614 根据 point_item 精确合成。两者均排除在普通招募之外。
+
+超凡形态的 682211 为绝命先攻、致盲斩杀，2504030123 对应 601501130。SP 的 2404040123 仍指向写明汐夜的 601501120，碎片图标也引用 xiye。仅可确认 SP 有独立配置，无法由此证明原服实际发放。2026-12-27 命运一服只读汇总，heroes 和 resources 均未查到两款英雄或对应碎片。以后核查先看 tid 与来源，避免按名称合并或跨形态覆盖技能。
+
 `tools/extract-battle-tables.mjs` 读 Ability 和 AbilityDes，`readGeneratedDump` 读 FightTable.data 的 AbilityShow 和 AbilityShowRedir，静态还原 `17753241124115034000-AbilityShowConfig.lua.bin` 原型 1 共 945 个动画配置。检查 77 名英雄的 18 条额外普通攻击，独立时间轴涉及蕾娜、梦魅、汐夜。既有 HP1 覆盖蕾娜。
 
 | 施放 | 动作和证据 |
