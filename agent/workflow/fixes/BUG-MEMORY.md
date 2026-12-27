@@ -7,6 +7,8 @@
 
 更新时间：2026-12-27（Asia/Singapore）
 
+- [BOT1](bot-progression-and-schemas-20261227.md) `bot-client.mjs` 必须读取 `pb_s2c.err.err`（`pb_net_err` 对象，禁止 `Number(response.err)` 产生 `NaN` 吞错）并在重连时清空帧队列；`bot-brain.mjs` 推图须过滤 `MissionTable.Section.is_discard` 并读 `.fight` 与 `pb_fight_report.final_result`，爬塔读 `PeakTowerTable.layers`/`.fight`，`209`/`1002`/`4031`/`21003`/`2001` 须严格匹配客户端 protobuf/ETF 契约，抽卡通过 Shop `207` `cell_index=2`（`2070201001`）购 `2002` 并按 `2002/3002` 抽取；`bot-ecosystem.test.mjs` 必须断言 whale/f2p 真实推图、升级、战力与英雄增长。
+
 - [RK5](pvp-rank-unparticipated-entry-20261227.md) `rank-service.mjs` 同步 `tournament_role` 与 `hunter_arena_state` 积分至 `rank_entries`（`95/101/178/194`、`ARENA`、`HUNTER_ARENA_*`）时，必须校验 `fight_times > 0 || win_times > 0 || last_join_season > 0`，严禁将登录初始化的默认 100 底分直接入榜并在未解锁挑战时把玩家排成第一；未参与角色的历史行须在 `synchronizeInTransaction` 中清理。
 
 - [R8](recruit-wish-conflict-no-config-error-20261227.md) 招募心愿单 `642`/`657`（`recruit-service.mjs:chooseWish`）遇到额外心愿与普通心愿英雄/槽位冲突时，不保存冲突、直接返回当前未修改的 `pb_hero_recruit`，禁止抛 `errCode: 5` 让客户端弹“配置出错”。

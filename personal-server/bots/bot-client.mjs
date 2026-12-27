@@ -112,27 +112,34 @@ export function createBotClient({
   }
 
   async function connectAndLogin({ phone, verifyCode = '1234', userId: explicitUserId = null, accessToken: explicitToken = null } = {}) {
+    close();
+    queue.length = 0;
+    waiters.length = 0;
+    pushes.length = 0;
+    seqCounter = 0;
     const auth = explicitUserId && explicitToken
       ? { userId: explicitUserId, accessToken: explicitToken }
       : await sdkPhoneLogin(phone, verifyCode);
 
     socket = net.connect(Number(gamePort), gameHost);
-    socket.setNoDelay(true);
+    const activeSocket = socket;
+    activeSocket.setNoDelay(true);
     const decoder = new GameFrameDecoder({ maxPayloadBytes: 4 * 1024 * 1024 });
-    socket.on('data', chunk => {
+    activeSocket.on('data', chunk => {
+      if (socket !== activeSocket) return;
       try {
         for (const frame of decoder.push(chunk)) {
           if (waiters.length) waiters.shift()(frame);
           else queue.push(frame);
         }
       } catch {
-        socket?.destroy();
+        activeSocket.destroy();
       }
     });
-    socket.on('error', () => { connected = false; });
-    socket.on('close', () => { connected = false; });
+    activeSocket.on('error', () => { if (socket === activeSocket) connected = false; });
+    activeSocket.on('close', () => { if (socket === activeSocket) connected = false; });
 
-    await once(socket, 'connect');
+    await once(activeSocket, 'connect');
     connected = true;
 
     // 1. Handshake
@@ -177,7 +184,7 @@ export function createBotClient({
         const bytes = Buffer.from(response.data ?? '', 'base64');
         return {
           seq,
-          err: response.err ? Number(response.err) : 0,
+          err: response.err ? (Number(response.err?.err ?? response.err?.code ?? response.err) || 1) : 0,
           bytes,
           raw: response
         };
@@ -200,6 +207,9 @@ export function createBotClient({
 
   function close() {
     connected = false;
+    queue.length = 0;
+    waiters.length = 0;
+    pushes.length = 0;
     if (socket && !socket.destroyed) socket.destroy();
     socket = null;
   }

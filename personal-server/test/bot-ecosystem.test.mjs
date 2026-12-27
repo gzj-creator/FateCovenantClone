@@ -211,12 +211,27 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
     assert.equal(item.bot.status, 'active');
   }
 
-  // Verify whale spent real money through wallet.buy() without exceeding Day 1 cap.
+  // Verify whale spent real money through wallet.buy() without exceeding Day 1 cap,
+  // recruited heroes via 1201+601, pushed past Chapter 1, and recorded real level/power.
   const whale = tick1.processed.find(p => p.bot.tier === 'whale')?.bot;
   assert.ok(whale, 'roster must contain a whale bot');
   const day1Cap = allowedCumulativeBudgetCents(whale.total_budget_cents, 1);
   assert.ok(whale.spent_cents > 0, 'whale bot should have made Day 1 purchases');
   assert.ok(whale.spent_cents <= day1Cap, `whale spent ${whale.spent_cents} > Day 1 cap ${day1Cap}`);
+  assert.ok(whale.last_mission_id >= 20201, `whale should push past Chapter 1, got ${whale.last_mission_id}`);
+  assert.ok(whale.last_level > 1, `whale should level up past Lv.1, got Lv.${whale.last_level}`);
+  assert.ok(whale.last_power > 0, `whale should record positive combat power, got ${whale.last_power}`);
+  const whaleHeroCount = game.store.inspect(db =>
+    Number(db.prepare('SELECT COUNT(*) AS cnt FROM heroes WHERE role_id=?').get(whale.role_id)?.cnt ?? 0)
+  );
+  assert.ok(whaleHeroCount > 2, `whale should recruit/claim heroes beyond starter 2, got ${whaleHeroCount}`);
+
+  // Even f2p bots must push past Chapter 1 and level up on Day 1.
+  const f2p = tick1.processed.find(p => p.bot.tier === 'f2p')?.bot;
+  assert.ok(f2p, 'roster must contain an f2p bot');
+  assert.ok(f2p.last_mission_id >= 20201, `f2p should push past Chapter 1, got ${f2p.last_mission_id}`);
+  assert.ok(f2p.last_level > 1, `f2p should level up past Lv.1, got Lv.${f2p.last_level}`);
+  assert.ok(f2p.last_power > 0, `f2p should record positive combat power, got ${f2p.last_power}`);
 
   // Verify real player connects, creates a guild, and sends a friend request to bot-001!
   const humanClient = createBotClient({

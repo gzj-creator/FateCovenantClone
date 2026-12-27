@@ -388,8 +388,29 @@ export function createBotOperations({ databasePath, serverOpenedAt, gameStore = 
           pendingGuildApplies = db.prepare('SELECT role_id FROM guild_apply_inbox WHERE guild_id=? ORDER BY apply_time ASC').all(myLedGuildId).map(r => Number(r.role_id));
         }
       }
+      const roleRow = hasTable('roles')
+        ? db.prepare('SELECT profile_json FROM roles WHERE role_id=?').get(roleId)
+        : null;
+      let roleLevel = 1;
+      try {
+        roleLevel = Math.max(1, Number(JSON.parse(roleRow?.profile_json ?? '{}')?.level ?? 1));
+      } catch {
+        roleLevel = 1;
+      }
+      const powerRow = hasTable('rank_entries')
+        ? db.prepare('SELECT value FROM rank_entries WHERE rank_id=3 AND participant_id=?').get(String(roleId))
+        : null;
+      const rolePower = Math.max(0, Number(powerRow?.value ?? 0) || 0);
+      const resourceRows = hasTable('resources')
+        ? db.prepare("SELECT tid, amount FROM resources WHERE role_id=? AND tid IN ('101500','2002','3002','100012900','122702','201500','101800')").all(roleId)
+        : [];
+      const resources = {};
+      for (const row of resourceRows) resources[String(row.tid)] = String(row.amount ?? '0');
       return {
         roleId,
+        roleLevel,
+        rolePower,
+        resources,
         pendingFriendApplies,
         friendIds,
         pendingGuildApplies,
