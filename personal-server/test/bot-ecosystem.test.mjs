@@ -290,21 +290,38 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
   assert.equal(friendApply.err, 0, 'real player should send friend request to bot');
 
   // 3. Advance time so all bots are due for their next session -> run tick 2!
+  // Bots below Lv.27 (FunOpen 1053) must NOT apply to guilds yet, while bots
+  // past 3-3 (FunOpen 1012) must auto-accept the real player's friend request!
   nowMs += 15 * 3600 * 1000;
   const tick2 = await runner.runOneTick({ limit: 5 });
   assert.equal(tick2.processed.length, 5);
 
-  // Verify the bot automatically accepted the real player's friend request!
   const isFriend = game.store.inspect(db =>
     Boolean(db.prepare('SELECT 1 FROM friend_links WHERE role_id=? AND friend_role_id=?').get(humanRoleId, targetBotRoleId))
   );
-  assert.equal(isFriend, true, 'bot must auto-accept incoming friend request from real player');
+  assert.equal(isFriend, true, 'bot past 3-3 (FunOpen 1012) must auto-accept incoming friend request from real player');
 
-  // Verify at least one bot automatically applied to join the real player's guild!
-  const guildApplies = game.store.inspect(db =>
+  const guildAppliesBefore27 = game.store.inspect(db =>
     db.prepare(`SELECT a.role_id FROM guild_apply_inbox a
       JOIN guild_directory g ON g.guild_id = a.guild_id
       WHERE g.leader_role_id = ?`).all(humanRoleId)
   );
-  assert.ok(guildApplies.length >= 1, 'bots must auto-apply to join real player created guild');
+  assert.equal(guildAppliesBefore27.length, 0, 'bots below Lv.27 (FunOpen 1053) must NOT apply to or create guilds');
+
+  // 4. Advance the whale bot to Lv.27 (unlocking FunOpen 1053 Guild) -> run tick 3 -> must auto-apply to real player's guild!
+  game.store.inspect(db => {
+    const row = db.prepare('SELECT profile_json FROM roles WHERE role_id=?').get(targetBotRoleId);
+    const pj = JSON.parse(row.profile_json);
+    pj.level = 27;
+    db.prepare('UPDATE roles SET profile_json=? WHERE role_id=?').run(JSON.stringify(pj), targetBotRoleId);
+  });
+  nowMs += 15 * 3600 * 1000;
+  await runner.runOneTick({ limit: 5 });
+
+  const guildAppliesAfter27 = game.store.inspect(db =>
+    db.prepare(`SELECT a.role_id FROM guild_apply_inbox a
+      JOIN guild_directory g ON g.guild_id = a.guild_id
+      WHERE g.leader_role_id = ?`).all(humanRoleId)
+  );
+  assert.ok(guildAppliesAfter27.length >= 1, 'bot at Lv.27+ (FunOpen 1053) must auto-apply to join real player created guild');
 });

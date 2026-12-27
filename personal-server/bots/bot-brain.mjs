@@ -17,6 +17,15 @@ const ADVENTURE_TICKET_SHOP_ID = 207;
 const ADVENTURE_TICKET_SHOP_ITEM_ID = '2070201001';
 const ADVENTURE_TICKET_PRICE = 250;
 
+// Official FunOpen IDs & unlock thresholds (from config/fun-open-rules.json):
+const FUN_OPEN_FRIEND = 1012;       // mission >= 30203 (3-3)
+const FUN_OPEN_SHOP_207 = 1227;     // mission >= 30203 (3-3)
+const FUN_OPEN_PEAK_TOWER = 1056;   // Peak Tower (unlocked ~Lv.15 & 3-3)
+const FUN_OPEN_DAILY_TASK = 1049;   // role_level >= 18
+const FUN_OPEN_SWAP_ARENA = 1040;   // Swap Arena (locked at Lv.15, opens ~Lv.20)
+const FUN_OPEN_EQUIP_FORGE = 1059;  // role_level >= 24
+const FUN_OPEN_GUILD = 1053;        // role_level >= 27
+
 let cachedTables = null;
 function loadStaticTables() {
   if (cachedTables) return cachedTables;
@@ -245,16 +254,19 @@ export async function runBotSession({
         else break;
       }
     }
-    // Forge equipment on all active slots using the real pb_equip_forge_req schema.
-    for (let i = 0; i < Math.min(rankedHeroes.length, 6); i++) {
-      const cellIndex = i + 1;
-      const baseEquipId = (cellIndex - 1) * 4 + 1;
-      for (let slotOffset = 0; slotOffset < 4; slotOffset++) {
-        const forge = await client.pbRpc(1002, 'pb_equip_forge_req', {
-          equips: [{ index: cellIndex, equip_id: baseEquipId + slotOffset, times: 1 }],
-          is_one_key: false
-        });
-        if (!forge.err) progressed = true;
+    // Forge equipment on all active slots ONLY after FunOpen 1059 (role_level >= 24) is unlocked.
+    const equipUnlocked = snapshot?.openFeatures?.has?.(FUN_OPEN_EQUIP_FORGE) || Number(snapshot?.level ?? 1) >= 24;
+    if (equipUnlocked) {
+      for (let i = 0; i < Math.min(rankedHeroes.length, 6); i++) {
+        const cellIndex = i + 1;
+        const baseEquipId = (cellIndex - 1) * 4 + 1;
+        for (let slotOffset = 0; slotOffset < 4; slotOffset++) {
+          const forge = await client.pbRpc(1002, 'pb_equip_forge_req', {
+            equips: [{ index: cellIndex, equip_id: baseEquipId + slotOffset, times: 1 }],
+            is_one_key: false
+          });
+          if (!forge.err) progressed = true;
+        }
       }
     }
     return { progressed, activeLoc };
@@ -371,12 +383,21 @@ export async function runBotSession({
             try { snapshot.resources.set(String(tid), BigInt(amount)); } catch {}
           }
         }
+        if (Number(h?.roleLevel) > 0) snapshot.level = Number(h.roleLevel);
         return h;
       } catch {
         return null;
       }
     };
     await fetchHints();
+
+    const missionClearedAtLeast = targetTid => {
+      const curIdx = tables.sectionOrderIndex.get(Number(missionId));
+      const reqIdx = tables.sectionOrderIndex.get(Number(targetTid));
+      return curIdx != null && reqIdx != null && curIdx >= reqIdx;
+    };
+    const isUnlocked = (funId, fallback = false) =>
+      Boolean(snapshot?.openFeatures?.has?.(funId) || fallback);
 
     // 5. Claim eligible guide awards (1 -> hero 1020601 after 10202, 2 -> hero 2020601 after 20201)
     let claimedGuideHero = false;
@@ -418,7 +439,7 @@ export async function runBotSession({
             continue;
           }
         }
-        if (advTickets < 10 && diamonds >= 1000 + 10 * ADVENTURE_TICKET_PRICE) {
+        if (advTickets < 10 && diamonds >= 1000 + 10 * ADVENTURE_TICKET_PRICE && isUnlocked(FUN_OPEN_SHOP_207, missionClearedAtLeast(30203))) {
           const buyCount = 10 - advTickets;
           const buyRes = await client.pbRpc(1201, 'pb_req_buy_shop_item', {
             shop_id: ADVENTURE_TICKET_SHOP_ID,
@@ -663,8 +684,12 @@ export async function runBotSession({
       return !r1.err || !r2.err || !r3.err;
     });
 
-    // 11. Peak Tower (up to 15 layers per session, stop on defeat)
-    if (activeLoc.length > 0) {
+    // Refresh authoritative level after mission push & sweep before checking level-gated features.
+    await fetchHints();
+    const curLevel = Number(snapshot?.level ?? 1);
+
+    // 11. Peak Tower (ONLY after FunOpen 1056 / Lv.15 + 3-3, up to 15 layers per session)
+    if (activeLoc.length > 0 && isUnlocked(FUN_OPEN_PEAK_TOWER, curLevel >= 15 && missionClearedAtLeast(30203))) {
       await safeStep('peak_tower', async () => {
         let cleared = 0;
         for (let step = 0; step < 15; step++) {
@@ -687,8 +712,10 @@ export async function runBotSession({
         }
         return cleared > 0;
       });
+    }
 
-      // 12. Swap Arena (4031 get match -> pb_swap_arena_match_toc + 201 challenge, up to 3 fights)
+    // 12. Swap Arena (ONLY after FunOpen 1040 / Lv.20 is unlocked)
+    if (activeLoc.length > 0 && isUnlocked(FUN_OPEN_SWAP_ARENA, curLevel >= 20)) {
       await safeStep('swap_arena', async () => {
         let fought = 0;
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -716,109 +743,108 @@ export async function runBotSession({
     }
 
     // 13. Social hints from Admin API (read-only) -> execute real TCP mutations!
-    let hints = null;
-    try {
-      hints = await client.adminGet(`/api/bots/social-hints?roleId=${roleId}`);
-    } catch {
-      hints = null;
+    const hints = await fetchHints();
+
+    // 14. Guild Ecosystem (STRICTLY gated by FunOpen 1053: role_level >= 27!)
+    if (isUnlocked(FUN_OPEN_GUILD, curLevel >= 27)) {
+      await safeStep('guild_ecosystem', async () => {
+        if (!guildId) {
+          // Priority 1: Join a real-player-created guild if enabled!
+          const realGuilds = (hints?.realPlayerGuilds ?? []).filter(g => Number(g.member_count ?? 0) < 50);
+          if (config.social.autoJoinRealPlayerGuilds && realGuilds.length > 0) {
+            const picked = realGuilds[Math.floor(rand() * realGuilds.length)];
+            const applyRes = await client.etfRpc(21002, Number(picked.guild_id));
+            if (!applyRes.err) return true;
+          }
+          // Priority 2: Whales/dolphins create initial bot guilds up to maxBotGuilds.
+          const currentBotGuildCount = Number(hints?.botGuildCount ?? 0);
+          if (
+            config.social.allowBotCreateGuilds &&
+            (bot.tier === 'whale' || bot.tier === 'dolphin') &&
+            currentBotGuildCount < config.social.maxBotGuilds
+          ) {
+            const guildName = BOT_GUILD_NAMES[currentBotGuildCount % BOT_GUILD_NAMES.length];
+            const createRes = await client.pbRpc(21001, 'pb_req_create_guild', {
+              name: guildName,
+              badge: 1,
+              notice: '欢迎各位冒险者，每日活跃互助！'
+            });
+            if (!createRes.err) {
+              try {
+                const back = client.codec.unpack('pb_guild_create_back', createRes.bytes);
+                guildId = String(back?.guild?.id ?? '') || guildId;
+              } catch {}
+              return true;
+            }
+          }
+          // Priority 3: Join an existing recommended guild.
+          const recRes = await client.etfRpc(21004, []);
+          if (!recRes.err && recRes.bytes.length) {
+            try {
+              const recs = client.codec.unpack('pb_res_recommends', recRes.bytes);
+              const openGuild = (recs?.guild_infos ?? []).find(g => Number(g.member_count ?? 0) < 50);
+              if (openGuild?.id) {
+                const applyRes = await client.etfRpc(21002, Number(openGuild.id));
+                if (!applyRes.err) return true;
+              }
+            } catch {}
+          }
+          return false;
+        }
+
+        // Already in a guild: approve pending join applications (real players + bots) & contribute!
+        let didWork = false;
+        const pendingGuildApplies = hints?.pendingGuildApplies ?? [];
+        if (pendingGuildApplies.length > 0) {
+          const approveRes = await client.pbRpc(21003, 'pb_req_handle_join_apply', {
+            applies: pendingGuildApplies.map(String),
+            guild_id: String(guildId),
+            agree: true
+          });
+          if (!approveRes.err) didWork = true;
+        }
+        const contribRes = await client.etfRpc(21016, []);
+        if (!contribRes.err) didWork = true;
+        return didWork;
+      });
     }
 
-    // 14. Guild Ecosystem (21001 create / 21004 recommends / 21002 apply / 21003 approve / 21016 contribute)
-    await safeStep('guild_ecosystem', async () => {
-      if (!guildId) {
-        // Priority 1: Join a real-player-created guild if enabled!
-        const realGuilds = (hints?.realPlayerGuilds ?? []).filter(g => Number(g.member_count ?? 0) < 50);
-        if (config.social.autoJoinRealPlayerGuilds && realGuilds.length > 0) {
-          const picked = realGuilds[Math.floor(rand() * realGuilds.length)];
-          const applyRes = await client.etfRpc(21002, Number(picked.guild_id));
-          if (!applyRes.err) return true;
+    // 15. Friend Ecosystem (STRICTLY gated by FunOpen 1012: mission >= 30203!)
+    if (isUnlocked(FUN_OPEN_FRIEND, missionClearedAtLeast(30203))) {
+      await safeStep('friend_ecosystem', async () => {
+        let didWork = false;
+        const incomingApplies = hints?.pendingFriendApplies ?? [];
+        if (config.social.autoAcceptFriendRequests && incomingApplies.length > 0) {
+          const agreeRes = await client.etfRpc(20003, incomingApplies.map(Number));
+          if (!agreeRes.err) didWork = true;
         }
-        // Priority 2: Whales/dolphins create initial bot guilds up to maxBotGuilds.
-        const currentBotGuildCount = Number(hints?.botGuildCount ?? 0);
-        if (
-          config.social.allowBotCreateGuilds &&
-          (bot.tier === 'whale' || bot.tier === 'dolphin') &&
-          currentBotGuildCount < config.social.maxBotGuilds
-        ) {
-          const guildName = BOT_GUILD_NAMES[currentBotGuildCount % BOT_GUILD_NAMES.length];
-          const createRes = await client.pbRpc(21001, 'pb_req_create_guild', {
-            name: guildName,
-            badge: 1,
-            notice: '欢迎各位冒险者，每日活跃互助！'
-          });
-          if (!createRes.err) {
+        const friendIds = hints?.friendIds ?? [];
+        if (config.social.autoExchangeFriendship && friendIds.length > 0) {
+          const giftRes = await client.etfRpc(20011, [friendIds.map(Number), friendIds.map(Number)]);
+          if (!giftRes.err) didWork = true;
+        }
+        // If bot has few friends, send 1-2 friend requests to recommended players.
+        if (friendIds.length < 10) {
+          const recRes = await client.etfRpc(20010, []);
+          if (!recRes.err && recRes.bytes.length) {
             try {
-              const back = client.codec.unpack('pb_guild_create_back', createRes.bytes);
-              guildId = String(back?.guild?.id ?? '') || guildId;
+              const rec = client.codec.unpack('res_recommend_friends', recRes.bytes);
+              const candidates = (rec?.friends ?? rec?.list ?? [])
+                .map(f => Number(f?.role_id ?? f?.id ?? 0))
+                .filter(id => id > 0 && id !== roleId && !friendIds.includes(id))
+                .slice(0, 2);
+              if (candidates.length > 0) {
+                const appRes = await client.etfRpc(20001, candidates);
+                if (!appRes.err) didWork = true;
+              }
             } catch {}
-            return true;
           }
         }
-        // Priority 3: Join an existing recommended guild.
-        const recRes = await client.etfRpc(21004, []);
-        if (!recRes.err && recRes.bytes.length) {
-          try {
-            const recs = client.codec.unpack('pb_res_recommends', recRes.bytes);
-            const openGuild = (recs?.guild_infos ?? []).find(g => Number(g.member_count ?? 0) < 50);
-            if (openGuild?.id) {
-              const applyRes = await client.etfRpc(21002, Number(openGuild.id));
-              if (!applyRes.err) return true;
-            }
-          } catch {}
-        }
-        return false;
-      }
+        return didWork;
+      });
+    }
 
-      // Already in a guild: approve pending join applications (real players + bots) & contribute!
-      let didWork = false;
-      const pendingGuildApplies = hints?.pendingGuildApplies ?? [];
-      if (pendingGuildApplies.length > 0) {
-        const approveRes = await client.pbRpc(21003, 'pb_req_handle_join_apply', {
-          applies: pendingGuildApplies.map(String),
-          guild_id: String(guildId),
-          agree: true
-        });
-        if (!approveRes.err) didWork = true;
-      }
-      const contribRes = await client.etfRpc(21016, []);
-      if (!contribRes.err) didWork = true;
-      return didWork;
-    });
-
-    // 15. Friend Ecosystem (auto-accept incoming requests & exchange friendship points)
-    await safeStep('friend_ecosystem', async () => {
-      let didWork = false;
-      const incomingApplies = hints?.pendingFriendApplies ?? [];
-      if (config.social.autoAcceptFriendRequests && incomingApplies.length > 0) {
-        const agreeRes = await client.etfRpc(20003, incomingApplies.map(Number));
-        if (!agreeRes.err) didWork = true;
-      }
-      const friendIds = hints?.friendIds ?? [];
-      if (config.social.autoExchangeFriendship && friendIds.length > 0) {
-        const giftRes = await client.etfRpc(20011, [friendIds.map(Number), friendIds.map(Number)]);
-        if (!giftRes.err) didWork = true;
-      }
-      // If bot has few friends, send 1-2 friend requests to recommended players.
-      if (friendIds.length < 10) {
-        const recRes = await client.etfRpc(20010, []);
-        if (!recRes.err && recRes.bytes.length) {
-          try {
-            const rec = client.codec.unpack('res_recommend_friends', recRes.bytes);
-            const candidates = (rec?.friends ?? rec?.list ?? [])
-              .map(f => Number(f?.role_id ?? f?.id ?? 0))
-              .filter(id => id > 0 && id !== roleId && !friendIds.includes(id))
-              .slice(0, 2);
-            if (candidates.length > 0) {
-              const appRes = await client.etfRpc(20001, candidates);
-              if (!appRes.err) didWork = true;
-            }
-          } catch {}
-        }
-      }
-      return didWork;
-    });
-
-    // 16. Linear / Daily / Main / Weekly / Common Tasks & Active Chests (9010, 9006, 9007, 9009, 9003, 9005)
+    // 16. Linear / Main / Daily / Weekly / Common Tasks (Daily 9006/9003 gated by FunOpen 1049: Lv.18)
     await safeStep('daily_tasks', async () => {
       let claimed = false;
       // Claim completed linear progression tasks (gives gold, diamonds, tickets, role exp).
@@ -829,20 +855,21 @@ export async function runBotSession({
           claimed = true;
           linearMisses = 0;
         } else if (r.err !== 310) {
-          // 310 = already claimed; stop scanning after several consecutive unclaimed/incomplete tasks.
           linearMisses++;
           if (linearMisses >= 6) break;
         }
       }
-      for (const cmd of [9006, 9007, 9009]) {
+      const taskCmds = isUnlocked(FUN_OPEN_DAILY_TASK, curLevel >= 18) ? [9006, 9007, 9009] : [9007];
+      for (const cmd of taskCmds) {
         const r = await client.etfRpc(cmd, []);
         if (!r.err) claimed = true;
       }
-      for (const chestId of [1, 2, 3, 4, 5]) {
-        const r = await client.etfRpc(9003, chestId);
-        if (!r.err) claimed = true;
+      if (isUnlocked(FUN_OPEN_DAILY_TASK, curLevel >= 18)) {
+        for (const chestId of [1, 2, 3, 4, 5]) {
+          const r = await client.etfRpc(9003, chestId);
+          if (!r.err) claimed = true;
+        }
       }
-      // Claim peak tower common task milestones (group 1602) if any cleared.
       if (peakTowerLayer > 0) {
         const r = await client.etfRpc(9005, [1602]);
         if (!r.err) claimed = true;

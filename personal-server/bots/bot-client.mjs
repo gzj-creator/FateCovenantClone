@@ -1,6 +1,7 @@
 import net from 'node:net';
 import { once } from 'node:events';
 import { createGameCodec, decodeEtf, encodeEtf } from '../protocol/game-codec.mjs';
+import { openFeatureIds } from '../game/feature-service.mjs';
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
 import { HANDSHAKE_FIXED_IV, LOCAL_AES_PROFILE, localAesBeforeFinal } from '../game-handshake.mjs';
 import { signSdkParameters } from '../sdk-signing.mjs';
@@ -247,6 +248,10 @@ export function parseLoginSnapshot(modules, codec) {
     ? nickNameRaw.toString('utf8')
     : (typeof nickNameRaw === 'string' ? Buffer.from(nickNameRaw, 'base64').toString('utf8') : '');
 
+  // Module 3: FunOpen unlocked feature IDs (res_fun_open_login)
+  const funOpenLogin = safeUnpack('res_fun_open_login', moduleBuffer(modules.get(3), 0));
+  const openFeatures = funOpenLogin ? openFeatureIds(funOpenLogin) : new Set();
+
   // Module 6: resources (ETF list of groups -> list of pb_res_obj binaries)
   const resources = new Map();
   const mod6 = modules.get(6)?.value;
@@ -290,6 +295,7 @@ export function parseLoginSnapshot(modules, codec) {
     level: Number(roleInfo.level ?? 1),
     power: Number(roleInfo.power ?? 0),
     roleInfo,
+    openFeatures,
     resources,
     missionId,
     lineup,
