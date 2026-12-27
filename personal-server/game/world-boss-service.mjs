@@ -400,6 +400,15 @@ export function createWorldBossService({
       state.receiveBossTid = Number(unclaimed.boss_tid);
       state.receiveRefDay = String(unclaimed.day_index);
       writeState(db, model.state.roleId, state, now());
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 58,
+        expandIds: [3],
+        amount: 1,
+        seconds: Math.floor(now() / 1000)
+      });
       const person = personPb(db, model.state.roleId, state, {
         fallbackBossTid: Number(unclaimed.boss_tid),
         fallbackDamage: unclaimed.damage ?? 0
@@ -563,7 +572,7 @@ export function createWorldBossService({
         codec,
         gameTables: resourceTables(),
         slot: 58,
-        expandIds: [1],
+        expandIds: isEffectAtk ? [1, 3] : [1],
         amount: 1,
         seconds: nowSec
       });

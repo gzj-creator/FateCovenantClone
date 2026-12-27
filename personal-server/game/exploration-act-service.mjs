@@ -2,6 +2,7 @@ import { decodeEtf } from '../protocol/game-codec.mjs';
 import { readMinigameActTables } from '../config/minigame-act-tables.mjs';
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import { wrapEtfBinary } from './etf-binary.mjs';
 import { rawBitBlock, setBit } from './bit-block.mjs';
 import { gameDayIndex } from './time.mjs';
@@ -1799,6 +1800,15 @@ export function createExplorationActService({
         state.group_index = 0;
       }
       writeState(db, roleId, 'dream', 1, state);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: tables,
+        slot: 48,
+        expandIds: [3, 4],
+        amount: 1,
+        seconds: at()
+      });
       log({ event: 'dream_finish_event', type, week: state.week_finish_event, month: state.month_finish_event });
       return { value: { type }, data: codec.pack('pb_dream_fight_event_rsp', dreamFightResponse(state, granted)) };
     });
@@ -1817,6 +1827,15 @@ export function createExplorationActService({
         tables, { codec, now: () => at() });
       state.got_day_award_stamp = at();
       writeState(db, roleId, 'dream', 1, state);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: tables,
+        slot: 48,
+        expandIds: [2],
+        amount: 1,
+        seconds: at()
+      });
       log({ event: 'dream_day_award', stamp: state.got_day_award_stamp });
       return { value: { stamp: state.got_day_award_stamp }, data: dreamAwardResponse(state, granted) };
     });

@@ -2,6 +2,8 @@ import {
   ensureStateTable, fail, integer, numeric, readState, resourceChange, writeState
 } from './develop-support.mjs';
 import { consumeResources } from './resources.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 
 // WarRuneCmd 83001-83007. The login container slot for pb_war_rune is not
 // recovered, so the authoritative state lives in develop_module_state and the
@@ -53,7 +55,18 @@ export function createWarRuneService({ store, codec, now = () => Date.now(), ran
       const state = readState(db, roleId, MODULE, emptyState());
       state.runes ??= [];
       state.grids ??= [];
-      const save = () => writeState(db, roleId, MODULE, state, now());
+      const save = () => {
+        writeState(db, roleId, MODULE, state, now());
+        recordCountStatistic({
+          model,
+          codec,
+          gameTables: readGameTables(),
+          slot: 44,
+          expandIds: [1, 2],
+          amount: 1,
+          seconds: Math.floor(now() / 1000)
+        });
+      };
 
       if (type === WAR_RUNE_COMMANDS.active) {
         const runeTid = integer(input, 'war rune tid', { min: 1 });

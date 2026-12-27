@@ -23,10 +23,13 @@
   - `shop-service.mjs`：`purchase`（`1201`/`1203`）写槽 `3 / [1000]`（`1701`）。
   - `friend-service.mjs`：`20007` 赠送写槽 `7 / [1, 2]`（`1811`/`1805`），`20008` 领取写槽 `7 / [3]`（`1806`）。
   - `swap-arena-service.mjs`：`settleFight` 写槽 `5 / (won ? [1, 2] : [2])`（`1401`/`1402`）。
-  - `world-boss-service.mjs`：`recordFight` 写槽 `58 / [1]`（`13301`）。
+  - `world-boss-service.mjs`：`recordFight` 写槽 `58 / (isEffectAtk ? [1, 3] : [1])`（`13301`/`13303`），`receive` 写槽 `58 / [3]`。
   - `pit-lord-service.mjs`：`recordFightResult` 写槽 `61 / [1]`（`13502`）。
   - `hunter-arena-service.mjs`：`fight` 写槽 `37 / (won ? [1, 2] : [1])`（`7002`/`7003`）。
   - `tournament-service.mjs`：`fight` 写槽 `50 / (won ? [1, 2] : [1])`（`12401`/`12402`）。
+  - `arena-contest-service.mjs`：`signUp` 写槽 `34 / [3]`、`guess` 写 `[1]`、`congratulate` 写 `[4]`、`watchFight` 写 `[5, 6]`（覆盖 `6504/6505/6506/6508/6509`）。
+  - `war-rune-service.mjs`：符纹养成写槽 `44 / [1, 2]`（`8101`/`8103`）。
+  - `exploration-act-service.mjs`：命运梦境 `dreamFinishEvent` 写槽 `48 / [3, 4]`（`12104`/`12105`），`dreamDayAward` 写 `[2]`（`12101`）。
 - 修正 `personal-server/test/pit-lord-battle.test.mjs` 的 TCP `request()` 按 `msg.seq === currentSeq` 匹配，避免把实时 `2000` 推送误当 `207` 响应。
 
 ## 验证等级
@@ -42,4 +45,4 @@
 
 ## 未验证项和已知边界
 
-- 其余 7 个特殊/中后期日常 `TaskType` 仍待后续按原表补齐：`2407`（槽 `64/40` 公会活跃任务，缺 `GuildActiveTable`）、`6508`（槽 `34/[3,6]` 竞技场大赛）、`8103`（槽 `44/2` 魂核）、`12105`（槽 `48/3` 命运梦境）、`12311`（槽 `63/1`）、`13817`（槽 `66/5`）、`14002`（槽 `67/2`）。
+- 仅剩 4 个缺原表/缺具体入口证据的日常 `TaskType` 保持按 R1 不盲猜：`2407`（槽 `64/40` 公会活跃任务，缺 `GuildActiveTable`）、`12311`（槽 `63/1`）、`13817`（槽 `66/5`）、`14002`（槽 `67/2`）。

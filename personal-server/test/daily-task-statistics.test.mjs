@@ -9,6 +9,7 @@ import { createEventBus } from '../game/event-bus.mjs';
 import { createHookService } from '../game/hook-service.mjs';
 import { createSwapArenaService } from '../game/swap-arena-service.mjs';
 import { createWorldBossService } from '../game/world-boss-service.mjs';
+import { createArenaContestService } from '../game/arena-contest-service.mjs';
 import { sumStatisticDays } from '../game/activity-vitality.mjs';
 import { grantResources } from '../game/resources.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
@@ -64,10 +65,19 @@ test('DT1: Hook 78201/78203, SwapArena settleFight, and WorldBoss recordFight in
   assert.equal(sumStatisticDays({ model, codec, gameTables: tables, slot: 5, id: '2', days: 1, seconds: nowSec }), 1);
   assert.ok(statEvents.some(e => e.statTid === 5 && e.expandIds.includes(2)));
 
-  // 3. WorldBoss recordFight -> slot 58 expand [1] (DailyTask 6 / TaskType 13301)
+  // 3. WorldBoss recordFight -> slot 58 expand [1, 3] on effective attack (DailyTask 6 / 210)
   const worldBoss = createWorldBossService({ store, codec, resourceTables: tables, serverOpenedAt: nowSec - 8 * 86400, now: () => nowMs });
-  worldBoss.recordFight({ boss: { tid: 1, hp: 1000000 }, damage: 50000 });
+  worldBoss.recordFight({ boss: { tid: 1, base_hp: 1000000 }, damage: 50000 });
   model = store.read();
   assert.equal(sumStatisticDays({ model, codec, gameTables: tables, slot: 58, id: '1', days: 1, seconds: nowSec }), 1);
-  assert.ok(statEvents.some(e => e.statTid === 58 && e.expandIds.includes(1)));
+  assert.equal(sumStatisticDays({ model, codec, gameTables: tables, slot: 58, id: '3', days: 1, seconds: nowSec }), 1);
+  assert.ok(statEvents.some(e => e.statTid === 58 && e.expandIds.includes(1) && e.expandIds.includes(3)));
+
+  // 4. ArenaContest signUp -> slot 34 expand [3] (DailyTask 63 / TaskType 6508)
+  const arenaContest = createArenaContestService({ store, codec, resourceTables: tables, serverOpenedAt: nowSec - 10 * 86400, now: () => nowMs });
+  return arenaContest.execute(83303).then(() => {
+    const afterSignUp = store.read();
+    assert.equal(sumStatisticDays({ model: afterSignUp, codec, gameTables: tables, slot: 34, id: '3', days: 1, seconds: nowSec }), 1);
+    assert.ok(statEvents.some(e => e.statTid === 34 && e.expandIds.includes(3)));
+  });
 });

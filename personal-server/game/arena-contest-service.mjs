@@ -1,5 +1,6 @@
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
+import { recordCountStatistic } from './activity-vitality.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { DEFAULT_TIMEZONE_OFFSET_SECONDS } from './time.mjs';
 import {
@@ -304,6 +305,15 @@ export function createArenaContestService({
       state.signUpNum += 1;
       state.dailyTime = Math.floor(nowMs / 1000);
       writeState(db, state, nowMs);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 34,
+        expandIds: [3],
+        amount: 1,
+        seconds: Math.floor(nowMs / 1000)
+      });
       log({ event: 'arena_contest_signed_up', period: state.period, phase: phase.phase });
       return { value: { period: state.period, signUpNum: state.signUpNum }, data: codec.pack('pb_arena_contest_role', roleData(state)) };
     });
@@ -334,6 +344,15 @@ export function createArenaContestService({
       });
       if (state.guess.length > guessShowCount) state.guess = state.guess.slice(-guessShowCount);
       writeState(db, state, nowMs);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 34,
+        expandIds: [1],
+        amount: 1,
+        seconds: nowSeconds
+      });
       log({ event: 'arena_contest_guess_recorded', period: state.period, roles: list.length });
       return {
         value: { period: state.period, guesses: state.guess.length },
@@ -433,6 +452,15 @@ export function createArenaContestService({
       const reward = grantResources(model, awards, resourceTables());
       state.congratulateStates = setBitFor(state.congratulateStates, sent + 1);
       writeState(db, state, nowMs);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 34,
+        expandIds: [4],
+        amount: 1,
+        seconds: Math.floor(nowMs / 1000)
+      });
       log({ event: 'arena_contest_congratulated', period: state.period, count: sent + 1, changes: reward.changes.length });
       return {
         value: { period: state.period, count: sent + 1, changes: reward.changes },
@@ -462,6 +490,15 @@ export function createArenaContestService({
       const state = readState(db, model.state.roleId, periodAt(nowMs));
       if (!state.watchEnterTime) state.watchEnterTime = Math.floor(nowMs / 1000);
       writeState(db, state, nowMs);
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 34,
+        expandIds: [5, 6],
+        amount: 1,
+        seconds: Math.floor(nowMs / 1000)
+      });
       log({ event: 'arena_contest_watch_started', period: state.period });
       return { value: { period: state.period }, data: encodeEtf([1]) };
     });
