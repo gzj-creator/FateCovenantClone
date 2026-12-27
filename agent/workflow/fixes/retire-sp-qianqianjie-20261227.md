@@ -7,3 +7,5 @@
 部署比对发现线上 `lineup-service.mjs` 和 `item-box-service.mjs` 与基线有差异。合并保留线上空位、tid、无格子编号及宠物和魔灵槽兼容和皮肤兑换 pb_skin 回执，避免发布时回退。专项 `analysis/retire-sp-smoke.log` 126/126，全量 `analysis/retire-sp-release-20261227.log` 2570 项，2566 通过、4 跳过、0 失败。
 
 客户端 `HeroHandbookMgr` 原型 13/28/52/56/65 读取 not_in_guide。`tools/stage-retired-sp-hero.mjs` 仅修改每种架构 HeroTable.data 的 SP 行第 18 列。回读每种架构 337 个原始行、10928 个 TextAsset，验证超凡仍可见。签名包按大小及 CRC 比较 11906 个非 META-INF 条目，变化仅两份 Lua project 与 update.txt，逐项比对 staging 内容。备份和候选见 [APK 记录](../../../apk/README.md)。图鉴缓存及设备视觉表现待验收。
+
+`origin/main@027f518` 已部署命运一服，`/data/game/realms/1/backups/SP1-027f518/` 留存原文件、game 和 bots 在线一致快照与 `smoke.log`。远端专项 126/126，23 个运行文件比对通过，游戏与机器人服务 active，五端口正常、18883 仅回环，两库完整性 ok，启动事件 local_server_ready，告警 0。部署后直接校验 SP 和碎片均不可发放，超凡和碎片可发放，58 候选为空，73/81 均为 5040301。
