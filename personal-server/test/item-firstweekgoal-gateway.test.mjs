@@ -115,7 +115,7 @@ test('first-week goal login follows realm days 1, 2 and 8 and keeps 67004/67005 
   const address = await game.listen(0);
   const dayOne = await connect(address, sockets);
   const initialModules = await loginModules(dayOne, 'day-one');
-  assertFirstWeekLogin(initialModules, null);
+  assertFirstWeekLogin(initialModules, 46003, FIRST_DAY_START);
   assert.equal(openFeatureIds(codec.unpack('res_fun_open_login', moduleBytes(initialModules.get(3)))).has(1030), false);
   const dayOneRoleId = game.store.roleForAccount('day-one');
   assert.equal(game.store.read(dayOneRoleId).state.createdAt, OPENED_AT + 2 * 3600);
@@ -138,16 +138,10 @@ test('first-week goal login follows realm days 1, 2 and 8 and keeps 67004/67005 
   const unlocked = await dayOne(7000, 5, await encodeEtf([1030]));
   assert.equal(unlocked.err, undefined);
   assert.deepEqual(codec.unpack('res_fun_open', Buffer.from(unlocked.data, 'base64')).fail_id_list, []);
+  // 46003 was already initialized in module 92 at login, so 53001 is idempotent (no duplicate enter).
   const entered = await dayOne(53001, 6, await encodeEtf([46003]));
   assert.equal(entered.err, undefined);
-  const change = codec.unpack('pb_act_state_change_back', Buffer.from(entered.data, 'base64')).change_back_data[0];
-  assert.equal(change?.id, 46003);
-  assert.equal(change.exit_state ?? 0, 0);
-  assert.equal(change.enter_state, 50);
-  assert.equal(change.enter_time, FIRST_DAY_START);
-  const info = codec.unpack('pb_first_week_goal', Buffer.from(change.module_enter_data, 'base64'));
-  assert.ok(info);
-  assert.equal(hasBit(Buffer.from(info.task_award ?? '', 'base64'), 101), false);
+  assert.deepEqual(codec.unpack('pb_act_state_change_back', Buffer.from(entered.data ?? '', 'base64')).change_back_data, []);
 
   const redundantEntry = await dayOne(53001, 7, await encodeEtf([46003]));
   assert.deepEqual(codec.unpack('pb_act_state_change_back', Buffer.from(redundantEntry.data ?? '', 'base64')).change_back_data, []);
@@ -180,7 +174,7 @@ test('first-week goal login follows realm days 1, 2 and 8 and keeps 67004/67005 
   assert.equal(gated.err.err, 5);
 
   const lateRole = await connect(address, sockets);
-  assertFirstWeekLogin(await loginModules(lateRole, 'day-two'), null);
+  assertFirstWeekLogin(await loginModules(lateRole, 'day-two'), 46003, FIRST_DAY_START);
   const lateRoleId = game.store.roleForAccount('day-two');
   assert.equal(game.store.read(lateRoleId).state.createdAt, Date.now() / 1000);
   game.store.runWithRole(lateRoleId, () => game.store.transaction(model => {

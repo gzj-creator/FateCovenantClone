@@ -310,6 +310,7 @@
 - 星魂宝匣（`92201`，模块 `525` `pb_hero_blazon_draw`）客户端已剥离 `DrawTable.Group[3201..3204]`，须使用 `HelpTable.ProbabilityPreviewType[11711..11714]` 的 53 项精确概率池并同步模块 `525`；星魂技能（`88955`，模块 `152`）的 `tid` 缩放为 `100`（`source * 100 + star`，`0..10` 星，0 星为未激活占位行），必须允许从空 `skill_list` 直接激活 1 星并连续升至 10 星，严禁用 `10` 做缩放或要求前置 `star=0` 占位行。[HBZ1](hero-blazon-scroll-and-chest-20261206.md)
 - 圣装分解（`98404`，`LeaderEquipCmd.req_leader_equip_dissolve`）客户端 `LeaderEquipDissolveForm` 发送的是批量 UID 的 ETF 列表（非单 UID），必须原子校验并删除整批，且按 `LeaderEquipTable.DismissConst[1].dis_item`（`514002`）与 `Star[grade*100000+quality*1000+star].dismiss_num + Intensify[tid*1000+intensify_level].dismiss_num` 真实发奖。[LE2](leader-equip-dissolve-batch-20261206.md)
 - 支持显式轮换期次的活动服务（`GroupBuyAct`、`AccRechargeAct`、`BuySkinAct`）计算窗口与有效累充区间时必须优先使用 `calendar.occurrenceFor(actId, at)`，不得绕过 `calendar` 仅调 `activityWindow(...)`；`GroupBuyAct` 在 `schedule` 模式下须按 `versionGiftIds(act).length > 0` 筛选，避免误排掉 `v10..v14` 的 33 款直购皮肤版本。[SKR1](skin-activity-rotation-20261227.md)
+- 七日指引（`46003`/`46002`）属于服务器周期活动，真实客户端只通过登录模块 `92`（`ActivityServerData.LoginParse → FirstWeekGoalMgr.LoginParse`）初始化版本与任务表，不认服务端主动 `3301` 推送；`synchronizeLogin`/`loginPayload` 严禁按 `FunOpen 1030` 过滤掉模块 `92` 的 `46003`/`46002` 行，`FunOpen 1030` 仅控制入口显隐与 `67004/67005/16005` 领奖/购买校验。[A7](first-week-goal-online-push-20261227.md)
 
 ### 13. 请求延迟与热路径
 

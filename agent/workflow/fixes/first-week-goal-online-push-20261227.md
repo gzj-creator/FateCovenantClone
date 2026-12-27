@@ -31,3 +31,19 @@
 ## 防复发措施
 
 - `item-firstweekgoal-gateway.test.mjs` 新增真实 `201 → 207`（而非手工写库 + 手工发 `7000/53001`）的同连接推进测试，强制校验 `3301` 推送携带 `46003` 与 `pb_first_week_goal`。
+
+---
+
+## 2026-12-27 复发复盘（A7 根治）
+
+### 上一条记录（A6）为什么没拦住
+1. **A6 依赖未经真机验证的 `3301` 在线推送**：命运一服清档重开后，玩家 `role_id=700001` 于 `2026-12-27 12:42:04` 同连接通关 `30203`，服务端已部署 A6 并推送了 `3301`，但真机打开「七日指引」依然全显示 `{0}`，证明真实客户端并不会通过服务端主动推送的 `3301` 初始化 `FirstWeekGoalMgr`。
+2. **真正根因在 A4 的登录模块裁剪**：`first-week-goal-service.mjs` 的 `synchronizeLogin()` 把模块 `92`（`pb_act_login`）里的 `46003` 活动行用 `visibleActivity(at)`（`canAccess()` = `FunOpen 1030`）过滤掉了。导致新号在过 `30203` 之前登录时，`ActivityServerData.LoginParse → FirstWeekGoalMgr.LoginParse` 从未执行；后续同连接由 `7201` 解锁 `1030` 按钮时，客户端内存中 `FirstWeekGoalMgr` 仍无 `actData` 与版本号，必然渲染 `{0}`。
+3. **A6 测试缺口**：A6 的测试只断言 TCP 收到了 `3301` 字节流，未验证“新号登录时模块 `92` 已带 `46003` 活动行（从而完全不依赖 `3301` 推送）”。
+
+### 根治方案（A7）
+- `first-week-goal-service.mjs` 区分「服务器活动运行态 `runningActivity(at)`」与「玩家功能领奖门槛 `visibleActivity(at)`」：
+  - `synchronizeLogin` 与 `loginPayload` 改用 `runningActivity(at)`：**开服第 1–7 天（`46003`）/ 第 8–14 天（`46002`）所有登录角色都在模块 `92` 收到当期七日指引活动行**，客户端首登即完成 `FirstWeekGoalMgr.LoginParse` 绑定，彻底不依赖同连接 `3301` 或 `53001`；
+  - `FunOpen 1030`（模块 `3`）仍由 `30203` 门禁控制大厅入口显隐；
+  - `execute()`（`67004/67005`）与 `validateGiftPurchase()`（`16005`）继续校验 `visibleActivity(at)`（`FunOpen 1030`），未过 `30203` 仍返回 `code 5` 拒绝领奖与购买。
+- 先修改 `item-firstweekgoal-gateway.test.mjs` 强制断言“首登（未过 `30203`）模块 `92` 必含 `46003`、同时 `FunOpen 1030` 关闭且 `67005/16005` 拒绝 `5`”，再改业务代码。

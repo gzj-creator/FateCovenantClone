@@ -213,9 +213,14 @@ export function createFirstWeekGoalService({
     });
   }
 
-  function visibleActivity(at) {
+  function runningActivity(at) {
     const active = activeAt(at);
-    return active && canAccess() && !isPaused(active.activityId, milliseconds(at)) ? active : null;
+    return active && !isPaused(active.activityId, milliseconds(at)) ? active : null;
+  }
+
+  function visibleActivity(at) {
+    const active = runningActivity(at);
+    return active && canAccess() ? active : null;
   }
 
   function giftCounts(db, roleId, active) {
@@ -265,7 +270,7 @@ export function createFirstWeekGoalService({
   }
 
   function synchronizeLogin(activity, at = now()) {
-    const active = visibleActivity(at);
+    const active = runningActivity(at);
     const info = loginInfo(active);
     const payload = codec.pack('pb_first_week_goal', info);
     removeActivityLoginRows(activity, activityIds);
@@ -283,7 +288,7 @@ export function createFirstWeekGoalService({
   }
 
   function legacyChanges(ids, previousId, at = now()) {
-    const active = visibleActivity(at);
+    const active = runningActivity(at);
     const currentId = active?.activityId ?? null;
     const changes = [];
     let activityId = previousId;
@@ -470,7 +475,7 @@ export function createFirstWeekGoalService({
     isGift: productId => giftGoals.has(Number(productId)),
     validateGiftPurchase,
     giftPurchaseExtra,
-    loginPayload: (at = now()) => codec.pack('pb_first_week_goal', loginInfo(visibleActivity(at))),
+    loginPayload: (at = now()) => codec.pack('pb_first_week_goal', loginInfo(runningActivity(at))),
     moduleId: FIRST_WEEK_GOAL_MODULE_ID
   };
 }

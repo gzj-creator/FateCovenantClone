@@ -1518,6 +1518,7 @@ export function createLocalGame({
       ...(activity.act_list ?? []).map(entry => Number(entry.state_data?.act_id)),
       ...(activity.act_parallel_list ?? []).flatMap(group => (group.states_data ?? []).map(s => Number(s.act_id)))
     ]);
+    let firstWeekActivityId = null;
     const schedule = store.batch(() => {
       const triMatchLogin = triMatch.loginPayload(state.roleId);
       modules.set(TRI_MATCH_LOGIN_MODULES.hero, binary(triMatchLogin.hero));
@@ -1557,6 +1558,7 @@ export function createLocalGame({
       const firstWeekLogin = calendar.mode === 'all-open'
         ? { payload: firstWeekGoal.loginPayload(loginSeconds), activityId: null }
         : firstWeekGoal.synchronizeLogin(activity, loginSeconds);
+      firstWeekActivityId = firstWeekLogin.activityId;
       modules.set(firstWeekGoal.moduleId, binary(firstWeekLogin.payload));
       onFirstWeekLogin?.(firstWeekLogin.activityId);
       return appliedSchedule;
@@ -1656,7 +1658,13 @@ export function createLocalGame({
         }
       }
       const runtimeLogin = activityRuntime.synchronizeLogin(activity, loginSeconds);
-      const runtimeLoginView = activityRuntime.applyLoginVisibility(activity, runtimeLogin);
+      const effectiveRuntimeLogin = firstWeekActivityId
+        // Keep the active FirstWeekGoal period unpaused in modules 92 and 183 at login
+        // so FirstWeekGoalMgr.LoginParse binds its version before FunOpen 1030
+        // unlocks mid-session (A7). FunOpen 1030 still gates UI & 67004/67005.
+        ? (runtimeLogin ?? []).filter(row => !(Number(row?.actId) === firstWeekActivityId && row.stage === 'closed'))
+        : runtimeLogin;
+      const runtimeLoginView = activityRuntime.applyLoginVisibility(activity, effectiveRuntimeLogin);
       const hiddenIds = new Set(runtimeLoginView.hidden);
       const lockedBankIds = new Set(diamondBankAct.activityIds
         .filter(id => hiddenIds.has(id) || !canAccessBenefitActivity(id, loginSeconds)));
@@ -1778,7 +1786,7 @@ export function createLocalGame({
               activityIds: [...afterActivityIds, ...scheduledPremiumIds],
               activityGroups: effectiveHundredDrawActFrameGroups,
               activity,
-              runtimeStates: runtimeLogin
+              runtimeStates: effectiveRuntimeLogin
             });
             for (const row of player.data_list) {
               const actId = Number(row.act_stage?.act_id);
