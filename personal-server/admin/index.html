@@ -277,6 +277,7 @@
         <div class="form-row">
           <label>头部大佬最低预算（元）<input id="bots-whale-min" type="number" min="0" max="1000000" step="100" value="3000" required></label>
           <label>头部大佬最高预算（元）<input id="bots-whale-max" type="number" min="0" max="1000000" step="100" value="8000" required></label>
+          <label>头号大佬每日支持（元）<input id="bots-top-whale-daily" type="number" min="0" max="1000000" step="500" value="10000" required></label>
         </div>
         <div class="form-row">
           <label>中氪预算上限（元）<input id="bots-dolphin-max" type="number" min="0" max="1000000" step="50" value="2000" required></label>
@@ -297,7 +298,7 @@
       <div class="section-title table-title"><h3>人机花名册</h3><span class="muted">按预算档位与上线节奏独立运行</span></div>
       <div class="table-scroll">
         <table>
-          <thead><tr><th>编号</th><th>昵称</th><th>档位</th><th>角色 ID</th><th>等级</th><th>战力</th><th>已花 / 预算</th><th>公会</th><th>下次上线</th><th>状态</th></tr></thead>
+          <thead><tr><th>编号</th><th>昵称</th><th>档位</th><th>流派 / 人格</th><th>角色 ID</th><th>等级</th><th>战力</th><th>主线</th><th>已花 / 预算</th><th>公会</th><th>下次上线</th><th>状态</th></tr></thead>
           <tbody id="bots-rows"></tbody>
         </table>
       </div>

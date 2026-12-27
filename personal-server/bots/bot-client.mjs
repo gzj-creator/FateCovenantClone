@@ -1,7 +1,9 @@
 import net from 'node:net';
 import { once } from 'node:events';
-import { createGameCodec, decodeEtf, encodeEtf } from '../protocol/game-codec.mjs';
+import { binary, createGameCodec, decodeEtf, encodeEtf } from '../protocol/game-codec.mjs';
 import { openFeatureIds } from '../game/feature-service.mjs';
+
+export { binary };
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
 import { HANDSHAKE_FIXED_IV, LOCAL_AES_PROFILE, localAesBeforeFinal } from '../game-handshake.mjs';
 import { signSdkParameters } from '../sdk-signing.mjs';

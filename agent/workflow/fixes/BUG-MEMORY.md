@@ -7,7 +7,7 @@
 
 更新时间：2026-12-27（Asia/Singapore）
 
-- [BOT1 / BOT2](bot-progression-and-schemas-20261227.md) `bot-client.mjs` 必须读取 `pb_s2c.err.err`（`pb_net_err` 对象，禁止 `Number(response.err)` 产生 `NaN` 吞错）、重连清空帧队列并解码登录模块 `3`（`res_fun_open_login`）得到 `openFeatures`；`bot-brain.mjs` 严禁绕过客户端 `FunOpen` 门禁直发未解锁玩法协议，必须严格校验：公会 `1053`（`Lv.27`）、装备锻造 `1059`（`Lv.24`）、竞技场 `1040`（`Lv.20`）、日常任务 `1049`（`Lv.18`）、勇士之塔 `1056`（`Lv.15` + 3-3）、好友 `1012` 与商店 207 `1227`（通关 3-3 `30203`）；推图须过滤 `MissionTable.Section.is_discard` 并读 `.fight`/`final_result`，爬塔读 `PeakTowerTable.layers`/`.fight`，`209`/`1002`/`4031`/`21003`/`2001` 严格匹配契约；`bot-ecosystem.test.mjs` 必须断言 `< Lv.27` 不得建会/申请公会且 `>= Lv.27` 后才可申请入会。
+- [BOT1 / BOT2](bot-progression-and-schemas-20261227.md) `bot-client.mjs` 必须读取 `pb_s2c.err.err`（`pb_net_err` 对象，禁止 `Number(response.err)` 产生 `NaN` 吞错）、重连清空帧队列并解码登录模块 `3`（`res_fun_open_login`）得到 `openFeatures`；`1301` 中文改名必须传 `binary(Buffer.from(name, 'utf8'))`（严禁传裸 JS 字符串触发 Erlang Latin-1 乱码）；`bot-gates.mjs` 统一门控公会 `1053`（`Lv.27`）、装备 `1059`（`Lv.24`）、竞技场 `1040`（`Lv.20`）、日常 `1049`（`Lv.18`）、勇士之塔 `1056`（`Lv.15` + 3-3）、好友 `1012` / 商店 207 `1227`（3-3）与心愿单 `1243/1228`；`bot-persona.mjs` 负责四维画像、权重消费与流派布阵。
 
 - [RK5](pvp-rank-unparticipated-entry-20261227.md) `rank-service.mjs` 同步 `tournament_role` 与 `hunter_arena_state` 积分至 `rank_entries`（`95/101/178/194`、`ARENA`、`HUNTER_ARENA_*`）时，必须校验 `fight_times > 0 || win_times > 0 || last_join_season > 0`，严禁将登录初始化的默认 100 底分直接入榜并在未解锁挑战时把玩家排成第一；未参与角色的历史行须在 `synchronizeInTransaction` 中清理。
 

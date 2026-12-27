@@ -374,6 +374,7 @@ function renderBots() {
   $('bots-stagger-hours').value = config.pacing.staggerJoinHours;
   $('bots-whale-min').value = config.whaleBudgetMinYuan;
   $('bots-whale-max').value = config.whaleBudgetMaxYuan;
+  if ($('bots-top-whale-daily')) $('bots-top-whale-daily').value = config.topWhaleDailyYuan ?? 10000;
   $('bots-dolphin-max').value = config.tiers.dolphin.maxYuan;
   $('bots-monthly-max').value = config.tiers.monthly.maxYuan;
   $('bots-join-real-guild').checked = Boolean(config.social.autoJoinRealPlayerGuilds);
@@ -381,18 +382,24 @@ function renderBots() {
   $('bots-exchange-friendship').checked = Boolean(config.social.autoExchangeFriendship);
   $('bots-create-guilds').checked = Boolean(config.social.allowBotCreateGuilds);
 
-  rows('bots-rows', bots || [], bot => [
-    bot.bot_id,
-    bot.nickname,
-    botTierLabels[bot.tier] || bot.tier,
-    bot.role_id ? String(bot.role_id) : '未建号',
-    String(bot.last_level ?? 1),
-    quantity(bot.last_power ?? 0),
-    `${money(bot.spent_cents)} / ${money(bot.total_budget_cents)}`,
-    bot.last_guild_id || '—',
-    time(bot.next_session_at),
-    bot.last_error ? `${botStatusLabels[bot.status] || bot.status}（${bot.last_error.slice(0, 28)}）` : (botStatusLabels[bot.status] || bot.status)
-  ], 10);
+  rows('bots-rows', bots || [], bot => {
+    const st = bot.stats || {};
+    const personaText = [st.genreLabel, st.activityLabel].filter(Boolean).join(' · ') || '待初始化';
+    return [
+      bot.bot_id,
+      bot.nickname,
+      botTierLabels[bot.tier] || bot.tier,
+      personaText,
+      bot.role_id ? String(bot.role_id) : '未建号',
+      String(bot.last_level ?? 1),
+      quantity(bot.last_power ?? 0),
+      bot.last_mission_id ? String(bot.last_mission_id) : '—',
+      `${money(bot.spent_cents)} / ${money(bot.total_budget_cents)}`,
+      bot.last_guild_id || '—',
+      time(bot.next_session_at),
+      bot.last_error ? `${botStatusLabels[bot.status] || bot.status}（${bot.last_error.slice(0, 28)}）` : (botStatusLabels[bot.status] || bot.status)
+    ];
+  }, 12);
 }
 
 async function loadBots() {
@@ -419,6 +426,7 @@ $('bots-config-form').addEventListener('submit', async event => {
       botCount: Number($('bots-count').value),
       whaleBudgetMinYuan: whaleMin,
       whaleBudgetMaxYuan: whaleMax,
+      topWhaleDailyYuan: $('bots-top-whale-daily') ? Number($('bots-top-whale-daily').value) : undefined,
       tiers: {
         dolphin: { ...(botsData?.config?.tiers?.dolphin ?? {}), maxYuan: Number($('bots-dolphin-max').value) },
         monthly: { ...(botsData?.config?.tiers?.monthly ?? {}), maxYuan: Number($('bots-monthly-max').value) }
@@ -470,6 +478,7 @@ function renderBots() {
   $('bots-stagger-hours').value = config.pacing.staggerJoinHours;
   $('bots-whale-min').value = config.whaleBudgetMinYuan;
   $('bots-whale-max').value = config.whaleBudgetMaxYuan;
+  if ($('bots-top-whale-daily')) $('bots-top-whale-daily').value = config.topWhaleDailyYuan ?? 10000;
   $('bots-dolphin-max').value = config.tiers.dolphin.maxYuan;
   $('bots-monthly-max').value = config.tiers.monthly.maxYuan;
   $('bots-join-real-guild').checked = Boolean(config.social.autoJoinRealPlayerGuilds);
@@ -477,18 +486,24 @@ function renderBots() {
   $('bots-exchange-friendship').checked = Boolean(config.social.autoExchangeFriendship);
   $('bots-create-guilds').checked = Boolean(config.social.allowBotCreateGuilds);
 
-  rows('bots-rows', bots || [], bot => [
-    bot.bot_id,
-    bot.nickname,
-    botTierLabels[bot.tier] || bot.tier,
-    bot.role_id ? String(bot.role_id) : '未建号',
-    String(bot.last_level ?? 1),
-    quantity(bot.last_power ?? 0),
-    `${money(bot.spent_cents)} / ${money(bot.total_budget_cents)}`,
-    bot.last_guild_id || '—',
-    time(bot.next_session_at),
-    bot.last_error ? `${botStatusLabels[bot.status] || bot.status}（${bot.last_error.slice(0, 28)}）` : (botStatusLabels[bot.status] || bot.status)
-  ], 10);
+  rows('bots-rows', bots || [], bot => {
+    const st = bot.stats || {};
+    const personaText = [st.genreLabel, st.activityLabel].filter(Boolean).join(' · ') || '待初始化';
+    return [
+      bot.bot_id,
+      bot.nickname,
+      botTierLabels[bot.tier] || bot.tier,
+      personaText,
+      bot.role_id ? String(bot.role_id) : '未建号',
+      String(bot.last_level ?? 1),
+      quantity(bot.last_power ?? 0),
+      bot.last_mission_id ? String(bot.last_mission_id) : '—',
+      `${money(bot.spent_cents)} / ${money(bot.total_budget_cents)}`,
+      bot.last_guild_id || '—',
+      time(bot.next_session_at),
+      bot.last_error ? `${botStatusLabels[bot.status] || bot.status}（${bot.last_error.slice(0, 28)}）` : (botStatusLabels[bot.status] || bot.status)
+    ];
+  }, 12);
 }
 
 async function loadBots() {
@@ -515,6 +530,7 @@ $('bots-config-form').addEventListener('submit', async event => {
       botCount: Number($('bots-count').value),
       whaleBudgetMinYuan: whaleMin,
       whaleBudgetMaxYuan: whaleMax,
+      topWhaleDailyYuan: $('bots-top-whale-daily') ? Number($('bots-top-whale-daily').value) : undefined,
       tiers: {
         dolphin: { ...(botsData?.config?.tiers?.dolphin ?? {}), maxYuan: Number($('bots-dolphin-max').value) },
         monthly: { ...(botsData?.config?.tiers?.monthly ?? {}), maxYuan: Number($('bots-monthly-max').value) }
@@ -629,6 +645,7 @@ function renderBots() {
   $('bots-stagger-hours').value = config.pacing.staggerJoinHours;
   $('bots-whale-min').value = config.whaleBudgetMinYuan;
   $('bots-whale-max').value = config.whaleBudgetMaxYuan;
+  if ($('bots-top-whale-daily')) $('bots-top-whale-daily').value = config.topWhaleDailyYuan ?? 10000;
   $('bots-dolphin-max').value = config.tiers.dolphin.maxYuan;
   $('bots-monthly-max').value = config.tiers.monthly.maxYuan;
   $('bots-join-real-guild').checked = Boolean(config.social.autoJoinRealPlayerGuilds);
@@ -636,18 +653,24 @@ function renderBots() {
   $('bots-exchange-friendship').checked = Boolean(config.social.autoExchangeFriendship);
   $('bots-create-guilds').checked = Boolean(config.social.allowBotCreateGuilds);
 
-  rows('bots-rows', bots || [], bot => [
-    bot.bot_id,
-    bot.nickname,
-    botTierLabels[bot.tier] || bot.tier,
-    bot.role_id ? String(bot.role_id) : '未建号',
-    String(bot.last_level ?? 1),
-    quantity(bot.last_power ?? 0),
-    `${money(bot.spent_cents)} / ${money(bot.total_budget_cents)}`,
-    bot.last_guild_id || '—',
-    time(bot.next_session_at),
-    bot.last_error ? `${botStatusLabels[bot.status] || bot.status}（${bot.last_error.slice(0, 28)}）` : (botStatusLabels[bot.status] || bot.status)
-  ], 10);
+  rows('bots-rows', bots || [], bot => {
+    const st = bot.stats || {};
+    const personaText = [st.genreLabel, st.activityLabel].filter(Boolean).join(' · ') || '待初始化';
+    return [
+      bot.bot_id,
+      bot.nickname,
+      botTierLabels[bot.tier] || bot.tier,
+      personaText,
+      bot.role_id ? String(bot.role_id) : '未建号',
+      String(bot.last_level ?? 1),
+      quantity(bot.last_power ?? 0),
+      bot.last_mission_id ? String(bot.last_mission_id) : '—',
+      `${money(bot.spent_cents)} / ${money(bot.total_budget_cents)}`,
+      bot.last_guild_id || '—',
+      time(bot.next_session_at),
+      bot.last_error ? `${botStatusLabels[bot.status] || bot.status}（${bot.last_error.slice(0, 28)}）` : (botStatusLabels[bot.status] || bot.status)
+    ];
+  }, 12);
 }
 
 async function loadBots() {
@@ -674,6 +697,7 @@ $('bots-config-form').addEventListener('submit', async event => {
       botCount: Number($('bots-count').value),
       whaleBudgetMinYuan: whaleMin,
       whaleBudgetMaxYuan: whaleMax,
+      topWhaleDailyYuan: $('bots-top-whale-daily') ? Number($('bots-top-whale-daily').value) : undefined,
       tiers: {
         dolphin: { ...(botsData?.config?.tiers?.dolphin ?? {}), maxYuan: Number($('bots-dolphin-max').value) },
         monthly: { ...(botsData?.config?.tiers?.monthly ?? {}), maxYuan: Number($('bots-monthly-max').value) }

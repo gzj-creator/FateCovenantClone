@@ -401,6 +401,10 @@ export function createBotOperations({ databasePath, serverOpenedAt, gameStore = 
         ? db.prepare('SELECT value FROM rank_entries WHERE rank_id=3 AND participant_id=?').get(String(roleId))
         : null;
       const rolePower = Math.max(0, Number(powerRow?.value ?? 0) || 0);
+      const drawRankRow = hasTable('rank_entries')
+        ? db.prepare('SELECT value FROM rank_entries WHERE rank_id=23 AND participant_id=?').get(String(roleId))
+        : null;
+      const normalDrawCount = Math.max(0, Number(drawRankRow?.value ?? 0) || 0);
       const resourceRows = hasTable('resources')
         ? db.prepare("SELECT tid, amount FROM resources WHERE role_id=? AND tid IN ('101500','2002','3002','100012900','122702','201500','101800')").all(roleId)
         : [];
@@ -410,6 +414,7 @@ export function createBotOperations({ databasePath, serverOpenedAt, gameStore = 
         roleId,
         roleLevel,
         rolePower,
+        normalDrawCount,
         resources,
         pendingFriendApplies,
         friendIds,

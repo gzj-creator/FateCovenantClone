@@ -5,9 +5,21 @@ import { readTaskActivityTables } from '../config/item-task-tables.mjs';
 import { serverDayNumber } from '../game/activity-calendar.mjs';
 import {
   BOT_GUILD_NAMES,
-  allowedCumulativeBudgetCents,
-  resolveBotBuildRoute
+  allowedCumulativeBudgetCents
 } from './bot-config.mjs';
+import { binary } from './bot-client.mjs';
+import { evaluateBotGates } from './bot-gates.mjs';
+import {
+  resolveBotPersona,
+  scoreProductWeight,
+  selectCandidateProducts,
+  heroScore,
+  buildActiveLineup,
+  selectWishlistHeroes,
+  schedulePersonaSessionAt
+} from './bot-persona.mjs';
+
+export { scoreProductWeight, selectCandidateProducts, heroScore };
 
 const DIAMOND_TID = '101500';
 const STAMINA_TID = '100012900';
@@ -17,15 +29,12 @@ const ELITE_TICKET_TID = '3002';
 const ADVENTURE_TICKET_SHOP_ID = 207;
 const ADVENTURE_TICKET_SHOP_ITEM_ID = '2070201001';
 const ADVENTURE_TICKET_PRICE = 250;
-
-// Official FunOpen IDs & unlock thresholds (from config/fun-open-rules.json):
-const FUN_OPEN_FRIEND = 1012;       // mission >= 30203 (3-3)
-const FUN_OPEN_SHOP_207 = 1227;     // mission >= 30203 (3-3)
-const FUN_OPEN_PEAK_TOWER = 1056;   // Peak Tower (unlocked ~Lv.15 & 3-3)
-const FUN_OPEN_DAILY_TASK = 1049;   // role_level >= 18
-const FUN_OPEN_SWAP_ARENA = 1040;   // Swap Arena (locked at Lv.15, opens ~Lv.20)
-const FUN_OPEN_EQUIP_FORGE = 1059;  // role_level >= 24
-const FUN_OPEN_GUILD = 1053;        // role_level >= 27
+const OPEN_SERVER_RECRUIT_SPRINT_ACT_ID = 180015;
+const OPEN_SERVER_RECRUIT_SPRINT_TASKS = Object.freeze([
+  53001, 53002, 53003, 53004, 53005, 53006, 53007, 53008, 53009, 53010,
+  53011, 53012, 53013, 53014, 53015, 53016, 53017, 53018, 53019
+]);
+const COMMON_PERMIT_IDS = Object.freeze([501, 1101, 1201, 1301, 1401]);
 
 let cachedTables = null;
 function loadStaticTables() {
@@ -34,7 +43,6 @@ function loadStaticTables() {
   const hero = readHeroTables();
   const peakTower = readPeakTowerTables();
 
-  // Ordered non-discarded main-line mission sections (sorted by chapter, index).
   const orderedSections = [...mission.sections.values()]
     .filter(s => !s.is_discard)
     .sort((a, b) => Number(a.belong_chapter) - Number(b.belong_chapter) || Number(a.index) - Number(b.index));
@@ -42,16 +50,13 @@ function loadStaticTables() {
   const sectionOrderIndex = new Map();
   orderedSections.forEach((sec, idx) => sectionOrderIndex.set(Number(sec.tid), idx));
 
-  // Ordered sweepable sections (for 503 mission sweep).
   const orderedSweeps = [...mission.sweeps.values()]
     .filter(row => sectionOrderIndex.has(Number(row.tid)))
     .sort((a, b) => sectionOrderIndex.get(Number(a.tid)) - sectionOrderIndex.get(Number(b.tid)));
 
-  // Ordered peak tower layers (PeakTowerTable.layers -> { tid, fight }).
   const orderedTower = [...(peakTower?.layers?.values?.() ?? [])]
     .sort((a, b) => Number(a.tid) - Number(b.tid));
 
-  // Ordered linear tasks (9010) for main-line progression rewards.
   const taskTables = readTaskActivityTables();
   const linearTaskIds = [...(taskTables?.LinearTask?.keys?.() ?? [])]
     .map(Number)
@@ -62,7 +67,6 @@ function loadStaticTables() {
   return cachedTables;
 }
 
-// Compute the next main-line section after `currentMissionId`.
 function nextMissionSection(orderedSections, currentMissionId) {
   if (!orderedSections.length) return null;
   if (!currentMissionId || currentMissionId <= 0) return orderedSections[0];
@@ -71,7 +75,6 @@ function nextMissionSection(orderedSections, currentMissionId) {
   return orderedSections[idx + 1] ?? null;
 }
 
-// Pick the highest cleared sweepable mission tid <= currentMissionId.
 function bestSweepTid(tables, currentMissionId) {
   const curIdx = tables.sectionOrderIndex.get(Number(currentMissionId));
   if (curIdx == null) return 0;
@@ -83,125 +86,19 @@ function bestSweepTid(tables, currentMissionId) {
   return best;
 }
 
-// Compute purchase weight for a recharge product based on official product type,
-// price, remaining budget, and the bot's spending route.
-// - ¥6 first recharge (type 55 / 83) always gets top priority (weight 1000).
-// - Daily discounts (type 46), monthly/permanent cards (47/29), and permits (60/86/91/92/93)
-//   rank high for value-oriented bots.
-// - Expensive follow-up first-recharge tiers (type 80 > ¥6) and pricey packs are
-//   down-weighted if a single item consumes >60% of the bot's remaining daily budget.
-export function scoreProductWeight(product, { remainingCents, tier, spendingRouteId = 'balanced', isTopWhale = false, rand = Math.random } = {}) {
-  const type = Number(product?.type ?? 0);
-  const priceCents = Number(product?.price_cents ?? 0);
-  if (priceCents <= 0 || priceCents > remainingCents || type === 7) return 0;
-
-  let base = 180;
-  if ((type === 55 || type === 83) && priceCents <= 600) {
-    base = 1500; // ¥6 首充必买（永远高于所有日常/礼包权重）
-  } else if (type === 80 && priceCents <= 600) {
-    base = 1300; // 6元线性首充首档
-  } else if (type === 46) {
-    base = 760; // 每日特惠（含 46003 ¥9 一键购）
-  } else if (type === 47 || type === 29) {
-    base = 660; // 月卡 / 永久卡
-  } else if ([60, 86, 91, 92, 93].includes(type)) {
-    base = 600; // 战令 / 通行证
-  } else if (type === 80) {
-    base = 240; // 首充后续高价档位，酌情购买
-  } else if ([54, 85, 88, 90, 2, 35].includes(type)) {
-    base = 380; // 限时升星 / 活动礼包 / 常规礼包
-  } else if (type === 1) {
-    base = 300; // 标准钻石直充
-  }
-
-  // Apply spending-route personality multipliers.
-  if (spendingRouteId === 'value_card') {
-    if ([46, 47, 29, 60, 86, 91, 92, 93].includes(type)) base *= 1.4;
-    else if (type === 1) base *= 0.7;
-  } else if (spendingRouteId === 'pack_collector') {
-    if ([54, 85, 88, 90, 2, 35, 80].includes(type)) base *= 1.4;
-  } else if (spendingRouteId === 'recruit_rusher') {
-    if (type === 1 || type === 46) base *= 1.45;
-  }
-
-  // Avoid blowing the whole remaining budget on a single expensive pack (except ¥6 first recharge & top whale).
-  if (!isTopWhale && priceCents > 600 && remainingCents > 0) {
-    const ratio = priceCents / remainingCents;
-    if (ratio > 0.6) base *= 0.45;
-    else if (ratio > 0.4 && type === 80) base *= 0.6;
-  }
-
-  // Natural per-session jitter so same-tier bots diverge organically.
-  const jitter = 0.85 + rand() * 0.3;
-  return base * jitter;
+function needsRename(currentName, targetName) {
+  if (!currentName) return true;
+  if (currentName === 'Local Adventurer' || currentName === '命运旅者') return true;
+  if (targetName && currentName !== targetName && /[\u0080-\u00ff]/.test(currentName)) return true;
+  return false;
 }
 
-// Choose weighted candidate products within `remainingCents` for the bot's tier & spending route.
-export function selectCandidateProducts(catalog, remainingCents, tier, maxCandidates = 24, { spendingRouteId = 'balanced', isTopWhale = false, rand = Math.random } = {}) {
-  if (!Array.isArray(catalog) || remainingCents <= 0) return [];
-  const scored = [];
-  for (const product of catalog) {
-    const weight = scoreProductWeight(product, { remainingCents, tier, spendingRouteId, isTopWhale, rand });
-    if (weight > 0) scored.push({ product, weight });
-  }
-  scored.sort((a, b) => b.weight - a.weight || Number(a.product.price_cents) - Number(b.product.price_cents));
-  return scored.slice(0, maxCandidates).map(entry => entry.product);
-}
-
-export function heroScore(hero, heroTable, genre = null) {
-  const tid = Number(hero.tid);
-  const cfg = heroTable?.get?.(tid);
-  const quality = Number(cfg?.quality ?? 20);
-  const camp = Number(cfg?.camp ?? 0);
-  const star = Number(hero.star ?? 0);
-  const starProgress = Number(hero.star_progress ?? 0);
-  const lv = Number(hero.lv ?? hero.level ?? 1);
-  // Final combat power potential first: quality + star + star_progress + level.
-  let score = quality * 10000 + star * 2500 + starProgress * 350 + lv * 10;
-  // Genre / camp synergy bonus so bots build toward their chosen faction/archetype
-  // while still fielding higher-quality/higher-star heroes when stronger.
-  if (genre) {
-    if (Array.isArray(genre.coreHeroes) && genre.coreHeroes.includes(tid)) score += 4500;
-    else if (genre.camp && camp === genre.camp) score += 2200;
-    else if (camp === 9) score += 2000; // Camp 9 chaos/transcendent fits any lineup
-  }
-  return score;
-}
-
-function buildActiveLineup(snapshot, heroTable, genre = null) {
-  const rankedHeroes = [...(snapshot?.heroes ?? [])]
-    .filter(h => h?.uid)
-    .sort((a, b) => heroScore(b, heroTable, genre) - heroScore(a, heroTable, genre))
-    .slice(0, 6);
-  const activeLoc = rankedHeroes.map((h, idx) => ({
-    hero_id: String(h.uid),
-    loc: idx + 1
-  }));
-  return { rankedHeroes, activeLoc };
-}
-
-// Compute next session timestamp respecting the bot's active hours (UTC+8) and
-// configured min/max session interval with natural jitter.
 export function scheduleNextSessionAt(bot, config, nowSec, rand = Math.random) {
-  const minInt = config.pacing.minSessionIntervalSec;
-  const maxInt = config.pacing.maxSessionIntervalSec;
-  const delta = minInt + Math.floor(rand() * Math.max(1, maxInt - minInt));
-  let candidate = nowSec + delta;
-
-  const activeHours = Array.isArray(bot.active_hours) && bot.active_hours.length
-    ? bot.active_hours
-    : [8, 12, 19, 20, 21, 22];
-
-  // Shift forward up to 12 hours if candidate falls outside active hours (UTC+8).
-  for (let step = 0; step < 12; step++) {
-    const utc8Hour = Math.floor(((candidate + 8 * 3600) % 86400) / 3600);
-    if (activeHours.includes(utc8Hour)) break;
-    candidate += 3600;
-  }
-  return candidate;
+  const persona = resolveBotPersona(bot.bot_id, bot.tier);
+  return schedulePersonaSessionAt(bot, config, nowSec, persona, rand);
 }
 
-// Execute a single realistic gameplay session for one bot over real HTTP + TCP.
+// Execute a single persona-driven, FunOpen-strict gameplay session over real HTTP + TCP.
 export async function runBotSession({
   client,
   bot,
@@ -213,7 +110,7 @@ export async function runBotSession({
   logger = () => {}
 }) {
   const tables = loadStaticTables();
-  const buildRoute = resolveBotBuildRoute(bot.bot_id, bot.tier);
+  const persona = resolveBotPersona(bot.bot_id, bot.tier);
   const actions = [];
   const errors = [];
   const safeStep = async (name, fn) => {
@@ -234,6 +131,7 @@ export async function runBotSession({
   let guildId = bot.last_guild_id;
   let missionId = bot.last_mission_id;
   let peakTowerLayer = 0;
+  let normalDrawCount = 0;
 
   async function refreshSnapshot() {
     client.close();
@@ -250,8 +148,18 @@ export async function runBotSession({
     return snapshot;
   }
 
+  function currentGates() {
+    return evaluateBotGates({
+      openFeatures: snapshot?.openFeatures,
+      level: snapshot?.level ?? 1,
+      missionId,
+      sectionOrderIndex: tables.sectionOrderIndex,
+      normalDrawCount
+    });
+  }
+
   async function syncLineupAndDevelop(heroTable) {
-    const { rankedHeroes, activeLoc } = buildActiveLineup(snapshot, heroTable, buildRoute.genre);
+    const { rankedHeroes, activeLoc } = buildActiveLineup(snapshot, heroTable, persona.genre);
     if (!activeLoc.length) return { progressed: false, activeLoc };
     const existingPreset = snapshot?.lineup?.pre_lineups?.[0];
     const preset = {
@@ -315,9 +223,8 @@ export async function runBotSession({
         else break;
       }
     }
-    // Forge equipment on all active slots ONLY after FunOpen 1059 (role_level >= 24) is unlocked.
-    const equipUnlocked = snapshot?.openFeatures?.has?.(FUN_OPEN_EQUIP_FORGE) || Number(snapshot?.level ?? 1) >= 24;
-    if (equipUnlocked) {
+    // Equip forge strictly gated by FunOpen 1059 (Lv.24).
+    if (currentGates().equipForge) {
       for (let i = 0; i < Math.min(rankedHeroes.length, 6); i++) {
         const cellIndex = i + 1;
         const baseEquipId = (cellIndex - 1) * 4 + 1;
@@ -334,7 +241,7 @@ export async function runBotSession({
   }
 
   try {
-    // 1. SDK Login + TCP Handshake + 909103
+    // Stage 0: SDK Login + TCP Handshake + 909103
     const login = await client.connectAndLogin({ phone: bot.phone });
     authCache = login.auth;
     snapshot = login.snapshot;
@@ -344,23 +251,37 @@ export async function runBotSession({
     guildId = snapshot.guildId || guildId;
     peakTowerLayer = snapshot.peakTowerLayer || 0;
 
-    // 2. First-time rename (if still default name)
-    if (!snapshot.nickname || snapshot.nickname === 'Local Adventurer' || snapshot.nickname === '命运旅者') {
-      await safeStep('rename', async () => {
-        const res = await client.etfRpc(1301, [bot.nickname]);
-        if (res.err) return false;
-        snapshot.nickname = bot.nickname;
-        return true;
-      });
-    }
+    const fetchHints = async () => {
+      try {
+        const h = await client.adminGet(`/api/bots/social-hints?roleId=${roleId}`);
+        if (h?.resources && typeof h.resources === 'object') {
+          for (const [tid, amount] of Object.entries(h.resources)) {
+            try { snapshot.resources.set(String(tid), BigInt(amount)); } catch {}
+          }
+        }
+        if (Number(h?.roleLevel) > 0) snapshot.level = Number(h.roleLevel);
+        if (Number(h?.normalDrawCount) >= 0) normalDrawCount = Number(h.normalDrawCount);
+        return h;
+      } catch {
+        return null;
+      }
+    };
 
-    // 3. Claim any pending mail (welcome gifts, arena rewards, etc.)
+    const tryRename = async () => {
+      if (!needsRename(snapshot.nickname, bot.nickname)) return false;
+      const res = await client.etfRpc(1301, [binary(Buffer.from(bot.nickname, 'utf8'))]);
+      if (res.err) return false;
+      snapshot.nickname = bot.nickname;
+      return true;
+    };
+
+    // Claim any pending mail (welcome gifts, arena rewards, etc.)
     await safeStep('claim_mail', async () => {
       const res = await client.etfRpc(3005, []);
       return !res.err;
     });
 
-    // 4. Budget-controlled spending (fixed budget + daily release curve + top-whale daily support)
+    // Weighted spending within daily budget (¥6 first recharge highest priority + spending route).
     const isTopWhale = bot.bot_id === 'bot-001' && bot.tier === 'whale';
     const topWhaleDailyCents = isTopWhale ? Math.round((Number(config.topWhaleDailyYuan ?? 0) || 0) * 100) : 0;
     const serverDay = serverDayNumber(serverOpenedAt, nowSec);
@@ -378,7 +299,7 @@ export async function runBotSession({
         const state = await client.adminGet('/api/state');
         const catalog = state?.products ?? [];
         const candidates = selectCandidateProducts(catalog, remainingForToday, bot.tier, 24, {
-          spendingRouteId: buildRoute.spending.id,
+          spendingRouteId: persona.spending.id,
           isTopWhale,
           rand
         });
@@ -422,7 +343,6 @@ export async function runBotSession({
         for (let i = 0; i < candidates.length && boughtCount < maxBuysPerSession; i++) {
           await attemptBuy(candidates[i], `c${i}`);
         }
-        // For top whale daily support (e.g. ¥10,000/day), repeat standard type=1 ¥648 diamond packs until daily cap is used.
         const topDiamondPack = isTopWhale
           ? candidates.find(p => Number(p.type) === 1 && Number(p.price_cents) >= 64800) ?? candidates.find(p => Number(p.type) === 1)
           : null;
@@ -436,35 +356,15 @@ export async function runBotSession({
       });
     }
 
-    // Refresh snapshot & authoritative resource balances after mail/spending.
     if (boughtAny) {
       await refreshSnapshot();
     }
-    const fetchHints = async () => {
-      try {
-        const h = await client.adminGet(`/api/bots/social-hints?roleId=${roleId}`);
-        if (h?.resources && typeof h.resources === 'object') {
-          for (const [tid, amount] of Object.entries(h.resources)) {
-            try { snapshot.resources.set(String(tid), BigInt(amount)); } catch {}
-          }
-        }
-        if (Number(h?.roleLevel) > 0) snapshot.level = Number(h.roleLevel);
-        return h;
-      } catch {
-        return null;
-      }
-    };
     await fetchHints();
 
-    const missionClearedAtLeast = targetTid => {
-      const curIdx = tables.sectionOrderIndex.get(Number(missionId));
-      const reqIdx = tables.sectionOrderIndex.get(Number(targetTid));
-      return curIdx != null && reqIdx != null && curIdx >= reqIdx;
-    };
-    const isUnlocked = (funId, fallback = false) =>
-      Boolean(snapshot?.openFeatures?.has?.(funId) || fallback);
+    // Rename using proper UTF-8 binary (requires 200 diamonds once available).
+    await safeStep('rename', tryRename);
 
-    // 5. Claim eligible guide awards (1 -> hero 1020601 after 10202, 2 -> hero 2020601 after 20201)
+    // Stage 1: Guide awards (1 after 10202, 2 after 20201)
     let claimedGuideHero = false;
     await safeStep('guide_awards', async () => {
       let claimed = false;
@@ -479,11 +379,28 @@ export async function runBotSession({
     });
     if (claimedGuideHero) {
       await refreshSnapshot();
+      await fetchHints();
     }
 
-    // 6. Recruit heroes (1201 buy adventure tickets with surplus diamonds + 601 draw)
+    // Recruit helper (strictly respects Shop 207 gate & sets genre wishlist when unlocked).
     const runRecruitPass = async () => {
+      const gates = currentGates();
+      if (!gates.recruit) return false;
       await fetchHints();
+
+      // Configure genre wishlist (642) once FunOpen 1243 (30 draws) / 1228 (100 draws) unlocks.
+      if (gates.eliteWish || gates.normalWish) {
+        const wishHeroes = selectWishlistHeroes(persona.genre, tables.hero.Hero, 2);
+        if (wishHeroes.length > 0) {
+          if (gates.eliteWish) {
+            await client.pbRpc(642, 'pb_choose_wish_hero_req', { draw_lib: 2, hero_tid_list: wishHeroes }).catch(() => {});
+          }
+          if (gates.normalWish) {
+            await client.pbRpc(642, 'pb_choose_wish_hero_req', { draw_lib: 1, hero_tid_list: wishHeroes }).catch(() => {});
+          }
+        }
+      }
+
       let advTickets = Number(snapshot.resources.get(ADVENTURE_TICKET_TID) ?? 0n);
       let eliteTickets = Number(snapshot.resources.get(ELITE_TICKET_TID) ?? 0n);
       let diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
@@ -504,7 +421,7 @@ export async function runBotSession({
             continue;
           }
         }
-        if (advTickets < 10 && diamonds >= 1000 + 10 * ADVENTURE_TICKET_PRICE && isUnlocked(FUN_OPEN_SHOP_207, missionClearedAtLeast(30203))) {
+        if (advTickets < 10 && diamonds >= 1000 + 10 * ADVENTURE_TICKET_PRICE && gates.shop207) {
           const buyCount = 10 - advTickets;
           const buyRes = await client.pbRpc(1201, 'pb_req_buy_shop_item', {
             shop_id: ADVENTURE_TICKET_SHOP_ID,
@@ -526,6 +443,7 @@ export async function runBotSession({
           });
           if (!r.err) {
             advTickets -= 10;
+            normalDrawCount += 10;
             pulled = true;
             continue;
           }
@@ -539,6 +457,7 @@ export async function runBotSession({
           });
           if (!r.err) {
             advTickets -= 1;
+            normalDrawCount += 1;
             pulled = true;
             continue;
           }
@@ -546,14 +465,36 @@ export async function runBotSession({
         break;
       }
       if (pulled) {
+        // Claim eligible recruit achievement milestones (662).
+        for (const awardLib of [2001, 2002, 2003, 2004, 2005]) {
+          await client.etfRpc(662, awardLib);
+        }
         await refreshSnapshot();
         await fetchHints();
       }
       return pulled;
     };
 
+    const claimProgressionTasks = async () => {
+      let claimed = false;
+      let linearMisses = 0;
+      for (const taskId of tables.linearTaskIds.slice(0, 60)) {
+        const r = await client.etfRpc(9010, taskId);
+        if (!r.err) {
+          claimed = true;
+          linearMisses = 0;
+        } else if (r.err !== 310) {
+          linearMisses++;
+          if (linearMisses >= 6) break;
+        }
+      }
+      const mainRes = await client.etfRpc(9007, []);
+      if (!mainRes.err) claimed = true;
+      return claimed;
+    };
+
     let pulledAny = false;
-    if (missionClearedAtLeast(10202)) {
+    if (currentGates().recruit) {
       await safeStep('recruit', async () => {
         const ok = await runRecruitPass();
         if (ok) pulledAny = true;
@@ -561,8 +502,8 @@ export async function runBotSession({
       });
     }
 
-    // 7. Pick best 6 heroes for lineup (209) & develop (636/638/639/1002)
-    let { activeLoc } = buildActiveLineup(snapshot, tables.hero.Hero, buildRoute.genre);
+    // Initial lineup & develop pass
+    let { activeLoc } = buildActiveLineup(snapshot, tables.hero.Hero, persona.genre);
     if (activeLoc.length > 0) {
       await safeStep('lineup_and_develop', async () => {
         const res = await syncLineupAndDevelop(tables.hero.Hero);
@@ -571,72 +512,83 @@ export async function runBotSession({
       });
     }
 
-    // 8. Main Mission PVE progression (up to 35 stages per session, interleaving guide heroes & upgrades)
-    if (activeLoc.length > 0) {
-      await safeStep('mission_push', async () => {
-        let cleared = 0;
-        let retriedAfterUpgrade = false;
-        for (let step = 0; step < 35; step++) {
-          const nextSec = nextMissionSection(tables.orderedSections, missionId);
-          if (!nextSec) break;
-          const nextId = Number(nextSec.tid);
-          const fightTid = Number(nextSec.fight ?? nextSec.fight_id ?? nextSec.fight_tid ?? 0);
-          if (fightTid <= 0) {
-            const storyRes = await client.etfRpc(508, [nextId]);
-            if (storyRes.err) break;
-            missionId = nextId;
-            cleared++;
-          } else {
-            const startRes = await client.pbRpc(201, 'pb_fight_request', {
-              fight_tid: fightTid,
-              stm_type: 1,
-              req: client.codec.pack('mission_fight_req', { mission_id: nextId }),
-              loc: [{ team_id: 1, loc: activeLoc }]
+    // Stage 1-3: Main Mission PVE progression with human-like stuck-wall recovery loop
+    const pushMainMission = async maxSteps => {
+      let cleared = 0;
+      let recoveredOnce = false;
+      for (let step = 0; step < maxSteps; step++) {
+        const nextSec = nextMissionSection(tables.orderedSections, missionId);
+        if (!nextSec) break;
+        const nextId = Number(nextSec.tid);
+        const fightTid = Number(nextSec.fight ?? nextSec.fight_id ?? nextSec.fight_tid ?? 0);
+        if (fightTid <= 0) {
+          const storyRes = await client.etfRpc(508, [nextId]);
+          if (storyRes.err) break;
+          missionId = nextId;
+          cleared++;
+        } else {
+          const startRes = await client.pbRpc(201, 'pb_fight_request', {
+            fight_tid: fightTid,
+            stm_type: 1,
+            req: client.codec.pack('mission_fight_req', { mission_id: nextId }),
+            loc: [{ team_id: 1, loc: activeLoc }]
+          });
+          if (startRes.err) break;
+          const fightRsp = client.codec.unpack('pb_fight_response', startRes.bytes);
+          const fightId = fightRsp?.report?.fight_id ?? fightRsp?.report?.id;
+          if (!fightRsp?.report?.finish && fightId != null) {
+            const settleRes = await client.pbRpc(207, 'pb_fight_settlement_request', {
+              fight_id: String(fightId),
+              fight_type: Number(fightRsp?.report?.type ?? 1)
             });
-            if (startRes.err) break;
-            const fightRsp = client.codec.unpack('pb_fight_response', startRes.bytes);
-            const fightId = fightRsp?.report?.fight_id ?? fightRsp?.report?.id;
-            if (!fightRsp?.report?.finish && fightId != null) {
-              const settleRes = await client.pbRpc(207, 'pb_fight_settlement_request', {
-                fight_id: String(fightId),
-                fight_type: Number(fightRsp?.report?.type ?? 1)
-              });
-              if (settleRes.err) break;
-            }
-            const result = Number(fightRsp?.report?.final_result ?? fightRsp?.stm?.result ?? 1);
-            if (result !== 1) {
-              // Hit a combat wall: try one quick hero upgrade pass before stopping.
-              if (!retriedAfterUpgrade) {
-                retriedAfterUpgrade = true;
-                const upRes = await syncLineupAndDevelop(tables.hero.Hero);
-                activeLoc = upRes.activeLoc;
-                if (upRes.progressed) continue;
-              }
-              break;
-            }
-            missionId = nextId;
-            cleared++;
-            retriedAfterUpgrade = false;
+            if (settleRes.err) break;
           }
-
-          // Immediately claim guide hero rewards after 10202 / 20201 and add them to lineup.
-          if (nextId === 10202 || nextId === 20201) {
-            const awardId = nextId === 10202 ? 1 : 2;
-            const gr = await client.etfRpc(8001, awardId);
-            if (!gr.err) {
-              await refreshSnapshot();
+          const result = Number(fightRsp?.report?.final_result ?? fightRsp?.stm?.result ?? 1);
+          if (result !== 1) {
+            // Human-like wall recovery: claim tasks -> sweep if unlocked -> upgrade -> recruit if unlocked -> retry ONCE.
+            if (!recoveredOnce) {
+              recoveredOnce = true;
+              await claimProgressionTasks();
+              const sweepTid = bestSweepTid(tables, missionId);
+              if (sweepTid > 0 && currentGates().missionSweep) {
+                await fetchHints();
+                const stamina = Number(snapshot.resources.get(STAMINA_TID) ?? 0n);
+                const sweepTimes = Math.min(10, Math.floor(stamina / 5));
+                if (sweepTimes > 0) {
+                  await client.pbRpc(503, 'pb_mission_sweep_passed_req', { tid: sweepTid, times: sweepTimes });
+                }
+              }
               const upRes = await syncLineupAndDevelop(tables.hero.Hero);
               activeLoc = upRes.activeLoc;
+              if (upRes.progressed) continue;
             }
+            break;
+          }
+          missionId = nextId;
+          cleared++;
+          recoveredOnce = false;
+        }
+
+        if (nextId === 10202 || nextId === 20201) {
+          const awardId = nextId === 10202 ? 1 : 2;
+          const gr = await client.etfRpc(8001, awardId);
+          if (!gr.err) {
+            await refreshSnapshot();
+            await fetchHints();
+            const upRes = await syncLineupAndDevelop(tables.hero.Hero);
+            activeLoc = upRes.activeLoc;
           }
         }
-        return cleared > 0;
-      });
+      }
+      return cleared;
+    };
+
+    if (activeLoc.length > 0) {
+      await safeStep('mission_push', async () => (await pushMainMission(persona.activity.maxMissionSteps)) > 0);
     }
 
-    // 8b. Post-mission recruit pass: Shop 207 (FunOpen 1227) unlocks during early chapters,
-    // so try recruiting again now that new bots have cleared Chapter 1-4+.
-    if (!pulledAny) {
+    // Post-mission recruit pass (once Shop 207 / FunOpen 1227 unlocks after 3-3).
+    if (!pulledAny && currentGates().recruit) {
       await safeStep('recruit_post_mission', async () => {
         const ok = await runRecruitPass();
         if (ok) {
@@ -648,16 +600,13 @@ export async function runBotSession({
       });
     }
 
-    // 9. Daily Stamina (504 meal, 505 bread, 510 buy energy) + Mission Sweep (503)
-    // Only run stamina extras after Chapter 1 (20201+) and sweep after 30202.
-    if (missionClearedAtLeast(20201)) {
+    // Stage 2: Daily Stamina (504 meal, 505 bread, 510 buy energy) + Mission Sweep (503)
+    if (currentGates().staminaExtras) {
       await safeStep('stamina_and_sweep', async () => {
         let didWork = false;
-        // Free meal (12:00-16:00, 18:00-23:00 UTC+8)
         const mealRes = await client.etfRpc(504, []);
         if (!mealRes.err) didWork = true;
 
-        // Exchange bread (122702) for stamina if owned.
         const breadCount = Number(snapshot.resources.get(BREAD_TID) ?? 0n);
         if (breadCount > 0) {
           const useBread = Math.min(breadCount, 5);
@@ -665,20 +614,21 @@ export async function runBotSession({
           if (!exRes.err) didWork = true;
         }
 
-        // Daily diamond stamina buys scaled by tier (f2p 1, monthly 2, dolphin 3, whale 5, top whale 10).
-        const buyLimit = isTopWhale ? 10 : bot.tier === 'whale' ? 5 : bot.tier === 'dolphin' ? 3 : bot.tier === 'monthly' ? 2 : 1;
-        const diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
-        if (diamonds >= 1200) {
-          for (let i = 0; i < buyLimit; i++) {
-            const buyRes = await client.etfRpc(510, Number(STAMINA_TID));
-            if (!buyRes.err) didWork = true;
-            else break;
+        const skipBuy = rand() < persona.activity.skipStaminaBuyChance;
+        if (!skipBuy) {
+          const buyLimit = isTopWhale ? 10 : bot.tier === 'whale' ? 5 : bot.tier === 'dolphin' ? 3 : bot.tier === 'monthly' ? 2 : 1;
+          const diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
+          if (diamonds >= 1200) {
+            for (let i = 0; i < buyLimit; i++) {
+              const buyRes = await client.etfRpc(510, Number(STAMINA_TID));
+              if (!buyRes.err) didWork = true;
+              else break;
+            }
           }
         }
 
-        // Sweep highest cleared sweepable stage (503) to convert stamina into gold/hero-exp/mats.
         const sweepTid = bestSweepTid(tables, missionId);
-        if (sweepTid > 0) {
+        if (sweepTid > 0 && currentGates().missionSweep) {
           await fetchHints();
           const stamina = Number(snapshot.resources.get(STAMINA_TID) ?? 0n);
           const sweepTimes = Math.min(isTopWhale ? 60 : 30, Math.floor(stamina / 5));
@@ -694,7 +644,7 @@ export async function runBotSession({
       });
     }
 
-    // Post-push & post-sweep develop pass so newly earned gold/hero-exp/level cap turn into real power.
+    // Post-sweep develop & follow-up mainline push
     let developedAfterSweep = false;
     if (activeLoc.length > 0) {
       await safeStep('post_develop', async () => {
@@ -704,50 +654,21 @@ export async function runBotSession({
         return res.progressed;
       });
     }
-
-    // If the bot gained strength from sweeping/developing, push main mission again until hitting the next wall.
     if (developedAfterSweep && activeLoc.length > 0) {
-      await safeStep('mission_push_2', async () => {
-        let cleared = 0;
-        for (let step = 0; step < 20; step++) {
-          const nextSec = nextMissionSection(tables.orderedSections, missionId);
-          if (!nextSec) break;
-          const nextId = Number(nextSec.tid);
-          const fightTid = Number(nextSec.fight ?? nextSec.fight_id ?? nextSec.fight_tid ?? 0);
-          if (fightTid <= 0) {
-            const storyRes = await client.etfRpc(508, [nextId]);
-            if (storyRes.err) break;
-            missionId = nextId;
-            cleared++;
-          } else {
-            const startRes = await client.pbRpc(201, 'pb_fight_request', {
-              fight_tid: fightTid,
-              stm_type: 1,
-              req: client.codec.pack('mission_fight_req', { mission_id: nextId }),
-              loc: [{ team_id: 1, loc: activeLoc }]
-            });
-            if (startRes.err) break;
-            const fightRsp = client.codec.unpack('pb_fight_response', startRes.bytes);
-            const fightId = fightRsp?.report?.fight_id ?? fightRsp?.report?.id;
-            if (!fightRsp?.report?.finish && fightId != null) {
-              const settleRes = await client.pbRpc(207, 'pb_fight_settlement_request', {
-                fight_id: String(fightId),
-                fight_type: Number(fightRsp?.report?.type ?? 1)
-              });
-              if (settleRes.err) break;
-            }
-            const result = Number(fightRsp?.report?.final_result ?? fightRsp?.stm?.result ?? 1);
-            if (result !== 1) break;
-            missionId = nextId;
-            cleared++;
-          }
-        }
-        return cleared > 0;
-      });
+      await safeStep('mission_push_2', async () => (await pushMainMission(20)) > 0);
     }
 
-    // 10. Captain rank up & rank award (1312 / 1313) after 3-3 (FunOpen 1020/1021)
-    if (isUnlocked(1020, missionClearedAtLeast(30203))) {
+    // Refresh authoritative level & gates before Stage 3-6 activities
+    await fetchHints();
+    const gates = currentGates();
+
+    // Retry UTF-8 rename if bot just earned enough diamonds from tasks/missions
+    if (needsRename(snapshot.nickname, bot.nickname)) {
+      await safeStep('rename_post_mission', tryRename);
+    }
+
+    // Stage 3: Captain rank (FunOpen 1020)
+    if (gates.captainRank) {
       await safeStep('captain_rank', async () => {
         const r1 = await client.etfRpc(1312, []);
         const r2 = await client.etfRpc(1313, [0, 1]);
@@ -756,15 +677,11 @@ export async function runBotSession({
       });
     }
 
-    // Refresh authoritative level after mission push & sweep before checking level-gated features.
-    await fetchHints();
-    const curLevel = Number(snapshot?.level ?? 1);
-
-    // 11. Peak Tower (ONLY after FunOpen 1056 / Lv.15 + 3-3, up to 15 layers per session)
-    if (activeLoc.length > 0 && isUnlocked(FUN_OPEN_PEAK_TOWER, curLevel >= 15 && missionClearedAtLeast(30203))) {
+    // Stage 4: Peak Tower (FunOpen 1056: Lv.15 + 3-3)
+    if (activeLoc.length > 0 && gates.peakTower) {
       await safeStep('peak_tower', async () => {
         let cleared = 0;
-        for (let step = 0; step < 15; step++) {
+        for (let step = 0; step < persona.activity.maxTowerSteps; step++) {
           const nextLayer = peakTowerLayer + 1;
           const row = tables.orderedTower[nextLayer - 1];
           if (!row) break;
@@ -786,8 +703,8 @@ export async function runBotSession({
       });
     }
 
-    // 12. Swap Arena (ONLY after FunOpen 1040 / Lv.20 is unlocked)
-    if (activeLoc.length > 0 && isUnlocked(FUN_OPEN_SWAP_ARENA, curLevel >= 20)) {
+    // Stage 5: Swap Arena (FunOpen 1040: Lv.20) with smart opponent targeting
+    if (activeLoc.length > 0 && gates.swapArena && rand() >= persona.activity.skipArenaChance) {
       await safeStep('swap_arena', async () => {
         let fought = 0;
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -795,16 +712,18 @@ export async function runBotSession({
           if (matchRes.err || !matchRes.bytes.length) break;
           let matchData;
           try { matchData = client.codec.unpack('pb_swap_arena_match_toc', matchRes.bytes); } catch { break; }
-          const list = matchData?.match_list ?? [];
+          const list = (matchData?.match_list ?? []).filter(m => Number(m?.rank ?? 0) > 0);
           if (!list.length) break;
-          const target = list[Math.floor(rand() * list.length)];
-          const targetRank = Number(target?.rank ?? 0);
-          const targetRoleId = Number(target?.role_id ?? 0);
-          if (targetRank <= 0) break;
+          // Prefer a winnable / close opponent (lowest power or middle rank) rather than pure random.
+          const sorted = [...list].sort((a, b) => Number(a.power ?? 0) - Number(b.power ?? 0));
+          const target = sorted[Math.min(sorted.length - 1, Math.floor(rand() * Math.min(2, sorted.length)))];
           const fightRes = await client.pbRpc(201, 'pb_fight_request', {
             fight_tid: 5400001,
             stm_type: 1,
-            req: client.codec.pack('pb_swap_arena_fight_req', { rank: targetRank, role_id: String(targetRoleId) }),
+            req: client.codec.pack('pb_swap_arena_fight_req', {
+              rank: Number(target.rank),
+              role_id: String(Number(target.role_id ?? 0))
+            }),
             loc: [{ team_id: 1, loc: activeLoc }]
           });
           if (fightRes.err) break;
@@ -814,21 +733,19 @@ export async function runBotSession({
       });
     }
 
-    // 13. Social hints from Admin API (read-only) -> execute real TCP mutations!
+    // Fetch social hints for Stage 6 Guild & Stage 3 Friends
     const hints = await fetchHints();
 
-    // 14. Guild Ecosystem (STRICTLY gated by FunOpen 1053: role_level >= 27!)
-    if (isUnlocked(FUN_OPEN_GUILD, curLevel >= 27)) {
+    // Stage 6: Guild Ecosystem (STRICTLY gated by FunOpen 1053: Lv.27!)
+    if (gates.guild) {
       await safeStep('guild_ecosystem', async () => {
         if (!guildId) {
-          // Priority 1: Join a real-player-created guild if enabled!
           const realGuilds = (hints?.realPlayerGuilds ?? []).filter(g => Number(g.member_count ?? 0) < 50);
           if (config.social.autoJoinRealPlayerGuilds && realGuilds.length > 0) {
             const picked = realGuilds[Math.floor(rand() * realGuilds.length)];
             const applyRes = await client.etfRpc(21002, Number(picked.guild_id));
             if (!applyRes.err) return true;
           }
-          // Priority 2: Whales/dolphins create initial bot guilds up to maxBotGuilds.
           const currentBotGuildCount = Number(hints?.botGuildCount ?? 0);
           if (
             config.social.allowBotCreateGuilds &&
@@ -849,14 +766,16 @@ export async function runBotSession({
               return true;
             }
           }
-          // Priority 3: Join an existing recommended guild.
+          // Balance across open guilds by preferring least-populated guilds first.
           const recRes = await client.etfRpc(21004, []);
           if (!recRes.err && recRes.bytes.length) {
             try {
               const recs = client.codec.unpack('pb_res_recommends', recRes.bytes);
-              const openGuild = (recs?.guild_infos ?? []).find(g => Number(g.member_count ?? 0) < 50);
-              if (openGuild?.id) {
-                const applyRes = await client.etfRpc(21002, Number(openGuild.id));
+              const openGuilds = (recs?.guild_infos ?? [])
+                .filter(g => Number(g.member_count ?? 0) < 50)
+                .sort((a, b) => Number(a.member_count ?? 0) - Number(b.member_count ?? 0));
+              if (openGuilds[0]?.id) {
+                const applyRes = await client.etfRpc(21002, Number(openGuilds[0].id));
                 if (!applyRes.err) return true;
               }
             } catch {}
@@ -864,7 +783,6 @@ export async function runBotSession({
           return false;
         }
 
-        // Already in a guild: approve pending join applications (real players + bots) & contribute!
         let didWork = false;
         const pendingGuildApplies = hints?.pendingGuildApplies ?? [];
         if (pendingGuildApplies.length > 0) {
@@ -881,8 +799,8 @@ export async function runBotSession({
       });
     }
 
-    // 15. Friend Ecosystem (STRICTLY gated by FunOpen 1012: mission >= 30203!)
-    if (isUnlocked(FUN_OPEN_FRIEND, missionClearedAtLeast(30203))) {
+    // Stage 3: Friend Ecosystem (STRICTLY gated by FunOpen 1012: 3-3)
+    if (gates.friends) {
       await safeStep('friend_ecosystem', async () => {
         let didWork = false;
         const incomingApplies = hints?.pendingFriendApplies ?? [];
@@ -895,7 +813,6 @@ export async function runBotSession({
           const giftRes = await client.etfRpc(20011, [friendIds.map(Number), friendIds.map(Number)]);
           if (!giftRes.err) didWork = true;
         }
-        // If bot has few friends, send 1-2 friend requests to recommended players.
         if (friendIds.length < 10) {
           const recRes = await client.etfRpc(20010, []);
           if (!recRes.err && recRes.bytes.length) {
@@ -916,27 +833,14 @@ export async function runBotSession({
       });
     }
 
-    // 16. Linear / Main / Daily / Weekly / Common Tasks (Daily 9006/9003 gated by FunOpen 1049: Lv.18)
+    // Tasks, Permits & Open-Server Sprint claims
     await safeStep('daily_tasks', async () => {
-      let claimed = false;
-      // Claim completed linear progression tasks (gives gold, diamonds, tickets, role exp).
-      let linearMisses = 0;
-      for (const taskId of tables.linearTaskIds.slice(0, 60)) {
-        const r = await client.etfRpc(9010, taskId);
-        if (!r.err) {
-          claimed = true;
-          linearMisses = 0;
-        } else if (r.err !== 310) {
-          linearMisses++;
-          if (linearMisses >= 6) break;
+      let claimed = await claimProgressionTasks();
+      if (gates.dailyTasks) {
+        for (const cmd of [9006, 9009]) {
+          const r = await client.etfRpc(cmd, []);
+          if (!r.err) claimed = true;
         }
-      }
-      const taskCmds = isUnlocked(FUN_OPEN_DAILY_TASK, curLevel >= 18) ? [9006, 9007, 9009] : [9007];
-      for (const cmd of taskCmds) {
-        const r = await client.etfRpc(cmd, []);
-        if (!r.err) claimed = true;
-      }
-      if (isUnlocked(FUN_OPEN_DAILY_TASK, curLevel >= 18)) {
         for (const chestId of [1, 2, 3, 4, 5]) {
           const r = await client.etfRpc(9003, chestId);
           if (!r.err) claimed = true;
@@ -946,23 +850,35 @@ export async function runBotSession({
         const r = await client.etfRpc(9005, [1602]);
         if (!r.err) claimed = true;
       }
+      // Standard permits one-key claim (35005)
+      for (const permitId of COMMON_PERMIT_IDS) {
+        const r = await client.etfRpc(35005, [permitId]);
+        if (!r.err) claimed = true;
+      }
+      // Open-server recruit sprint tasks (79104 for 180015)
+      for (const taskTid of OPEN_SERVER_RECRUIT_SPRINT_TASKS) {
+        const r = await client.pbRpc(79104, 'pb_sprint_rank_task_receive_req', {
+          act_id: OPEN_SERVER_RECRUIT_SPRINT_ACT_ID,
+          task_tid_list: [taskTid]
+        });
+        if (!r.err) claimed = true;
+      }
       return claimed;
     });
 
-    // Sync server leaderboards (2001 [rank_id=3, roleId] = combat power) so power/level/mission/tower/recruit ranks update live.
+    // Sync server leaderboards (2001 [3, roleId] = combat power)
     try { await client.etfRpc(2001, [3, roleId]); } catch {}
 
-    // Read final authoritative level & power after all session actions.
     let finalLevel = snapshot.level;
     let finalPower = snapshot.power;
     const endHints = await fetchHints();
     if (Number(endHints?.roleLevel) > 0) finalLevel = Number(endHints.roleLevel);
     if (Number(endHints?.rolePower) > 0) finalPower = Number(endHints.rolePower);
 
-    const nextSessionAt = scheduleNextSessionAt(bot, config, nowSec, rand);
+    const nextSessionAt = schedulePersonaSessionAt(bot, config, nowSec, persona, rand);
     const summary = {
       role_id: roleId,
-      nickname: snapshot.nickname || bot.nickname,
+      nickname: bot.nickname,
       spent_cents: spentCents,
       credited_cents: creditedCents,
       status: 'active',
@@ -976,15 +892,29 @@ export async function runBotSession({
       stats: {
         ...(bot.stats ?? {}),
         sessions: Number(bot.stats?.sessions ?? 0) + 1,
-        genre: buildRoute.genre.id,
-        genreLabel: buildRoute.genre.label,
-        spendingRoute: buildRoute.spending.id,
-        spendingLabel: buildRoute.spending.label,
+        genre: persona.genre.id,
+        genreLabel: persona.genre.label,
+        spendingRoute: persona.spending.id,
+        spendingLabel: persona.spending.label,
+        activity: persona.activity.id,
+        activityLabel: persona.activity.label,
         lastActions: actions,
         peakTowerLayer
       }
     };
-    try { logger({ event: 'bot_session_completed', botId: bot.bot_id, roleId, actions, level: finalLevel, power: finalPower, missionId, errorCount: errors.length }); } catch {}
+    try {
+      logger({
+        event: 'bot_session_completed',
+        botId: bot.bot_id,
+        roleId,
+        persona: `${persona.genre.id}/${persona.spending.id}/${persona.activity.id}`,
+        actions,
+        level: finalLevel,
+        power: finalPower,
+        missionId,
+        errorCount: errors.length
+      });
+    } catch {}
     return { ok: true, patch: summary, actions, errors };
   } catch (error) {
     const nextSessionAt = nowSec + Math.min(600, config.pacing.minSessionIntervalSec);

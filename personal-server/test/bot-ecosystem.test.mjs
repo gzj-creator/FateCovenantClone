@@ -16,6 +16,8 @@ import {
   resolveBotBuildRoute
 } from '../bots/bot-config.mjs';
 import { selectCandidateProducts, heroScore } from '../bots/bot-brain.mjs';
+import { evaluateBotGates, BOT_FUN_OPEN } from '../bots/bot-gates.mjs';
+import { resolveBotPersona, selectWishlistHeroes } from '../bots/bot-persona.mjs';
 import { createBotOperations, createBotStore } from '../bots/bot-store.mjs';
 import { createBotClient } from '../bots/bot-client.mjs';
 import { createBotRunner } from '../bots/bot-runner.mjs';
@@ -75,6 +77,41 @@ test('bot config defaults, tier allocation, and daily budget release curve', () 
     heroScore({ tid: 1030101, star: 1, lv: 10 }, fakeHeroTable, burnRoute),
     'burn-route bot must prioritize burn core hero over equal-star off-camp hero'
   );
+
+  // 4D persona & FunOpen gate matrix verification (zero gate bypasses from 0).
+  const activities = new Set(Array.from({ length: 28 }, (_, i) => resolveBotPersona(`bot-${String(i + 1).padStart(3, '0')}`, 'f2p').activity.id));
+  assert.equal(activities.size, 3, '28 bots should span hardcore, regular, and casual activity archetypes');
+  const wish = selectWishlistHeroes(burnRoute, fakeHeroTable, 2);
+  assert.deepEqual(wish, [3030701]);
+
+  const idx = new Map([[10202, 0], [20201, 4], [30202, 9], [30203, 10]]);
+  const g0 = evaluateBotGates({ openFeatures: new Set(), level: 1, missionId: 0, sectionOrderIndex: idx });
+  assert.equal(g0.recruit, false);
+  assert.equal(g0.shop207, false);
+  assert.equal(g0.friends, false);
+  assert.equal(g0.peakTower, false);
+  assert.equal(g0.dailyTasks, false);
+  assert.equal(g0.swapArena, false);
+  assert.equal(g0.equipForge, false);
+  assert.equal(g0.guild, false);
+
+  const g15 = evaluateBotGates({ openFeatures: new Set(), level: 15, missionId: 30203, sectionOrderIndex: idx, normalDrawCount: 35 });
+  assert.equal(g15.recruit, true);
+  assert.equal(g15.shop207, true);
+  assert.equal(g15.friends, true);
+  assert.equal(g15.peakTower, true);
+  assert.equal(g15.eliteWish, true);
+  assert.equal(g15.dailyTasks, false);
+  assert.equal(g15.swapArena, false);
+  assert.equal(g15.equipForge, false);
+  assert.equal(g15.guild, false);
+
+  const g27 = evaluateBotGates({ openFeatures: new Set([BOT_FUN_OPEN.GUILD]), level: 27, missionId: 30203, sectionOrderIndex: idx, normalDrawCount: 100 });
+  assert.equal(g27.dailyTasks, true);
+  assert.equal(g27.swapArena, true);
+  assert.equal(g27.equipForge, true);
+  assert.equal(g27.guild, true);
+  assert.equal(g27.normalWish, true);
 });
 
 test('bot store generates unique natural nicknames and respects admin config updates', t => {
@@ -260,6 +297,13 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
     Number(db.prepare('SELECT COUNT(*) AS cnt FROM heroes WHERE role_id=?').get(whale.role_id)?.cnt ?? 0)
   );
   assert.ok(whaleHeroCount > 2, `whale should recruit/claim heroes beyond starter 2, got ${whaleHeroCount}`);
+  // Verify UTF-8 binary rename persisted clean Chinese nickname (no garbled Latin-1 or default name).
+  const whaleRoleName = game.store.inspect(db => {
+    const r = db.prepare('SELECT profile_json FROM roles WHERE role_id=?').get(whale.role_id);
+    const pj = JSON.parse(r.profile_json);
+    return Buffer.from(pj.nick_name, 'base64').toString('utf8');
+  });
+  assert.equal(whaleRoleName, whale.nickname, `whale UTF-8 nickname must match ${whale.nickname}, got ${whaleRoleName}`);
 
   // Even f2p bots must push past Chapter 1 and level up on Day 1.
   const f2p = tick1.processed.find(p => p.bot.tier === 'f2p')?.bot;
