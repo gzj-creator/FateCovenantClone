@@ -1,3 +1,4 @@
+import { finishGuildTask, progressSpecialTask } from './guild-active.mjs';
 import { GameError } from './hero-progression.mjs';
 import {
   ensureCoopTables, guildContext, readDoc, writeDoc, claimOnce, appendEvent, rosterScores,
@@ -259,7 +260,8 @@ export function createGuildJointService({ store, codec, tables, heroTables, attr
         lode_info: { map_node_id: lode.node, roles: lode.roles.map(role => ({ role_id: role.roleId, end_time_sec: role.endTime, is_end: false, calc_stamp: role.calcStamp })), recover_stamp: lode.recoverStamp, left_num: lode.leftNum, update_stamp: lode.updateStamp, end_stamp: lode.endStamp },
         res: resOf([]), person: personView(person)
       });
-      return { data, value: { node, endTime: person.lode.endTime } };
+      const pushes = finishGuildTask(db, codec, context.roleId, at, 5);
+      return { data, pushes, value: { node, endTime: person.lode.endTime } };
     });
   }
 
@@ -551,13 +553,17 @@ export function createGuildJointService({ store, codec, tables, heroTables, attr
       const doc = guildDoc(db, context.guildId, at);
       const elapsed = Math.max(0, at - Number(doc.lastAuto ?? at));
       const ticks = Math.floor(elapsed / 60);
+      const pushes = [];
       let damage = 0;
       if (ticks > 0 && (doc.autoRoles ?? []).length) {
         const perTick = damageFromPower(lineupPower(model, heroTables, attributeTables), Math.max(1, Math.floor(config.attackPercent / 3)));
         for (const roleId of doc.autoRoles) {
-          for (let tick = 0; tick < ticks; tick += 1) {
+          const since = Math.max(doc.lastAuto, doc.autoSince?.[roleId] ?? doc.lastAuto);
+          let seconds = 0;
+          for (let tick = 0; tick < Math.floor((at - since) / 60); tick += 1) {
             const monster = doc.monsters.find(entry => !entry.dead);
             if (!monster) break;
+            seconds += 60;
             const applied = BigInt(perTick) < BigInt(monster.nowHp) ? BigInt(perTick) : BigInt(monster.nowHp);
             monster.nowHp = (BigInt(monster.nowHp) - applied).toString();
             damage += Number(applied);
@@ -568,11 +574,12 @@ export function createGuildJointService({ store, codec, tables, heroTables, attr
               writeDoc(db, SCOPE, context.guildId, String(roleId), 'state', person, at);
             }
           }
+          if (seconds) pushes.push(...progressSpecialTask(db, codec, roleId, at, 2, seconds));
         }
         doc.lastAuto = at;
         writeDoc(db, SCOPE, context.guildId, '0', 'state', doc, at);
       }
-      return { data: Buffer.alloc(0), value: { ticks, damage } };
+      return { data: Buffer.alloc(0), pushes, value: { ticks, damage } };
     });
   }
 
@@ -585,7 +592,14 @@ export function createGuildJointService({ store, codec, tables, heroTables, attr
       const context = guildContext(model, codec);
       const doc = guildDoc(db, context.guildId, at);
       const roles = new Set(doc.autoRoles ?? []);
-      if (enabled) roles.add(context.roleId); else roles.delete(context.roleId);
+      doc.autoSince ??= {};
+      if (enabled) {
+        if (!roles.has(context.roleId)) doc.autoSince[context.roleId] = at;
+        roles.add(context.roleId);
+      } else {
+        roles.delete(context.roleId);
+        delete doc.autoSince[context.roleId];
+      }
       doc.autoRoles = [...roles];
       writeDoc(db, SCOPE, context.guildId, '0', 'state', doc, at);
       return { data: codec.pack('pb_guild_joint_guild', guildEntryView(doc)), value: { auto: enabled, roles: doc.autoRoles.length } };

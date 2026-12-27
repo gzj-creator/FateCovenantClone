@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [GA1 公会活跃、雇佣营地首次收获及 TCP 回归](guild-active-20261228.md) 21023、83101/83102、78201 更新角色任务 1、4、7，6101 私推，模块 24 重登，85503/85501/21027 领奖。含 DT1 收包复发和烘焙随机测试修正。
+
 - [DT1 日常任务领取挂机奖励不完成与全量日常 CountStatistics 补齐](daily-task-statistics-wiring-20261227.md) `activity-vitality.mjs` 新增 `recordCountStatistic` 统一写模块 `21` 并推单 binary ETF `2000`，接入挂机 `78201/78203`（槽 `4`）、商店 `1201/1203`（槽 `3`）、好友 `20007/20008`（槽 `7`）、竞技场（槽 `5`）、魔王讨伐战（槽 `58`）、深渊首领（槽 `61`）、荣耀排位战（槽 `37`）与巅峰对决（槽 `50`）。
 - [PT7 / HK1 爬塔挂机时间恒为 0 与日常任务勇士之塔通过 10 关不完成](peak-tower-hook-and-daily-stat-20261227.md) `hook-service.mjs` 首次持久化 `hook_state`、结算 `cache_list` 不重置 `last_gather_time` 并按 10 层档向下匹配 `HookTable.Stage`（`65→1000060`），`gateway.mjs` 登录模块 `89` 合并 `hookService` 与 `homelandHook`；`peak-tower-service.mjs`/`peak-tower-battle.mjs` 胜利写入 `CountStatistics` 槽 `9`（`expand_id=1/2`）推单 binary ETF `2000` 并登录幂等回填。
 - [RE2 公会橘包发送缺 5180 推送致重复点击报参数错误与 expire 单位误算](guild-red-envelope-send-push-20261227.md) `guild-activity-service.mjs` 的 `83102` 补发 `5180`（`pb_guild_red_envelope_add_sync`）公会广播、`83101` 补发 `5181`/`5185`、`83104` 将 `RedEnvelop.expire` 按天（`×86400`）换算；单元测试与真实 TCP 握手测试补齐 `5180` 推送与 `expire=1` 断言。

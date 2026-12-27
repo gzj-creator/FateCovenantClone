@@ -1,3 +1,4 @@
+import { finishGuildTask } from './guild-active.mjs';
 import { GameError } from './hero-progression.mjs';
 import { expeditionLogin } from './guild-expedition-schedule.mjs';
 import { exploreAction, exploreState, prePerson, guildMapData, buildClaims } from './guild-explore-map.mjs';
@@ -457,6 +458,7 @@ export function createGuildActivityService({
             count: activeCount
           })
         }];
+        pushes.push(...finishGuildTask(db, codec, actor, nowSec, 4));
         return { data: Buffer.alloc(0), pushes, value: { guildId, id: envelopeId, tid, totalGold, totalNum } };
       }
       case 83101: {
@@ -525,6 +527,7 @@ export function createGuildActivityService({
             data: pack('pb_guild_red_envelope_fetch_sync', { id: envelopeId, role_id: String(actor) })
           });
         }
+        pushes.push(...finishGuildTask(db, codec, actor, nowSec, 4));
         return { data: pack('pb_guild_red_envelope_fetch_rsp', rsp), pushes, value: { guildId, id: envelopeId, tid: Number(row.tid), gold, finished: Boolean(finished) } };
       }
       case 83103: {
@@ -665,7 +668,11 @@ export function createGuildActivityService({
 
   function explore(model, db, command, input) {
     if ([89302, 89303, 89304, 89311, 89317, 89319, 89320, 89321, 89322].includes(command)) {
-      return exploreAction(model, db, codec, command, input, clockMilliseconds(), resourceTables, today());
+      const result = exploreAction(model, db, codec, command, input, clockMilliseconds(), resourceTables, today());
+      if (command === 89302 || command === 89319) {
+        result.pushes.push(...finishGuildTask(db, codec, model.state.roleId, nowSeconds(), 6));
+      }
+      return result;
     }
     const guildId = guildIdFor(model, db);
     const actor = Number(actorOf(model));
@@ -731,7 +738,8 @@ export function createGuildActivityService({
         const obj = numeric(input?.support_obj_id ?? 0, 'guess target', { min: 0 });
         const area = numeric(input?.area_idx ?? 0, 'guess area', { min: 0, max: 255 });
         setState(db, guildId, actor, 'war', 'guess', { tid, support_obj_id: String(obj), area_idx: area, time: nowSeconds() });
-        return { data: pack('pb_guild_war_guess', { tid, select_list: [{ key: String(obj), value: String(area) }] }), value: { guildId, tid, obj } };
+        const pushes = finishGuildTask(db, codec, actor, nowSeconds(), 11);
+        return { pushes, data: pack('pb_guild_war_guess', { tid, select_list: [{ key: String(obj), value: String(area) }] }), value: { guildId, tid, obj } };
       }
       case 90005: {
         const loc = numeric(Array.isArray(input) ? input[0] : input, 'gather location', { min: 0 });
@@ -811,7 +819,8 @@ export function createGuildActivityService({
         state.day = today();
         setState(db, guildId, actor, 'racing', 'role', state);
         recordEvent(db, guildId, actor, 'racing', 'attend', { role_id: actor });
-        return { data: pack('pb_guild_racing_attend_back', { role_info: roleInfo(), res: emptyRes() }), value: { guildId, attend_time: state.attend_time } };
+        const pushes = finishGuildTask(db, codec, actor, nowSeconds(), 3);
+        return { pushes, data: pack('pb_guild_racing_attend_back', { role_info: roleInfo(), res: emptyRes() }), value: { guildId, attend_time: state.attend_time } };
       }
       case 91202: {
         state.support_times = Number(state.support_times ?? 0) + 1;

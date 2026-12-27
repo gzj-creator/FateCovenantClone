@@ -1,3 +1,6 @@
+import { finishGuildTask } from './guild-active.mjs';
+import { rawBinary } from '../protocol/game-codec.mjs';
+import { readHeroLeaseTables } from '../config/hero-lease-tables.mjs';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { GameError } from './hero-progression.mjs';
@@ -89,6 +92,35 @@ export function createHookService({
   const resourceTables = () => gameTables ?? readGameTables();
   const nowSec = () => Math.floor(Number(now()) / 1000);
   const isoNow = () => new Date(Number(now())).toISOString();
+
+  const campSlots = new Map(readHeroLeaseTables().hooks.map(row => [row.tid, row.index]));
+
+  function campPlacements(state) {
+    const modules = new Map(state.modules.value);
+    const slot = modules.get(143)?.value?.[0];
+    const guild = modules.get(24);
+    if (!slot || !guild || !Number(codec.unpack('pb_res_guild_login', rawBinary(guild)).guildId)) return new Map();
+    const lease = codec.unpack('pb_role_lease_hero', rawBinary(slot));
+    return new Map((lease.place_heroes ?? []).map(place => [place.index, place]));
+  }
+
+  // HookGuildCampData uses a full-period yield and clears the cache on harvest.
+  function campEntry(entry, hookType, place, currentSec) {
+    const stageId = hookType * 100000 + place.hero.quality * 1000 + Number(place.hero.star ?? 0);
+    const stage = tables.stages.get(stageId);
+    if (!stage || stage.belong_hook_type !== hookType) fail(CODE_STATE, 'Camp production stage unavailable');
+    const start = Number(place.place_stamp);
+    if (!Number.isSafeInteger(start) || start <= 0) fail(CODE_STATE, 'Invalid camp placement time');
+    const since = entry._missing ? start : Math.max(start, entry.lastGatherTime);
+    const period = tables.types.get(hookType).max_fixed_period;
+    const elapsed = Math.max(0, Math.min(period, currentSec - since));
+    const integerAwards = stage.fixed_award.map(([tid, count]) => [tid, Math.floor(count * elapsed / period)])
+      .filter(([, count]) => count > 0);
+    return {
+      entry: { ...entry, lastGatherTime: since, lastReapTime: since, randReapTime: since, cache: [] },
+      integerAwards, remainderCache: []
+    };
+  }
 
   function stageForType(hookType, roleId) {
     if (hookType === 10) {
@@ -268,13 +300,19 @@ export function createHookService({
     const currentSec = nowSec();
     return store.inspect(db => {
       db.exec(SCHEMA);
-      const roleId = store.read().state.roleId;
+      const { state } = store.read();
+      const roleId = state.roleId;
+      const placements = campPlacements(state);
       const awardsMap = new Map();
       const hooks = [];
       for (const hookType of typeList) {
         if (!tables.types.has(hookType)) fail(CODE_INVALID, `Unknown hook type ${hookType}`);
+        const place = placements.get(campSlots.get(hookType));
+        if (campSlots.has(hookType) && !place) continue;
         const entry = readRow(db, roleId, hookType, currentSec);
-        const reaped = reapEntry(hookType, roleId, entry, currentSec);
+        const reaped = place
+          ? campEntry(entry, hookType, place, currentSec)
+          : reapEntry(hookType, roleId, entry, currentSec);
         if (reaped.changed && roleId > 0) writeRow(db, roleId, reaped.entry);
         for (const [tid, num] of reaped.integerAwards) {
           awardsMap.set(tid, (awardsMap.get(tid) ?? 0) + num);
@@ -301,12 +339,19 @@ export function createHookService({
     return store.transaction((model, db) => {
       db.exec(SCHEMA);
       const roleId = model.state.roleId;
+      const placements = campPlacements(model.state);
+      let harvestedCamp = false;
       const awards = [];
       const hooks = [];
       for (const hookType of typeList) {
         if (!tables.types.has(hookType)) fail(CODE_INVALID, `Unknown hook type ${hookType}`);
+        const place = placements.get(campSlots.get(hookType));
+        if (campSlots.has(hookType) && !place) continue;
         const entry = readRow(db, roleId, hookType, currentSec);
-        const { integerAwards, remainderCache } = reapEntry(hookType, roleId, entry, currentSec);
+        const { integerAwards, remainderCache } = place
+          ? campEntry(entry, hookType, place, currentSec)
+          : reapEntry(hookType, roleId, entry, currentSec);
+        if (place) harvestedCamp = true;
         awards.push(...integerAwards);
         const updated = {
           ...entry,
@@ -335,7 +380,8 @@ export function createHookService({
         hooks
       };
       log({ event: 'hook_gathered', types: typeList, changes: changes.length });
-      return { value, data: codec.pack('pb_hook_gather_rsp', value) };
+      const pushes = harvestedCamp ? finishGuildTask(db, codec, roleId, currentSec, 7) : [];
+      return { pushes, value, data: codec.pack('pb_hook_gather_rsp', value) };
     });
   }
 
@@ -429,7 +475,17 @@ export function createHookService({
         ? db.prepare('SELECT * FROM hook_state WHERE role_id=?').all(roleId)
         : [];
       const byType = new Map();
+      const placements = roleId > 0 ? campPlacements(store.read().state) : new Map();
+      for (const [type, index] of campSlots) {
+        const place = placements.get(index);
+        if (place && tables.types.has(type)) {
+          const entry = readRow(db, roleId, type, currentSec);
+          const since = Math.max(Number(place.place_stamp), entry._missing ? 0 : entry.lastGatherTime);
+          byType.set(type, { ...entry, lastGatherTime: since, lastReapTime: since, cache: [] });
+        }
+      }
       for (const row of rows) {
+        if (campSlots.has(Number(row.hook_type))) continue;
         const entry = readRow(db, roleId, Number(row.hook_type), currentSec);
         const reaped = reapEntry(entry.hookType, roleId, entry, currentSec);
         if (reaped.changed && roleId > 0) writeRow(db, roleId, reaped.entry);

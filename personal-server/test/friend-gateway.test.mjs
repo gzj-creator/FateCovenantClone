@@ -64,7 +64,11 @@ test('FriendCmd 20001-20013 are dispatched over the temporary handshake with rea
   ]));
   const request = async (type, seq, data) => {
     send(codec.pack('pb_c2s', { type, seq, data }));
-    return codec.unpack('pb_s2c', await next());
+    for (;;) {
+      const frame = codec.unpack('pb_s2c', await next());
+      if (frame.seq === seq) return frame;
+      assert.equal(frame.type, 2000);
+    }
   };
   const etfRequest = async (type, seq, value) => request(type, seq, await encodeEtf(value));
   // An empty protobuf message is omitted from pb_s2c; treat it as zero bytes.

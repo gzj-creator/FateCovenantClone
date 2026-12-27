@@ -1,3 +1,4 @@
+import { createHookService } from '../game/hook-service.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -374,3 +375,28 @@ test('real gateway routes 87201-87205 and targets owner updates with push 6601',
   assert.deepEqual(codec.unpack('pb_role_lease_hero', Buffer.from(retired.data, 'base64')).place_heroes, []);
 });
 
+
+test('camp harvest uses placement time, quality and star and only advances task 7 once', t => {
+  const env = setup(t);
+  setGuild(env.store, [env.ownerId, env.borrowerId]);
+  env.call(env.ownerId, () => {
+    const lease = env.make();
+    lease.ensureLoginState();
+    const [hero_tid] = ownerHeroTids(env);
+    env.store.transaction(model => {
+      Object.assign(model.heroInfo.hero_list.find(hero => Number(hero.tid) === hero_tid), { quality: 40, star: 1 });
+    });
+    lease.execute(87201, { lease_tid: 1, hero_list: [{ hero_tid, index: 1 }] });
+    const hook = createHookService({ store: env.store, codec, now: () => FIXED_NOW + 86400000 });
+    const request = codec.pack('pb_hook_gather_or_preview_req', { type_list: [17, 18, 19] });
+    assert.equal(hook.execute(78202, request).value.award.length, 2);
+    const result = hook.execute(78201, request);
+    const changes = result.value.res_changes.changes;
+    assert.equal(changes.find(c => c.tid == 901900).diff_num, '17');
+    assert.equal(changes.find(c => c.tid == 201500).diff_num, '7280');
+    assert.equal(codec.unpack('pb_guild_active_finish', result.pushes[0].data).tid, 7);
+    const retry = hook.execute(78201, request);
+    assert.equal(retry.pushes.length, 0);
+    assert.equal(retry.value.res_changes.changes.length, 0);
+  });
+});

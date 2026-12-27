@@ -1,3 +1,4 @@
+import { guildActive } from './guild-active.mjs';
 import fs from 'node:fs';
 import { channel } from 'node:diagnostics_channel';
 import path from 'node:path';
@@ -1500,6 +1501,8 @@ export function createLocalGame({
     if (Number(guildLogin.guildId) && guildLogin.func_data?.length) {
       const functions = await decodeEtf(Buffer.from(guildLogin.func_data, 'base64'));
       if (Array.isArray(functions.value) && functions.value.length >= 4) {
+        const active = store.inspect(db => guildActive(db, codec, store.state().roleId, secondsClock()));
+        functions.value[1].value = [binary(pack('pb_role_guild_active', active))];
         functions.value[0] = binary(guildModules.get(GUILD_RED_ENVELOPE_LOGIN_MODULE_ID));
         functions.value[3] = binary(guildModules.get(GUILD_EXPLORE_LOGIN_MODULE_ID));
         if (functions.value.length >= 8) functions.value[7] = binary(guildModules.get(GUILD_RACING_LOGIN_MODULE_ID));
@@ -2282,6 +2285,7 @@ export function createLocalGame({
           }
           const result = hookService.execute(type, request.data);
           send(seq, result.data ?? Buffer.alloc(0));
+          publishResultPushes(result.pushes, { kind: 'role', roleId: connectionRoleId });
           log({ event: 'hook_command_committed', type, seq });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;
@@ -4560,6 +4564,7 @@ export function createLocalGame({
         try {
           const result = await guildCoop.execute(type, request.data ?? Buffer.alloc(0));
           if (result.data?.length) send(seq, result.data); else send(seq);
+          publishResultPushes(result.pushes, { kind: 'role', roleId: connectionRoleId });
           log({ event: 'guild_coop_command', type, seq, value: result.value });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;

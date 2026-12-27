@@ -69,7 +69,10 @@ test('90000114 returns the private pre-map, persists pickup and transitions to 9
   assert.equal(pre().monster_list.length, 5);
   assert.ok(pre().monster_list.every(row => Number(row.snapshot_key.role_id) < 0));
   assert.equal(pre().box_list.length, 8);
-  assert.ok(codec.unpack('pb_res_to_client', service.execute(89319, 20018).data).changes.length);
+  const box = service.execute(89319, 20018);
+  assert.ok(codec.unpack('pb_res_to_client', box.data).changes.length);
+  const task = box.pushes.find(push => push.type === 6101);
+  assert.equal(codec.unpack('pb_guild_active_finish', task.data).tid, 6);
   assert.throws(() => service.execute(89319, 20018), /collected/);
   assert.equal(pre().box_list.length, 7);
   const battle = (fight_tid, node) => exploreFight(store, codec, { fight_tid, stm_type: 1 }, node, fixedNow, readGameTables());

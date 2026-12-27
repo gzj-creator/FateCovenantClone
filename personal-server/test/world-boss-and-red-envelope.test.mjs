@@ -213,6 +213,8 @@ test('Temporary TCP handshake verifies 83104/83102/83101 red envelope and 201/20
   const addSync = codec.unpack('pb_guild_red_envelope_add_sync', Buffer.from(addPushFrame.data, 'base64'));
   assert.equal(Number(addSync.envelope.tid), 1);
   assert.equal(Number(addSync.count), 1);
+  const completed = await s1.waitPush(6101);
+  assert.equal(codec.unpack('pb_guild_active_finish', Buffer.from(completed.data, 'base64')).tid, 4);
 
   // 201 world boss fight_tid=9300027 + 207 settlement
   const wbStart = await s1.rpc(201, codec.pack('pb_fight_request', { fight_tid: 9300027, stm_type: 0 }));
@@ -241,6 +243,10 @@ test('Temporary TCP handshake verifies 83104/83102/83101 red envelope and 201/20
 
   // Relogin verifies persistence of both module 24037 (active envelope) and module 164 (atk_count=1)
   const s2 = await openSession();
+  const guild = codec.unpack('pb_res_guild_login', s2.modules.get(24).value);
+  const functions = await decodeEtf(Buffer.from(guild.func_data, 'base64'));
+  const active = codec.unpack('pb_role_guild_active', functions.value[1].value[0].value);
+  assert.ok(active.active_finish.some(item => item.tid === 4 && item.finish_times === 1));
   const reloginRE = codec.unpack('pb_client_red_envelope_login', Buffer.from(s2.modules.get(GUILD_RED_ENVELOPE_LOGIN_MODULE_ID).value));
   assert.equal(reloginRE.active_red_envelopes.length, 1);
   assert.equal(Number(reloginRE.active_red_envelopes[0].tid), 1);

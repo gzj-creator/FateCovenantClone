@@ -1,3 +1,4 @@
+import { activeDetails, claimGuildActive, finishGuildTask, guildActive } from './guild-active.mjs';
 import { GameError } from './hero-progression.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
@@ -20,9 +21,7 @@ import { encodeGuildFuncData } from './guild-roster-service.mjs';
 // KICK_INDEX/RECRUIT_INDEX count slots, rename uses rename_cost_item/
 // normal_rename_times, salaries read pay_and_box (+TID_GUILD_PAY_BOX_CONSTANT),
 // logs come from pb_guild_log_data and the guild level award list comes from
-// GuildTable. The numeric GuildTable rows themselves are not extractable in this
-// workspace, so the limits below are local policies and every command that needs
-// a GuildTable/GuildActiveTable reward row fails closed.
+// GuildTable. Unresolved guild level rewards remain gated.
 export const GUILD_SOCIETY_MODULE_ID = 24;
 
 export const GUILD_SOCIETY_COMMANDS = Object.freeze({
@@ -792,15 +791,14 @@ export function createGuildSocietyService({
     return { data: Buffer.alloc(0), value: { guildId, read_notice_notice_stamp: sundry.read_notice_notice_stamp } };
   }
 
-  function activePoint(model) {
+  function activePoint(model, db) {
     const scope = requireGuildScope(model);
-    const day = today();
-    const info = sub(scope.login, 'guild_active', 'pb_role_guild_active', { active: 0, week_active: 0, active_sum: '0', special_active: 0 });
-    const current = Number(info.active_refresh_day ?? 0) === day ? Number(info.active ?? 0) : 0;
+    const info = guildActive(db, codec, scope.actor, nowSeconds());
+    const current = info.active ?? 0;
     const value = {
       today_active: current,
-      active_refresh_day: day,
-      details: (info.active_finish ?? []).map(entry => ({ tid: Number(entry.tid), times: Number(entry.finish_times ?? 0), score: 0 })),
+      active_refresh_day: info.active_refresh_day,
+      details: activeDetails(info),
       refresh_stamp: String(nowSeconds())
     };
     return { data: codec.pack('pb_guild_active_info', value), value: { guildId: scope.guildId, today_active: current } };
@@ -823,9 +821,6 @@ export function createGuildSocietyService({
     [171, 'GuildDataTable block_id mapping is not extracted'],
     [21017, 'guild_box_receive payload schema is not recovered'],
     [21020, 'GuildTable level award rows are not extracted'],
-    [21027, 'GuildActiveTable special task rows are not extracted'],
-    [85501, 'GuildActiveTable daily award rows are not extracted'],
-    [85503, 'GuildActiveTable finish award rows are not extracted']
   ]);
 
   const SUPPORTED = new Set(Object.values(GUILD_SOCIETY_COMMANDS));
@@ -857,8 +852,10 @@ export function createGuildSocietyService({
           case 21022: return setSocialStamp(model);
           case 21023: {
             const scope = requireGuildScope(model);
+            requireMember(scope);
+            const pushes = finishGuildTask(db, codec, model.state.roleId, nowSeconds(), 1);
             log({ event: 'guild_scene_enter', guildId: scope.guildId, roleId: scope.actor });
-            return { data: Buffer.alloc(0), value: { guildId: scope.guildId } };
+            return { data: Buffer.alloc(0), pushes, value: { guildId: scope.guildId } };
           }
           case 21024: return sendNoticeMail(model, db, input);
           case 21025: return setReadTransfer(model);
@@ -867,7 +864,14 @@ export function createGuildSocietyService({
           case 21029: return payRecord(model);
           case 21030: return payAward(model, db);
           case 21031: return noticeChangeRead(model);
-          case 85502: return activePoint(model);
+          case 21027:
+          case 85501:
+          case 85503: {
+            const scope = requireGuildScope(model);
+            requireMember(scope);
+            return claimGuildActive({ db, model, codec, tables, seconds: nowSeconds(), command, input, guildId: scope.guildId });
+          }
+          case 85502: return activePoint(model, db);
           case 85504: return autoDissolveRead(model, 'dissolve_read');
           case 85505: return autoDissolveRead(model, 'pre_dissolve_read');
           default: fail(CODE_UNAVAILABLE, 'Guild society command is not implemented');

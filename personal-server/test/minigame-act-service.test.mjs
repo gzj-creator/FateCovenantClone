@@ -849,7 +849,7 @@ test('baking order submit matches cakes and advances the order', async t => {
   const world = setup(t);
   setMiniState(world.store, 'baking:' + ACTS.baking, {
     lv: 1, stamina: 50, stamina_time: NOW, score: 0, daily_score: 0, day: 0,
-    order_tid: 10001, order_time: NOW, order_end: 0, finish_times: 0, continuous: 0, give_up_list: [],
+    order_tid: 10001, order_time: NOW - 60, order_end: 0, finish_times: 0, continuous: 0, give_up_list: [],
     grid: [{ x: 3, y: 3, type: 1, cake_type: 3, lv: 4, clicks: 0 }], received_lv: [], batch_model: 0
   });
   const request = await world.service.decode(111012, codec.pack('pb_baking_submit_order_req', { act_id: String(ACTS.baking), pos: [{ x: 3, y: 3 }] }));
@@ -857,7 +857,10 @@ test('baking order submit matches cakes and advances the order', async t => {
   const data = codec.unpack('pb_baking_submit_order_rsp', result.data).act_data;
   assert.equal(Number(data.res.score), 80);
   assert.equal(data.grids.length, 0);
-  assert.notEqual(Number(data.order.cur_order_tid), 10001);
+  // Weighted draws may select the same template again.
+  assert.equal(Number(data.order.order_gen_time), NOW);
+  assert.equal(Number(data.order.finish_order_times), 1);
+  assert.ok(Number(data.order.cur_order_tid) > 0);
 });
 
 test('baking give up order records the order and spends the abandon item', async t => {
@@ -879,12 +882,13 @@ test('baking timed order refresh replaces a timed order', async t => {
   const world = setup(t);
   setMiniState(world.store, 'baking:' + ACTS.baking, {
     lv: 2, stamina: 50, stamina_time: NOW, score: 0, daily_score: 0, day: 0,
-    order_tid: 20003, order_time: NOW, order_end: NOW + 900, finish_times: 0, continuous: 0, give_up_list: [],
+    order_tid: 20003, order_time: NOW - 60, order_end: NOW + 900, finish_times: 0, continuous: 0, give_up_list: [],
     grid: [], received_lv: [], batch_model: 0
   });
   const result = world.service.execute(111013, { act_id: ACTS.baking });
   const data = codec.unpack('pb_baking_refresh_time_limit_order_rsp', result.data).act_data;
-  assert.notEqual(Number(data.order.cur_order_tid), 20003);
+  assert.equal(Number(data.order.order_gen_time), NOW);
+  assert.ok(Number(data.order.cur_order_tid) > 0);
   assert.ok(Number(data.order.order_end_time) > Number(data.order.order_gen_time));
 });
 
@@ -1200,7 +1204,7 @@ test('BK1: baking version 2 (1101002) uses area_library=1 for 111005, supports 1
   });
   setMiniState(world.store, 'baking:1101002', {
     lv: 1, stamina: 50, stamina_time: NOW, score: 0, daily_score: 0, day: 0,
-    order_tid: 10001, order_time: NOW, order_end: 0, finish_times: 0, continuous: 0, give_up_list: [],
+    order_tid: 10001, order_time: NOW - 60, order_end: 0, finish_times: 0, continuous: 0, give_up_list: [],
     grid: [], received_lv: [], batch_model: 0
   });
   const refreshRsp = codec.unpack('pb_baking_get_new_act_data_rsp', world.service.execute(111010, { act_id: 1101002 }).data);
@@ -1215,7 +1219,8 @@ test('BK1: baking version 2 (1101002) uses area_library=1 for 111005, supports 1
   assert.equal(Number(finishCheatRsp.act_data.res.score), 88);
   assert.equal(Number(finishCheatRsp.act_data.lv), 2);
   assert.equal(resource(world.store, 834502), 88n);
-  assert.notEqual(Number(finishCheatRsp.act_data.order.cur_order_tid), 10001);
+  assert.equal(Number(finishCheatRsp.act_data.order.order_gen_time), NOW);
+  assert.equal(Number(finishCheatRsp.act_data.order.finish_order_times), 1);
 
   // 7. 111003 supports diagonal/non-adjacent drag merge and omitted proto3 zero coords
   setMiniState(world.store, 'baking:1101002', {

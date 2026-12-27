@@ -1,3 +1,4 @@
+import { finishGuildTask, progressSpecialTask } from '../game/guild-active.mjs';
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGameCodec, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
@@ -257,7 +258,7 @@ test('unrecovered commands fail closed with business code 5 and leave state unto
   const harness = setup(t);
   const guildId = harness.service.execute(C.create, { name: 'Home' }).value.guildId;
   const before = readLogin(harness.store);
-  for (const type of [C.guildData, C.receiveActBox, C.levelAward, C.specialTaskAward, C.activeAward, C.activeFinishAward]) {
+  for (const type of [C.guildData, C.receiveActBox, C.levelAward]) {
     assert.throws(() => harness.service.execute(type, {}), error => error.code === 5, 'type ' + type);
     assert.ok(harness.service.gap(type), 'gap metadata for ' + type);
   }
@@ -289,4 +290,52 @@ test('PB encoding failure rolls back a guild rename', t => {
   assert.throws(() => harness.service.execute(C.renameNormal, { name: 'Rolled Back' }), /guild encode failure/);
   assert.equal(readLogin(harness.store).guild.name, 'Home');
   assert.equal(directoryRow(harness.store, guildId).name, 'Home');
+});
+
+test('guild task progress survives reopen, rejects partial batches and resets at 05:00', t => {
+  const h = setup(t);
+  h.service.execute(C.create, { name: 'Home' });
+  const enter = () => h.service.execute(21023);
+  const claim = (...tid_list) => h.service.execute(85503, { tid_list });
+  const frame = enter().pushes[0];
+  assert.equal(frame.type, 6101);
+  assert.equal(frame.target.kind, 'role');
+  assert.deepEqual(codec.unpack('pb_guild_active_finish', frame.data), { tid: 1, finish_times: 1 });
+  assert.equal(enter().pushes.length, 0);
+  h.reopen();
+  assert.throws(() => claim(1, 4));
+  assert.throws(() => claim(1, 1));
+  const award = codec.unpack('pb_guild_active_award_rsp', claim(1).data);
+  assert.equal(award.active, 10);
+  assert.equal(award.week_active, 10);
+  assert.equal(award.res_change.changes.find(c => c.tid == 501600).diff_num, '10');
+  assert.throws(() => claim(1));
+  assert.throws(() => h.service.execute(85501, { tid_list: [201] }));
+  h.setNow(fixedNow + 86400000);
+  assert.throws(() => claim(1));
+  enter();
+  assert.equal(codec.unpack('pb_guild_active_award_rsp', claim(1).data).week_active, 20);
+});
+
+test('weekly and special guild awards require earned points and reject duplicate claims', t => {
+  const h = setup(t);
+  h.service.execute(C.create, { name: 'Home' });
+  const weekly = () => h.service.execute(85501, { tid_list: [201] });
+  const special = () => h.service.execute(21027, 4);
+  assert.throws(special);
+  h.store.transaction((model, db) => {
+    for (const tid of [1, 4, 7]) finishGuildTask(db, codec, model.state.roleId, fixedNow / 1000, tid);
+    progressSpecialTask(db, codec, model.state.roleId, fixedNow / 1000, 3, 10);
+  });
+  assert.equal(codec.unpack('pb_guild_active_special_rsp', special().data).special_active, 5);
+  assert.throws(special);
+  assert.throws(weekly);
+  h.service.execute(85503, { tid_list: [1, 4, 7] });
+  const res = codec.unpack('pb_guild_active_award_rsp', weekly().data);
+  assert.equal(res.week_active, 30);
+  assert.equal(res.res_change.changes[0].tid, '3002');
+  assert.throws(weekly);
+  h.setNow(fixedNow + 7 * 86400000);
+  assert.throws(weekly);
+  assert.throws(special);
 });

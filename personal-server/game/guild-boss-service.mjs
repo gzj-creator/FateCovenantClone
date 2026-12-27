@@ -1,3 +1,4 @@
+import { finishGuildTask, progressSpecialTask } from './guild-active.mjs';
 import { GameError } from './hero-progression.mjs';
 import { setBit } from './bit-block.mjs';
 import {
@@ -274,7 +275,8 @@ export function createGuildBossService({ store, codec, tables, heroTables, attri
       }
       writeDoc(db, SCOPE, context.guildId, context.roleId, 'state', person, at);
       const data = codec.pack('pb_res_join_guild_boss', { person: personView(person, doc, context), res: resOf(cost) });
-      return { data, value: { joinTime: person.joinTime } };
+      const pushes = finishGuildTask(db, codec, context.roleId, at, 2);
+      return { data, pushes, value: { joinTime: person.joinTime } };
     });
   }
 
@@ -313,7 +315,10 @@ export function createGuildBossService({ store, codec, tables, heroTables, attri
         use_skill_msg_push: { skill_id: skillId, use_guild_name: '', use_role_name: '', target_guild_name: '', target_role_name: '', use_guild_id: context.guildId, use_role_id: context.roleId },
         use_skill_push: { skill_id: skillId, src_role_id: context.roleId }
       });
-      return { data, value: { damage: applied.toString(), stage: doc.bossTid, boxes, awards: ready.length } };
+      // GuildBossTable.Skill lists an item cost for these skills only.
+      const pushes = [1, 2, 4, 5, 6].includes(skillId)
+        ? progressSpecialTask(db, codec, context.roleId, at, 3, 1) : [];
+      return { data, pushes, value: { damage: applied.toString(), stage: doc.bossTid, boxes, awards: ready.length } };
     });
   }
 

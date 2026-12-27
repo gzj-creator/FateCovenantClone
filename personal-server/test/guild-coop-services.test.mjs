@@ -259,10 +259,16 @@ test('temporary TCP gateway routes cooperation commands and decodes client respo
 
   const empty = await encodeEtf([]);
   assert.equal((await request(91309, 2, empty)).err, undefined);
+  const task = codec.unpack('pb_s2c', await next());
+  assert.equal(task.type, 6101);
+  assert.equal(codec.unpack('pb_guild_active_finish', Buffer.from(task.data, 'base64')).tid, 2);
   const entered = await request(91301, 3, empty);
   assert.equal(codec.unpack('pb_guild_boss_guild', Buffer.from(entered.data, 'base64')).guild_id, '900001');
   const hit = await request(91303, 4, codec.pack('pb_guild_boss_use_skill_req', { skill_id: 1 }));
   assert.ok(BigInt(codec.unpack('pb_guild_boss_use_skill_back', Buffer.from(hit.data, 'base64')).damage) > 0n);
+  const special = codec.unpack('pb_s2c', await next());
+  assert.equal(special.type, 9182);
+  assert.equal(codec.unpack('pb_guild_active_finish', Buffer.from(special.data, 'base64')).tid, 3);
   const joint = await request(91612, 5, empty);
   assert.equal(codec.unpack('pb_guild_joint_enter_map_back', Buffer.from(joint.data, 'base64')).map.monster_list.length, 3);
   game.store.transaction(model => {
