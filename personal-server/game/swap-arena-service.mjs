@@ -480,13 +480,13 @@ export function createSwapArenaService({
       const row = tables.cost.get(next);
       if (!row) fail(CODE_LIMIT, 'Swap arena fight purchase limit is reached');
       const price = integer(row.bft_cost_num, 1, Number.MAX_SAFE_INTEGER, 'Swap arena fight price is invalid');
-      consumeResources(model, [[currencyTid, price]], CODE_INSUFFICIENT);
+      const spent = consumeResources(model, [[currencyTid, price]], CODE_INSUFFICIENT, { codec });
       state.buyFightTimes = next;
       writeState(db, state, nowMs);
       log({ event: 'swap_arena_fight_bought', price, currencyTid, buyFightTimes: next });
       return {
         value: { currencyTid, price, buyFightTimes: next },
-        data: resPacket([{ tid: String(currencyTid), new_num: '0', diff_num: String(-price) }])
+        data: resPacket(spent.changes)
       };
     });
   }

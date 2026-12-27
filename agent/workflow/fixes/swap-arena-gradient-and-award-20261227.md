@@ -32,6 +32,7 @@
 - `personal-server/game/swap-arena-service.mjs`：
   - 新增 `swapArenaTierStep(tables, selfRank)`，按 `SwapArenaTable.Match` 13 档分段结合 `FirstRankAward` 里程碑间距与 `Robot` 战力曲线校准为一致的 ~24%–35% 最大跨度（`4000+`: `300`/格最高跨 1200 名、`3000-3999`: `250`、`2000-2999`: `180`、`1500-1999`: `120`、`1000-1499`: `90`、`500-999`: `55`、`201-499`: `28`、`101-200`: `12`、`51-100`: `6`、`22-50`: `3`、`11-21`: `1`、`1-10`: `1`），从 5000 打进前 20/前 10 约 15–16 场。
   - 新增方案 A 目标合法性校验 `assertChallengeAllowed` / `validateTarget`（对齐原表 `Base.fight_top_rank = 20` 与 `top_num = 10`）：禁止挑战自身、排名 `> 20` 禁止挑战前 10 名、非前 10 名对手须在当前 `match_list` 内；进入前 20 名后允许挑战前 10。
+  - 修复 `4033 buyFightTimes`（SA3）：此前丢弃 `consumeResources` 返回值并硬编码 `new_num: '0'`，导致购买挑战次数时数据库仅扣 30 星钻（`65933→65903`），客户端本地星钻却被覆盖显示为 `0`；现改为透传 `consumeResources(...).changes` 携带真实剩余 `new_num`（全库审计其他服务无同类硬编码 `new_num: '0'` 缺陷）。
   - `4032 refreshMatch` 开启区间内随机扰动，同时保证最高可挑战槽位保持在分段前部。
   - `emptyState` 将初始 `historyRank` 改为 `initRank + 1`（`5001`），`readState` 对存量 `win_times === 0 && rank >= initRank && history_rank === initRank` 的未胜角色归一化为 `initRank + 1`；`4038` 严格仅按 `state.historyRank > 0 && state.historyRank <= targetRank` 放行，首次胜利名次 `< 5000` 后立即解锁 `tid=1`。
 - `personal-server/game/swap-arena-battle.mjs`：`start()` 开战前调用 `swapArena.assertChallengeAllowed(enemyRank, nowMs)` 拦截非法目标。

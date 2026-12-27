@@ -7,6 +7,8 @@ import { createGameCodec } from '../protocol/game-codec.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
 import { createSeed } from './helpers/game-fixture.mjs';
 import { readSwapArenaTables } from '../config/arena-tables.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { grantResources } from '../game/resources.mjs';
 import { createSwapArenaService, swapArenaTierStep } from '../game/swap-arena-service.mjs';
 
 const codec = createGameCodec();
@@ -191,4 +193,19 @@ test('SwapArena Plan A enforces fight_top_rank=20 for Top 10 and match_list memb
   assert.equal(service.assertChallengeAllowed(1), 1);
   const wonTop = service.settleFight({ won: true, enemyRank: 10 }).value;
   assert.equal(wonTop.rank, 10);
+});
+
+test('SwapArena 4033 buyFightTimes returns actual remaining new_num from consumeResources instead of hardcoded 0', async (t) => {
+  const { store, service } = makeEnv(t);
+  let before = 0n;
+  store.transaction((model) => {
+    grantResources(model, [[101500, 10000]], readGameTables(), { codec });
+    before = BigInt(model.resources.get('101500')?.num ?? 0);
+  });
+  const res = await service.execute(4033);
+  const packet = codec.unpack('pb_res_to_client', res.data);
+  assert.equal(packet.changes.length, 1);
+  assert.equal(String(packet.changes[0].tid), '101500');
+  assert.equal(String(packet.changes[0].diff_num), '-30');
+  assert.equal(String(packet.changes[0].new_num), String(before - 30n), 'must report real remaining diamond balance, never hardcoded 0');
 });
