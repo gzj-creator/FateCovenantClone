@@ -167,10 +167,10 @@ test('artifact upgrades and lineup changes reach the panel and mission over temp
   const chip = game.store.transaction(model => model.resources.get(String(CHIP_LOW))?.num);
   assert.equal(Number(chip), 940);
 
-  // Keep the captain test wave alive long enough to accumulate momentum.
+  // Keep enemies alive through the round-end momentum check on the deployed server.
   const presets = game.store.read().lineups;
   const team = presets.pre_lineups.find(row => row.index === presets.cur_pre_index);
-  team.lineup.fighter_list = team.lineup.fighter_list.filter(row => ![2010201, 2020601].includes(Number(row.hero_id)));
+  team.lineup.fighter_list = team.lineup.fighter_list.filter(row => Number(row.hero_id) === 2010101);
   const saved = await request(209, 70, codec.pack('pb_edit_pre_lineup_req', {
     pre_lineup_list: [team], handle_types: ['0']
   }));
