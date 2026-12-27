@@ -18,8 +18,7 @@ import { createGameFixture } from './helpers/game-fixture.mjs';
 const codec = createGameCodec();
 const HERO_ROLE = 2010101;
 const LINEUP = [
-  { hero_id: '2010101', loc: 6 },
-  { hero_id: '2010201', loc: 4 }
+  { hero_id: '2010101', loc: 6 }
 ];
 const SETTLEMENT = codec.pack('pb_fight_settlement_request', { fight_type: 1 });
 const SCHEMAS = {
@@ -55,8 +54,7 @@ function assertRepeatAction(report) {
   assert.equal(actions[0].proto, 107);
   const ownActions = actions.filter(action => action.proto === 101
     && Number(action.value.src_id) === Number(hero.id));
-  // At star 10 paired with Rebecca (2010201), Evan's 【左膀】 grants +600 opening energy,
-  // allowing an opening ordinary ultimate (type 2), which 双重攻击 repeats identically.
+  // Solo Evan gets a turn before a combination can clear the wave.
   assert.ok(ownActions[0].value.type === 1 || ownActions[0].value.type === 2,
     'the first action of this hero is its normal or ordinary ultimate');
   assert.equal(ownActions[1].value.type, ownActions[0].value.type, 'the repeat keeps the action type');

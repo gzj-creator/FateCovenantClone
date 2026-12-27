@@ -1,3 +1,5 @@
+import { randomInt } from 'node:crypto';
+
 // Static rows decoded from WishTreeTable.data.lua.bin shipped by client
 // 1.55.090365. The table only contains the small normal-tree catalogue used by
 // module 165; keep the field names identical to the client table.
@@ -37,11 +39,17 @@ const selectAwards = new Map([
   [2001, Object.freeze([2001, 2002, 2003, 2004])]
 ]);
 
+const selectedRewards = new Map([
+  [1001, [22002, 2]], [1002, [390002, 1]], [1003, [472002, 1]], [1004, [496002, 1]],
+  [2001, [22002, 4]], [2002, [390002, 2]], [2003, [472002, 2]], [2004, [496002, 2]]
+]);
+
 export const wishTreeTables = Object.freeze({
   WishTreeGlobal: global,
   WishTreeType: types,
   WishTreeAward: awards,
-  WishTreeSelectAward: selectAwards
+  WishTreeSelectAward: selectAwards,
+  selectedRewards
 });
 
 export function wishTreeTypeForGift(productId) {
@@ -55,5 +63,10 @@ export function wishTreeTypeForGift(productId) {
 export function wishTreeDefaultAwardTids(type) {
   const giftType = Number(type);
   if (!types.has(giftType)) return [];
-  return Array.from({ length: 9 }, (_, index) => giftType * 1000 + index + 1);
+  const ids = Array.from({ length: 9 }, (_, index) => giftType * 1000 + index + 1);
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  return ids;
 }

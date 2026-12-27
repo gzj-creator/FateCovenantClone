@@ -55,6 +55,40 @@ function setup(t, at = fixedAt, serverOpenedAt = 1792789200) {
 const infoOf = store => codec.unpack('pb_wish_tree_new', rawBinary(new Map(store.state().modules.value).get(WISH_TREE_MODULE)));
 const rowOf = (store, type) => infoOf(store).data_list.find(row => Number(row.type) === type);
 
+test('third draw guarantees an extra reward and jackpot settles only unclaimed cells across reopen', t => {
+  const env = setup(t);
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const info = infoOf(env.store);
+    const row = info.data_list.find(entry => Number(entry.type) === 1);
+    Object.assign(row, {
+      normal_idx_list: [1002, 1003, 1005, 1001, 1004, 1006, 1007, 1008, 1009],
+      buy_day_list: ['20754', '20755', '20756', '20757'], can_wish_count: '4'
+    });
+    modules.set(165, serializedBinary(codec.pack('pb_wish_tree_new', info)));
+    model.state.modules.value = [...modules];
+  });
+  assert.throws(() => env.wishTree.select({ type: 1, award_tid: 2001, select_tid: 2002 }));
+  env.wishTree.select({ type: 1, award_tid: 1001, select_tid: 1002 });
+  assert.equal(env.wishTree.draw(1).value.award_tid, 1002);
+  assert.equal(env.wishTree.draw(1).value.award_tid, 1003);
+  const hit = env.wishTree.draw(1).value;
+  assert.equal(hit.award_tid, 1001);
+  assert.equal(hit.is_last_draw, true);
+  const amount = tid => hit.res.changes.filter(c => Number(c.tid) === tid).reduce((sum, c) => sum + Number(c.diff_num), 0);
+  assert.equal(amount(2002), 20);
+  assert.equal(amount(33002), 10);
+  assert.equal(amount(390002), 1);
+  assert.equal(amount(22002), 0);
+  assert.equal(amount(101500), 1942);
+  env.reopen();
+  env.wishTree.ensureLoginState();
+  assert.equal(rowOf(env.store, 1).can_wish_count, '1');
+  assert.equal(env.wishTree.draw(1).value.tree_data.normal_times, '4');
+  env.wishTree.ensureLoginState();
+  assert.throws(() => env.wishTree.draw(1), error => error.code === 310);
+});
+
 function insertOrders(env) {
   env.store.transaction((model, db) => {
     db.prepare('INSERT OR IGNORE INTO local_wallets(account_id,balance_cents) VALUES (?,?)').run('local-1', 10000);

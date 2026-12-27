@@ -2177,7 +2177,9 @@ export function createLocalGame({
     const send = (seq, data = Buffer.alloc(0), err) => {
       if (socket.destroyed) return;
       const payload = pack('pb_s2c', { seq, ...(data.length ? { data } : {}), ...(err ? { err } : {}) });
-      const frame = encodeGameFrame(payload);
+      // Multi-team replays can exceed the default 64 KiB framing limit.
+      const battleReport = timing.type === 201 || timing.type === 202 || timing.type === 207;
+      const frame = encodeGameFrame(payload, battleReport ? { maxPayloadBytes: 2 * 1024 * 1024 } : undefined);
       const diagnostics = {
         event: 's2c_frame_sent',
         seq,

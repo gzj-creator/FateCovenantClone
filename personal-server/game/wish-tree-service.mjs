@@ -64,11 +64,13 @@ function normalizeRow(row, type) {
   else set('normal_bin', normalBin);
   set('draw_sec', u64(row.draw_sec), { implicitZero: true });
   set('normal_times', u64(row.normal_times), { implicitZero: true });
-  const defaultIds = wishTreeDefaultAwardTids(type);
   const idx = Array.isArray(row.normal_idx_list)
     ? row.normal_idx_list.map(value => integer(value)).filter(value => value > 0)
     : [];
-  const normalIds = idx.length ? idx : defaultIds;
+  const valid = idx.length === 9 && new Set(idx).size === 9
+    && idx.every(tid => Math.floor(tid / AWARD_BIT_DELTA) === type && wishTreeTables.WishTreeAward.has(tid));
+  const legacyOrder = idx.every((tid, i) => tid === type * AWARD_BIT_DELTA + i + 1);
+  const normalIds = valid && !legacyOrder ? idx : wishTreeDefaultAwardTids(type);
   if (JSON.stringify(row.normal_idx_list) !== JSON.stringify(normalIds)) {
     row.normal_idx_list = normalIds;
     changed = true;
@@ -93,11 +95,14 @@ function normalizeRow(row, type) {
     changed = true;
   }
   set('can_wish_count', u64(row.can_wish_count), { implicitZero: true });
-  // normal_times is authoritative for the draw sequence, while normal_bin is
-  // authoritative for already-granted awards. Repair a partially imported row
-  // without moving it backwards.
+  // normal_times counts paid opportunities across pools. normal_bin only
+  // covers the current pool and is empty immediately after a sweep.
   const claimed = countBits(bitsOf(row.normal_bin));
   if (claimed > Number(row.normal_times)) set('normal_times', u64(claimed));
+  if (claimed === normalIds.length) {
+    resetPool(row);
+    changed = true;
+  }
   return changed;
 }
 
@@ -139,8 +144,25 @@ function orderDaysByType(db, codec, roleId, earliestAt, now) {
   return result;
 }
 
+function resetPool(row) {
+  row.normal_bin = '';
+  row.normal_idx_list = wishTreeDefaultAwardTids(row.type);
+}
+
+function cellRewards(row, award) {
+  const rewards = [[award.item, award.count]];
+  const selection = row.select_list.find(entry => Number(entry.award_tid) === award.tid);
+  const selected = Number(selection?.select_tid);
+  if (award.select_award.includes(selected)) {
+    rewards.push(wishTreeTables.selectedRewards.get(selected));
+  } else if (award.extra_item && award.extra_count) {
+    rewards.push([award.extra_item, award.extra_count]);
+  }
+  return rewards;
+}
+
 function availableDraws(row) {
-  const earned = Math.min(row.buy_day_list.length, new Set(row.normal_idx_list).size);
+  const earned = row.buy_day_list.length;
   return Math.max(0, earned - Number(row.normal_times));
 }
 
@@ -255,24 +277,25 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
       if (!row) throw new GameError(5, 'Wish-tree type is not configured');
       if (today < Number(row.accrue_day)) throw new GameError(311, 'Wish-tree draw has not opened');
       if (Number(row.can_wish_count) <= 0) throw new GameError(310, 'No wish-tree draw is available');
-      const list = row.normal_idx_list.map(value => integer(value)).filter(value => value > 0);
-      if (!list.length) throw new GameError(5, 'Wish-tree award list is empty');
       const bits = bitsOf(row.normal_bin);
-      let index = nonNegative(row.normal_times);
-      if (index >= list.length || hasBit(bits, list[index] % AWARD_BIT_DELTA)) {
-        index = list.findIndex(tid => !hasBit(bits, tid % AWARD_BIT_DELTA));
-        if (index < 0) throw new GameError(310, 'All wish-tree awards are claimed');
-      }
-      const awardTid = list[index];
-      const award = wishTreeTables.WishTreeAward.get(awardTid);
-      if (!award) throw new GameError(5, 'Wish-tree award is not configured');
-      const rewards = [[award.item, award.count]];
-      if (award.extra_item && award.extra_count) rewards.push([award.extra_item, award.extra_count]);
-      const granted = grantResources(model, rewards, tables, { codec });
-      row.normal_bin = setBit(bits, awardTid % AWARD_BIT_DELTA).toString('base64');
-      row.normal_times = String(Math.max(Number(row.normal_times), index + 1));
-      row.can_wish_count = String(Math.max(0, Number(row.can_wish_count) - 1));
-      row.today_wish_count = String(Number(row.today_wish_count) + 1);
+      const remaining = row.normal_idx_list
+        .filter(tid => !hasBit(bits, tid % AWARD_BIT_DELTA))
+        .map(tid => wishTreeTables.WishTreeAward.get(tid));
+      if (!remaining.length) throw new GameError(310, 'All wish-tree awards are claimed');
+      // WishTreeForm displays (claimed % 3) * 50. The three cells with
+      // additional rewards are the guaranteed draws at 3, 6 and 9.
+      const guaranteed = countBits(bits) % 3 === 2;
+      const award = guaranteed ? remaining.find(cell => cell.extra_item) ?? remaining[0] : remaining[0];
+      const awardTid = award.tid;
+      const cells = award.special ? remaining : [award];
+      const isLastDraw = cells.length === remaining.length;
+      const granted = grantResources(model, cells.flatMap(cell => cellRewards(row, cell)), tables, { codec });
+      if (isLastDraw) resetPool(row);
+      else row.normal_bin = setBit(bits, awardTid % AWARD_BIT_DELTA).toString('base64');
+      row.normal_times = String(Number(row.normal_times) + 1);
+      row.can_wish_count = String(Number(row.can_wish_count) - 1);
+      const previousDay = dayIndex(Number(row.draw_sec) * 1000);
+      row.today_wish_count = String(previousDay === today ? Number(row.today_wish_count) + 1 : 1);
       row.draw_sec = String(Math.floor(at / 1000));
       const updatedModules = new Map(model.state.modules.value);
       writeInfo(updatedModules, info);
@@ -281,10 +304,12 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
         tree_data: row,
         award_tid: awardTid,
         res: { changes: granted.changes, is_overflow: false },
-        is_last_draw: countBits(bitsOf(row.normal_bin)) >= new Set(list.map(tid => tid % AWARD_BIT_DELTA)).size
+        is_last_draw: isLastDraw
       };
-      log({ event: 'wish_tree_draw_committed', type: giftType, awardTid, index, changes: granted.changes.length, shapeChanged: shape.changed });
-      return { value: data, data: codec.pack('pb_wish_tree_draw_back', data) };
+      const response = codec.pack('pb_wish_tree_draw_back', data);
+      log({ event: 'wish_tree_draw_committed', type: giftType, awardTid, cells: cells.map(cell => cell.tid),
+        changes: granted.changes.length, shapeChanged: shape.changed });
+      return { value: data, data: response };
     });
   }
 
@@ -304,7 +329,7 @@ export function createWishTreeService({ store, codec, tables, now = Date.now, lo
       throw new GameError(1, 'Invalid wish-tree selection');
     }
     const options = wishTreeTables.WishTreeSelectAward.get(awardTid);
-    if (!options?.includes(selectTid)) throw new GameError(5, 'Wish-tree selection is not configured');
+    if (Math.floor(awardTid / AWARD_BIT_DELTA) !== giftType || !options?.includes(selectTid)) throw new GameError(5, 'Wish-tree selection is not configured');
     return store.transaction(model => {
       const modules = new Map(model.state.modules.value);
       const info = readInfo(modules);

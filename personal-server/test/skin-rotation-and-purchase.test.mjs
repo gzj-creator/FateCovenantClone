@@ -75,7 +75,7 @@ test('resolveSkinRotationOccurrences schedules GroupBuy 135013, BuySkin 175001, 
   assert.equal(calendar.isActivityRunning(106033, null, null, day66), true);
 });
 
-test('skinActivityRotation enables GroupBuy 135013 (cash + star-diamond), BuySkin 175001, and direct skin packs end-to-end', () => {
+test('skinActivityRotation enables GroupBuy 135013 (cash + star-diamond), BuySkin 175001, and direct skin packs end-to-end', async () => {
   const dir = tempDir('fc-skin-rot-');
   const origin = gameDay(SERVER_OPEN);
   let nowMs = (origin + 3600) * 1000;
@@ -156,7 +156,7 @@ test('skinActivityRotation enables GroupBuy 135013 (cash + star-diamond), BuySki
     assert.equal(ownedSkinIds().has(Number(diamondGbGift.skin)), true, 'star-diamond GroupBuy skin should be granted to module 65');
     assert.ok((diamondOrder.extra_ret_list ?? []).some(entry => Number(entry.flag) === 93), 'GroupBuy purchase should emit handle flag 93');
   } finally {
-    game.close();
+    await game.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

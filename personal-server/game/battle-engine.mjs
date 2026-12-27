@@ -1,3 +1,4 @@
+import { COMBINATION_ABILITY, superBombard } from './effects/heroes/hero-2010201.mjs';
 import {
   loadSkillDatabase,
   getHeroSkills,
@@ -16,7 +17,6 @@ import {
   effectiveCritMultiplier,
   effectiveDamageBonus,
   effectiveDamageReduction,
-  effectiveDodgeChance,
   effectiveEnergyBonus,
   effectiveIgnoreDefense,
   effectiveShieldBonus,
@@ -93,11 +93,6 @@ const ROLE_BEHAVIORS = new Map([
   [2010201, 'breaker'],
   [1020601, 'hunter'],
   [2020601, 'shadow-calamus']
-]);
-
-const COMBINATION_PARTNERS = new Map([
-  [2010101, 2010201],
-  [2010201, 2010101]
 ]);
 
 const BEHAVIORS = Object.freeze({
@@ -670,7 +665,6 @@ function handleDamageTriggers(events, actionId, actor, harms, state) {
       if (harm.dodged) {
         const actionType = state.actionContext?.actionType ?? null;
         runProprietary(state, PROPRIETARY_HOOKS.ON_DODGE, { target, actor, actionId, harm, actionType }, events);
-        runProprietary(state, PROPRIETARY_HOOKS.DODGE, { target, actor, actionId, harm, actionType }, events);
         continue;
       }
       if (!harm.isStatusTick) {
@@ -807,7 +801,8 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   const tianji = request.kind === 'tianji';
   const useSkill = request.kind === 'ultimate' || tianji;
   if (!tianji && useSkill && actor.activeAbilityId === null) return;
-  const catalogSkill = tianji ? resolveTianjiSkill(actor) : request.skill ?? resolveActionSkill(actor, useSkill, state.skillDatabase);
+  const skill = tianji ? resolveTianjiSkill(actor) : request.skill ?? resolveActionSkill(actor, useSkill, state.skillDatabase);
+  const { catalogSkill, abilityId, assistIds } = resolveCast(actor, allUnits, skill, useSkill, tianji);
   if (tianji && !catalogSkill) return;
   const preparedSkill = catalogSkill ? prepareSkillAction(catalogSkill, actor, allUnits, state) : null;
   if (catalogSkill?.killFollowUp && !preparedSkill.collectTargets().length) return;
@@ -817,11 +812,9 @@ function executeExtraAction(events, actor, allUnits, state, request) {
   }
   const actionId = state.nextActionId++;
   const behavior = behaviorFor(actor);
-  const abilityId = (tianji ? actor.tianjiAbilityId : useSkill ? actor.activeAbilityId : actor.abilityId) || 1;
   const actionType = useSkill ? 2 : 1;
   const beforeEnergy = new Map(allUnits.map(unit => [unit.id, unit.energy]));
   const beforeTianji = new Map(allUnits.map(unit => [unit.id, tianjiValue(unit)]));
-  const assistIds = combinationAssistIds(actor, allUnits, useSkill && !tianji);
   const isFreeExtra = !(tianji && Number(request.tianjiCost) > 0);
   state.currentActionId = actionId;
   state.actionOpen = true;
@@ -908,12 +901,15 @@ function executeCatalogAction(events, actor, state, preparedSkill, actionId, abi
   appendEffectResults(events, actionId, outcome.results, actor, state);
 }
 
-function combinationAssistIds(actor, allUnits, useSkill) {
-  if (!useSkill) return [];
-  const partnerRole = COMBINATION_PARTNERS.get(actor.role);
-  if (!partnerRole) return [];
-  const partner = living(allUnits).find(unit => unit.team === actor.team && unit.role === partnerRole);
-  return partner ? [partner.id] : [];
+function resolveCast(actor, units, skill, ultimate, tianji = false) {
+  const abilityId = (tianji ? actor.tianjiAbilityId : ultimate ? actor.activeAbilityId : actor.abilityId) || 1;
+  if (ultimate && !tianji && actor.role === 2010201 && /^220102011[1-3]$/.test(String(skill?.id))) {
+    const evan = units.find(unit => unit.alive && unit.team === actor.team && unit.role === 2010101);
+    if (evan) {
+      return { catalogSkill: superBombard(skill), abilityId: COMBINATION_ABILITY, assistIds: [evan.id] };
+    }
+  }
+  return { catalogSkill: skill, abilityId, assistIds: [] };
 }
 
 function emitAngerSync(events, actionId, beforeEnergy, allUnits, beforeTianji = null) {
@@ -935,13 +931,12 @@ function executeTurn(events, actor, allUnits, state) {
   const silenced = unitHasStatus(actor, 'silence');
   const useSkill = actor.activeAbilityId !== null && actor.energy >= FIGHT_ENERGY_MAX && !silenced;
   const actionKind = useSkill ? 'ultimate' : 'attack';
-  const abilityId = (useSkill ? actor.activeAbilityId : actor.abilityId) || 1;
   const actionType = useSkill ? 2 : 1;
-  const assistIds = combinationAssistIds(actor, allUnits, useSkill);
   const beforeEnergy = new Map(allUnits.map(unit => [unit.id, unit.energy]));
   const beforeTianji = new Map(allUnits.map(unit => [unit.id, tianjiValue(unit)]));
   const team = allUnits.filter(unit => unit.team === actor.team);
-  const catalogSkill = resolveActionSkill(actor, useSkill, state.skillDatabase);
+  const skill = resolveActionSkill(actor, useSkill, state.skillDatabase);
+  const { catalogSkill, abilityId, assistIds } = resolveCast(actor, allUnits, skill, useSkill);
   state.currentActionId = actionId;
   state.actionOpen = true;
   state.currentAbilityId = abilityId;

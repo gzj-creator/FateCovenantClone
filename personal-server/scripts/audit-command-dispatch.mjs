@@ -233,7 +233,7 @@ async function buildAudit() {
 const audit = await buildAudit();
 const rendered = JSON.stringify(audit, null, 2) + '\n';
 if (checkOnly) {
-  const checkedIn = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8') : '';
+  const checkedIn = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, 'utf8').replaceAll('\r\n', '\n') : '';
   if (checkedIn !== rendered) {
     console.error('command-dispatch-audit.json is stale; run npm run audit:command-dispatch');
     process.exitCode = 1;

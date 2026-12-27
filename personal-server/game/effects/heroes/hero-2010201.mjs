@@ -19,6 +19,24 @@ import {
 export const HERO_ID = 2010201;
 export const HERO_NAME = '兔兔瑞贝卡';
 
+// Both CombinationShow rows use the same prefab and action timeline.
+export const COMBINATION_ABILITY = 6201010106;
+
+export function superBombard(skill) {
+  return {
+    ...skill,
+    name: '超级轰炸',
+    implementation: {
+      ...skill.implementation,
+      targetType: 'all-enemies',
+      effects: [
+        { target: { targetType: 'all-enemies' }, targetGroup: 'impact', effect: { type: 'damage', damageType: 'physical', multiplier: 0.92, canCrit: true } },
+        { target: { targetType: 'all-enemies' }, targetGroup: 'impact', effect: { type: 'stat-modifier', statType: 'damage-reduction', magnitude: -0.10, isPercentage: true }, duration: { durationType: 'timed', rounds: 2 }, unique: true },
+      ],
+    },
+  };
+}
+
 function isAncientCamp(unit) {
   return Number(unit?.camp) === 2 || Math.floor(Number(unit?.role) / 1000000) === 2;
 }
@@ -389,18 +407,7 @@ export const HANDLERS = {
     // Shallow-clone unit.skills so shared skill-database entries are never mutated.
     if (Array.isArray(unit.skills)) {
       unit.skills = unit.skills.map(skill => (/^220102011[1-3]$/.test(String(skill.id))
-        ? {
-            ...skill,
-            name: '超级轰炸',
-            implementation: {
-              ...skill.implementation,
-              targetType: 'all-enemies',
-              effects: [
-                { target: { targetType: 'all-enemies' }, targetGroup: 'impact', effect: { type: 'damage', damageType: 'physical', multiplier: 0.92, canCrit: true } },
-                { target: { targetType: 'all-enemies' }, targetGroup: 'impact', effect: { type: 'stat-modifier', statType: 'damage-reduction', magnitude: -0.10, isPercentage: true }, duration: { durationType: 'timed', rounds: 2 }, unique: true },
-              ],
-            },
-          }
+        ? superBombard(skill)
         : skill));
     }
     return { superBombard: true, ultCrit: 0.35 };

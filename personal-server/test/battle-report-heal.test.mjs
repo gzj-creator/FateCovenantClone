@@ -137,7 +137,7 @@ test('the production report now carries the life-steal recover prompt', t => {
   });
   const service = createMissionFightService({ store: fixture.store, codec, playbackEnabled: true, now: () => 1700000000 * 1000 });
   const lineup = [
-    { hero_id: '2010101', loc: 6 },
+    // Leave Evan out so Rebecca takes damage before her ultimate.
     { hero_id: '2010201', loc: 4 }
   ];
   const started = service.execute(201, codec.pack('pb_fight_request', {

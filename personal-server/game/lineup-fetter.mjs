@@ -2,6 +2,8 @@ import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { ACTOR_ATTR, attrValue, resolveFightAttr } from './attribute-service.mjs';
 import { STAT_TYPES } from './effects/effect-types.mjs';
 import { resolveTeamFetterState } from './hero-fetter-rules.mjs';
+import { FIGHT_ATTR, FIGHT_ENERGY_MAX } from './battle-engine.mjs';
+import { COMBINATION_ABILITY } from './effects/heroes/hero-2010201.mjs';
 
 const modifiers = new Map([
   [ACTOR_ATTR.CRIT, { statType: STAT_TYPES.CRIT_RATE }],
@@ -30,6 +32,16 @@ export function applyLineupFetters(team, attributeTables = readAttributeTables()
     const unit = team[index];
     unit.lineupFetterActive = lineupActive;
     unit.assistFetter = assist;
+    if (lineupActive && Number(unit.role) === 2010201 && team.some(ally => Number(ally.role) === 2010101)) {
+      const anger = unit.init_attr.find(row => row.type === FIGHT_ATTR.ANGER);
+      if (anger) {
+        unit.initialEnergy = Math.min(FIGHT_ENERGY_MAX, Number(anger.value) + 600);
+        anger.value = unit.initialEnergy;
+      }
+      if (unit.ability_list && !unit.ability_list.includes(COMBINATION_ABILITY)) {
+        unit.ability_list = [...unit.ability_list, COMBINATION_ABILITY];
+      }
+    }
     const totals = new Map();
     for (const [attr, value] of attrs) totals.set(attr, (totals.get(attr) ?? 0) + value);
     for (const [attr, value] of totals) {

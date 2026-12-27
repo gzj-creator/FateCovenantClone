@@ -69,7 +69,12 @@ function start(t, events = []) {
 }
 
 test('every protobuf benefit request schema is backed by the bundled protobuf assets', () => {
-  const entries = Object.entries(BENEFIT_PROTOBUF_REQUESTS);
+  // Permit selection moved to the gateway. Keep checking both request assets.
+  const entries = Object.entries({
+    ...BENEFIT_PROTOBUF_REQUESTS,
+    35010: 'pb_permit_select_award_req',
+    35011: 'pb_permit_choose_req'
+  });
   assert.equal(entries.length, 25);
   for (const [type, schema] of entries) {
     assert.match(schema, /^pb_/, 'type ' + type + ' must map to a pb_ request schema');

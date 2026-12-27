@@ -44,14 +44,16 @@ test('bot config defaults, tier allocation, and daily budget release curve', () 
 
 test('bot store generates unique natural nicknames and respects admin config updates', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-bot-store-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const store = createBotStore({
     databasePath: path.join(dir, 'bots.sqlite'),
     serverOpenedAt: SERVER_OPENED_AT,
     seed: 42
   });
-  t.after(() => store.close());
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
   const cfg = store.saveConfig({ ...DEFAULT_BOT_CONFIG, botCount: 30, whaleBudgetMinYuan: 3500, whaleBudgetMaxYuan: 7500 });
   const roster = store.syncRoster(cfg, { openedAt: SERVER_OPENED_AT });

@@ -235,7 +235,8 @@ test('ordinary mission fight previews at start and commits once at 207', async t
   assert.ok(battle.fighter_list.filter(unit => unit.team === 1 && Number(unit.role_type) === 1).every(unit => unit.ability_list.length > 0));
   assert.ok(battle.fighter_list.filter(unit => Number(unit.role_type) !== 3).every(unit => {
     const attrs = new Map(unit.init_attr.map(attr => [Number(attr.type), Number(attr.value)]));
-    return attrs.get(67) === 500 && attrs.get(180) === 1000;
+    const opening = unit.team === 1 && Number(unit.role) === 2010201 ? 1000 : 500;
+    return attrs.get(67) === opening && attrs.get(180) === 1000;
   }));
   assert.equal(Number(battle.fighter_list.find(unit => Number(unit.role_type) === 3).style), Number(battle.fighter_list.find(unit => Number(unit.role_type) === 1).style));
   assert.deepEqual(battle.atk_brief_lineup.team_list[0].fighter_list.map(unit => unit.tid), ['2010101', '2010201', '1020601', '2020601']);
@@ -272,6 +273,10 @@ test('ordinary mission fight previews at start and commits once at 207', async t
   assert.ok(beforeActions.every(value => value.type === 1 || value.type === 2));
   assert.ok(beforeActions.some(value => value.type === 2));
   const dispatch = readFightAbilityTypes();
+  const combination = beforeActions.find(value => Number(value.ab_tid) === 6201010106);
+  assert.equal(combination.src_id, Number(attackers.find(unit => unit.role === '2010201').id));
+  assert.deepEqual(combination.assist_list.map(Number), [Number(attackers.find(unit => unit.role === '2010101').id)]);
+  assert.equal(combination.type, 2);
   assert.ok(beforeActions.every(value => dispatch.get(Number(value.ab_tid))?.type === value.type));
   assert.ok(beforeActions.filter(value => value.type === 2).every(value => {
     const unit = battle.fighter_list.find(candidate => Number(candidate.id) === value.src_id);

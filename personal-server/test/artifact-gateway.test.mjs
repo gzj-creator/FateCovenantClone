@@ -167,6 +167,14 @@ test('artifact upgrades and lineup changes reach the panel and mission over temp
   const chip = game.store.transaction(model => model.resources.get(String(CHIP_LOW))?.num);
   assert.equal(Number(chip), 940);
 
+  // Keep the captain test wave alive long enough to accumulate momentum.
+  const presets = game.store.read().lineups;
+  const team = presets.pre_lineups.find(row => row.index === presets.cur_pre_index);
+  team.lineup.fighter_list = team.lineup.fighter_list.filter(row => Number(row.hero_id) !== 2010201);
+  const saved = await request(209, 70, codec.pack('pb_edit_pre_lineup_req', {
+    pre_lineup_list: [team], handle_types: ['0']
+  }));
+  assert.equal(saved.err, undefined);
   const playLineup = game.store.read().playLineups.find(row => row.type === 1);
   playLineup.team_list[0].artifact_list = [LOW_ARTIFACT];
   const equip = await request(208, 8, codec.pack('pb_edit_lineup_req', { lineup_list: [playLineup] }));

@@ -16,12 +16,12 @@ import { createGameFixture } from './helpers/game-fixture.mjs';
 // real 201/207 mission fight the gateway serves, not only in engine helpers.
 const codec = createGameCodec();
 const LINEUP = [
-  { hero_id: '2010101', loc: 6 },
+  // Solo Rebecca must take damage before her first ultimate to exercise healing.
   { hero_id: '2010201', loc: 4 }
 ];
-// Fighter 102 is hero 2010201, whose catalog passive 120001002 converts 10% of
+// Fighter 101 is hero 2010201, whose catalog passive 120001002 converts 10% of
 // its ultimate's actual HP damage into self healing.
-const LIFESTEAL_FIGHTER = 102;
+const LIFESTEAL_FIGHTER = 101;
 const SETTLEMENT = codec.pack('pb_fight_settlement_request', { fight_type: 1 });
 const SCHEMAS = {
   101: 'pb_fat_action_before', 102: 'pb_fat_action_after', 103: 'pb_fat_buff_change',

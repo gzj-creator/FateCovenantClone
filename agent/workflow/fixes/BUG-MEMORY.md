@@ -1,5 +1,8 @@
 # Bug 记忆与防复发清单
 
+- [CW1](starter-combination-wish-jackpot-20261227.md) 201 仅瑞贝卡终结技由存活埃文协战，校验动画表与全体目标。91701/91704 模块 165 头奖清剩余格，保底、自选与跨轮消费次数分别校验，补发须匹配原抽取并防重。
+
+
 更新时间：2026-12-27（Asia/Singapore）
 
 - [RK5](pvp-rank-unparticipated-entry-20261227.md) `rank-service.mjs` 同步 `tournament_role` 与 `hunter_arena_state` 积分至 `rank_entries`（`95/101/178/194`、`ARENA`、`HUNTER_ARENA_*`）时，必须校验 `fight_times > 0 || win_times > 0 || last_join_season > 0`，严禁将登录初始化的默认 100 底分直接入榜并在未解锁挑战时把玩家排成第一；未参与角色的历史行须在 `synchronizeInTransaction` 中清理。

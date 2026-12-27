@@ -95,8 +95,8 @@ test('without active definitions charging a full skill exercises the compatibili
   assert.ok(attackerStarts.every(event => event.actionType === 2));
   assert.equal(byActor.get(1).abilityId, 2010101 + 1000000000);
   assert.equal(byActor.get(2).abilityId, 2010201 + 1000000000);
-  assert.deepEqual([...byActor.get(1).assistIds], [2]);
-  assert.deepEqual([...byActor.get(2).assistIds], [1]);
+  assert.deepEqual([...byActor.get(1).assistIds], []);
+  assert.deepEqual([...byActor.get(2).assistIds], []);
   assert.deepEqual([...byActor.get(3).assistIds], []);
   assert.deepEqual([...byActor.get(4).assistIds], []);
   const repeats = starts.filter(event => event.srcId === 1);
@@ -120,6 +120,24 @@ test('without active definitions charging a full skill exercises the compatibili
   const guardianAction = byActor.get(1).id;
   assert.ok(battle.events.some(event => event.kind === 'shield' && event.id === guardianAction));
   assert.equal(battle.result, BATTLE_RESULT.DRAW);
+});
+
+test('Rebecca combines only with a living allied Evan and hits every enemy', () => {
+  const skills = getHeroSkills(2010201, loadSkillDatabase()).filter(skill => skill.id === '2201020111');
+  const rebecca = unit(1, 2010201, 1, { activeAbilityId: 2201020111, skills, speed: 150, initialEnergy: 1000 });
+  const evan = unit(2, 2010101, 1, { activeAbilityId: 2201010111, initialEnergy: 1000 });
+  const defenders = [unit(3, 2010101, 1), unit(4, 9002600, 4)];
+  const actions = attackers => simulateBattle({ attackers, defenders, maxRounds: 1 }).events
+    .filter(event => event.kind === 'action-start');
+  const duo = actions([rebecca, evan]);
+  assert.equal(duo[0].abilityId, 6201010106);
+  assert.deepEqual(duo[0].assistIds, [2]);
+  assert.deepEqual(duo[0].aimList, [3, 4]);
+  assert.deepEqual(duo.find(action => action.srcId === 2).assistIds, []);
+  const solo = actions([rebecca])[0];
+  assert.equal(solo.abilityId, 2201020111);
+  assert.deepEqual(solo.assistIds, []);
+  assert.equal(solo.aimList.length, 1);
 });
 
 test('Grace\'s active skill hits the whole enemy front row and skips the back row', () => {
