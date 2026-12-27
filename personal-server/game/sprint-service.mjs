@@ -78,9 +78,9 @@ function peakTowerMaxLayer(model, db, codec) {
 }
 
 function sprintBitPosition(tid) {
-  // Core.BitBlock:Get(pos) is 1-based (pos = tid % 1000 >= 1), MSB-first:
-  // pos 1 -> byte 0, bit 0 (0x80); pos 7 -> byte 0, bit 6 (0x02).
-  const index = Math.max(0, (Number(tid) % 1000) - 1);
+  // Matches Core.BitBlock (bit-block.mjs, first-week-goal-service.mjs, team-genre-service.mjs):
+  // zero-based MSB-first indexed directly by (tid % 1000).
+  const index = Math.max(0, Number(tid) % 1000);
   return { byte: Math.floor(index / 8), mask: 0x80 >> (index % 8) };
 }
 
@@ -199,7 +199,10 @@ export function createSprintService({ store, codec, tables, calendar, now = Date
     const configs=ids.map(id=>tables.SprintRankTask.get(id));
     const sprint=tables.SprintType.get(configs[0]?.type);
     if(!sprint||sprint.activity!==request.act_id||configs.some(row=>!row||row.type!==sprint.tid))throw new GameError(1,'Task does not belong to this activity');
-    const row=taskData.rank_task_list.find(row=>row.type_tid===request.act_id)??{type_tid:request.act_id,receive_data:'',day_tasks:[],day_scores:[]};
+    // pb_sprint_rank_task.type_tid is SprintType.tid (e.g. 49 for 12014, 53 for 180015),
+    // NOT activity id (confirmed by official capture type_tid=38 for act_id=77066 and proto comment).
+    taskData.rank_task_list = (taskData.rank_task_list ?? []).filter(x => Number(x.type_tid) !== request.act_id);
+    const row=taskData.rank_task_list.find(row=>Number(row.type_tid)===sprint.tid)??{type_tid:sprint.tid,receive_data:'',day_tasks:[],day_scores:[]};
     const currentDay=dayIndex(now());
     const claimedTaskIds = store.inspect(db => {
       const rows = db.prepare('SELECT task_id, period FROM activity_claims WHERE role_id=? AND act_id=?')
@@ -215,7 +218,7 @@ export function createSprintService({ store, codec, tables, calendar, now = Date
     });
     const next = encodeSprintReceiveBits([...claimedTaskIds, ...ids]);
     row.receive_data=next.toString('base64');row.refresh_day=currentDay;
-    if(!taskData.rank_task_list.some(x=>x.type_tid===request.act_id))taskData.rank_task_list.push(row);
+    if(!taskData.rank_task_list.some(x=>Number(x.type_tid)===sprint.tid))taskData.rank_task_list.push(row);
     tuple.value[1]=binary(codec.pack('pb_sprint_task_data',taskData));
     const encoded=await encodeEtf(tuple);
     const expectedModule=JSON.stringify(modules.get(92));
@@ -317,8 +320,12 @@ function encodeBinaryEtfListSync(items) {
       let changed = false;
       taskData.rank_task_list ??= [];
       for (const actId of groupActIds) {
+        const sprintTid = Number(sprintByAct.get(actId).tid);
+        const beforeLen = taskData.rank_task_list.length;
+        taskData.rank_task_list = taskData.rank_task_list.filter(x => Number(x.type_tid) !== actId);
+        if (taskData.rank_task_list.length !== beforeLen) changed = true;
         const claimed = claimsByAct.get(actId) ?? [];
-        const existing = taskData.rank_task_list.find(x => Number(x.type_tid) === actId);
+        const existing = taskData.rank_task_list.find(x => Number(x.type_tid) === sprintTid);
         const rebuilt = encodeSprintReceiveBits(claimed).toString('base64');
         if (existing) {
           if ((existing.receive_data ?? '') !== rebuilt || Number(existing.refresh_day ?? 0) !== currentDay) {
@@ -328,7 +335,7 @@ function encodeBinaryEtfListSync(items) {
           }
         } else if (claimed.length > 0) {
           taskData.rank_task_list.push({
-            type_tid: actId,
+            type_tid: sprintTid,
             receive_data: rebuilt,
             day_tasks: [],
             day_scores: [],

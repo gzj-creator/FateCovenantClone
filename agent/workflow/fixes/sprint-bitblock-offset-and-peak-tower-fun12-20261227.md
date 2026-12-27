@@ -30,5 +30,15 @@
 - 线上部署：随本轮合入 `origin/main` 后部署至命运一服并校验五端口与 SQLite 完整性（APK 真机待用户验收）。
 
 ## 6. 防复发措施
-- `sprint-tasks-and-recruit-rank.test.mjs` 永久断言 `49001`（`progress_fun=12`）在 `role.level=25, max_layer=60` 时通过且 bit 0 为 `0x80`，以及 `synchronizeLogin` 从 `activity_claims` 重建 `53001/53007` 得 `0x82`。
+- `sprint-tasks-and-recruit-rank.test.mjs` 永久断言 `49001`（`progress_fun=12`）在 `role.level=25, max_layer=60` 时通过且返回 `type_tid: 49`（`SprintType.tid`）与 `bit 1`（`0x40`），以及 `synchronizeLogin` 清理旧 `type_tid=180015` 并按 `type_tid=53` 重建 `53001/53007` 得 `0x41`。
 - 写入 `BUG-MEMORY.md` `[SR3 / SR4]`。
+
+---
+
+## 7. 复盘修正（`SR3` 复发根因：`pb_sprint_rank_task.type_tid` 实为 `SprintType.tid`，非 `act_id`）
+- **复发经过**：首版 `SR3` 仅调整了位偏移未修正 `type_tid`，真机实测 `14:23:33Z` 领取 `12014/49001` 成功后回包携带 `type_tid: 12014`，客户端仍立即保持“可领取”并在 2 秒后重复发 `79104` 报 `310`。
+- **原服与源码证据**：
+  1. 原服真实抓包 `loginSeedPath`：`act_id=77066` 对应的 `pb_sprint_task_data.task_list` 为 `{ type_tid: 38 }`（即 `SprintType.tid = 38`，而非 `77066`）；
+  2. `open_server_sprint.db.proto.bin:46` 注释明确写明 `uint32 type_tid = 1; // 开服冲榜表-冲榜类型表id`；
+  3. `first-week-goal-service.mjs:107`、`team-genre-service.mjs:119` 与 `bit-block.mjs:38` 证实客户端 `Core.BitBlock` 直接按 `tid % 1000` 索引 0-based MSB-first 位（`53001 → bit 1 = 0x40`、`49001 → bit 1 = 0x40`、`53007 → bit 7 = 0x01`），此前误信 `activity-ranking/implementation.md` 未经 APK 视觉验收的旧结论把 `type_tid` 写成了 `act_id`。
+- **最终修复**：`sprint-service.mjs` 的 `execute` 与 `synchronizeLogin` 全部改以 `sprint.tid`（`49`/`53`/`55` 等）作为 `type_tid`，清除旧 `type_tid === act_id` 残留项，并恢复 `tid % 1000` 位索引；`sprint-tasks-and-recruit-rank.test.mjs` 与 `wallet-service.test.mjs` 30/30 通过。

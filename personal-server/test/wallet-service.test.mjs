@@ -70,7 +70,7 @@ test('sprint claim grants configured awards once, updates nested login bits and 
   // 55001 belongs to sprint type 55, configured against its exact activity.
   const result=await service.execute(req);assert.equal(result.value.res.changes.find(x=>x.tid==='101500').diff_num,'20');
   const data=codec.unpack('pb_act_login',rawBinary(new Map(e.store.state().modules.value).get(92))),group=data.act_parallel_list.find(x=>x.states_data.some(s=>s.act_id===13016));
-  const tuple=await decodeEtf(Buffer.from(group.module_login_data,'base64'));const tasks=codec.unpack('pb_sprint_task_data',Buffer.from(tuple.value[1].value));assert.ok(Buffer.from(tasks.rank_task_list.find(x=>x.type_tid===13016).receive_data,'base64')[0]&128);
+  const tuple=await decodeEtf(Buffer.from(group.module_login_data,'base64'));const tasks=codec.unpack('pb_sprint_task_data',Buffer.from(tuple.value[1].value));assert.ok(Buffer.from(tasks.rank_task_list.find(x=>x.type_tid===55).receive_data,'base64')[0]&64);
   e.reopen();await assert.rejects(()=>createSprintService({store:e.store,codec,tables,now:()=>now}).execute(req),x=>x.code===310);
 });
 
