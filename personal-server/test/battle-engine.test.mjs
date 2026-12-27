@@ -11,6 +11,27 @@ import {
 } from '../game/battle-engine.mjs';
 import { getHeroSkills, loadSkillDatabase } from '../game/effects/skill-integration.mjs';
 
+test('opening pairs strike once per team before turns and only Lilith burns for two rounds', () => {
+  const member = (id, role, attack) => unit(id, role, 1, {
+    maxHp: 50000, defense: 0, attack, skills: [], critChance: 0
+  });
+  const attackers = [member(1, 3030201, 300), member(2, 3030601, 500)];
+  const defenders = [member(3, 4020201, 400), member(4, 4020301, 200)];
+  const battle = simulateBattle({ attackers, defenders, maxRounds: 3, seed: 7 });
+  const casts = battle.events.filter(e => e.kind === 'passive-action-start' && e.assistIds.length);
+  assert.deepEqual(casts.map(e => [e.srcId, e.assistIds, e.aimList]), [[2, [1], [3, 4]], [3, [4], [1, 2]]]);
+  assert.ok(battle.events.indexOf(casts[1]) < battle.events.findIndex(e => e.kind === 'action-start'));
+  for (const [index, cast] of casts.entries()) {
+    const hits = battle.events.filter(e => e.id === cast.id && e.kind === 'damage').flatMap(e => e.harms);
+    assert.deepEqual(hits.map(hit => hit.value), index === 0 ? [160, 160] : [120, 120]);
+    assert.equal(battle.events.filter(e => e.kind === 'passive-action-end' && e.id === cast.id).length, 1);
+  }
+  const ticks = battle.events.filter(e => e.kind === 'damage' && e.tick).flatMap(e => e.harms);
+  assert.deepEqual(ticks.map(hit => [hit.srcId, hit.aimId, hit.value]), [[2, 3, 100], [2, 3, 100]]);
+  const split = simulateBattle({ attackers: [attackers[0], defenders[0]], defenders: [attackers[1], defenders[1]], maxRounds: 1 });
+  assert.ok(!split.events.some(e => e.assistIds?.length));
+});
+
 function unit(id, role, profession, overrides = {}) {
   return {
     id,

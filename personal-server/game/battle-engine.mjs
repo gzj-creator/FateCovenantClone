@@ -12,6 +12,7 @@ import {
   resolveActionSkill,
 } from './effects/skill-integration.mjs';
 import {
+  EffectExecutor,
   effectiveAttack,
   effectiveCritChance,
   effectiveCritMultiplier,
@@ -1049,6 +1050,59 @@ function validateTeams(attackers, defenders) {
   }
 }
 
+// HeroTable.FetterEffectLineup 921018 / 921030. Each pair has two
+// descriptions but shares one opening hit, independent of normal turns.
+const OPENING_PAIRS = [
+  { caster: 3030601, partner: 3030201, burns: true },
+  { caster: 4020201, partner: 4020301, burns: false }
+];
+
+function executeOpeningPairs(events, state) {
+  const executor = new EffectExecutor(state);
+  for (const team of [state.firstTeam, 3 - state.firstTeam]) {
+    const member = role => state.allUnits.find(unit => unit.team === team && unit.role === role && unit.alive);
+    for (const pair of OPENING_PAIRS) {
+      const actor = member(pair.caster);
+      const partner = member(pair.partner);
+      if (!actor || !partner) continue;
+      const targets = enemiesOf(actor, state.allUnits).sort(byLocation);
+      if (!targets.length) return;
+      const id = state.nextActionId++;
+      const beforeEnergy = new Map(state.allUnits.map(unit => [unit.id, unit.energy]));
+      const beforeTianji = new Map(state.allUnits.map(unit => [unit.id, tianjiValue(unit)]));
+      // Neither pair has a CombinationShow row. Use the passive ParseOther
+      // window so the client plays the actual hits without an unrelated cast.
+      state.currentActionId = id;
+      state.currentAbilityId = 0;
+      state.actionOpen = true;
+      const aimList = targets.map(unit => unit.id);
+      state.actionContext = { actorId: actor.id, actionType: 'passive', phase: 'action', damage: new Map(), targetIds: aimList };
+      events.push({ kind: 'passive-action-start', id, srcId: actor.id, assistIds: [partner.id],
+        aimList, abilityId: 0, actionType: 1, synthetic: true });
+      const magnitude = (effectiveAttack(actor) + effectiveAttack(partner)) * 0.2;
+      const results = [];
+      for (const target of targets) {
+        const hit = executor.executeDamage({ magnitude, variance: 1, canCrit: false }, actor, target);
+        if (hit) results.push(hit);
+        if (!pair.burns || !target.alive || hit?.dodged || state.random() >= 0.7) continue;
+        const burn = executor.executeStatus({
+          statusType: STATUS_TYPES.BURN, stackGroup: 'opening-storm', duration: 2,
+          dispellable: false, roundStartDamage: { attackRatio: 0.2 }
+        }, actor, target);
+        if (burn) results.push(burn);
+      }
+      appendEffectResults(events, id, results, actor, state);
+      emitAutoRevives(events, id, state.allUnits);
+      emitAngerSync(events, id, beforeEnergy, state.allUnits, beforeTianji);
+      events.push({ kind: 'passive-action-end', id, synthetic: true });
+      state.actionOpen = false;
+      state.actionContext = null;
+      state.currentActionId = 0;
+      drainProprietaryActions(events, state);
+    }
+  }
+}
+
 function executeArtifactAction(events, state, side, slot, commit) {
   const actor = side.actor;
   const redirected = slot.abilityId !== slot.row.tid;
@@ -1152,6 +1206,7 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
     events.push({ kind: 'round-start', round });
     if (round === 1) {
       for (const unit of living(allUnits)) runRoundTrigger(events, unit, 'on-battle-start', turnState);
+      executeOpeningPairs(events, turnState);
     }
     turnState.round = round;
     for (const unit of allUnits) resetRoundTriggers(unit);

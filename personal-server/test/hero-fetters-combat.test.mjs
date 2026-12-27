@@ -37,6 +37,33 @@ function combatFighter(tid, overrides = {}) {
   return { tid, camp, profession, init_attr: [], ...overrides };
 }
 
+test('both opening pairs project a single passive window with team-local assist IDs in journey and PvP', t => {
+  const roles = [3030601, 3030201, 4020201, 4020301];
+  const model = freshModel(t, roles.map(tid => hero(tid)), roles.map((tid, i) => fighter(tid, i + 1)));
+  const roster = rosterFor({ model });
+  const duel = simulatePvpBattle({ codec, attacker: roster, defender: roster, seedText: 'opening-pairs' });
+  for (const battle of [firstBattle(model), duel.battle]) {
+    const packets = battle.action_list.map(bytes => codec.unpack('pb_generic', bytes));
+    const decode = (proto, name) => packets.filter(p => p.proto === proto)
+      .map(p => codec.unpack(name, Buffer.from(p.bin, 'base64')));
+    const pairs = decode(101, 'pb_fat_action_before').filter(row => row.assist_list?.length);
+    const ends = decode(102, 'pb_fat_action_after');
+    const harms = decode(106, 'pb_fat_harm');
+    const fighterById = id => battle.fighter_list.find(unit => Number(unit.id) === Number(id));
+    assert.equal(pairs.length, battle === duel.battle ? 4 : 2);
+    for (const cast of pairs) {
+      const source = fighterById(cast.src_id);
+      const partner = fighterById(cast.assist_list[0]);
+      assert.equal(source.team, partner.team);
+      assert.equal(partner.role, source.role === 3030601 ? 3030201 : 4020301);
+      assert.equal(Number(cast.ab_tid ?? 0), 0);
+      assert.equal(ends.filter(row => row.id === cast.id).length, 1);
+      assert.ok(cast.aim_list.every(id => fighterById(id).team !== source.team));
+      assert.deepEqual(harms.find(row => row.id === cast.id).harm_list.map(hit => hit.aim_id), cast.aim_list);
+    }
+  }
+});
+
 test('owning a benched partner applies only its collection slot to the hero panel and the battle', t => {
   const evan = 2010101, rebecca = 2010201;
   const model = freshModel(t, [hero(evan)], [fighter(evan, 6)]);
