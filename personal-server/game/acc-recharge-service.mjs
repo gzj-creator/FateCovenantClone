@@ -25,8 +25,9 @@ function rechargeDayIndex(timestampSeconds) {
   return gameDayIndex(timestampSeconds);
 }
 
-function rechargeRangeTotal(modules, codec, activity, serverOpenedAt, activityReferenceOpenedAt, activityMode) {
-  const window = activityWindow(activity, serverOpenedAt, activityReferenceOpenedAt);
+function rechargeRangeTotal(modules, codec, activity, serverOpenedAt, activityReferenceOpenedAt, activityMode, calendar = null, at = undefined) {
+  const window = calendar?.occurrenceFor?.(Number(activity.tid), at)
+    ?? activityWindow(activity, serverOpenedAt, activityReferenceOpenedAt);
   if (!window || !Number.isSafeInteger(window.start) || !Number.isSafeInteger(window.end) || window.end < window.start) {
     throw new GameError(5, 'Cumulative-recharge activity window is invalid');
   }
@@ -197,10 +198,16 @@ export function createAccRechargeService({ store, codec, tables, calendar, logge
       .map(row => [Number(row.act_id), row]));
     const storedIds = new Set(rows.list.map(row => Number(row.act_id)));
     const awardVersions = new Set([...(tables.AccRechargeAward?.values() ?? [])].map(row => Number(row.version)));
-    for (const id of calendar?.launchActivityIds?.(at) ?? []) {
+    const candidateIds = new Set(calendar?.launchActivityIds?.(at) ?? []);
+    for (const occurrence of calendar?.explicitOccurrences ?? []) {
+      const occId = Number(occurrence?.actId);
+      if (occId > 0 && calendar?.isActivityRunning?.(occId, null, activity, at)) candidateIds.add(occId);
+    }
+    for (const id of candidateIds) {
       const act = tables.ActFrameAct?.get(id);
       if (Number(act?.type) === ACT_TYPE && awardVersions.has(Number(act.version)) && !storedIds.has(id)) {
         rows.list.push({ act_id: id, award_state: loginRows.get(id)?.award_state ?? '' });
+        storedIds.add(id);
       }
     }
     activity.act_list ??= [];
@@ -224,10 +231,11 @@ export function createAccRechargeService({ store, codec, tables, calendar, logge
       entry.state_data.history_time ??= [];
       if (!Array.isArray(entry.state_data.history_time)) entry.state_data.history_time = [];
       let runningState = entry.state_data.history_time.find(item => Number(item?.state_id) === RUNNING_STATE_ID);
+      const window = calendar?.occurrenceFor?.(actId, at) ?? activityWindow(act, serverOpenedAt, activityReferenceOpenedAt);
       if (!runningState) {
         const enterTime = activityMode === 'all-open'
           ? serverOpenedAt
-          : Number(activityWindow(act, serverOpenedAt, activityReferenceOpenedAt)?.start ?? at);
+          : Number(window?.start ?? at);
         runningState = { state_id: RUNNING_STATE_ID, enter_time: enterTime };
         entry.state_data.history_time.push(runningState);
       } else if (activityMode === 'all-open') {
@@ -239,7 +247,6 @@ export function createAccRechargeService({ store, codec, tables, calendar, logge
         runningState.enter_time = serverOpenedAt;
       }
       const awardState = String(row.award_state ?? '');
-      const window = activityWindow(act, serverOpenedAt, activityReferenceOpenedAt);
       const scheduledStart = Number(window?.start);
       const scheduledEnd = Number(window?.end);
       const startTime = Number.isSafeInteger(scheduledStart) && scheduledStart >= 0
@@ -359,8 +366,9 @@ export function createAccRechargeService({ store, codec, tables, calendar, logge
 
       // The client compares this activity's inclusive day range from the recharge
       // records, and both record amounts and award.acc_cnt are stored in cents.
+      const at = typeof calendar?.currentSeconds === 'function' ? calendar.currentSeconds() : undefined;
       const { totalCents, startDay, endDay } = rechargeRangeTotal(
-        freshModules, codec, act, serverOpenedAt, activityReferenceOpenedAt, activityMode
+        freshModules, codec, act, serverOpenedAt, activityReferenceOpenedAt, activityMode, calendar, at
       );
       const requiredCents = Number(award.acc_cnt);
       if (!Number.isSafeInteger(requiredCents) || requiredCents <= 0) {

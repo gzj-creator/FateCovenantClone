@@ -94,11 +94,13 @@ export function createGroupBuyActService({
   // HeadCompensate timeline can be reproduced from the same start time the
   // client derives from ActivityTimeUtil.GetActStateTime.
   function selectActivity(activity = null, at = currentSeconds()) {
-    const candidates = activities.filter(act => groupGifts(act.version).length > 0);
+    const candidates = activities.filter(act => calendar?.mode === 'all-open'
+      ? groupGifts(act.version).length > 0
+      : versionGiftIds(act).length > 0);
     if (!candidates.length) return null;
     const withWindow = candidates.map(act => ({
       ...act,
-      window: activityWindow(act.config, serverOpenedAt, activityReferenceOpenedAt)
+      window: calendar?.occurrenceFor?.(act.actId, at) ?? activityWindow(act.config, serverOpenedAt, activityReferenceOpenedAt)
     }));
     if (calendar?.mode === 'all-open') {
       const started = withWindow

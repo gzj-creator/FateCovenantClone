@@ -389,7 +389,8 @@ export function createActivityCalendar({
     if (stateData && Number(stateData.cur_state_id ?? 50) !== 50) return false;
 
     const config = activityConfig(tables, id);
-    if (config && !serverEligibility(config, openedAt, at)) return false;
+    const explicit = explicitOccurrenceFor(id, at);
+    if (config && !explicit?.bypassServerLimits && !serverEligibility(config, openedAt, at)) return false;
     if (config && !isSelectedActFrameGeneration(id, config, at)) return false;
     const managed = managedAppearance(id, at);
     if (managed) return managed.running;
@@ -451,7 +452,7 @@ export function createActivityCalendar({
         const start = Math.max(window.start, openedAt);
         const end = Math.min(window.end, seconds(config.discard_time) || window.end);
         const firstVisible = Math.max(from, start);
-        if (firstVisible >= Math.min(to, end) || !serverEligibility(config, openedAt, firstVisible)
+        if (firstVisible >= Math.min(to, end) || (!window.bypassServerLimits && !serverEligibility(config, openedAt, firstVisible))
           || !isSelectedActFrameGeneration(actId, config, firstVisible)) continue;
         result.push({ actId, start, end, name: config.ref_name,
           type: Number(config.type ?? config.func), version: Number(config.version ?? 0) });

@@ -175,6 +175,7 @@ const game = createLocalGame({
   activityReferenceOpenedAt: activityCalendar.activityReferenceOpenedAt,
   activityMode: activityCalendar.mode,
   activityWindowPolicy: activityCalendar.windowPolicy,
+  skinActivityRotation: activityCalendar.skinActivityRotation,
   currentFishingActivityId: activityCalendar.currentFishingActivityId,
   sprintPreview: true,
   localWallet: true,
@@ -231,7 +232,7 @@ try {
     activityReferenceOpenedAt: activityCalendar.activityReferenceOpenedAt,
     serverDay: serverDayNumber(serverOpenedAt, Math.floor(Date.now() / 1000))
   };
-  fs.writeFileSync(path.join(directory, 'server.local-only.json'), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), ...launch, serverOpenedAt, activityMode: activityCalendar.mode, activityWindowPolicy: activityCalendar.windowPolicy, currentFishingActivityId: activityCalendar.currentFishingActivityId, servers, listenHosts, ports, boundPorts }, null, 2));
-  logger({ event: 'local_server_ready', ...launch, servers, listenHosts, ports, boundPorts, serverOpenedAt, activityMode: activityCalendar.mode, activityWindowPolicy: activityCalendar.windowPolicy, currentFishingActivityId: activityCalendar.currentFishingActivityId });
+  fs.writeFileSync(path.join(directory, 'server.local-only.json'), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), ...launch, serverOpenedAt, activityMode: activityCalendar.mode, activityWindowPolicy: activityCalendar.windowPolicy, skinActivityRotation: activityCalendar.skinActivityRotation, currentFishingActivityId: activityCalendar.currentFishingActivityId, servers, listenHosts, ports, boundPorts }, null, 2));
+  logger({ event: 'local_server_ready', ...launch, servers, listenHosts, ports, boundPorts, serverOpenedAt, activityMode: activityCalendar.mode, activityWindowPolicy: activityCalendar.windowPolicy, skinActivityRotation: activityCalendar.skinActivityRotation, currentFishingActivityId: activityCalendar.currentFishingActivityId });
 } catch (error) { for (const service of services) await service.close(); throw error; }
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => { for (const service of services) await service.close(); });

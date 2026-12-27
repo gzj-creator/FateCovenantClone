@@ -61,7 +61,7 @@ import { createHeroNumbers } from './hero-numbers.mjs';
 import { createActivityRuntime } from './activity-runtime.mjs';
 import { createActivityScheduleOperations, OPERATIONS_BASELINE } from './activity-schedule-operations.mjs';
 import { createPlayerOperations } from './player-operations.mjs';
-import { resolveR1ActivityOccurrences } from '../config/activity-explicit-occurrences.mjs';
+import { resolveR1ActivityOccurrences, resolveSkinRotationOccurrences } from '../config/activity-explicit-occurrences.mjs';
 import { createActivitySettlementService } from './activity-settlement-service.mjs';
 import { createDefaultSettlementFamilies } from './activity-settlement-families.mjs';
 import { createActivityOnlineSync, removeActivityLoginRows } from './activity-online-sync.mjs';
@@ -316,6 +316,7 @@ export function createLocalGame({
   activityReferenceOpenedAt = null,
   activityMode = 'schedule',
   activityWindowPolicy = activityMode === 'all-open' ? 'rebase' : 'absolute',
+  skinActivityRotation = false,
   currentFishingActivityId,
   currentArtifactActivityId,
   currentDemigodActivityId,
@@ -450,11 +451,20 @@ export function createLocalGame({
   const fantasyActTables = loadFantasyActTables();
   const relicTables = { ...tables, ...fantasyActTables };
   const explicitOccurrences = activityMode === 'schedule'
-    ? resolveR1ActivityOccurrences({
-      tables,
-      serverId,
-      serverOpenedAt: openedAt ?? store.serverOpenedAt
-    })
+    ? [
+      ...resolveR1ActivityOccurrences({
+        tables,
+        serverId,
+        serverOpenedAt: openedAt ?? store.serverOpenedAt
+      }),
+      ...(skinActivityRotation
+        ? resolveSkinRotationOccurrences({
+          tables,
+          serverId,
+          serverOpenedAt: openedAt ?? store.serverOpenedAt
+        })
+        : [])
+    ]
     : [];
   let scheduleOperations = null;
   const calendar = createActivityCalendar({

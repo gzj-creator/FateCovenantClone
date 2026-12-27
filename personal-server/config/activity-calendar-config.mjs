@@ -43,7 +43,22 @@ export function parseActivityCalendarConfig(value) {
       throw new Error('currentFishingActivityId must be a positive integer');
     }
   }
-  return { mode, windowPolicy, serverOpenedAt, activityReferenceOpenedAt, activityWindowAnchor, currentFishingActivityId };
+  let skinActivityRotation;
+  if (value.skinActivityRotation != null) {
+    if (typeof value.skinActivityRotation !== 'boolean') {
+      throw new Error('skinActivityRotation must be a boolean');
+    }
+    skinActivityRotation = value.skinActivityRotation;
+  }
+  return {
+    mode,
+    windowPolicy,
+    serverOpenedAt,
+    activityReferenceOpenedAt,
+    activityWindowAnchor,
+    currentFishingActivityId,
+    ...(skinActivityRotation == null ? {} : { skinActivityRotation })
+  };
 }
 
 export function loadActivityCalendarConfig(configPath = DEFAULT_ACTIVITY_CALENDAR_CONFIG_PATH) {
