@@ -171,7 +171,9 @@ test('daily claims feed both weekly/daily (id 1) and activity (id 2) vitality st
   assert.equal(activityVitalityTotal(env.store, '1'), 100);
   assert.equal(activityVitalityTotal(env.store, '2'), 100);
   assert.equal(first.pushes.length, 1);
-  const pushed = codec.unpack('pb_count_statics_send_list', Buffer.from(first.pushes[0].data));
+  const pushedTuple = await decodeEtf(Buffer.from(first.pushes[0].data));
+  assert.equal(Array.isArray(pushedTuple) && pushedTuple.length === 2 && pushedTuple[1] === 0, true);
+  const pushed = codec.unpack('pb_count_statics_send_list', Buffer.from(pushedTuple[0].value));
   assert.equal(pushed.data_list.length, 1);
   assert.equal(Number(pushed.data_list[0].stat_tid), 29);
   assert.deepEqual(pushed.data_list[0].expand_id_list.map(Number), [1, 2]);
@@ -387,7 +389,9 @@ test('real TCP request updates the response and module-91 login state', async t 
   const statPush = frames.find(frame => Number(frame.type) === 2000);
   assert.ok(dailyRsp && dailyRsp.err === undefined, '9000 response succeeded');
   assert.ok(statPush, '2000 statistics push received');
-  const statList = codec.unpack('pb_count_statics_send_list', Buffer.from(statPush.data, 'base64'));
+  const statTuple = await decodeEtf(Buffer.from(statPush.data, 'base64'));
+  assert.equal(Array.isArray(statTuple) && statTuple.length === 2 && statTuple[1] === 0, true);
+  const statList = codec.unpack('pb_count_statics_send_list', Buffer.from(statTuple[0].value));
   const slot29Push = statList.data_list.find(entry => Number(entry.stat_tid) === 29);
   assert.ok(slot29Push, 'slot 29 push entry present');
   assert.deepEqual(slot29Push.expand_id_list.map(Number), [1, 2]);

@@ -237,9 +237,12 @@ test('stamina consumption updates CountStatistics slot 40 (10001290000), pushes 
 
   // Give the TCP socket a tick to receive the 2000 push frames
   await new Promise(resolve => setTimeout(resolve, 100));
-  const statPushes = pushes
-    .filter(p => Number(p.type) === 2000)
-    .flatMap(p => codec.unpack('pb_count_statics_send_list', Buffer.from(p.data, 'base64')).data_list ?? []);
+  const statPushes = [];
+  for (const p of pushes.filter(p => Number(p.type) === 2000)) {
+    const tuple = await decodeEtf(Buffer.from(p.data, 'base64'));
+    assert.equal(Array.isArray(tuple) && tuple.length === 2 && tuple[1] === 0, true);
+    statPushes.push(...(codec.unpack('pb_count_statics_send_list', Buffer.from(tuple[0].value)).data_list ?? []));
+  }
   assert.ok(statPushes.some(entry => Number(entry.stat_tid) === 40 && entry.expand_id_list.map(String).includes('10001290000')),
     'gateway must push 2000 count statistics update for stat_tid=40');
 

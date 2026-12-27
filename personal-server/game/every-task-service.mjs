@@ -1,4 +1,4 @@
-import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { encodeEtfBinaryAndSmallIntegerTuple, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { setBit } from './bit-block.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
@@ -351,7 +351,7 @@ export function createEveryTaskService({ store, codec, tables, now = Date.now, l
         .map(([, entry]) => entry);
       const pushes = pushDataList.length ? [{
         type: 2000,
-        data: codec.pack('pb_count_statics_send_list', { data_list: pushDataList })
+        data: encodeEtfBinaryAndSmallIntegerTuple(codec.pack('pb_count_statics_send_list', { data_list: pushDataList }))
       }] : [];
       let data;
       if (scope === 'daily') {

@@ -122,7 +122,11 @@ async function customStatistics(env) {
 }
 
 async function statisticsPush(push) {
-  return codec.unpack('pb_count_statics_send_list', Buffer.from(push.data));
+  const tuple = await decodeEtf(Buffer.from(push.data));
+  assert.equal(Array.isArray(tuple), true);
+  assert.equal(tuple.length, 2);
+  assert.equal(tuple[1], 0);
+  return codec.unpack('pb_count_statics_send_list', Buffer.from(tuple[0].value));
 }
 
 function statisticsTid75(data) {

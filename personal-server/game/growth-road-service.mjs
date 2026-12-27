@@ -1,3 +1,4 @@
+import { encodeEtfBinaryAndSmallIntegerTuple } from '../protocol/game-codec.mjs';
 import { activityWindow } from './activity-calendar.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
@@ -200,13 +201,13 @@ export function syncHeroGrowthStatisticsModel(model, codec, gameTables) {
   model.state.modules.value = [...modules];
   const push = {
     type: 2000,
-    data: codec.pack('pb_count_statics_send_list', {
+    data: encodeEtfBinaryAndSmallIntegerTuple(codec.pack('pb_count_statics_send_list', {
       data_list: [{
         data,
         expand_id_list: changedIds,
         stat_tid: HERO_GROWTH_STATISTICS_TID
       }]
-    })
+    }))
   };
   return { changed: true, changedIds, data, push };
 }
