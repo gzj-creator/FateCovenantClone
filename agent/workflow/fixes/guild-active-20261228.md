@@ -17,3 +17,5 @@ DT1 复发复盘。上次仅修 pit-lord 的测试收包，遗漏好友 20007 �
 ## 验证
 
 组件和临时 TCP 专项 129/129，见 `analysis/ga1-release-focus.log`。覆盖 5180 与 6101、重登、9182、营地首收和重复收取、跨日跨周与批量领奖。全量 `npm run test:all` 2595 项，2591 通过、4 跳过、0 失败，日志 `analysis/ga1-release.log`。APK 真机待用户验收。
+
+`origin/main@3243e43` 已部署命运一服。备份 `/data/game/realms/1/backups/ga1-3243e43/` 含原文件、两个 SQLite 在线备份与 `smoke.log`。远端冒烟 29/29，9 个发布文件 SHA256 与提交一致。服务 PID 1472884，重启后五端口就绪，18883 仅回环，两库完整性均 ok，服务日志 `local_server_ready`，启动后 journal 无 error。
