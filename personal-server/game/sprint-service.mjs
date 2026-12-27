@@ -78,9 +78,9 @@ function peakTowerMaxLayer(model, db, codec) {
 }
 
 function sprintBitPosition(tid) {
-  // Matches Core.BitBlock (bit-block.mjs, first-week-goal-service.mjs, team-genre-service.mjs):
-  // zero-based MSB-first indexed directly by (tid % 1000).
-  const index = Math.max(0, Number(tid) % 1000);
+  // OpenServerSprintMgr indexes receive_data 0-based MSB-first by (tid % 1000) - 1:
+  // 53001/49001 (pos 1) -> bit 0 (0x80), 53007 (pos 7) -> bit 6 (0x02).
+  const index = Math.max(0, (Number(tid) % 1000) - 1);
   return { byte: Math.floor(index / 8), mask: 0x80 >> (index % 8) };
 }
 

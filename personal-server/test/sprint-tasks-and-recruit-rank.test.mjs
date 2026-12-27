@@ -99,7 +99,7 @@ test('SprintRankTask 49001 (Warrior Sprint 12014 / progress_fun 12) reads peak_t
   const res = await sprint.execute({ act_id: 12014, task_tid_list: [49001] });
   assert.equal(res.value.task_data.type_tid, 49);
   const bits = Buffer.from(res.value.task_data.receive_data, 'base64');
-  assert.equal(bits[0] & 0x40, 0x40, '49001 (tid % 1000 = 1) must set bit 1 (0x40) for Core.BitBlock');
+  assert.equal(bits[0] & 0x80, 0x80, '49001 ((tid % 1000) - 1 = 0) must set bit 0 (0x80)');
 });
 
 test('SprintRankTask synchronizeLogin migrates legacy act_id type_tid to SprintType.tid and rebuilds receive_data', async t => {
@@ -119,7 +119,7 @@ test('SprintRankTask synchronizeLogin migrates legacy act_id type_tid to SprintT
   const row = td.rank_task_list.find(r => r.type_tid === 53);
   assert.ok(row, 'rank_task_list must key by SprintType.tid=53');
   const bits = Buffer.from(row.receive_data, 'base64');
-  assert.equal(bits[0], 0x40 | 0x01, '53001 (bit 1 = 0x40) and 53007 (bit 7 = 0x01) must be set');
+  assert.equal(bits[0], 0x80 | 0x02, '53001 (bit 0 = 0x80) and 53007 (bit 6 = 0x02) must be set under SprintType.tid=53');
 });
 
 test('all SprintRankTask non-statistic progress_fun values are handled without code 5 handler gaps', async t => {

@@ -41,4 +41,4 @@
   1. 原服真实抓包 `loginSeedPath`：`act_id=77066` 对应的 `pb_sprint_task_data.task_list` 为 `{ type_tid: 38 }`（即 `SprintType.tid = 38`，而非 `77066`）；
   2. `open_server_sprint.db.proto.bin:46` 注释明确写明 `uint32 type_tid = 1; // 开服冲榜表-冲榜类型表id`；
   3. `first-week-goal-service.mjs:107`、`team-genre-service.mjs:119` 与 `bit-block.mjs:38` 证实客户端 `Core.BitBlock` 直接按 `tid % 1000` 索引 0-based MSB-first 位（`53001 → bit 1 = 0x40`、`49001 → bit 1 = 0x40`、`53007 → bit 7 = 0x01`），此前误信 `activity-ranking/implementation.md` 未经 APK 视觉验收的旧结论把 `type_tid` 写成了 `act_id`。
-- **最终修复**：`sprint-service.mjs` 的 `execute` 与 `synchronizeLogin` 全部改以 `sprint.tid`（`49`/`53`/`55` 等）作为 `type_tid`，清除旧 `type_tid === act_id` 残留项，并恢复 `tid % 1000` 位索引；`sprint-tasks-and-recruit-rank.test.mjs` 与 `wallet-service.test.mjs` 30/30 通过。
+- **最终修复**：`sprint-service.mjs` 的 `execute` 与 `synchronizeLogin` 同时采用 **`type_tid = sprint.tid`**（`49`/`53`/`55` 等，清除旧 `type_tid === act_id` 残留项）**与 0-based 位索引 `(tid % 1000) - 1`**（`53001/49001 → bit 0 = 0x80`、`53007 → bit 6 = 0x02`）；真机 2×2 排查实证仅当两项同时满足时 `53001`/`53007`/`49001` 才全量对齐客户端；`sprint-tasks-and-recruit-rank.test.mjs` 与 `wallet-service.test.mjs` 30/30 通过。
