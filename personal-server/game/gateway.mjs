@@ -1017,9 +1017,14 @@ export function createLocalGame({
   });
   scheduler.schedule('activity.tick', secondsClock());
   scheduler.start(job => {
-    if (job.key !== 'activity.tick') return;
-    activityRuntime.tick();
-    return { nextDueAt: secondsClock() + 60 };
+    if (job.key === 'activity.tick') {
+      activityRuntime.tick();
+      return { nextDueAt: secondsClock() + 60 };
+    }
+    if (job.key === 'swap_arena.daily_settle') {
+      const settled = swapArena.settleDailyRankAwards(clock());
+      return { nextDueAt: settled.nextDueAt };
+    }
   });
   const recruit = createRecruitService({
     store,
@@ -1217,6 +1222,8 @@ export function createLocalGame({
   const timeTemple=createTimeTempleService({store,codec,publish});
   const voucher=localWallet?createVoucherService({store,tables,logger}):undefined;
   const mail=createMailService({store,codec,tables,voucher,publish,now:secondsClock,logger});
+  swapArena.setMail(mail);
+  scheduler.schedule('swap_arena.daily_settle', swapArena.nextDailySettleAt(clock()));
   activitySettlement=createActivitySettlementService({store,activityStore,mail,families:createDefaultSettlementFamilies(),now:clock,logger});
   const standardPermit=createPermitService({codec,tables,now:secondsClock});
   const monthPermit=createMonthPermitService({codec,tables,calendar});

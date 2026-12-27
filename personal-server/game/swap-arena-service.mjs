@@ -5,10 +5,13 @@ import {
   arenaAwardPairs,
   arenaRange,
   readSwapArenaTables,
+  swapArenaDailyRankAwardRow,
   swapArenaMatchBucket
 } from '../config/arena-tables.mjs';
 import { encodeEtf } from '../protocol/game-codec.mjs';
+import { sqliteTransaction } from '../storage/sqlite-transaction.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
+import { localDateKey, naturalDay } from './time.mjs';
 
 // SwapArenaCmd.lua: 4031-4037 are EncodeErl(nil) commands, 4038 carries
 // pb_swap_arena_rank_award_req, 4039 sends an empty ETF table and 4040 sends
@@ -134,6 +137,12 @@ function ensureTables(db) {
     created_at TEXT NOT NULL,
     PRIMARY KEY(role_id, claim_type, claim_key)
   )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS swap_arena_daily_settlements (
+    settle_day TEXT PRIMARY KEY,
+    settle_at INTEGER NOT NULL,
+    settled_count INTEGER NOT NULL,
+    completed_at INTEGER NOT NULL
+  )`);
 }
 
 export function createSwapArenaService({
@@ -141,11 +150,13 @@ export function createSwapArenaService({
   codec,
   tables = readSwapArenaTables(),
   gameTables = null,
+  mail = null,
   serverOpenedAt = null,
   now = Date.now,
   logger = () => {}
 }) {
   const log = (event) => { try { logger(event); } catch {} };
+  let mailService = mail;
   const resourceTables = () => gameTables ?? readGameTables();
   const base = tables.base ?? {};
   const freeFightTimes = integer(base.free_fight_times ?? 0, 0, 9999, 'Swap arena free fight times are invalid');
@@ -155,6 +166,8 @@ export function createSwapArenaService({
   const fightTopRank = integer(base.fight_top_rank ?? 20, 1, 1000, 'Swap arena fight top rank is invalid');
   const initRank = integer(base.init_rank ?? 0, 1, 100000000, 'Swap arena initial rank is invalid');
   const currencyTid = integer(base.bft_cost ?? 0, 1, Number.MAX_SAFE_INTEGER, 'Swap arena fight cost resource is missing');
+  const settleTime = integer(base.settle_time ?? 79200, 0, 86399, 'Swap arena settle time is invalid');
+  const settleAwardOffDay = integer(base.settle_award_off_day ?? 14, 1, 365, 'Swap arena settle award expiry days are invalid');
 
   function emptyState(roleId, nowMs) {
     return {
@@ -754,11 +767,128 @@ export function createSwapArenaService({
     fail(CODE_INVALID, 'Unsupported swap arena command');
   }
 
+  function setMail(nextMail) {
+    mailService = nextMail;
+  }
+
+  function nextDailySettleAt(nowMs = now()) {
+    const nowSec = Math.floor(Number(nowMs) / 1000);
+    const todayZero = naturalDay(nowSec);
+    const todaySettleAt = todayZero + settleTime;
+    if (nowSec < todaySettleAt) return todaySettleAt;
+    const settleDay = localDateKey(todayZero);
+    const alreadySettled = store.inspect((db) => {
+      ensureTables(db);
+      return Boolean(db.prepare('SELECT 1 FROM swap_arena_daily_settlements WHERE settle_day=?').get(settleDay));
+    });
+    return alreadySettled ? todaySettleAt + 86400 : todaySettleAt;
+  }
+
+  // Daily rank award settlement at SwapArenaTable.Base.settle_time (79200 = 22:00 UTC+8).
+  // Runs synchronously for scheduler.mjs, atomically writes all eligible role mails and
+  // the daily settlement marker, then publishes real-time 900 mail pushes after commit.
+  function settleDailyRankAwards(nowMs = now()) {
+    if (!mailService?.enqueueToRoleInTransaction) {
+      fail(CODE_STATE, 'Swap arena daily settlement mail service is unavailable');
+    }
+    const nowSec = Math.floor(Number(nowMs) / 1000);
+    const todayZero = naturalDay(nowSec);
+    const todaySettleAt = todayZero + settleTime;
+    if (nowSec < todaySettleAt) {
+      return {
+        settled: false,
+        alreadySettled: false,
+        reason: 'before_settle_time',
+        settleDay: null,
+        settleAt: todaySettleAt,
+        nextDueAt: todaySettleAt,
+        count: 0,
+        deliveries: []
+      };
+    }
+    const settleDay = localDateKey(todayZero);
+    const expireAt = nowSec + settleAwardOffDay * 86400;
+    const outcome = store.inspect((db) => sqliteTransaction(db, () => {
+      ensureTables(db);
+      if (db.prepare('SELECT 1 FROM swap_arena_daily_settlements WHERE settle_day=?').get(settleDay)) {
+        return { alreadySettled: true, deliveries: [] };
+      }
+      const rows = db.prepare(`SELECT s.role_id, s.rank, s.cross_stage
+        FROM swap_arena_state s
+        INNER JOIN roles r ON r.role_id = s.role_id
+        ORDER BY s.rank ASC, s.role_id ASC`).all();
+      const deliveries = [];
+      for (const row of rows) {
+        const roleId = Number(row.role_id);
+        const rank = Number(row.rank);
+        const crossStage = Number(row.cross_stage ?? 0);
+        const awardRow = swapArenaDailyRankAwardRow(tables, crossStage, rank);
+        if (!awardRow) continue;
+        const pairs = arenaAwardPairs(awardRow.award, `Swap arena daily rank award ${awardRow.tid}`);
+        if (!pairs.length) continue;
+        const result = mailService.enqueueToRoleInTransaction({
+          db,
+          roleId,
+          request_id: `swap_arena.daily.${settleDay}.${roleId}`,
+          title: '竞技场每日排名奖励',
+          content: `恭喜你在今日竞技场结算中获得第${rank}名，以下是你的每日排名奖励，请查收！`,
+          awards: pairs.map(([tid, count]) => ({ tid, count })),
+          expire_at: expireAt,
+          send_name: '系统'
+        });
+        if (!result.duplicate) {
+          deliveries.push({
+            mailId: result.mail_id,
+            roleId,
+            rank,
+            crossStage,
+            awardTid: Number(awardRow.tid),
+            awards: pairs
+          });
+        }
+      }
+      db.prepare(`INSERT INTO swap_arena_daily_settlements (settle_day, settle_at, settled_count, completed_at)
+        VALUES (?,?,?,?)`).run(settleDay, todaySettleAt, deliveries.length, nowSec);
+      return { alreadySettled: false, deliveries };
+    }));
+    if (outcome.alreadySettled) {
+      return {
+        settled: false,
+        alreadySettled: true,
+        reason: 'already_settled',
+        settleDay,
+        settleAt: todaySettleAt,
+        nextDueAt: todaySettleAt + 86400,
+        count: 0,
+        deliveries: []
+      };
+    }
+    for (const delivery of outcome.deliveries) {
+      mailService.publishNewMail?.(delivery.mailId, delivery.roleId);
+    }
+    log({
+      event: 'swap_arena_daily_rank_award_settled',
+      settleDay,
+      settleAt: todaySettleAt,
+      count: outcome.deliveries.length
+    });
+    return {
+      settled: true,
+      alreadySettled: false,
+      settleDay,
+      settleAt: todaySettleAt,
+      nextDueAt: todaySettleAt + 86400,
+      count: outcome.deliveries.length,
+      deliveries: outcome.deliveries
+    };
+  }
+
   return {
     supports, execute, loginPayload, settleFight, assertChallengeAllowed,
+    setMail, nextDailySettleAt, settleDailyRankAwards,
     commands: SUPPORTED,
     lineupTypes: { single: LINEUP_TYPE_SWAP_ARENA, double: LINEUP_TYPE_SWAP_ARENA_DOUBLE },
-    constants: { freeFightTimes, refreshLimit, refreshCd, topNum, fightTopRank, initRank, currencyTid, serverOpenedAt }
+    constants: { freeFightTimes, refreshLimit, refreshCd, topNum, fightTopRank, initRank, currencyTid, settleTime, settleAwardOffDay, serverOpenedAt }
   };
 }
 

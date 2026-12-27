@@ -173,6 +173,18 @@ export function swapArenaRankAwardRow(tables, tid) {
   return tables.rankAward.find(row => Number(row.tid) === Number(tid)) ?? null;
 }
 
+export function swapArenaDailyRankAwardRow(tables, crossStage, rank) {
+  const stage = Number(crossStage);
+  const value = Number(rank);
+  if (!Number.isSafeInteger(stage) || !Number.isSafeInteger(value) || value <= 0) return null;
+  for (const row of tables.rankAward ?? []) {
+    if (Number(row.cross_stage) !== stage) continue;
+    const [from, to] = arenaRange(row.rank_range, 'Swap arena rank award');
+    if (value >= from && value <= to) return row;
+  }
+  return null;
+}
+
 export function swapArenaOwnedRobots(tables, robotTid) {
   return tables.robotDetail.get(Number(robotTid)) ?? null;
 }
