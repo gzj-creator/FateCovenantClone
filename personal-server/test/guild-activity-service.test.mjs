@@ -121,6 +121,14 @@ test('module 24 guild id scopes red envelope reads, thanks and fetch join', t =>
   const roleInfo = codec.unpack('pb_role_guild_red_envelope', created.data);
   assert.equal(roleInfo.inactive_envelope.length, 2);
 
+  // 83104 with expire=1 (days, e.g. tid 165) must not expire after 1 second
+  const createdDayExpire = harness.service.execute(83104, [165]);
+  assert.deepEqual(createdDayExpire.value.created, [165]);
+  const dayExpireInfo = codec.unpack('pb_role_guild_red_envelope', createdDayExpire.data);
+  const entry165 = dayExpireInfo.inactive_envelope.find(e => Number(e.tid) === 165);
+  assert.ok(entry165, 'tid 165 must remain in inactive_envelope');
+  assert.equal(Number(entry165.end_time), Math.floor(fixedNow / 1000) + 86400, 'expire=1 means 1 day (86400s), not 1 second');
+
   // Idempotent duplicate 83104 does not error or duplicate inactive entries
   const dup = harness.service.execute(83104, [1, 10]);
   assert.deepEqual(dup.value.created, []);
@@ -128,12 +136,18 @@ test('module 24 guild id scopes red envelope reads, thanks and fetch join', t =>
   // 83103 reflects inactive envelopes
   const afterCreateData = codec.unpack('pb_guild_red_envelope_get_data_rsp', harness.service.execute(83103).data);
   assert.equal(afterCreateData.inactive_envelope.length, 1);
-  assert.equal(afterCreateData.inactive_envelope[0].envelope.length, 2);
+  assert.equal(afterCreateData.inactive_envelope[0].envelope.length, 3);
 
-  // 83102 send moves tid 1 from inactive to active board
+  // 83102 send moves tid 1 from inactive to active board and pushes 5180 sync_guild_red_envelope_add
   const sent = harness.service.execute(83102, 1);
   assert.equal(sent.value.tid, 1);
   assert.ok(sent.value.id >= 1);
+  const addPush = (sent.pushes ?? []).find(p => p.type === 5180);
+  assert.ok(addPush, '83102 must emit 5180 sync_guild_red_envelope_add push');
+  const addSync = codec.unpack('pb_guild_red_envelope_add_sync', addPush.data);
+  assert.equal(Number(addSync.envelope.id), sent.value.id);
+  assert.equal(Number(addSync.envelope.tid), 1);
+  assert.equal(Number(addSync.count), 1);
 
   // 83101 fetch grants diamonds and rejects duplicate claim by same actor
   const fetched = harness.service.execute(83101, { id: sent.value.id, tid: 1 });

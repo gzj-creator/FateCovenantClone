@@ -11,8 +11,13 @@ import {
 import { grantResources, consumeResources } from './resources.mjs';
 import { BATTLE_RESULT } from './battle-engine.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
+import { addActivityVitality, sumStatisticDays } from './activity-vitality.mjs';
+import { wrapEtfBinary } from './etf-binary.mjs';
+import { gameDayIndex } from './time.mjs';
 
 export const PEAK_TOWER_MODULE = 13;
+const PEAK_TOWER_STAT_SLOT = 9;
+const PEAK_TOWER_STAT_EXPAND_IDS = [1, 2];
 
 // PeakTowerCmd: 1103 sweeps, 1104 every_award, 1109 buy_goods,
 // 1110 receive_achievement, 1111 rev_tower_award, 1112 avg_layer.
@@ -190,6 +195,73 @@ export function createPeakTowerService({
     const modules = new Map(model.state.modules.value);
     modules.set(PEAK_TOWER_MODULE, serializedBinary(codec.pack('pb_peak_tower_data', dataOf(state))));
     model.state.modules.value = [...modules];
+  }
+
+  function recordPeakTowerClearStatistic(model, amount, seconds) {
+    if (!Number.isSafeInteger(amount) || amount <= 0) return [];
+    const gameTables = resourceTables();
+    let latestData = null;
+    for (const expandId of PEAK_TOWER_STAT_EXPAND_IDS) {
+      const recorded = addActivityVitality({
+        model,
+        codec,
+        gameTables,
+        statistic: { slot: PEAK_TOWER_STAT_SLOT, ids: [String(expandId)] },
+        amount,
+        seconds
+      });
+      if (recorded?.data) latestData = recorded.data;
+    }
+    if (!latestData) return [];
+    return [{
+      type: 2000,
+      target: { kind: 'role', roleId: model.state.roleId },
+      data: wrapEtfBinary(codec.pack('pb_count_statics_send_list', {
+        data_list: [{
+          stat_tid: PEAK_TOWER_STAT_SLOT,
+          expand_id_list: PEAK_TOWER_STAT_EXPAND_IDS,
+          data: latestData
+        }]
+      }))
+    }];
+  }
+
+  function ensureTodayStatistics() {
+    const nowMs = now();
+    const seconds = Math.floor(nowMs / 1000);
+    const todayIdx = gameDayIndex(seconds);
+    return store.transaction((model, db) => {
+      ensureTables(db);
+      const current = readState(db, model.state.roleId, nowMs);
+      if (!current.exists || current.maxLayer <= 0 || !current.maxLayerTime) return false;
+      const clearedSec = Math.floor(Date.parse(current.maxLayerTime) / 1000);
+      if (!Number.isFinite(clearedSec) || gameDayIndex(clearedSec) !== todayIdx) return false;
+      const gameTables = resourceTables();
+      let updated = false;
+      for (const expandId of PEAK_TOWER_STAT_EXPAND_IDS) {
+        const existingToday = sumStatisticDays({
+          model,
+          codec,
+          gameTables,
+          slot: PEAK_TOWER_STAT_SLOT,
+          id: String(expandId),
+          days: 1,
+          seconds
+        });
+        if (existingToday === 0) {
+          addActivityVitality({
+            model,
+            codec,
+            gameTables,
+            statistic: { slot: PEAK_TOWER_STAT_SLOT, ids: [String(expandId)] },
+            amount: current.maxLayer,
+            seconds
+          });
+          updated = true;
+        }
+      }
+      return updated;
+    });
   }
 
   function loginPayload(roleId) {
@@ -450,10 +522,12 @@ export function createPeakTowerService({
       }
       writeState(db, state, nowMs);
       syncModule13(model, state);
+      const pushes = recordPeakTowerClearStatistic(model, 1, Math.floor(nowMs / 1000));
       log({ event: 'peak_tower_challenge_committed', layer: target, round: simulation.overRound ?? 0, changes: changes.length });
       return {
         value: { layer: target, won: true, overRound: simulation.overRound ?? 0, changes },
-        data: codec.pack('peak_tower_back', back(state, changes))
+        data: codec.pack('peak_tower_back', back(state, changes)),
+        pushes
       };
     });
   }
@@ -485,6 +559,7 @@ export function createPeakTowerService({
     state,
     dataOf,
     back,
-    loginPayload
+    loginPayload,
+    ensureTodayStatistics
   };
 }

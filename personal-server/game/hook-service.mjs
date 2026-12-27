@@ -39,11 +39,23 @@ export function readHookTables(file = DEFAULT_HOOK_TABLE_PATH) {
   const stages = toMap(raw.Stage);
   const fastTypes = toMap(raw.FastHookType);
   const firstStageByType = new Map();
+  const stagesByType = new Map();
   for (const row of stages.values()) {
     const bt = Number(row.belong_hook_type ?? 0);
-    if (bt > 0 && !firstStageByType.has(bt)) firstStageByType.set(bt, row);
+    if (bt > 0) {
+      if (!firstStageByType.has(bt)) firstStageByType.set(bt, row);
+      let list = stagesByType.get(bt);
+      if (!list) {
+        list = [];
+        stagesByType.set(bt, list);
+      }
+      list.push(row);
+    }
   }
-  const result = { types, stages, fastTypes, firstStageByType };
+  for (const list of stagesByType.values()) {
+    list.sort((a, b) => Number(a.tid) - Number(b.tid));
+  }
+  const result = { types, stages, fastTypes, firstStageByType, stagesByType };
   if (file === DEFAULT_HOOK_TABLE_PATH && !process.env.FC_ASSET_ROOT) cachedHookTables = result;
   return result;
 }
@@ -79,10 +91,17 @@ export function createHookService({
 
   function stageForType(hookType, roleId) {
     if (hookType === 10) {
-      const layer = Math.max(1, Math.min(4580, Number(peakTowerLayer(roleId) || 1)));
-      const exact = tables.stages.get(1000000 + layer);
+      const layer = Math.max(1, Math.min(9000, Number(peakTowerLayer(roleId) || 1)));
+      const targetTid = 1000000 + layer;
+      const exact = tables.stages.get(targetTid);
       if (exact) return exact;
-      return tables.stages.get(1000001) ?? tables.firstStageByType.get(10) ?? null;
+      const list = tables.stagesByType?.get(10) ?? [];
+      let matched = null;
+      for (const row of list) {
+        if (Number(row.tid) <= targetTid) matched = row;
+        else break;
+      }
+      return matched ?? tables.stages.get(1000001) ?? tables.firstStageByType.get(10) ?? null;
     }
     if (hookType === 20) {
       return tables.stages.get(2000001) ?? tables.firstStageByType.get(20) ?? null;
@@ -90,17 +109,44 @@ export function createHookService({
     return tables.firstStageByType.get(hookType) ?? null;
   }
 
-  function readRow(db, roleId, hookType, currentSec) {
+  function initialHookTime(db, roleId, hookType, currentSec) {
+    if (hookType === 10 && roleId > 0) {
+      try {
+        const hasPeak = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='peak_tower_state'").get();
+        if (hasPeak) {
+          const pt = db.prepare('SELECT max_layer, max_layer_time FROM peak_tower_state WHERE role_id=?').get(roleId);
+          if (Number(pt?.max_layer ?? 0) >= 1 && pt?.max_layer_time) {
+            const parsedSec = Math.floor(Date.parse(String(pt.max_layer_time)) / 1000);
+            if (Number.isFinite(parsedSec) && parsedSec > 0) {
+              const typeCfg = tables.types.get(hookType);
+              const maxSec = Number(typeCfg?.max_fixed_period ?? 86400);
+              return Math.max(currentSec - maxSec, Math.min(currentSec, parsedSec));
+            }
+          }
+        }
+      } catch {}
+    }
+    return currentSec;
+  }
+
+  function readRow(db, roleId, hookType, currentSec, { persistIfMissing = false } = {}) {
     const row = db.prepare('SELECT * FROM hook_state WHERE role_id=? AND hook_type=?').get(roleId, hookType);
     if (!row) {
-      return {
+      const startSec = initialHookTime(db, roleId, hookType, currentSec);
+      const created = {
         hookType,
-        lastReapTime: currentSec,
-        lastGatherTime: currentSec,
-        randReapTime: currentSec,
+        lastReapTime: startSec,
+        lastGatherTime: startSec,
+        randReapTime: startSec,
         cache: [],
-        fastCount: { day: 0, free: 0, paid: 0, time: currentSec }
+        fastCount: { day: 0, free: 0, paid: 0, time: currentSec },
+        _missing: true
       };
+      if (persistIfMissing && roleId > 0) {
+        writeRow(db, roleId, created);
+        created._missing = false;
+      }
+      return created;
     }
     let cache = [];
     let fastCount = { day: 0, free: 0, paid: 0, time: currentSec };
@@ -118,8 +164,31 @@ export function createHookService({
       lastGatherTime: Number(row.last_gather_time ?? currentSec),
       randReapTime: Number(row.rand_reap_time ?? currentSec),
       cache,
-      fastCount
+      fastCount,
+      _missing: false
     };
+  }
+
+  function reapEntry(hookType, roleId, entry, currentSec) {
+    const typeCfg = tables.types.get(hookType);
+    const maxSec = Number(typeCfg?.max_fixed_period ?? 86400);
+    const cappedEnd = Math.min(currentSec, Number(entry.lastGatherTime ?? currentSec) + maxSec);
+    const prevReap = Number(entry.lastReapTime ?? currentSec);
+    const elapsed = Math.max(0, cappedEnd - prevReap);
+    const { totals, integerAwards, remainderCache } = computeAccrual(hookType, roleId, entry, elapsed);
+    const nextCache = [];
+    for (const [tid, total] of totals) {
+      if (total > 1e-6) nextCache.push({ tid: String(tid), num: Number(total.toFixed(4)) });
+    }
+    const nextReap = Math.max(prevReap, cappedEnd);
+    const changed = Boolean(entry._missing) || elapsed > 0 || nextReap !== prevReap;
+    const updated = {
+      ...entry,
+      lastReapTime: nextReap,
+      cache: elapsed > 0 ? nextCache : entry.cache,
+      _missing: false
+    };
+    return { entry: updated, changed, integerAwards, remainderCache };
   }
 
   function writeRow(db, roleId, entry) {
@@ -166,7 +235,7 @@ export function createHookService({
       if (whole > 0) integerAwards.push([tid, whole]);
       if (frac > 0) remainderCache.push({ tid: String(tid), num: frac });
     }
-    return { integerAwards, remainderCache, cappedSec };
+    return { totals, integerAwards, remainderCache, cappedSec };
   }
 
   function hookPb(entry) {
@@ -204,11 +273,12 @@ export function createHookService({
       for (const hookType of typeList) {
         if (!tables.types.has(hookType)) fail(CODE_INVALID, `Unknown hook type ${hookType}`);
         const entry = readRow(db, roleId, hookType, currentSec);
-        const { integerAwards } = computeAccrual(hookType, roleId, entry, currentSec - entry.lastReapTime);
-        for (const [tid, num] of integerAwards) {
+        const reaped = reapEntry(hookType, roleId, entry, currentSec);
+        if (reaped.changed && roleId > 0) writeRow(db, roleId, reaped.entry);
+        for (const [tid, num] of reaped.integerAwards) {
           awardsMap.set(tid, (awardsMap.get(tid) ?? 0) + num);
         }
-        hooks.push(hookPb(entry));
+        hooks.push(hookPb(reaped.entry));
       }
       const award = [...awardsMap.entries()].map(([tid, num]) => ({
         tid: String(tid),
@@ -235,7 +305,7 @@ export function createHookService({
       for (const hookType of typeList) {
         if (!tables.types.has(hookType)) fail(CODE_INVALID, `Unknown hook type ${hookType}`);
         const entry = readRow(db, roleId, hookType, currentSec);
-        const { integerAwards, remainderCache } = computeAccrual(hookType, roleId, entry, currentSec - entry.lastReapTime);
+        const { integerAwards, remainderCache } = reapEntry(hookType, roleId, entry, currentSec);
         awards.push(...integerAwards);
         const updated = {
           ...entry,
@@ -340,7 +410,9 @@ export function createHookService({
       const byType = new Map();
       for (const row of rows) {
         const entry = readRow(db, roleId, Number(row.hook_type), currentSec);
-        byType.set(entry.hookType, entry);
+        const reaped = reapEntry(entry.hookType, roleId, entry, currentSec);
+        if (reaped.changed && roleId > 0) writeRow(db, roleId, reaped.entry);
+        byType.set(reaped.entry.hookType, reaped.entry);
       }
       // HookMgr.ParseHookInfo returns early when info.hooks is empty/nil,
       // leaving fastHookDataMap = nil and breaking AssistantPeakTowerBuyAward.
@@ -348,7 +420,10 @@ export function createHookService({
       // hook entries so HookMgr initializes hookDataMap and fastHookDataMap.
       for (const defaultType of [10, 20]) {
         if (!byType.has(defaultType) && tables.types.has(defaultType)) {
-          byType.set(defaultType, readRow(db, roleId, defaultType, currentSec));
+          const entry = readRow(db, roleId, defaultType, currentSec, { persistIfMissing: true });
+          const reaped = reapEntry(defaultType, roleId, entry, currentSec);
+          if (reaped.changed && roleId > 0) writeRow(db, roleId, reaped.entry);
+          byType.set(defaultType, reaped.entry);
         }
       }
       const hooks = [];

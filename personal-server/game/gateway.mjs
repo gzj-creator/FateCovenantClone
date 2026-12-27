@@ -1396,6 +1396,7 @@ export function createLocalGame({
       guildRoster.ensureLoginState();
       norseRune.ensureLoginState();
       everyTasks.ensureLoginState();
+      peakTower.ensureTodayStatistics();
       timeTemple.ensureLoginState();
       cabin.ensureLoginState();
       intelli.ensureLoginState();
@@ -1559,9 +1560,8 @@ export function createLocalGame({
       modules.set(554, binary(actReward.onesRewardLoginPayload(state.roleId)));
       modules.set(560, binary(minigameAct.homelandLoginPayload(state.roleId)));
       modules.set(561, binary(minigameAct.homelandAlbumLoginPayload(state.roleId)));
-      let existingHookBytes = null;
-      try { existingHookBytes = storedModules.get(89) ? rawBinary(storedModules.get(89)) : null; } catch {}
-      modules.set(89, binary(minigameAct.homelandHookLoginPayload(state.roleId, existingHookBytes)));
+      const baseHookBytes = hookService.loginPayload();
+      modules.set(89, binary(minigameAct.homelandHookLoginPayload(state.roleId, baseHookBytes)));
       const appliedSchedule = calendar.applyLoginSchedule(activity, loginSeconds);
       const firstWeekLogin = calendar.mode === 'all-open'
         ? { payload: firstWeekGoal.loginPayload(loginSeconds), activityId: null }

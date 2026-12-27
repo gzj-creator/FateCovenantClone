@@ -393,7 +393,10 @@ export function createGuildActivityService({
           if (!cfg) fail(CODE_INVALID, `Unknown red envelope tid ${tid}`);
           if (createdSet.has(tid)) continue;
           createdSet.add(tid);
-          const ttl = Number(cfg.expire ?? 0) > 0 ? Number(cfg.expire) : Number(constRow.inactive_resident ?? 172800);
+          const rawExpire = Number(cfg.expire ?? 0);
+          const ttl = rawExpire > 0
+            ? (rawExpire <= 365 ? rawExpire * 86400 : rawExpire)
+            : Number(constRow.inactive_resident ?? 172800);
           const endTime = nowSec + ttl;
           state.inactive.push({ tid, end_time: endTime, extra_hex: '' });
           if (Number(cfg.expire ?? 0) > 0) {
@@ -423,13 +426,38 @@ export function createGuildActivityService({
         const totalGold = Math.max(1, Number(cfg.total_gold ?? 100));
         const totalNum = Math.max(1, Number(cfg.num ?? 10));
         const endTime = nowSec + Number(constRow.inactive_resident ?? 172800);
+        const createdAt = isoNow();
+        const extraHex = String(removed.extra_hex ?? '');
         const inserted = db.prepare(`INSERT INTO guild_red_envelopes(guild_id,tid,sender_role_id,end_time,extra_hex,total_gold,total_num,claims_json,finished,created_at)
           VALUES (?,?,?,?,?,?,?,'[]',0,?)`)
-          .run(guildId, tid, actor, endTime, String(removed.extra_hex ?? ''), totalGold, totalNum, isoNow());
+          .run(guildId, tid, actor, endTime, extraHex, totalGold, totalNum, createdAt);
         const envelopeId = Number(inserted.lastInsertRowid);
+        const insertedRow = {
+          envelope_id: envelopeId,
+          guild_id: guildId,
+          tid,
+          sender_role_id: actor,
+          end_time: endTime,
+          extra_hex: extraHex,
+          total_gold: totalGold,
+          total_num: totalNum,
+          claims_json: '[]',
+          finished: 0,
+          created_at: createdAt
+        };
+        const activeCount = Number(
+          db.prepare('SELECT COUNT(*) AS cnt FROM guild_red_envelopes WHERE guild_id=? AND finished=0').get(guildId)?.cnt ?? 1
+        );
         setState(db, guildId, actor, 'red_envelope', 'role', state);
         recordEvent(db, guildId, actor, 'red_envelope', 'send', { id: envelopeId, tid, totalGold, day: today() });
-        return { data: Buffer.alloc(0), value: { guildId, id: envelopeId, tid, totalGold, totalNum } };
+        const pushes = [{
+          type: 5180,
+          data: pack('pb_guild_red_envelope_add_sync', {
+            envelope: envelopeRowToPb(insertedRow),
+            count: activeCount
+          })
+        }];
+        return { data: Buffer.alloc(0), pushes, value: { guildId, id: envelopeId, tid, totalGold, totalNum } };
       }
       case 83101: {
         if (guildId <= 0) fail(CODE_INVALID, 'Join a guild before claiming red envelopes');
@@ -481,12 +509,23 @@ export function createGuildActivityService({
         setState(db, guildId, actor, 'red_envelope', 'role', state);
         recordEvent(db, guildId, actor, 'red_envelope', 'fetch', { id: envelopeId, tid: Number(row.tid), gold });
         const updatedRow = { ...row, claims_json: JSON.stringify(claims), finished, end_time: endTime };
+        const updatedPb = envelopeRowToPb(updatedRow);
         const rsp = {
-          envelope: envelopeRowToPb(updatedRow),
+          envelope: updatedPb,
           res_changes: { changes: granted.changes, is_overflow: false },
           fetch_gold_count: { count: state.fetchGoldCount.count, flush_time: Number(state.fetchGoldCount.time) }
         };
-        return { data: pack('pb_guild_red_envelope_fetch_rsp', rsp), value: { guildId, id: envelopeId, tid: Number(row.tid), gold, finished: Boolean(finished) } };
+        const pushes = [];
+        if (finished) {
+          pushes.push({ type: 5181, data: pack('pb_guild_red_envelope_info', updatedPb) });
+        }
+        if (envType === RED_ENVELOPE_TYPE_BIG) {
+          pushes.push({
+            type: 5185,
+            data: pack('pb_guild_red_envelope_fetch_sync', { id: envelopeId, role_id: String(actor) })
+          });
+        }
+        return { data: pack('pb_guild_red_envelope_fetch_rsp', rsp), pushes, value: { guildId, id: envelopeId, tid: Number(row.tid), gold, finished: Boolean(finished) } };
       }
       case 83103: {
         const stateRows = guildId > 0

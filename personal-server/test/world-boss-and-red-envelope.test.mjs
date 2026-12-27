@@ -147,13 +147,26 @@ test('Temporary TCP handshake verifies 83104/83102/83101 red envelope and 201/20
       Buffer.from('1.55.090365')
     ]));
     let seq = 0;
+    const pushes = [];
     const rpc = async (type, data) => {
       const s = ++seq;
       send(codec.pack('pb_c2s', { type, seq: s, data: data ?? Buffer.alloc(0) }));
       while (true) {
         const msg = codec.unpack('pb_s2c', await next());
         if (Number(msg.seq) === s) return msg;
+        pushes.push(msg);
       }
+    };
+    const waitPush = async (pushType, timeoutMs = 2000) => {
+      const existing = pushes.findIndex(m => Number(m.type) === pushType);
+      if (existing !== -1) return pushes.splice(existing, 1)[0];
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const msg = codec.unpack('pb_s2c', await next());
+        if (Number(msg.type) === pushType) return msg;
+        pushes.push(msg);
+      }
+      throw new Error(`Timed out waiting for push ${pushType}`);
     };
     const login = await rpc(909103, codec.pack('login', {
       server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
@@ -164,7 +177,7 @@ test('Temporary TCP handshake verifies 83104/83102/83101 red envelope and 201/20
       const pair = Array.isArray(entry) ? entry : entry.value;
       return [Number(pair[0]), pair[1]];
     }));
-    return { socket, rpc, modules };
+    return { socket, rpc, waitPush, pushes, modules };
   }
 
   const s1 = await openSession();
@@ -193,9 +206,13 @@ test('Temporary TCP handshake verifies 83104/83102/83101 red envelope and 201/20
   assert.equal(createdInfo.inactive_envelope.length, 1);
   assert.equal(Number(createdInfo.inactive_envelope[0].tid), 1);
 
-  // 83102 send red envelope
+  // 83102 send red envelope and verify 5180 sync_guild_red_envelope_add push is delivered
   const sendRsp = await s1.rpc(83102, await encodeEtf(1));
   assert.equal(sendRsp.err, undefined);
+  const addPushFrame = await s1.waitPush(5180);
+  const addSync = codec.unpack('pb_guild_red_envelope_add_sync', Buffer.from(addPushFrame.data, 'base64'));
+  assert.equal(Number(addSync.envelope.tid), 1);
+  assert.equal(Number(addSync.count), 1);
 
   // 201 world boss fight_tid=9300027 + 207 settlement
   const wbStart = await s1.rpc(201, codec.pack('pb_fight_request', { fight_tid: 9300027, stm_type: 0 }));

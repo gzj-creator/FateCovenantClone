@@ -164,6 +164,7 @@ export function createPeakTowerBattle({
         return {
           value: { stm, layer: target.layer, fightTid: target.fightTid, reportType: report.type, committed: true },
           data: codec.pack('pb_fight_response', { report, rsp: {}, stm }),
+          pushes: settled.pushes ?? [],
           report
         };
       });
@@ -232,7 +233,8 @@ export function createPeakTowerBattle({
     pending.committed = true;
     lastSettlement = {
       value: { stm, layer: pending.layer, won: settled.value.won, changes: settled.value.changes ?? [] },
-      data
+      data,
+      pushes: settled.pushes ?? []
     };
     if (settled.value.won && onWin) {
       try { onWin({ layer: pending.layer, fightTid: pending.fightTid, rounds: pending.simulation?.overRound ?? 0 }); } catch {}
