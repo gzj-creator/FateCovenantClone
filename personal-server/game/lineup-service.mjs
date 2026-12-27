@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { encodeEtfInteger, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { readLineupTables } from '../config/lineup-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
@@ -101,22 +102,31 @@ function validateTeam(model, team, heroTables) {
   if (!team || !Number.isInteger(team.team_id) || team.team_id < 1) fail(51558, 'Invalid team');
   const cells = new Set(), positions = new Set(), heroes = new Set();
   const heroTids = new Set(), assistBindings = [];
+  const validFighters = [];
   for (const fighter of team.fighter_list ?? []) {
+    if (!fighter || Number(fighter.hero_id ?? 0) <= 0) continue;
     const uid = String(fighter.hero_id);
-    let hero = model.heroInfo.hero_list.find(entry => String(entry.uid) === uid);
+    let hero = model.heroInfo.hero_list.find(entry => String(entry.uid) === uid || String(entry.tid) === uid);
     if (!hero && repairTutorialVell(model, fighter, heroTables)) {
-      hero = model.heroInfo.hero_list.find(entry => String(entry.uid) === uid);
+      hero = model.heroInfo.hero_list.find(entry => String(entry.uid) === uid || String(entry.tid) === uid);
     }
-    if (!hero) fail(3001, 'Hero does not exist');
-    if (!model.heroInfo.cell_list.some(cell => cell.index === fighter.index)) fail(3029, 'Hero cell does not exist');
+    if (!hero || isRetiredHero(hero.tid)) fail(3001, 'Hero does not exist');
+    const cellIdx = Number(fighter.index ?? 0);
+    if (cellIdx !== 0 && !model.heroInfo.cell_list.some(cell => cell.index === cellIdx)) fail(3029, 'Hero cell does not exist');
     if (!Number.isInteger(fighter.loc) || fighter.loc < 1 || fighter.loc > 6) fail(51551, 'Invalid fighter position');
-    if (positions.has(fighter.loc) || cells.has(fighter.index)) fail(51554, 'Duplicate position or cell');
-    if (heroes.has(uid)) fail(51555, 'Duplicate hero');
-    positions.add(fighter.loc); cells.add(fighter.index); heroes.add(uid);
+    if (positions.has(fighter.loc) || (cellIdx !== 0 && cells.has(cellIdx))) fail(51554, 'Duplicate position or cell');
+    if (heroes.has(String(hero.uid))) fail(51555, 'Duplicate hero');
+    positions.add(fighter.loc);
+    if (cellIdx !== 0) cells.add(cellIdx);
+    heroes.add(String(hero.uid));
     heroTids.add(Number(hero.tid));
+    validFighters.push(fighter);
     if (Number(fighter.fetter_tid ?? 0) !== 0) {
       assistBindings.push({ ownerTid: Number(hero.tid), partnerTid: Number(fighter.fetter_tid) });
     }
+  }
+  if (Array.isArray(team.fighter_list) && validFighters.length !== team.fighter_list.length) {
+    team.fighter_list = validFighters;
   }
   if (heroes.size > 6) fail(51503, 'Too many fighters');
   if (!assistBindings.length) return;
@@ -326,9 +336,11 @@ export function createLineupService({
           const nextTeam = structuredClone(current.lineup);
           const teamId = Number(nextTeam.team_id ?? 1);
           const savedTeam = lineup.team_list?.find(team => Number(team.team_id ?? 1) === teamId);
-          // A play lineup can save its own artifact slots through command 208.
-          // Refresh the shared preset without undoing that edit on login.
+          // A play lineup can save its own artifact/pet/elves slots through command 208.
+          // Refresh the shared preset without undoing those edits on login.
           if (Array.isArray(savedTeam?.artifact_list)) nextTeam.artifact_list = savedTeam.artifact_list;
+          if (Array.isArray(savedTeam?.pet_list) && savedTeam.pet_list.length) nextTeam.pet_list = savedTeam.pet_list;
+          if (Array.isArray(savedTeam?.elves_list) && savedTeam.elves_list.length) nextTeam.elves_list = savedTeam.elves_list;
           const nextTeams = [nextTeam];
           if (JSON.stringify(lineup.team_list) === JSON.stringify(nextTeams)) continue;
           lineup.team_list = nextTeams;

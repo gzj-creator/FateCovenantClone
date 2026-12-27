@@ -1,5 +1,6 @@
 ﻿import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { gameDayIndex } from './time.mjs';
 
@@ -78,6 +79,7 @@ export function createHeroExtraService({ store, codec, tables, heroTables, now =
   }
 
   function ownedHero(model, tid) {
+    if (isRetiredHero(tid)) fail(CODE_CONTENT, 'Hero is retired');
     const hero = (model.heroInfo.hero_list ?? []).find(row => Number(row.tid) === tid);
     if (!hero) fail(CODE_CONTENT, 'Hero is not owned');
     return hero;
@@ -172,6 +174,7 @@ export function createHeroExtraService({ store, codec, tables, heroTables, now =
     const config = tables.Chip?.get(chipTid);
     if (!config) fail(CODE_CONTENT, 'Hero chip configuration is missing');
     const heroTid = Number(config.point_item ?? 0);
+    if (isRetiredHero(heroTid)) fail(CODE_CONTENT, 'Hero is retired');
     const need = Number(config.need_num ?? 0);
     if (!heroTid || !Number.isSafeInteger(need) || need <= 0) fail(CODE_STATE, 'Hero chip composition configuration is missing');
     return store.transaction(model => {

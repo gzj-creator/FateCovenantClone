@@ -1,3 +1,5 @@
+import { isRetiredHero } from '../config/retired-heroes.mjs';
+
 export const RECRUIT_RULE_VERSION = 2;
 export const NEW_HERO_EXCLUSIVE_GROUP = 'newHeroExclusive';
 // MethodScript 306289200002 / 955132601241 thresholds for HeroTable.NormalDrawWishCell:
@@ -231,7 +233,7 @@ export function buildRecruitPoolCatalog(heroTables, {
       const quality = Number(hero.quality);
       if (!byQuality.has(quality) || !(Number(hero.chip) > 0)) continue;
       if (acceptedGetWays.size && !acceptedGetWays.has(Number(hero.get_way))) continue;
-      if (excludedHeroes.has(tid)) continue;
+      if (isRetiredHero(tid) || excludedHeroes.has(tid)) continue;
       byQuality.get(quality).push({ tid, chip: Number(hero.chip), quality });
     }
     const qualityWeights = rule.qualityWeights.filter(([quality]) => byQuality.get(quality).length > 0);
@@ -259,7 +261,7 @@ export function buildRecruitPoolCatalog(heroTables, {
         const tid = Number(rawTid);
         const hero = heroTables.Hero.get(tid);
         const quality = Number(hero?.quality);
-        if (!hero || !allowedQualities.has(quality) || !(Number(hero.chip) > 0)) continue;
+        if (!hero || isRetiredHero(tid) || !allowedQualities.has(quality) || !(Number(hero.chip) > 0)) continue;
         wishByTid.set(tid, { tid, chip: Number(hero.chip), quality });
       }
       for (const quality of allowedQualities) {

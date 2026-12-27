@@ -1,5 +1,6 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
 import { gameDayIndex } from './time.mjs';
@@ -130,6 +131,7 @@ export function createHeroFavorService({ store, codec, heroTables, tables, now =
   }
 
   function ownedHero(model, tid) {
+    if (isRetiredHero(tid)) fail(5, 'Hero is retired');
     const hero = (model.heroInfo.hero_list ?? []).find(candidate => Number(candidate.tid) === tid);
     if (!hero) fail(5, 'Hero is not owned');
     return hero;

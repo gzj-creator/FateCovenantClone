@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { buildHeroSkillLoadout } from './hero-skill-loadout.mjs';
 import { gatherFetterAttributes, ownedHeroesForFetters, teamFetterAttributes } from './hero-fetter-rules.mjs';
@@ -521,7 +522,7 @@ export function lineupFighters(model, lineup) {
   for (const team of lineup?.team_list ?? []) {
     for (const fighter of team?.fighter_list ?? []) {
       const hero = heroes.get(String(fighter.hero_id));
-      if (hero) result.push({ hero, teamId: Number(team.team_id ?? 1), loc: Number(fighter.loc ?? 0), fetterTid: Number(fighter.fetter_tid ?? 0) });
+      if (hero && !isRetiredHero(hero.tid)) result.push({ hero, teamId: Number(team.team_id ?? 1), loc: Number(fighter.loc ?? 0), fetterTid: Number(fighter.fetter_tid ?? 0) });
     }
   }
   return result;

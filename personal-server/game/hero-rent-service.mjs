@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { assembleHeroAttributes } from './attribute-service.mjs';
 import { ownedHeroesForFetters } from './hero-fetter-rules.mjs';
 import { readHeroRentTables } from '../config/hero-rent-tables.mjs';
@@ -89,7 +90,7 @@ export function createHeroRentService({ store, codec, tables, heroTables, attrib
 
   function ownedHero(model, uid) {
     const hero = (model.heroInfo.hero_list ?? []).find(row => String(row.uid) === uid);
-    if (!hero) fail(CODE_CONTENT, 'Hero does not exist');
+    if (!hero || isRetiredHero(hero.tid)) fail(CODE_CONTENT, 'Hero does not exist');
     return hero;
   }
 

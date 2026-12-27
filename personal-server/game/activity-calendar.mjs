@@ -1,6 +1,7 @@
 import { DEFAULT_RESET_HOUR, gameDay, serverDay } from './time.mjs';
 import { activityClientStageId } from './activity-online-sync.mjs';
 import { isSupersededLaunchActivity, SELECTED_LAUNCH_ACTIVITY_IDS } from '../config/activity-launch-versions.mjs';
+import { isRetiredHeroActivity } from '../config/retired-heroes.mjs';
 
 const DAY_SECONDS = 86400;
 const FISHING_ACT_FIRST = 1074001;
@@ -270,7 +271,7 @@ export function createActivityCalendar({
   const normalizedCustomWindows = new WeakSet();
   if (!['schedule', 'all-open'].includes(mode)) throw new Error(`Unsupported activity calendar mode: ${mode}`);
   const useLaunchVersions = mode === 'schedule' && windowPolicy === 'absolute';
-  const isLaunchActivitySelected = id => !useLaunchVersions || !isSupersededLaunchActivity(id);
+  const isLaunchActivitySelected = id => !isRetiredHeroActivity(id) && (!useLaunchVersions || !isSupersededLaunchActivity(id));
   const actFrameShopCandidates = [];
   for (const [id, candidate] of tables?.ActFrameAct ?? []) {
     const t = Number(candidate?.type);
@@ -463,6 +464,7 @@ export function createActivityCalendar({
 
   function isActivityRunning(actId, stateData, activity, at = currentSeconds()) {
     const id = Number(actId);
+    if (isRetiredHeroActivity(id)) return false;
     if (mode === 'all-open') return Number.isSafeInteger(id) && id > 0;
     if ((activity?.act_pause_list ?? []).map(Number).includes(id)) return false;
     return isScheduledActivity(id, stateData, activity, at);
@@ -475,6 +477,12 @@ export function createActivityCalendar({
     activity.act_pause_list ??= [];
     activity.act_custom_list ??= [];
     if (mode === 'all-open') {
+      activity.act_list = activity.act_list.filter(entry => !isRetiredHeroActivity(entry.state_data?.act_id));
+      activity.act_custom_list = activity.act_custom_list.filter(entry => !isRetiredHeroActivity(entry.act_id));
+      activity.act_parallel_list = activity.act_parallel_list.flatMap(group => {
+        const states = (group.states_data ?? []).filter(state => !isRetiredHeroActivity(state.act_id));
+        return states.length ? [{ ...group, states_data: states }] : [];
+      });
       const customStartTimes = new Map();
       for (const custom of activity.act_custom_list) {
         const config = activityConfig(tables, Number(custom.act_id));
@@ -520,6 +528,7 @@ export function createActivityCalendar({
       return activity;
     }
     for (const [actId, list] of explicitById) {
+      if (isRetiredHeroActivity(actId)) continue;
       if (list.some(occurrence => at >= occurrence.start && at < occurrence.end)) retained.add(actId);
     }
     activity.act_list = (activity.act_list ?? []).filter(entry => {

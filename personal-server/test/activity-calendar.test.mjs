@@ -10,6 +10,29 @@ const PUBLIC_SERVER_OPENED_AT = 1794326400;
 const DAY = 86400;
 const tables = readGameTables();
 
+test('SP Qianqianjie campaigns stay retired even with stored all-open states', () => {
+  const retired = [25064, 76025, 77051, 81024, 93050];
+  for (const mode of ['schedule', 'all-open']) {
+    const calendar = createActivityCalendar({
+      tables, serverOpenedAt: SERVER_OPENED_AT, mode, currentFishingActivityId: 1074011
+    });
+    for (const id of retired) {
+      assert.equal(calendar.isActivityRunning(id), false);
+      assert.equal(calendar.selectedVersionFor(id), null);
+    }
+    const activity = {
+      act_list: [{ state_data: { act_id: 77051 } }],
+      act_parallel_list: [{ states_data: [{ act_id: 25064 }] }],
+      act_custom_list: [{ act_id: 77051 }]
+    };
+    calendar.applyLoginSchedule(activity, SERVER_OPENED_AT);
+    assert.ok(!activity.act_list.some(row => row.state_data.act_id === 77051));
+    assert.equal(activity.act_parallel_list.length, 0);
+    assert.ok(!activity.act_custom_list.some(row => row.act_id === 77051));
+    assert.equal(calendar.selectedVersionFor(77066), 73);
+  }
+});
+
 function calendarAt(seconds, windowPolicy = 'absolute') {
   return createActivityCalendar({
     tables,

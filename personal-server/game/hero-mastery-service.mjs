@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { consumeResources } from './resources.mjs';
 
 // HeroTable Mastery* families own the whole "专精" ruleset:
@@ -125,6 +126,7 @@ export function createHeroMasteryService({ store, codec, heroTables }) {
 
   function resolveHero(model, request) {
     const tid = masteryRequestTid(request);
+    if (isRetiredHero(tid)) fail(3001, 'Hero is retired');
     const hero = (model.heroInfo.hero_list ?? []).find(row => Number(row.tid) === tid);
     if (!hero) fail(3001, 'Hero does not exist');
     const group = groupOf(tid);

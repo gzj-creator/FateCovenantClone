@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isRetiredHeroReward } from '../config/retired-heroes.mjs';
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources, rewardHandlerFor } from './resources.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
@@ -58,7 +59,7 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
   // read-only view grantResources resolves handlers from.
   const grantTables = heroTables?.Hero ? { ...tables, Hero: heroTables.Hero } : tables;
   const timestamp = () => new Date(Number(now()) || Date.now()).toISOString();
-  const isGrantableTarget = tid => Boolean(tables.Item.has(tid) || grantTables.Hero?.has?.(tid));
+  const isGrantableTarget = tid => !isRetiredHeroReward(tid) && Boolean(tables.Item.has(tid) || grantTables.Hero?.has?.(tid));
 
   // Client DrawTable strips lib_range on server-only hero/item random groups
   // (e.g. 101/102/103 SSR/SR/R hero pools used by 41200/1581200, 151-154 camp
@@ -520,7 +521,16 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
       if (!row || Number(row.num ?? 0) < num) throw new GameError(301, 'Not enough items to convert');
       row.num = Number(row.num ?? 0) - num;
       writeModuleValue(model, modules, SKIN_MODULE, 0, 'pb_skin_info', data);
-      return { tid: String(tid), new_num: String(row.num), diff_num: String(-num) };
+      return {
+        tid: String(tid),
+        new_num: String(row.num),
+        diff_num: String(-num),
+        extra: codec.pack('pb_skin', {
+          id: String(row.id),
+          num: Number(row.num),
+          increase_level: Number(row.increase_level ?? 0)
+        })
+      };
     }
     if (handler.kind === 'houseAssistant') {
       const data = readModuleValue(model, modules, HOUSE_ASSISTANT_MODULE, 0, 'pb_house_assistant_info',

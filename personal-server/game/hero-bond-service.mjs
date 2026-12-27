@@ -1,5 +1,6 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { consumeResources } from './resources.mjs';
 import { readHeroBondTables } from '../config/hero-bond-tables.mjs';
 import { int64 } from './develop-support.mjs';
@@ -77,7 +78,7 @@ export function createHeroBondService({ store, codec, tables, heroTables, bondTa
 
   function heroByUid(model, uid) {
     const hero = (model.heroInfo.hero_list ?? []).find(entry => String(entry.uid) === uid);
-    if (!hero) fail(CODE_CONTENT, 'Hero does not exist');
+    if (!hero || isRetiredHero(hero.tid)) fail(CODE_CONTENT, 'Hero does not exist');
     return hero;
   }
 

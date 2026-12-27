@@ -1,5 +1,6 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { readHeroLeaseTables } from '../config/hero-lease-tables.mjs';
 
 // HeroLeaseCmd 87201-87205. HeroLeaseMgr stores one pb_role_lease_hero per
@@ -78,7 +79,7 @@ function readGuildScope(model, codec) {
 
 function activeHero(model, heroTid) {
   const hero = (model.heroInfo.hero_list ?? []).find(entry => Number(entry.tid) === Number(heroTid));
-  if (!hero) fail(CODE_STATE, 'Hero does not exist');
+  if (!hero || isRetiredHero(hero.tid)) fail(CODE_STATE, 'Hero does not exist');
   return hero;
 }
 

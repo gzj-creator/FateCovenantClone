@@ -3,6 +3,7 @@ import { sqliteTransaction } from '../storage/sqlite-transaction.mjs';
 import { assembleHeroAttributes } from './attribute-service.mjs';
 import { editableHeroSkillMultiplier, loadSkillDatabase, skillToEffects } from './effects/skill-integration.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { buildHeroSkillLoadout } from './hero-skill-loadout.mjs';
 
 const attributeLabels = {
@@ -38,7 +39,7 @@ export function createHeroNumbers({ store, serverId, heroTables, baseAttributeTa
   for (const id of baseAttributeTables.BaseAttrNew.keys()) {
     const tid = Math.floor(id / 100);
     const hero = heroTables.Hero.get(tid);
-    if (!hero) continue;
+    if (!hero || isRetiredHero(tid)) continue;
     if (!heroes.has(tid)) heroes.set(tid, { id: tid, defaultQuality: hero.quality, maxStar: hero.max_star, qualities: [] });
     heroes.get(tid).qualities.push(id % 100);
   }

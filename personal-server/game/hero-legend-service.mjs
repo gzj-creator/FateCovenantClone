@@ -1,4 +1,5 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import {
   HERO_LEGEND_BLESS_SLOTS,
   HERO_LEGEND_INITIAL_STAR,
@@ -128,6 +129,7 @@ export function createHeroLegendService({
   }
 
   function ownedHero(model, tid, label = 'Hero') {
+    if (isRetiredHero(tid)) fail(CODE_STATE, 'Hero is retired');
     const matches = (model.heroInfo?.hero_list ?? []).filter(hero => Number(hero?.tid) === Number(tid));
     if (matches.length !== 1) {
       fail(CODE_STATE, matches.length ? `${label} ownership is ambiguous` : `${label} is not owned`);
@@ -197,6 +199,7 @@ export function createHeroLegendService({
     const open = tables.blessOpenForSlot(slot);
     if (!open) fail(CODE_STATE, `Hero legend blessing slot ${target} is not configured`);
     const blessHeroTid = heroIndex >= 0 ? target : tables.blessHeroForSlot(config, slot);
+    if (isRetiredHero(tid) || isRetiredHero(blessHeroTid)) fail(CODE_STATE, 'Hero is retired');
     if (!blessHeroTid) fail(CODE_STATE, `Hero legend book ${tid} blessing slot ${slot} is not configured`);
     if (!heroTables.Hero.has(Number(blessHeroTid))) fail(CODE_STATE, 'Blessing hero configuration is missing');
 

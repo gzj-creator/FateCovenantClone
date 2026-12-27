@@ -1,5 +1,6 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { consumeResources } from './resources.mjs';
 import { readHeroDevelopTables } from '../config/hero-develop-tables.mjs';
 
@@ -81,6 +82,7 @@ export function createHeroDevelopService({
   }
 
   function ownedHero(model, tid) {
+    if (isRetiredHero(tid)) fail(CODE_CONTENT, 'Hero is retired');
     const hero = (model.heroInfo.hero_list ?? []).find(entry => Number(entry.tid) === tid);
     if (!hero) fail(CODE_CONTENT, 'Hero is not owned');
     return hero;
@@ -503,7 +505,8 @@ export function createHeroDevelopService({
   function oneKeyUpStar(request) {
     const requested = Array.isArray(request?.hero_tid_list) ? request.hero_tid_list.map(value => Number(value)) : [];
     return store.transaction(model => {
-      const owned = new Map((model.heroInfo.hero_list ?? []).map(hero => [Number(hero.tid), hero]));
+      const owned = new Map((model.heroInfo.hero_list ?? []).filter(hero => !isRetiredHero(hero.tid))
+        .map(hero => [Number(hero.tid), hero]));
       let targets;
       if (requested.length) {
         const seen = new Set();

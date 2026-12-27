@@ -76,6 +76,19 @@ function visitState(env) {
   return codec.unpack('pb_role_hero_visit', rawBinary(new Map(env.store.state().modules.value).get(10).value[5]));
 }
 
+test('SP Qianqianjie is retired while transcendent chips still compose the correct hero', t => {
+  const env = setup(t);
+  const service = env.service();
+  assert.throws(() => grant(env, [[25500304, 80], [4040401, 1]]));
+  assert.equal(resource(env, 25500304), 0n);
+  assert.throws(() => grant(env, [[24400404, 80]]));
+  assert.throws(() => service.execute(614, { tid: 24400404, num: 80 }), /retired/);
+  grant(env, [[25500304, 80]]);
+  service.execute(614, { tid: 25500304, num: 80 });
+  assert.equal(resource(env, 25500304), 0n);
+  assert.ok(env.store.read().heroInfo.hero_list.some(hero => Number(hero.tid) === 5040301));
+});
+
 test('614 composes an unowned hero from chips, rejects repeats and survives a reopen', async t => {
   const env = setup(t);
   const service = env.service();

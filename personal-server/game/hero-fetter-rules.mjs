@@ -1,4 +1,5 @@
 import { readHeroBondTables } from '../config/hero-bond-tables.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { readFantasyEquipTables } from '../config/hero-tables.mjs';
 import { FANTASY_EQUIP_TYPE_UNIQUE } from './fantasy-equipment-inventory.mjs';
 
@@ -7,7 +8,7 @@ const MAX_GATHER_QUALITY = 50;
 
 export function ownedHeroesForFetters(heroList) {
   return new Map((heroList ?? [])
-    .filter(hero => Number(hero.count ?? 1) > 0)
+    .filter(hero => !isRetiredHero(hero.tid) && Number(hero.count ?? 1) > 0)
     .map(hero => [Number(hero.tid), hero]));
 }
 

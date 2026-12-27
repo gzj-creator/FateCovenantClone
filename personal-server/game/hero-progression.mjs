@@ -1,3 +1,5 @@
+import { isRetiredHero } from '../config/retired-heroes.mjs';
+
 export class GameError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
@@ -8,7 +10,7 @@ const integer = (value, min, max) => {
 };
 function heroByUid(model, uid) {
   const hero = model.heroInfo.hero_list.find(hero => String(hero.uid) === String(uid));
-  if (!hero) fail(3001, 'Hero does not exist');
+  if (!hero || isRetiredHero(hero.tid)) fail(3001, 'Hero does not exist');
   return hero;
 }
 function cellHeroes(model, index, uid) {
@@ -90,7 +92,7 @@ export function createHeroProgression({ store, codec, tables }) {
     const heroTid = Number(request?.hero_tid ?? 0);
     if (!Number.isSafeInteger(heroTid) || heroTid <= 0) fail(1, 'Invalid awakened hero');
     const hero = model.heroInfo.hero_list.find(value => Number(value.tid) === heroTid);
-    if (!hero) fail(3001, 'Hero does not exist');
+    if (!hero || isRetiredHero(heroTid)) fail(3001, 'Hero does not exist');
     const config = tables.Hero.get(heroTid);
     if (!config) fail(5, 'Hero configuration missing');
     const current = Math.max(Number(hero.star ?? 0), Number(config.star ?? 0));

@@ -1,4 +1,5 @@
 import { BOT_GENRE_ROUTES, BOT_SPENDING_ROUTES } from './bot-config.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 
 // Activity archetypes giving each bot natural human rhythm & session variance.
 export const BOT_ACTIVITY_ARCHETYPES = Object.freeze([
@@ -149,7 +150,7 @@ export function heroScore(hero, heroTable, genre = null) {
 
 export function buildActiveLineup(snapshot, heroTable, genre = null) {
   const rankedHeroes = [...(snapshot?.heroes ?? [])]
-    .filter(h => h?.uid)
+    .filter(h => h?.uid && !isRetiredHero(h.tid))
     .sort((a, b) => heroScore(b, heroTable, genre) - heroScore(a, heroTable, genre))
     .slice(0, 6);
   const activeLoc = rankedHeroes.map((h, idx) => ({

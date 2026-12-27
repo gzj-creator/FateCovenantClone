@@ -1710,9 +1710,10 @@ function ordinaryActiveOf(hero) {
     .find(id => types.get(id)?.type === 2 && types.get(id)?.runType !== 5);
 }
 
-test('all 18 base-quality eligible heroes keep ordinary and Tianji actions in 1316, Journey and PvP', () => {
+test('17 active base-quality heroes keep ordinary and Tianji actions in 1316, Journey and PvP', () => {
   assert.equal(tianjiHeroes.length, 18);
   for (const [tid, { soul_ability: tianjiId }] of tianjiHeroes) {
+    if (tid === 4040401) continue;
     const hero = heroAt(tid);
     const activeId = ordinaryActiveOf(hero);
     assert.ok(activeId, `${tid} has a distinct ordinary action`);
@@ -1744,12 +1745,15 @@ test('raising a non-eligible base quality or setting rare does not unlock a Tian
   assert.ok(loadout.abilityIds.includes(ordinaryActiveOf(hero)));
 });
 
-test('千千结 keeps its Tianji reference in 1316 but does not equip an effect with disputed ownership', () => {
+test('retired SP 千千结 stays out of 1316, Journey and PvP even with a legacy lineup', () => {
   const hero = heroAt(4040401);
   const id = heroTables.Ability.get(hero.tid).soul_ability;
   const loadout = buildHeroSkillLoadout({ hero, heroTables, skillDatabase: database });
   assert.equal(id, 2404040123);
-  assert.ok(lineupSkills(hero).includes(id));
+  const info = buildLineupAttrInfo({ model: modelFor(hero), heroTables, attributeTables });
+  assert.equal(info.lineup_attr.attr_list.length, 0);
+  assert.throws(() => journeyFor(hero), /Retired hero/);
+  assert.throws(() => pvpFor(hero), /empty/);
   assert.ok(loadout.abilityIds.includes(ordinaryActiveOf(hero)));
   assert.ok(!loadout.skills.some(skill => Number(skill.id) === id));
   assert.ok(loadout.warnings.includes('tianji-effect-unresolved:' + id));

@@ -9,6 +9,13 @@ import {
 
 const tables = readNewHeroExclusiveTables();
 
+test('SP version 58 has no candidates while both transcendent versions remain available', () => {
+  assert.deepEqual(tables.drawCandidates(58), []);
+  for (const version of [73, 81]) {
+    assert.deepEqual(tables.drawCandidates(version).map(row => row.hero), [5040301]);
+  }
+});
+
 test('NewHeroExclusiveTable keeps all thirteen original families', () => {
   assert.deepEqual(
     Object.fromEntries(Object.entries(tables.rows).map(([name, rows]) => [name, rows.size])),

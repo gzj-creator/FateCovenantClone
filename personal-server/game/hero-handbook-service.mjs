@@ -1,5 +1,6 @@
 import { serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
 import { grantResources } from './resources.mjs';
 
@@ -87,7 +88,7 @@ function ownedTargets(heroInfo, heroTables) {
   for (const hero of heroInfo.hero_list ?? []) {
     const tid = positiveTid(hero.tid, 'hero');
     const config = heroTables.Hero.get(tid);
-    if (!config || config.not_in_guide === true) continue;
+    if (!config || config.not_in_guide === true || isRetiredHero(tid)) continue;
     const star = uint32(hero.star ?? 0, 'star', tid);
     const quality = uint32(hero.quality ?? config.quality ?? 0, 'quality', tid);
     const isMutant = Number(hero.mutant ?? 0) > 0 || hero.is_mutant === true;

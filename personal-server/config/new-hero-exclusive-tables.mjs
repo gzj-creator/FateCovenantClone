@@ -1,5 +1,6 @@
 import { tableAsset } from '../assets.mjs';
 import { readGeneratedTables } from './hero-tables.mjs';
+import { isRetiredHero } from './retired-heroes.mjs';
 
 const defaultPath = tableAsset('NewHeroExclusiveTable.data.json.gz');
 let defaultCache;
@@ -134,7 +135,8 @@ export function readNewHeroExclusiveTables(file = defaultPath) {
       if (!version) return null;
       const wishDraw = rows.WishDraw.get(version.wish_draw_version);
       if (!wishDraw) return null;
-      return Object.freeze(wishDraw.hero.map(tid => rows.WishDrawHero.get(tid)).filter(Boolean));
+      return Object.freeze(wishDraw.hero.map(tid => rows.WishDrawHero.get(tid))
+        .filter(row => row && !isRetiredHero(row.hero)));
     },
     // 88964 story award group for a version.
     storyAwardGroup(versionTid) {

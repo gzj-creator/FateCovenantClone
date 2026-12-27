@@ -1,5 +1,6 @@
 import { decodeEtf, encodeEtfIntegerTuple, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { missionBattleConfig, missionBossBattleConfig, readMissionTables } from '../config/mission-tables.mjs';
 import { serverDay } from './time.mjs';
 import { readGuideTables } from '../config/guide-tables.mjs';
@@ -510,6 +511,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     seenHeroes.add(entry.heroId);
     const hero = model.heroInfo.hero_list.find(value => String(value.uid) === entry.heroId);
     if (!hero) throw new GameError(5, 'Journey lineup hero is missing');
+    if (isRetiredHero(hero.tid)) throw new GameError(5, 'Retired hero in lineup');
     const role = Number(hero.tid), cfg = unitConfig(config.tables, role, 1);
     const assembled = assembleHeroAttributes({
       hero, heroTables: config.tables.heroes, attributeTables, globalAttrs, ownedHeroes,

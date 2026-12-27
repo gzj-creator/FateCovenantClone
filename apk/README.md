@@ -1,5 +1,10 @@
 # 个人服务器 APK 快照
 
+## 2026-12-27 停用 SP 千千结离线候选
+
+- 来源 `hero-position-20261227.local-only.data/com.jzyx.ps.signed.apk`，独立备份 `release/com.jzyx.ps.before-retire-sp-20261227.apk`，均 4,269,977,333 字节，SHA256 `7beaae8c05b08a86af9c5039d7043300e5dcf2e37163925dfb2cacce80d3adbf`。
+- `retire-sp-20261227.local-only.data/com.jzyx.ps.signed.apk`，4,269,977,333 字节，SHA256 `8eacc3debecfb9123eed46aebcdd29c5efec71c239f76dc3f53715bea6b3af41`。`com.jzyx.ps` 1.55.090365（362155），同证书 v1/v2/v3 和 16 KB 对齐通过。见目录内 `signed-artifact.json`、`signature-verification.txt`、`signed-badging.txt` 与 [SP1](../agent/workflow/fixes/retire-sp-qianqianjie-20261227.md)。需 `SubDownloadFinish=1`，未安装，图鉴和缓存待真机验收。
+
 ## 2026-12-27 普通升星定位候选，PKR110 保数据覆盖通过
 
 - 真机更新前核对设备 `com.jzyx.ps` 的 base.apk 与 `private-http-20261205-voucher.local-only.data/com.jzyx.ps.signed.apk` 一致，独立备份 `release/com.jzyx.ps.before-pkr110-hp1-20261227.apk`，三者均为 4,263,390,929 字节，SHA256 `3a9014a7272736ef6d3631effd7813fa9efc078cb4b9a7846ffe7670f014aa59`。

@@ -1,5 +1,6 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHero } from '../config/retired-heroes.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { gameDayIndex, gameWeek } from './time.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
@@ -214,6 +215,7 @@ export function createHeroIntimacyService({
   }
 
   function ownedBaseHero(model, tid) {
+    if (isRetiredHero(tid)) fail('Hero is retired');
     const base = intimacyTables.FavourIntimacyBase?.get(tid);
     if (!base) fail('Hero intimacy base configuration is missing');
     const config = heroTables.Hero?.get(tid);

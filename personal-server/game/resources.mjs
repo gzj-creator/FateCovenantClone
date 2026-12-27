@@ -9,6 +9,7 @@ import {
   missionEnergyBin
 } from './energy.mjs';
 import { GameError } from './hero-progression.mjs';
+import { isRetiredHeroReward } from '../config/retired-heroes.mjs';
 import { addRoleExp } from './role-level.mjs';
 import { emitModelEvent, emitRoleLevelUp } from './event-bus.mjs';
 import { readArtifactTables } from '../config/artifact-tables.mjs';
@@ -96,6 +97,7 @@ function typeOf(item, tables) {
 }
 
 function handlerFor(itemId, tables) {
+  if (isRetiredHeroReward(itemId)) return null;
   const item = tables.Item?.get(itemId);
   if (String(itemId) === MISSION_ENERGY_TID) {
     return { key: 'mission-energy', kind: 'energy', moduleId: MISSION_ENERGY_MODULE_ID, index: MISSION_ENERGY_SLOT };
