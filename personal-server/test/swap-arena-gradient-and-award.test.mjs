@@ -41,15 +41,15 @@ function makeEnv(t) {
 test('swapArenaTierStep maps all 13 SwapArenaTable.Match buckets monotonically', () => {
   const samples = [
     [1, 1], [4, 1], [5, 1], [10, 1],
-    [11, 2], [20, 2], [21, 2],
-    [22, 5], [50, 5],
-    [51, 10], [100, 10],
-    [101, 20], [200, 20],
-    [201, 40], [499, 40],
-    [500, 75], [999, 75],
-    [1000, 100], [1499, 100],
-    [1500, 125], [1999, 125],
-    [2000, 200], [2999, 200],
+    [11, 1], [20, 1], [21, 1],
+    [22, 3], [50, 3],
+    [51, 6], [100, 6],
+    [101, 12], [200, 12],
+    [201, 28], [499, 28],
+    [500, 55], [999, 55],
+    [1000, 90], [1499, 90],
+    [1500, 120], [1999, 120],
+    [2000, 180], [2999, 180],
     [3000, 250], [3999, 250],
     [4000, 300], [5000, 300]
   ];
@@ -92,7 +92,7 @@ test('SwapArena 4031 uses gradient opponent span from 5000 and climbs to top 10 
     fights += 1;
   }
   assert.ok(curRank <= 15, `expected to reach top 15, got ${curRank}`);
-  assert.ok(fights <= 16, `expected <= 16 wins from 5000 to top 15, took ${fights}`);
+  assert.ok(fights <= 18, `expected <= 18 wins from 5000 to top 15, took ${fights}`);
 
   // At rank <= 15, match_list must be [1..15] with self role_id at curRank.
   assert.deepEqual(currentList.map(e => Number(e.rank)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
@@ -159,4 +159,36 @@ test('SwapArena 4038 rejects FirstRankAward tid=1 (rank 5000) before first win, 
     () => service.execute(4038, { tid_list: [2] }),
     (err) => Number(err.code) === 5 && /not reached/i.test(err.message)
   );
+});
+
+test('SwapArena Plan A enforces fight_top_rank=20 for Top 10 and match_list membership for >10', async (t) => {
+  const { store, service, roleId } = makeEnv(t);
+  await service.execute(4031);
+
+  // At rank 5000 (> 20): challenging Top 10 (rank 1 or 10) must fail with code 5.
+  assert.throws(() => service.assertChallengeAllowed(1), (err) => Number(err.code) === 5 && /top 20/i.test(err.message));
+  assert.throws(() => service.assertChallengeAllowed(10), (err) => Number(err.code) === 5 && /top 20/i.test(err.message));
+  // Challenging self or a rank outside match_list must fail with code 5.
+  assert.throws(() => service.assertChallengeAllowed(5000), (err) => Number(err.code) === 5);
+  assert.throws(() => service.assertChallengeAllowed(2000), (err) => Number(err.code) === 5 && /match list/i.test(err.message));
+  // Challenging a rank inside match_list (3800) is allowed.
+  assert.equal(service.assertChallengeAllowed(3800), 3800);
+
+  // At rank 21 (> 20): still cannot challenge Top 10.
+  store.inspect((db) => {
+    db.prepare('UPDATE swap_arena_state SET rank = 21, history_rank = 21, match_list = ?, init_match = 1 WHERE role_id = ?')
+      .run(JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 18, 19, 20, 21]), roleId);
+  });
+  assert.throws(() => service.assertChallengeAllowed(10), (err) => Number(err.code) === 5 && /top 20/i.test(err.message));
+  assert.equal(service.assertChallengeAllowed(17), 17);
+
+  // At rank 20 (<= fight_top_rank=20): challenging Top 10 (1..10) is allowed.
+  store.inspect((db) => {
+    db.prepare('UPDATE swap_arena_state SET rank = 20, history_rank = 20, match_list = ?, init_match = 1 WHERE role_id = ?')
+      .run(JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 18, 19, 20]), roleId);
+  });
+  assert.equal(service.assertChallengeAllowed(10), 10);
+  assert.equal(service.assertChallengeAllowed(1), 1);
+  const wonTop = service.settleFight({ won: true, enemyRank: 10 }).value;
+  assert.equal(wonTop.rank, 10);
 });

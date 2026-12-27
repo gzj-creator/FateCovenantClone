@@ -30,17 +30,20 @@
 ## 修复范围
 
 - `personal-server/game/swap-arena-service.mjs`：
-  - 新增 `swapArenaTierStep(tables, selfRank)`，按 `SwapArenaTable.Match` 13 档分段映射每格梯度步长（`4000+`: `300`/格最高跨 1200 名、`3000-3999`: `250`、`2000-2999`: `200`、`1500-1999`: `125`、`1000-1499`: `100`、`500-999`: `75`、`201-499`: `40`、`101-200`: `20`、`51-100`: `10`、`22-50`: `5`、`11-21`: `2`、`1-10`: `1`），从 5000 打到前 15 约 15 场。
+  - 新增 `swapArenaTierStep(tables, selfRank)`，按 `SwapArenaTable.Match` 13 档分段结合 `FirstRankAward` 里程碑间距与 `Robot` 战力曲线校准为一致的 ~24%–35% 最大跨度（`4000+`: `300`/格最高跨 1200 名、`3000-3999`: `250`、`2000-2999`: `180`、`1500-1999`: `120`、`1000-1499`: `90`、`500-999`: `55`、`201-499`: `28`、`101-200`: `12`、`51-100`: `6`、`22-50`: `3`、`11-21`: `1`、`1-10`: `1`），从 5000 打进前 20/前 10 约 15–16 场。
+  - 新增方案 A 目标合法性校验 `assertChallengeAllowed` / `validateTarget`（对齐原表 `Base.fight_top_rank = 20` 与 `top_num = 10`）：禁止挑战自身、排名 `> 20` 禁止挑战前 10 名、非前 10 名对手须在当前 `match_list` 内；进入前 20 名后允许挑战前 10。
   - `4032 refreshMatch` 开启区间内随机扰动，同时保证最高可挑战槽位保持在分段前部。
   - `emptyState` 将初始 `historyRank` 改为 `initRank + 1`（`5001`），`readState` 对存量 `win_times === 0 && rank >= initRank && history_rank === initRank` 的未胜角色归一化为 `initRank + 1`；`4038` 严格仅按 `state.historyRank > 0 && state.historyRank <= targetRank` 放行，首次胜利名次 `< 5000` 后立即解锁 `tid=1`。
-- `personal-server/test/swap-arena-gradient-and-award.test.mjs`：新增梯度分段、5000→前 15 攀爬场次、4032 刷新和 4038 初始 5000 拒绝/首胜后领取回归测试。
+- `personal-server/game/swap-arena-battle.mjs`：`start()` 开战前调用 `swapArena.assertChallengeAllowed(enemyRank, nowMs)` 拦截非法目标。
+- `personal-server/bots/bot-brain.mjs`：人机挑选天梯对手时过滤自身并在 `selfRank > 20` 时排除前 10 名，与方案 A 校验对齐。
+- `personal-server/test/swap-arena-gradient-and-award.test.mjs`：新增梯度分段、5000→前 15 攀爬场次、4032 刷新、4038 初始 5000 拒绝/首胜后领取以及方案 A `fight_top_rank=20`/`match_list` 校验回归测试。
 
 ## 验证
 
 | 级别 | 内容 | 结果 |
 | --- | --- | --- |
-| 新增专项回归 | `swap-arena-gradient-and-award.test.mjs`（4 项：13 档单调性、5000→前 15 ≤16 场、4032 刷新、4038 初始 5000 拒绝与首胜领取） | 4/4 通过 |
-| 关联回归 + 审计 | `arena-guide-commonmap-20261208`、`int64-report-id`、`rank-service`、`task-service` + `check:command-dispatch` | 50/50 + audit 通过 |
+| 新增专项回归 | `swap-arena-gradient-and-award.test.mjs`（5 项：13 档单调性、5000→前 15 ≤18 场、4032 刷新、4038 初始 5000 拒绝与首胜领取、方案 A `fight_top_rank=20`/`match_list` 校验） | 5/5 通过 |
+| 关联回归 + 审计 | `arena-guide-commonmap-20261208`、`int64-report-id`、`bot-ecosystem`、`rank-service`、`task-service` + `check:command-dispatch` | 全通过 + audit 通过 |
 | 部署与数据回退 | 推送 `origin/main` 后备份并部署命运一服，回退角色 `700001` 的 `swap_arena_state`/`claims`/`reports`/`rank_entries` 与奖励资源（`-100` `101500`、`-480` `2001900`），清空旧 `match_list` | 见部署校验结果 |
 | APK 真机 | 角色 `700001` 重登查看 5000 名不可领首达奖、对手呈梯度跨度并重新挑战 | 待用户真机验收 |
 

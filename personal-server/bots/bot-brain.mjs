@@ -1117,7 +1117,15 @@ export async function runBotSession({
           if (matchRes.err || !matchRes.bytes.length) break;
           let matchData;
           try { matchData = client.codec.unpack('pb_swap_arena_match_toc', matchRes.bytes); } catch { break; }
-          const list = (matchData?.match_list ?? []).filter(m => Number(m?.rank ?? 0) > 0);
+          const allEntries = (matchData?.match_list ?? []).filter(m => Number(m?.rank ?? 0) > 0);
+          const selfEntry = allEntries.find(m => Number(m?.role_id ?? 0) === Number(client.roleId));
+          const selfRank = Number(selfEntry?.rank ?? 5000);
+          const list = allEntries.filter(m => {
+            const r = Number(m.rank);
+            if (r === selfRank) return false;
+            if (selfRank > 20 && r <= 10) return false;
+            return r < selfRank;
+          });
           if (!list.length) break;
           // Prefer a winnable / close opponent (lowest power or middle rank) rather than pure random.
           const sorted = [...list].sort((a, b) => Number(a.power ?? 0) - Number(b.power ?? 0));

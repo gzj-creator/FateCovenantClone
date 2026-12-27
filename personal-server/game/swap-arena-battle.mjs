@@ -235,6 +235,9 @@ export function createSwapArenaBattle({
     const model = store.read();
     const attacker = buildAttackerRoster(model, fightAttributeTables, nowMs);
     const enemyRank = target.enemyRank > 0 ? target.enemyRank : 4999;
+    if (typeof swapArena?.assertChallengeAllowed === 'function') {
+      swapArena.assertChallengeAllowed(enemyRank, nowMs);
+    }
     const defender = buildDefenderRoster(attacker, target.detail, target.fightTid, enemyRank, fightAttributeTables);
     const fightId = nowSec * 1000 + (++fightSeq);
     const battleRes = simulatePvpBattle({

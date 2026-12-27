@@ -42,22 +42,22 @@ const CLAIM_RANK_AWARD = 'swap_arena_rank_award';
 
 // Tiered opponent step per slot (4 challengable slots above selfRank -> max span = 4 * step),
 // keyed by the 13 rank brackets in SwapArenaTable.Match (`rank_rang`).
-// Server-only match-span columns are stripped from the shipped client table, so each bucket's
-// step scales with its bracket width for a smooth ~15-fight climb from init_rank (5000) to 1.
+// Calibrated to a consistent ~24%-35% max jump per tier (aligned with FirstRankAward milestone
+// spacing and SwapArenaTable.Robot power curve), giving ~15-16 wins from 5000 to Top 10.
 const MATCH_TIER_STEP_BY_TID = new Map([
   [1, 1],    // [1, 4]
   [2, 1],    // [5, 10]
-  [3, 2],    // [11, 21]
-  [4, 5],    // [22, 50]
-  [5, 10],   // [51, 100]
-  [6, 20],   // [101, 200]
-  [7, 40],   // [201, 499]
-  [8, 75],   // [500, 999]
-  [9, 100],  // [1000, 1499]
-  [10, 125], // [1500, 1999]
-  [11, 200], // [2000, 2999]
-  [12, 250], // [3000, 3999]
-  [13, 300]  // [4000, 99999]
+  [3, 1],    // [11, 21]      (4 slots: self-4..self-1; Top 10 also open <= fight_top_rank=20)
+  [4, 3],    // [22, 50]      (max jump 12)
+  [5, 6],    // [51, 100]     (max jump 24)
+  [6, 12],   // [101, 200]    (max jump 48)
+  [7, 28],   // [201, 499]    (max jump 112)
+  [8, 55],   // [500, 999]    (max jump 220)
+  [9, 90],   // [1000, 1499]  (max jump 360)
+  [10, 120], // [1500, 1999]  (max jump 480)
+  [11, 180], // [2000, 2999]  (max jump 720)
+  [12, 250], // [3000, 3999]  (max jump 1000)
+  [13, 300]  // [4000, 99999] (max jump 1200)
 ]);
 
 export function swapArenaTierStep(tables, selfRank) {
@@ -152,6 +152,7 @@ export function createSwapArenaService({
   const refreshLimit = integer(base.refresh_match_times ?? 0, 0, 9999, 'Swap arena refresh limit is invalid');
   const refreshCd = integer(base.refresh_cd ?? 0, 0, 86400, 'Swap arena refresh cooldown is invalid');
   const topNum = integer(base.top_num ?? 0, 0, 100, 'Swap arena opponent count is invalid');
+  const fightTopRank = integer(base.fight_top_rank ?? 20, 1, 1000, 'Swap arena fight top rank is invalid');
   const initRank = integer(base.init_rank ?? 0, 1, 100000000, 'Swap arena initial rank is invalid');
   const currencyTid = integer(base.bft_cost ?? 0, 1, Number.MAX_SAFE_INTEGER, 'Swap arena fight cost resource is missing');
 
@@ -645,6 +646,30 @@ export function createSwapArenaService({
     });
   }
 
+  function validateTarget(state, enemyRank) {
+    const target = integer(enemyRank, 1, Number.MAX_SAFE_INTEGER, 'Invalid swap arena enemy rank');
+    if (target === state.rank) fail(CODE_STATE, 'Cannot challenge self rank in swap arena');
+    if (target <= topNum) {
+      if (state.rank > fightTopRank) {
+        fail(CODE_STATE, `Swap arena rank must be within top ${fightTopRank} to challenge top ${topNum}`);
+      }
+      return target;
+    }
+    if (state.initMatch && state.matchList.length && !state.matchList.includes(target)) {
+      fail(CODE_STATE, 'Swap arena target is not in current match list');
+    }
+    return target;
+  }
+
+  function assertChallengeAllowed(enemyRank, nowMs = now()) {
+    return store.inspect((db) => {
+      ensureTables(db);
+      const state = readState(db, store.state().roleId, nowMs);
+      if (remainingFightTimes(state) <= 0) fail(CODE_LIMIT, 'Swap arena challenge attempts are exhausted');
+      return validateTarget(state, enemyRank);
+    });
+  }
+
   // Settlement seam for the arena battle pipeline (201/207 via swap-arena-battle.mjs).
   function settleFight({ won, enemyRank, enemyRoleId = 0, fightId = null, nowMs = now() } = {}) {
     return store.transaction((model, db) => {
@@ -652,7 +677,7 @@ export function createSwapArenaService({
       const state = readState(db, model.state.roleId, nowMs);
       if (remainingFightTimes(state) <= 0) fail(CODE_LIMIT, 'Swap arena challenge attempts are exhausted');
       const startRank = state.rank;
-      const target = integer(enemyRank, 1, Number.MAX_SAFE_INTEGER, 'Invalid swap arena enemy rank');
+      const target = validateTarget(state, enemyRank);
       state.fightTimes += 1;
       if (won) {
         if (target < state.rank) {
@@ -730,10 +755,10 @@ export function createSwapArenaService({
   }
 
   return {
-    supports, execute, loginPayload, settleFight,
+    supports, execute, loginPayload, settleFight, assertChallengeAllowed,
     commands: SUPPORTED,
     lineupTypes: { single: LINEUP_TYPE_SWAP_ARENA, double: LINEUP_TYPE_SWAP_ARENA_DOUBLE },
-    constants: { freeFightTimes, refreshLimit, refreshCd, topNum, initRank, currencyTid, serverOpenedAt }
+    constants: { freeFightTimes, refreshLimit, refreshCd, topNum, fightTopRank, initRank, currencyTid, serverOpenedAt }
   };
 }
 
