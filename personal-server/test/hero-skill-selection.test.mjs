@@ -1404,10 +1404,30 @@ test('Rebecca executes the same tier in each loadout and reduces only her target
   }
 });
 
+test('charge starts at full anger in Journey and on either side of PvP without a breakthrough', () => {
+  const charge = heroAt(2020601);
+  const other = heroAt(2010101);
+  const reports = [
+    [journeyFor(charge), 101],
+    [pvpFor(charge).battle, 101],
+    [pvpFor(other, charge).battle, 201]
+  ];
+  for (const [report, id] of reports) {
+    const fighter = report.fighter_list.find(unit => Number(unit.id) === id);
+    assert.deepEqual(fighter.init_attr.filter(attr => Number(attr.type) === 67).map(attr => Number(attr.value)), [1000]);
+    assert.equal(fighter.initialEnergy, 1000);
+    const first = packets(report, 101, 'pb_fat_action_before').find(action => action.src_id === id && Number(action.ab_tid));
+    assert.equal(Number(first.ab_tid), 2202060112);
+  }
+  const evan = reports[2][0].fighter_list.find(unit => unit.id === 101);
+  assert.equal(evan.initialEnergy, 500);
+});
+
 test('both guide fights select NPC 9005700 active 6202060113 by its original type', () => {
   for (const fightId of [90029, 90030]) {
     const battle = reportGuideDemoBattle(codec, modelFor(heroAt(2010101)), fightId, attributeTables);
     const shadow = battle.fighter_list.find(unit => unit.role === 9005700);
+    assert.equal(shadow.initialEnergy, 1000);
     assert.equal(shadow.abilityId, 1202060101, `guide ${fightId} normal`);
     assert.equal(shadow.activeAbilityId, 6202060113, `guide ${fightId} active`);
   }

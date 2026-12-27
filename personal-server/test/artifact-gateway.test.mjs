@@ -170,7 +170,7 @@ test('artifact upgrades and lineup changes reach the panel and mission over temp
   // Keep the captain test wave alive long enough to accumulate momentum.
   const presets = game.store.read().lineups;
   const team = presets.pre_lineups.find(row => row.index === presets.cur_pre_index);
-  team.lineup.fighter_list = team.lineup.fighter_list.filter(row => Number(row.hero_id) !== 2010201);
+  team.lineup.fighter_list = team.lineup.fighter_list.filter(row => ![2010201, 2020601].includes(Number(row.hero_id)));
   const saved = await request(209, 70, codec.pack('pb_edit_pre_lineup_req', {
     pre_lineup_list: [team], handle_types: ['0']
   }));

@@ -3,7 +3,7 @@ import { assembleLineup, combatCriticalStats, powerFromStats } from './attribute
 import { buildHeroSkillLoadout, selectFightActionIds } from './hero-skill-loadout.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
-import { BATTLE_RESULT, FIGHT_ATTR, FIGHT_ENERGY_MAX, FIGHT_INITIAL_ENERGY, simulateBattle } from './battle-engine.mjs';
+import { BATTLE_RESULT, FIGHT_ATTR, FIGHT_ENERGY_MAX, openingEnergy, simulateBattle } from './battle-engine.mjs';
 import { actionList, captainFighter } from './mission-fight-service.mjs';
 import { applyLineupFetters } from './lineup-fetter.mjs';
 import { artifactWearLimit } from './artifact-rules.mjs';
@@ -74,6 +74,7 @@ function fightersOf(entries, { team, teamIndex, idBase, heroTables }) {
   return entries.map((entry, index) => {
     const loadout = buildHeroSkillLoadout({ hero: entry.hero, heroTables });
     const abilities = loadout.abilityIds;
+    const initialEnergy = openingEnergy(abilities);
     const actionIds = selectFightActionIds(abilities);
     const maxHp = Math.max(1, Math.round(Number(entry.stats.hp ?? 1)));
     const combat = {
@@ -103,14 +104,14 @@ function fightersOf(entries, { team, teamIndex, idBase, heroTables }) {
       final_hp: maxHp,
       style: Number(entry.tid),
       ability_list: abilities,
-      init_attr: [...initialFightAttributes(FIGHT_INITIAL_ENERGY, { tianji: actionIds.tianjiAbilityId !== null }), ...(entry.combatAttrs ?? []).map(attr => ({ ...attr }))],
+      init_attr: [...initialFightAttributes(initialEnergy, { tianji: actionIds.tianjiAbilityId !== null }), ...(entry.combatAttrs ?? []).map(attr => ({ ...attr }))],
       water_gun: 0,
       profession: Number(entry.profession ?? 0),
       attack: combat.attack,
       defense: combat.defense,
       speed: combat.speed,
       ...combatCriticalStats(entry.stats),
-      initialEnergy: FIGHT_INITIAL_ENERGY,
+      initialEnergy,
       ...actionIds,
       skills: loadout.skills,
       baseModifiers: entry.baseModifiers?.slice(),

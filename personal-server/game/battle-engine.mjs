@@ -73,6 +73,14 @@ const MAX_ACTIVE_UNITS = 12;
 // a 250 gain as one 25% segment; using a 0..100 scale leaves the meter nearly empty.
 export const FIGHT_ENERGY_MAX = 1000;
 export const FIGHT_INITIAL_ENERGY = 500;
+
+// Profession[2] and Npc_Ability.profession_ab reference 120001026.
+// AbilityDes 601509004 is an opening attribute, not a round-start trigger.
+export function openingEnergy(abilityIds) {
+  return abilityIds.includes(120001026)
+    ? Math.min(FIGHT_ENERGY_MAX, FIGHT_INITIAL_ENERGY + 600)
+    : FIGHT_INITIAL_ENERGY;
+}
 export const FIGHT_ENERGY_GAIN = 250;
 export const FIGHT_ENERGY_ON_HIT = 80;
 // FightTable.Attr[69] ("龙魂值" / TID_FIGHT_ATTR_SOUL) defines up_limit = 3;

@@ -1,5 +1,8 @@
 # 个人服务器修复记录
 
+- [GR2 全员 UR 首登空白](growth-road-login-20261227.md) 17001 同连接解锁前初始化第 1 期。
+- [CE1 冲锋型开场能量](charge-opening-energy-20261227.md) 201 和 PvP 开场职业加成。
+
 - [SP1 停用 SP 千千结](retire-sp-qianqianjie-20261227.md) 关闭 SP 获取、培养和上阵，图鉴候选使用 not_in_guide。超凡千千结独立验收。
 
 - [HP2 全英雄战报演出](hero-action-visuals-20261227.md) 201 主线与 PvP 的替换普攻、天极、追击、反击和行动窗口，77 名英雄回归。

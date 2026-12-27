@@ -75,12 +75,18 @@ test('GrowthRoadCmd 69001/69002 use the temporary handshake and login module 536
   assert.equal(Number(loginInfo.data_list[0].version), 1);
   assert.equal(Number(loginInfo.data_list[0].progress_value ?? 0), 0);
 
-  // Fresh level-1 account does not yet have FunOpen 1035 unlocked, so 17001 is paused until unlocked.
+  // ParseParallelAct skips paused entries. Bind version 1 before the same-session unlock.
   const initialActLogin = codec.unpack(
     'pb_act_login',
     Buffer.isBuffer(modules.get(92).value) ? modules.get(92).value : rawBinary(modules.get(92))
   );
-  assert.ok((initialActLogin.act_pause_list ?? []).includes(17001), '17001 stays paused while FunOpen 1035 is locked');
+  assert.ok(!(initialActLogin.act_pause_list ?? []).includes(17001), '17001 must initialize on first login');
+  const initialGroup = initialActLogin.act_parallel_list.find(
+    group => group.states_data.some(state => Number(state.act_id) === 17001)
+  );
+  const initialPayload = await decodeEtf(Buffer.from(initialGroup.module_login_data, 'base64'));
+  const master = codec.unpack('pb_growth_road_master', Buffer.from(initialPayload.value));
+  assert.deepEqual(master.data_list.map(row => Number(row.version)), [1]);
 
   // Unlock FunOpen 1035 (ActivityTable.Func[17].func_open) and add an initial R 5-star hero + initial SSR hero.
   const rHero = [...gameTables.Hero.values()].find(row => Number(row.quality) === 30);

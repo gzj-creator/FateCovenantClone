@@ -235,7 +235,8 @@ test('ordinary mission fight previews at start and commits once at 207', async t
   assert.ok(battle.fighter_list.filter(unit => unit.team === 1 && Number(unit.role_type) === 1).every(unit => unit.ability_list.length > 0));
   assert.ok(battle.fighter_list.filter(unit => Number(unit.role_type) !== 3).every(unit => {
     const attrs = new Map(unit.init_attr.map(attr => [Number(attr.type), Number(attr.value)]));
-    const opening = unit.team === 1 && Number(unit.role) === 2010201 ? 1000 : 500;
+    // Rebecca's combination and both charge fighters start at the cap.
+    const opening = [2010201, 2020601, 9105000].includes(Number(unit.role)) ? 1000 : 500;
     return attrs.get(67) === opening && attrs.get(180) === 1000;
   }));
   assert.equal(Number(battle.fighter_list.find(unit => Number(unit.role_type) === 3).style), Number(battle.fighter_list.find(unit => Number(unit.role_type) === 1).style));
@@ -280,6 +281,10 @@ test('ordinary mission fight previews at start and commits once at 207', async t
   assert.ok(beforeActions.every(value => dispatch.get(Number(value.ab_tid))?.type === value.type));
   assert.ok(beforeActions.filter(value => value.type === 2).every(value => {
     const unit = battle.fighter_list.find(candidate => Number(candidate.id) === value.src_id);
+    if (Number(value.ab_tid) === 6202060104) {
+      return Number(unit.role) === 2020601 && beforeActions.some(cast => cast.src_id === value.src_id
+        && cast.id < value.id && [2202060112, 2202060113].includes(Number(cast.ab_tid)));
+    }
     return unit && unit.ability_list.map(Number).includes(Number(value.ab_tid));
   }));
   const graceActions = beforeActions.filter(value => value.src_id === 103);
@@ -292,7 +297,7 @@ test('ordinary mission fight previews at start and commits once at 207', async t
       .flatMap((value, index) => value.proto === 105 ? [Number(decodeAction(index, 'pb_fat_fighter_die').aim_id)] : []));
     const livingDefenders = defenders.filter(unit => !alreadyDead.has(Number(unit.id)));
     const frontRow = livingDefenders.filter(unit => Number(unit.loc) <= 3);
-    const targets = frontRow.map(unit => Number(unit.id));
+    const targets = (frontRow.length ? frontRow : livingDefenders).map(unit => Number(unit.id));
     assert.deepEqual([...graceActive.aim_list], targets);
     const graceDamage = actionMessages
       .map((value, index) => value.proto === 106 ? decodeAction(index, 'pb_fat_harm') : null)

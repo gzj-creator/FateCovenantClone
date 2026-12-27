@@ -8,7 +8,7 @@ import { readJourneyFightTables } from '../config/journey-fight-tables.mjs';
 import { readLineupTables } from '../config/lineup-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
-import { BATTLE_RESULT, FIGHT_ATTR, FIGHT_ENERGY_MAX, FIGHT_INITIAL_ENERGY, simulateBattle } from './battle-engine.mjs';
+import { BATTLE_RESULT, FIGHT_ATTR, FIGHT_ENERGY_MAX, openingEnergy, simulateBattle } from './battle-engine.mjs';
 import { ACTOR_ATTR, ATTR_SCALE, applyNpcScaling, assembleHeroAttributes, captainFightAttrs, combatCriticalStats, compatibilitySpeed, npcAttributeScale, powerFromStats } from './attribute-service.mjs';
 import { resolveFightTeam } from './fight-team-resolver.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
@@ -76,7 +76,8 @@ function unitConfig(tables, role, roleType) {
   const hero = tables.heroes.Hero.get(Number(npc?.relation_hero ?? role));
   if (!hero) throw new GameError(5, 'Mission fighter configuration missing');
   const ability = npc ? tables.heroes.Npc_Ability.get(Number(role)) : tables.heroes.Ability.get(Number(role));
-  return { hero, npc, abilities: ability?.ability ?? [] };
+  const professionIds = npc ? [ability?.profession_ab] : tables.heroes.Profession?.get(Number(hero.profession))?.ability;
+  return { hero, npc, abilities: ability?.ability ?? [], initialEnergy: openingEnergy(professionIds ?? []) };
 }
 
 // Exported for the report-layer tests: the event -> pb_generic projection is
@@ -448,8 +449,8 @@ function configuredNpcTeam(config, side, attributeTables) {
       star: Number(cfg.hero.star ?? 0), level: entry.level, quality: Number(cfg.hero.quality ?? 1),
       hp: maxHp, max_hp: maxHp, enable: true, final_hp: maxHp,
       style: Number(cfg.hero.style), profession: Number(cfg.hero.profession ?? 0),
-      ability_list: abilities, init_attr: initialFightAttributes(FIGHT_INITIAL_ENERGY), water_gun: 0,
-      attack, defense, speed: compatibilitySpeed(cfg.hero), initialEnergy: FIGHT_INITIAL_ENERGY,
+      ability_list: abilities, init_attr: initialFightAttributes(cfg.initialEnergy), water_gun: 0,
+      attack, defense, speed: compatibilitySpeed(cfg.hero), initialEnergy: cfg.initialEnergy,
       ...combatCriticalStats({ critRate: values.get(ACTOR_ATTR.CRIT), critHarm: values.get(ACTOR_ATTR.CRIT_HARM) }),
       ...buildNpcSkillLoadout(abilities),
       power: config.npcTeamValues ? powerFromStats({
@@ -524,7 +525,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       attack: assembled.stats.attack,
       defense: defenseChannel(assembled.stats),
       speed: assembled.stats.speed,
-      initialEnergy: FIGHT_INITIAL_ENERGY
+      initialEnergy: cfg.initialEnergy
     };
     const skillLoadout = buildHeroSkillLoadout({ hero, heroTables: config.tables.heroes });
     const abilities = skillLoadout.abilityIds;
@@ -567,7 +568,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       attack: stats.attack,
       defense: defenseChannel(stats),
       speed: stats.speed,
-      initialEnergy: FIGHT_INITIAL_ENERGY
+      initialEnergy: cfg.initialEnergy
     };
     const maxHpFinal = stats.hp;
     const abilities = cfg.abilities.slice(0, 8).map(Number);

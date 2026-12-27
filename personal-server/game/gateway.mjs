@@ -1631,7 +1631,7 @@ export function createLocalGame({
       if (upStarGiftLogin.activityIds.length) {
         logger({ event: 'up_star_gift_login_synced', ...upStarGiftLogin });
       }
-      growthRoad.synchronizeLogin(activity, loginSeconds);
+      const growthRoadLoginIds = growthRoad.synchronizeLogin(activity, loginSeconds);
       for (const service of itemCommandServices) service.synchronizeLogin?.(activity, loginSeconds);
       calendar.applyLoginSchedule(activity, loginSeconds);
       const managedLogin = new Map();
@@ -1659,12 +1659,12 @@ export function createLocalGame({
         }
       }
       const runtimeLogin = activityRuntime.synchronizeLogin(activity, loginSeconds);
-      const effectiveRuntimeLogin = firstWeekActivityId
-        // Keep the active FirstWeekGoal period unpaused in modules 92 and 183 at login
-        // so FirstWeekGoalMgr.LoginParse binds its version before FunOpen 1030
-        // unlocks mid-session (A7). FunOpen 1030 still gates UI & 67004/67005.
-        ? (runtimeLogin ?? []).filter(row => !(Number(row?.actId) === firstWeekActivityId && row.stage === 'closed'))
-        : runtimeLogin;
+      // Both managers bind their version at login, before a same-session FunOpen unlock.
+      const effectiveRuntimeLogin = (runtimeLogin ?? []).filter(row => {
+        if (firstWeekActivityId && Number(row.actId) === firstWeekActivityId && row.stage === 'closed') return false;
+        return !(growthRoadLoginIds.includes(Number(row.actId))
+          && row.reason === 'function_locked' && row.timelineStage === 'running');
+      });
       const runtimeLoginView = activityRuntime.applyLoginVisibility(activity, effectiveRuntimeLogin);
       const hiddenIds = new Set(runtimeLoginView.hidden);
       const lockedBankIds = new Set(diamondBankAct.activityIds

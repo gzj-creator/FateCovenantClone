@@ -153,9 +153,12 @@ test('2-1 executes the exact NPC normal when documented and does not invent anot
     if (foe.role === 9301600) assert.deepEqual(foe.skills, []);
     const firstNormal = announcedActions.find(packet => Number(packet.src_id) === foe.id && Number(packet.type) === 1);
     assert.ok(firstNormal);
-    assert.deepEqual(firstNormal.aim_list.map(Number), [front.id]);
+    const frontDied = report.simulation.events.some(event =>
+      event.kind === 'death' && event.aimId === front.id && event.id < firstNormal.id);
+    const aim = frontDied ? report.fighter_list.find(unit => unit.team === 1 && unit.loc === 6) : front;
+    assert.deepEqual(firstNormal.aim_list.map(Number), [aim.id]);
     assert.deepEqual(announcedHarms.find(packet => Number(packet.id) === Number(firstNormal.id))
-      .harm_list.map(harm => Number(harm.aim_id)), [front.id]);
+      .harm_list.map(harm => Number(harm.aim_id)), [aim.id]);
   }
 });
 
