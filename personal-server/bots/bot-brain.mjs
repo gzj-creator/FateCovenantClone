@@ -5,7 +5,8 @@ import { readTaskActivityTables } from '../config/item-task-tables.mjs';
 import { serverDayNumber } from '../game/activity-calendar.mjs';
 import {
   BOT_GUILD_NAMES,
-  allowedCumulativeBudgetCents
+  allowedCumulativeBudgetCents,
+  resolveBotBuildRoute
 } from './bot-config.mjs';
 
 const DIAMOND_TID = '101500';
@@ -82,36 +83,95 @@ function bestSweepTid(tables, currentMissionId) {
   return best;
 }
 
-// Choose candidate products to attempt within `remainingCents` for the bot's tier.
-function selectCandidateProducts(catalog, remainingCents, tier, maxCandidates = 16) {
+// Compute purchase weight for a recharge product based on official product type,
+// price, remaining budget, and the bot's spending route.
+// - ¥6 first recharge (type 55 / 83) always gets top priority (weight 1000).
+// - Daily discounts (type 46), monthly/permanent cards (47/29), and permits (60/86/91/92/93)
+//   rank high for value-oriented bots.
+// - Expensive follow-up first-recharge tiers (type 80 > ¥6) and pricey packs are
+//   down-weighted if a single item consumes >60% of the bot's remaining daily budget.
+export function scoreProductWeight(product, { remainingCents, tier, spendingRouteId = 'balanced', isTopWhale = false, rand = Math.random } = {}) {
+  const type = Number(product?.type ?? 0);
+  const priceCents = Number(product?.price_cents ?? 0);
+  if (priceCents <= 0 || priceCents > remainingCents || type === 7) return 0;
+
+  let base = 180;
+  if ((type === 55 || type === 83) && priceCents <= 600) {
+    base = 1500; // ¥6 首充必买（永远高于所有日常/礼包权重）
+  } else if (type === 80 && priceCents <= 600) {
+    base = 1300; // 6元线性首充首档
+  } else if (type === 46) {
+    base = 760; // 每日特惠（含 46003 ¥9 一键购）
+  } else if (type === 47 || type === 29) {
+    base = 660; // 月卡 / 永久卡
+  } else if ([60, 86, 91, 92, 93].includes(type)) {
+    base = 600; // 战令 / 通行证
+  } else if (type === 80) {
+    base = 240; // 首充后续高价档位，酌情购买
+  } else if ([54, 85, 88, 90, 2, 35].includes(type)) {
+    base = 380; // 限时升星 / 活动礼包 / 常规礼包
+  } else if (type === 1) {
+    base = 300; // 标准钻石直充
+  }
+
+  // Apply spending-route personality multipliers.
+  if (spendingRouteId === 'value_card') {
+    if ([46, 47, 29, 60, 86, 91, 92, 93].includes(type)) base *= 1.4;
+    else if (type === 1) base *= 0.7;
+  } else if (spendingRouteId === 'pack_collector') {
+    if ([54, 85, 88, 90, 2, 35, 80].includes(type)) base *= 1.4;
+  } else if (spendingRouteId === 'recruit_rusher') {
+    if (type === 1 || type === 46) base *= 1.45;
+  }
+
+  // Avoid blowing the whole remaining budget on a single expensive pack (except ¥6 first recharge & top whale).
+  if (!isTopWhale && priceCents > 600 && remainingCents > 0) {
+    const ratio = priceCents / remainingCents;
+    if (ratio > 0.6) base *= 0.45;
+    else if (ratio > 0.4 && type === 80) base *= 0.6;
+  }
+
+  // Natural per-session jitter so same-tier bots diverge organically.
+  const jitter = 0.85 + rand() * 0.3;
+  return base * jitter;
+}
+
+// Choose weighted candidate products within `remainingCents` for the bot's tier & spending route.
+export function selectCandidateProducts(catalog, remainingCents, tier, maxCandidates = 24, { spendingRouteId = 'balanced', isTopWhale = false, rand = Math.random } = {}) {
   if (!Array.isArray(catalog) || remainingCents <= 0) return [];
-  const affordable = catalog
-    .filter(p => Number(p.price_cents) > 0 && Number(p.price_cents) <= remainingCents && Number(p.type) !== 7)
-    .sort((a, b) => {
-      // Prefer standard diamond top-ups (type=1), monthly/permanent cards, and general packs first.
-      const rankType = t => (t === 1 ? 0 : (t === 2 || t === 3 || t === 25 ? 1 : 2));
-      const diff = rankType(Number(a.type)) - rankType(Number(b.type));
-      if (diff !== 0) return diff;
-      if (tier === 'whale' || tier === 'dolphin') {
-        return Number(b.price_cents) - Number(a.price_cents);
-      }
-      return Number(a.price_cents) - Number(b.price_cents);
-    });
-  return affordable.slice(0, maxCandidates);
+  const scored = [];
+  for (const product of catalog) {
+    const weight = scoreProductWeight(product, { remainingCents, tier, spendingRouteId, isTopWhale, rand });
+    if (weight > 0) scored.push({ product, weight });
+  }
+  scored.sort((a, b) => b.weight - a.weight || Number(a.product.price_cents) - Number(b.product.price_cents));
+  return scored.slice(0, maxCandidates).map(entry => entry.product);
 }
 
-function heroScore(hero, heroTable) {
-  const cfg = heroTable?.get?.(Number(hero.tid));
+export function heroScore(hero, heroTable, genre = null) {
+  const tid = Number(hero.tid);
+  const cfg = heroTable?.get?.(tid);
   const quality = Number(cfg?.quality ?? 20);
+  const camp = Number(cfg?.camp ?? 0);
   const star = Number(hero.star ?? 0);
+  const starProgress = Number(hero.star_progress ?? 0);
   const lv = Number(hero.lv ?? hero.level ?? 1);
-  return quality * 10000 + star * 500 + lv;
+  // Final combat power potential first: quality + star + star_progress + level.
+  let score = quality * 10000 + star * 2500 + starProgress * 350 + lv * 10;
+  // Genre / camp synergy bonus so bots build toward their chosen faction/archetype
+  // while still fielding higher-quality/higher-star heroes when stronger.
+  if (genre) {
+    if (Array.isArray(genre.coreHeroes) && genre.coreHeroes.includes(tid)) score += 4500;
+    else if (genre.camp && camp === genre.camp) score += 2200;
+    else if (camp === 9) score += 2000; // Camp 9 chaos/transcendent fits any lineup
+  }
+  return score;
 }
 
-function buildActiveLineup(snapshot, heroTable) {
+function buildActiveLineup(snapshot, heroTable, genre = null) {
   const rankedHeroes = [...(snapshot?.heroes ?? [])]
     .filter(h => h?.uid)
-    .sort((a, b) => heroScore(b, heroTable) - heroScore(a, heroTable))
+    .sort((a, b) => heroScore(b, heroTable, genre) - heroScore(a, heroTable, genre))
     .slice(0, 6);
   const activeLoc = rankedHeroes.map((h, idx) => ({
     hero_id: String(h.uid),
@@ -153,6 +213,7 @@ export async function runBotSession({
   logger = () => {}
 }) {
   const tables = loadStaticTables();
+  const buildRoute = resolveBotBuildRoute(bot.bot_id, bot.tier);
   const actions = [];
   const errors = [];
   const safeStep = async (name, fn) => {
@@ -190,7 +251,7 @@ export async function runBotSession({
   }
 
   async function syncLineupAndDevelop(heroTable) {
-    const { rankedHeroes, activeLoc } = buildActiveLineup(snapshot, heroTable);
+    const { rankedHeroes, activeLoc } = buildActiveLineup(snapshot, heroTable, buildRoute.genre);
     if (!activeLoc.length) return { progressed: false, activeLoc };
     const existingPreset = snapshot?.lineup?.pre_lineups?.[0];
     const preset = {
@@ -316,7 +377,11 @@ export async function runBotSession({
       await safeStep('spend_budget', async () => {
         const state = await client.adminGet('/api/state');
         const catalog = state?.products ?? [];
-        const candidates = selectCandidateProducts(catalog, remainingForToday, bot.tier, 24);
+        const candidates = selectCandidateProducts(catalog, remainingForToday, bot.tier, 24, {
+          spendingRouteId: buildRoute.spending.id,
+          isTopWhale,
+          rand
+        });
         if (!candidates.length) return false;
         let boughtCount = 0;
         let left = remainingForToday;
@@ -488,14 +553,16 @@ export async function runBotSession({
     };
 
     let pulledAny = false;
-    await safeStep('recruit', async () => {
-      const ok = await runRecruitPass();
-      if (ok) pulledAny = true;
-      return ok;
-    });
+    if (missionClearedAtLeast(10202)) {
+      await safeStep('recruit', async () => {
+        const ok = await runRecruitPass();
+        if (ok) pulledAny = true;
+        return ok;
+      });
+    }
 
     // 7. Pick best 6 heroes for lineup (209) & develop (636/638/639/1002)
-    let { activeLoc } = buildActiveLineup(snapshot, tables.hero.Hero);
+    let { activeLoc } = buildActiveLineup(snapshot, tables.hero.Hero, buildRoute.genre);
     if (activeLoc.length > 0) {
       await safeStep('lineup_and_develop', async () => {
         const res = await syncLineupAndDevelop(tables.hero.Hero);
@@ -582,47 +649,50 @@ export async function runBotSession({
     }
 
     // 9. Daily Stamina (504 meal, 505 bread, 510 buy energy) + Mission Sweep (503)
-    await safeStep('stamina_and_sweep', async () => {
-      let didWork = false;
-      // Free meal (12:00-16:00, 18:00-23:00 UTC+8)
-      const mealRes = await client.etfRpc(504, []);
-      if (!mealRes.err) didWork = true;
+    // Only run stamina extras after Chapter 1 (20201+) and sweep after 30202.
+    if (missionClearedAtLeast(20201)) {
+      await safeStep('stamina_and_sweep', async () => {
+        let didWork = false;
+        // Free meal (12:00-16:00, 18:00-23:00 UTC+8)
+        const mealRes = await client.etfRpc(504, []);
+        if (!mealRes.err) didWork = true;
 
-      // Exchange bread (122702) for stamina if owned.
-      const breadCount = Number(snapshot.resources.get(BREAD_TID) ?? 0n);
-      if (breadCount > 0) {
-        const useBread = Math.min(breadCount, 5);
-        const exRes = await client.etfRpc(505, [Number(STAMINA_TID), useBread]);
-        if (!exRes.err) didWork = true;
-      }
-
-      // Daily diamond stamina buys scaled by tier (f2p 1, monthly 2, dolphin 3, whale 5, top whale 10).
-      const buyLimit = isTopWhale ? 10 : bot.tier === 'whale' ? 5 : bot.tier === 'dolphin' ? 3 : bot.tier === 'monthly' ? 2 : 1;
-      const diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
-      if (diamonds >= 1200) {
-        for (let i = 0; i < buyLimit; i++) {
-          const buyRes = await client.etfRpc(510, Number(STAMINA_TID));
-          if (!buyRes.err) didWork = true;
-          else break;
+        // Exchange bread (122702) for stamina if owned.
+        const breadCount = Number(snapshot.resources.get(BREAD_TID) ?? 0n);
+        if (breadCount > 0) {
+          const useBread = Math.min(breadCount, 5);
+          const exRes = await client.etfRpc(505, [Number(STAMINA_TID), useBread]);
+          if (!exRes.err) didWork = true;
         }
-      }
 
-      // Sweep highest cleared sweepable stage (503) to convert stamina into gold/hero-exp/mats.
-      const sweepTid = bestSweepTid(tables, missionId);
-      if (sweepTid > 0) {
-        await fetchHints();
-        const stamina = Number(snapshot.resources.get(STAMINA_TID) ?? 0n);
-        const sweepTimes = Math.min(30, Math.floor(stamina / 5));
-        if (sweepTimes > 0) {
-          const sweepRes = await client.pbRpc(503, 'pb_mission_sweep_passed_req', {
-            tid: sweepTid,
-            times: sweepTimes
-          });
-          if (!sweepRes.err) didWork = true;
+        // Daily diamond stamina buys scaled by tier (f2p 1, monthly 2, dolphin 3, whale 5, top whale 10).
+        const buyLimit = isTopWhale ? 10 : bot.tier === 'whale' ? 5 : bot.tier === 'dolphin' ? 3 : bot.tier === 'monthly' ? 2 : 1;
+        const diamonds = Number(snapshot.resources.get(DIAMOND_TID) ?? 0n);
+        if (diamonds >= 1200) {
+          for (let i = 0; i < buyLimit; i++) {
+            const buyRes = await client.etfRpc(510, Number(STAMINA_TID));
+            if (!buyRes.err) didWork = true;
+            else break;
+          }
         }
-      }
-      return didWork;
-    });
+
+        // Sweep highest cleared sweepable stage (503) to convert stamina into gold/hero-exp/mats.
+        const sweepTid = bestSweepTid(tables, missionId);
+        if (sweepTid > 0) {
+          await fetchHints();
+          const stamina = Number(snapshot.resources.get(STAMINA_TID) ?? 0n);
+          const sweepTimes = Math.min(isTopWhale ? 60 : 30, Math.floor(stamina / 5));
+          if (sweepTimes > 0) {
+            const sweepRes = await client.pbRpc(503, 'pb_mission_sweep_passed_req', {
+              tid: sweepTid,
+              times: sweepTimes
+            });
+            if (!sweepRes.err) didWork = true;
+          }
+        }
+        return didWork;
+      });
+    }
 
     // Post-push & post-sweep develop pass so newly earned gold/hero-exp/level cap turn into real power.
     let developedAfterSweep = false;
@@ -676,13 +746,15 @@ export async function runBotSession({
       });
     }
 
-    // 10. Captain rank up & rank award (1312 / 1313)
-    await safeStep('captain_rank', async () => {
-      const r1 = await client.etfRpc(1312, []);
-      const r2 = await client.etfRpc(1313, [0, 1]);
-      const r3 = await client.etfRpc(1313, [1, 1]);
-      return !r1.err || !r2.err || !r3.err;
-    });
+    // 10. Captain rank up & rank award (1312 / 1313) after 3-3 (FunOpen 1020/1021)
+    if (isUnlocked(1020, missionClearedAtLeast(30203))) {
+      await safeStep('captain_rank', async () => {
+        const r1 = await client.etfRpc(1312, []);
+        const r2 = await client.etfRpc(1313, [0, 1]);
+        const r3 = await client.etfRpc(1313, [1, 1]);
+        return !r1.err || !r2.err || !r3.err;
+      });
+    }
 
     // Refresh authoritative level after mission push & sweep before checking level-gated features.
     await fetchHints();
@@ -904,6 +976,10 @@ export async function runBotSession({
       stats: {
         ...(bot.stats ?? {}),
         sessions: Number(bot.stats?.sessions ?? 0) + 1,
+        genre: buildRoute.genre.id,
+        genreLabel: buildRoute.genre.label,
+        spendingRoute: buildRoute.spending.id,
+        spendingLabel: buildRoute.spending.label,
         lastActions: actions,
         peakTowerLayer
       }

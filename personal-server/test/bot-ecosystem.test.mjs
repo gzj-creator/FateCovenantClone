@@ -12,8 +12,10 @@ import {
   DEFAULT_BOT_CONFIG,
   allowedCumulativeBudgetCents,
   allocateTierCounts,
-  normalizeBotConfig
+  normalizeBotConfig,
+  resolveBotBuildRoute
 } from '../bots/bot-config.mjs';
+import { selectCandidateProducts, heroScore } from '../bots/bot-brain.mjs';
 import { createBotOperations, createBotStore } from '../bots/bot-store.mjs';
 import { createBotClient } from '../bots/bot-client.mjs';
 import { createBotRunner } from '../bots/bot-runner.mjs';
@@ -46,6 +48,33 @@ test('bot config defaults, tier allocation, and daily budget release curve', () 
   assert.equal(allowedCumulativeBudgetCents(total, 1, cfg.pacing.dailyBudgetWeights, { dailySupportCents: 1000000 }), 1000000);
   assert.equal(allowedCumulativeBudgetCents(total, 2, cfg.pacing.dailyBudgetWeights, { dailySupportCents: 1000000 }), 2000000);
   assert.equal(allowedCumulativeBudgetCents(total, 3, cfg.pacing.dailyBudgetWeights, { dailySupportCents: 1000000 }), 3000000);
+
+  // Weighted pack selection: ¥6 first recharge (type 55) must beat expensive follow-up packs (type 80) & top-ups (type 1).
+  const catalog = [
+    { id: 16, type: 1, price_cents: 64800 },
+    { id: 357004, type: 80, price_cents: 6800 },
+    { id: 46003, type: 46, price_cents: 900 },
+    { id: 500001, type: 55, price_cents: 600 },
+    { id: 860004, type: 7, price_cents: 1000000 }
+  ];
+  const picked = selectCandidateProducts(catalog, 10000, 'monthly', 10, { spendingRouteId: 'value_card', rand: () => 0.5 });
+  assert.equal(picked[0].id, 500001, '¥6 first recharge must have highest weight');
+  assert.equal(picked[1].id, 46003, 'daily discount must rank above expensive follow-up pack');
+  assert.ok(!picked.some(p => p.type === 7), 'type 7 special products must be excluded');
+
+  // Genre routes: different bots diverge across genres and prefer core heroes of their route.
+  const genres = new Set(Array.from({ length: 20 }, (_, i) => resolveBotBuildRoute(`bot-${String(i + 1).padStart(3, '0')}`, 'f2p').genre.id));
+  assert.ok(genres.size >= 4, 'bots must spread across at least 4 distinct genre routes');
+  const burnRoute = { id: 'burn', camp: 3, coreHeroes: [3030701] };
+  const fakeHeroTable = new Map([
+    [3030701, { tid: 3030701, quality: 50, camp: 3 }],
+    [1030101, { tid: 1030101, quality: 50, camp: 1 }]
+  ]);
+  assert.ok(
+    heroScore({ tid: 3030701, star: 1, lv: 10 }, fakeHeroTable, burnRoute) >
+    heroScore({ tid: 1030101, star: 1, lv: 10 }, fakeHeroTable, burnRoute),
+    'burn-route bot must prioritize burn core hero over equal-star off-camp hero'
+  );
 });
 
 test('bot store generates unique natural nicknames and respects admin config updates', t => {

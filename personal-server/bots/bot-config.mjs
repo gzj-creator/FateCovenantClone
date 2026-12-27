@@ -51,6 +51,44 @@ export const BOT_GUILD_NAMES = Object.freeze([
   '夜阑听雪阁', '云巅之上', '永恒誓约'
 ]);
 
+// Playable hero genre / camp routes (from HeroTable.TeamGenre & Hero.camp 1..4/9)
+// so different bots pursue distinct compositions while maximizing final combat power.
+export const BOT_GENRE_ROUTES = Object.freeze([
+  Object.freeze({ id: 'burn', label: '燃烧元素流', camp: 3, coreHeroes: Object.freeze([3030701, 3030601, 3030501, 3030401, 3030301, 3040101, 3040201]) }),
+  Object.freeze({ id: 'ancient', label: '古域流', camp: 2, coreHeroes: Object.freeze([2030201, 2030301, 2030401, 2030501, 2030101, 2040101, 2040201]) }),
+  Object.freeze({ id: 'sanctuary', label: '圣堂流', camp: 4, coreHeroes: Object.freeze([4030101, 4030201, 4030301, 4030401, 4030501, 4040101, 4040201]) }),
+  Object.freeze({ id: 'polar_night', label: '极夜流', camp: 1, coreHeroes: Object.freeze([1030101, 1030501, 1030401, 1030201, 1030301, 1040101, 1040201]) }),
+  Object.freeze({ id: 'power_meta', label: '极限战力混搭流', camp: 9, coreHeroes: Object.freeze([5040101, 5040201, 5040301, 5040401, 5040501, 5040601, 5040701]) })
+]);
+
+// Spending personality routes that shape pack/card/top-up weights so bots of the
+// same tier naturally diverge in purchases and combat power.
+export const BOT_SPENDING_ROUTES = Object.freeze([
+  Object.freeze({ id: 'value_card', label: '性价比月卡战令党' }),
+  Object.freeze({ id: 'pack_collector', label: '礼包活动党' }),
+  Object.freeze({ id: 'recruit_rusher', label: '抽卡冲榜党' }),
+  Object.freeze({ id: 'balanced', label: '均衡发展党' })
+]);
+
+function stableBotHash(botId) {
+  let h = 2166136261;
+  const s = String(botId ?? 'bot-001');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function resolveBotBuildRoute(botId, tier = 'f2p') {
+  const hash = stableBotHash(botId);
+  const genre = BOT_GENRE_ROUTES[hash % BOT_GENRE_ROUTES.length];
+  const spending = tier === 'whale'
+    ? BOT_SPENDING_ROUTES[2] // recruit_rusher / full sweep
+    : BOT_SPENDING_ROUTES[(hash >>> 4) % BOT_SPENDING_ROUTES.length];
+  return { genre, spending };
+}
+
 // Deterministic PRNG (Mulberry32) so roster generation is reproducible per seed.
 export function createSeededRandom(seed) {
   let state = (Number(seed) >>> 0) || 1;
