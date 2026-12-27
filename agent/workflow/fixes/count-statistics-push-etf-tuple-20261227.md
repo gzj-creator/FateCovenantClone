@@ -25,4 +25,10 @@
 - **APK 真机验收**：待用户在精英招募再抽一次（不重登）实时确认招募次数立即增长。
 
 ## 防复发措施
-- 写入 `BUG-MEMORY.md`：凡 `type: 2000`（`rev_count_statistics_change`）推送必须外包 `encodeEtfBinaryAndSmallIntegerTuple(codec.pack('pb_count_statics_send_list', ...))`，严禁直接发送裸 protobuf，所有测试必须先 `decodeEtf` 断言 `[binary, 0]`。
+- 写入 `BUG-MEMORY.md`：凡 `type: 2000`（`rev_count_statistics_change`）推送必须外包 `wrapEtfBinary(codec.pack('pb_count_statics_send_list', ...))`（6 字节头 `0x83 0x6d <uint32be len>`），严禁发裸 protobuf，也严禁包成 2-tuple `{PB, 0}`。
+
+## 2026-12-27 15:31 复盘更正（ETF 单二进制 `0x83 0x6d` vs 误读二元组）
+- 实测发现发 2-tuple `{PB, 0}`（10 字节头尾）后客户端下方招募次数仍不实时刷新。
+- 逐字节复核 `agent/workflow/interface-catalog/interfaces.json` 中全部 5 条原服抓包（`tcp:s2c:2000:rev_count_statistics_change`）：`dataBytes` 与 `fieldIndex 0` 的字节差均为精确的 **6 字节**（`50-44=6`、`68-62=6`、`28-22=6`、`34-28=6`、`44-38=6`）。
+- 根因：`erlang_js` 把单个 ETF Binary（`0x83 0x6d <len32> <bytes>`，恰好 6 字节头）解为 `{ value: Buffer, bits: 8 }` 两个属性的 JS 对象，摘要工具据此记为 `fields: 2 (bytes + number)`，导致 `3135d80` 与本轮首版误包成了 10 字节 2-tuple `{PB, 0}`（客户端收到 Lua table 而非 binary string，无法解码）。
+- 全量 4 处 `type: 2000` 推送已切换为 `wrapEtfBinary(codec.pack('pb_count_statics_send_list', ...))`，4 份测试改为直接断言首两字节 `0x83 0x6d` 并由 `decodeEtf` 还原单个 binary。

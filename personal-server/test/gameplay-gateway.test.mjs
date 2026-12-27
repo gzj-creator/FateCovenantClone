@@ -409,18 +409,20 @@ test('gateway serves mission fights, box opening and activity reads on a tempora
   assert.equal(game.store.read().resources.get('2002').num, String(ticketsBeforeRecruitment));
   const drawStatistics = codec.unpack('pb_s2c', await next());
   assert.equal(drawStatistics.type, 2000);
-  const drawStatTuple = await decodeEtf(Buffer.from(drawStatistics.data, 'base64'));
-  assert.equal(Array.isArray(drawStatTuple) && drawStatTuple.length === 2 && drawStatTuple[1] === 0, true);
-  const statisticsPush = codec.unpack('pb_count_statics_send_list', Buffer.from(drawStatTuple[0].value));
+  const drawStatBytes = Buffer.from(drawStatistics.data, 'base64');
+  assert.equal(drawStatBytes[0], 0x83);
+  assert.equal(drawStatBytes[1], 0x6d);
+  const statisticsPush = codec.unpack('pb_count_statics_send_list', Buffer.from((await decodeEtf(drawStatBytes)).value));
   assert.equal(statisticsPush.data_list.length, 1);
   assert.equal(statisticsPush.data_list[0].stat_tid, 1);
   assert.deepEqual(statisticsPush.data_list[0].expand_id_list, ['1']);
   assert.equal(Number(statisticsPush.data_list[0].data.list.find(row => Number(row.id) === 1).total), 3);
   const achievementStatistics = codec.unpack('pb_s2c', await next());
   assert.equal(achievementStatistics.type, 2000);
-  const achieveStatTuple = await decodeEtf(Buffer.from(achievementStatistics.data, 'base64'));
-  assert.equal(Array.isArray(achieveStatTuple) && achieveStatTuple.length === 2 && achieveStatTuple[1] === 0, true);
-  const achievementPush = codec.unpack('pb_count_statics_send_list', Buffer.from(achieveStatTuple[0].value));
+  const achieveStatBytes = Buffer.from(achievementStatistics.data, 'base64');
+  assert.equal(achieveStatBytes[0], 0x83);
+  assert.equal(achieveStatBytes[1], 0x6d);
+  const achievementPush = codec.unpack('pb_count_statics_send_list', Buffer.from((await decodeEtf(achieveStatBytes)).value));
   assert.equal(achievementPush.data_list.length, 1);
   assert.equal(achievementPush.data_list[0].stat_tid, 76);
   assert.deepEqual(achievementPush.data_list[0].expand_id_list, ['1']);
@@ -1376,9 +1378,10 @@ test('gateway syncs elite draw achievement stat 76 in module 21 slot 49, pushes 
   const push2 = codec.unpack('pb_s2c', await session1.next());
   const statPushes = [];
   for (const p of [push1, push2].filter(p => p.type === 2000)) {
-    const tuple = await decodeEtf(Buffer.from(p.data, 'base64'));
-    assert.equal(Array.isArray(tuple) && tuple.length === 2 && tuple[1] === 0, true);
-    statPushes.push(...codec.unpack('pb_count_statics_send_list', Buffer.from(tuple[0].value)).data_list);
+    const bytes = Buffer.from(p.data, 'base64');
+    assert.equal(bytes[0], 0x83);
+    assert.equal(bytes[1], 0x6d);
+    statPushes.push(...codec.unpack('pb_count_statics_send_list', Buffer.from((await decodeEtf(bytes)).value)).data_list);
   }
   const achievePush = statPushes.find(item => Number(item.stat_tid) === 76);
   assert.ok(achievePush);

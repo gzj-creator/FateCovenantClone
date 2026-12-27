@@ -3,7 +3,8 @@ import { channel } from 'node:diagnostics_channel';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { E, encodeEtf, encodeEtfBinaryAndSmallIntegerTuple, decodeEtf, binary, revive, rawBinary, createGameCodec } from '../protocol/game-codec.mjs';
+import { E, encodeEtf, decodeEtf, binary, revive, rawBinary, createGameCodec } from '../protocol/game-codec.mjs';
+import { wrapEtfBinary } from './etf-binary.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
 import { createHeroProgression, GameError } from './hero-progression.mjs';
 import { createHeroExtraService } from './hero-extra-service.mjs';
@@ -1206,7 +1207,7 @@ export function createLocalGame({
   });
   eventBus.on('countStat.updated', ({ roleId, statTid, expandIds, data }) => {
     if (!data || !Number.isSafeInteger(Number(statTid))) return;
-    const payload = encodeEtfBinaryAndSmallIntegerTuple(codec.pack('pb_count_statics_send_list', {
+    const payload = wrapEtfBinary(codec.pack('pb_count_statics_send_list', {
       data_list: [{ data, expand_id_list: (expandIds ?? []).map(Number), stat_tid: Number(statTid) }]
     }));
     eventBus.afterCommit(() => {

@@ -1,4 +1,5 @@
-import { encodeEtfBinaryAndSmallIntegerTuple, encodeEtfBinaryList, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { encodeEtfBinaryList, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { wrapEtfBinary } from './etf-binary.mjs';
 import { activityRows, readActivityTables } from '../config/draw-activities-tables.mjs';
 import { readRecruitHeroExclusionGroups } from '../config/recruit-hero-groups.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
@@ -440,7 +441,7 @@ export function createRecruitService({
         stat_tid: statTid
       }]
     };
-    return { type: 2000, data: encodeEtfBinaryAndSmallIntegerTuple(codec.pack('pb_count_statics_send_list', value)) };
+    return { type: 2000, data: wrapEtfBinary(codec.pack('pb_count_statics_send_list', value)) };
   }
 
   function serverHeroDrawData(state, seconds) {
