@@ -261,8 +261,9 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
         info.fetter_list = [...new Set([...(info.fetter_list ?? []).map(Number), ...newly])].sort((left, right) => left - right);
         writeInfo(model, modules, info);
       }
-      log({ event: 'artifact_fetter_activated', tid, activated: newly });
-      return { data: codec.pack('pb_artifact_fetter', { fetter_list: newly }), valueForLog: { tid, activated: newly.length } };
+      const fullFetterList = (info.fetter_list ?? []).map(Number);
+      log({ event: 'artifact_fetter_activated', tid, activated: newly, total: fullFetterList.length });
+      return { data: codec.pack('pb_artifact_fetter', { fetter_list: fullFetterList }), valueForLog: { tid, activated: newly.length, total: fullFetterList.length } };
     });
   }
 

@@ -136,7 +136,7 @@ test('37061 and 37068 consume ForgeType materials and promote a completed stage'
   assert.deepEqual(promoted.forge_list, [Number(stage.forge_count[0][1]), Number(stage.forge_count[1][1]), Number(stage.forge_count[2][1])]);
 });
 
-test('37069 activates only satisfied fetters once and persists the list', t => {
+test('37069 activates only satisfied fetters once and returns full persisted list', t => {
   const env = setup(t);
   owned(env.store, 200110);
   owned(env.store, 200210);
@@ -144,11 +144,11 @@ test('37069 activates only satisfied fetters once and persists the list', t => {
   assert.ok(activated.fetter_list.includes(1));
   assert.deepEqual(readInfo(env.store).fetter_list, activated.fetter_list);
   const repeat = codec.unpack('pb_artifact_fetter', env.service.execute(ARTIFACT_COMMANDS.fetter, 200110).data);
-  assert.deepEqual(repeat.fetter_list, []);
+  assert.deepEqual(repeat.fetter_list, activated.fetter_list);
   rejected(() => env.service.execute(ARTIFACT_COMMANDS.fetter, 999999), 5);
 });
 
-test('37069 accepts a Fetter tid directly as sent by the client and checks requirements', t => {
+test('37069 accepts a Fetter tid directly as sent by the client and preserves existing fetters in response', t => {
   const env = setup(t);
   owned(env.store, 200110);
   // Fetter 1 requires both 200110 and 200210.
@@ -157,8 +157,14 @@ test('37069 accepts a Fetter tid directly as sent by the client and checks requi
   const activated = codec.unpack('pb_artifact_fetter', env.service.execute(ARTIFACT_COMMANDS.fetter, 1).data);
   assert.deepEqual(activated.fetter_list, [1]);
   assert.deepEqual(readInfo(env.store).fetter_list, [1]);
+  // Re-activating an already active fetter returns the full list (never empty [] which would wipe client state).
   const repeat = codec.unpack('pb_artifact_fetter', env.service.execute(ARTIFACT_COMMANDS.fetter, 1).data);
-  assert.deepEqual(repeat.fetter_list, []);
+  assert.deepEqual(repeat.fetter_list, [1]);
+  // Activating a second fetter (45) returns both [1, 45] so prior resonances stay active.
+  owned(env.store, 300310, { star: 1 });
+  owned(env.store, 300410, { star: 1 });
+  const second = codec.unpack('pb_artifact_fetter', env.service.execute(ARTIFACT_COMMANDS.fetter, 45).data);
+  assert.deepEqual(second.fetter_list, [1, 45]);
   // Fetter 2 requires star 1 on both artifacts.
   rejected(() => env.service.execute(ARTIFACT_COMMANDS.fetter, 2), 5);
 });
