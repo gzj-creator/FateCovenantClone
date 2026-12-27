@@ -15,3 +15,7 @@
 ## 验证
 
 旧实现新增断言失败 3 项。修复后冲榜与钱包 30/30，临时 TCP gameplay-gateway 13/13，npm run test:all 2585 通过、4 跳过、0 失败，见 analysis/sr5-verified.local-only.log。APK 按钮待用户验收。
+
+## 一服部署验证
+
+2026-12-27 23:05（东八区），origin/main 1c23699 原文件与 SQLite 在线备份在 /data/game/realms/1/backups/sr5-20261227-230551，远端专项 30/30。使用备份中 700001 的模块 92 和账本执行 synchronizeLogin 并重新编解码，两个并行组均含 180015/71fe、12014/40，三项取位均为真。部署文件 SHA256 9e274e0a329092b1ea697f0ffb0607f54079f66c322cba02a81e3be6a87c61c4。服务 active/running，18880/18881/18882/19090 监听，18883 仅回环，SQLite integrity_check ok，三项各一行，重启日志无错误。实际 APK 按钮待验收。
