@@ -155,3 +155,28 @@ export async function runPitLord({ client, tables, snapshot, activeLoc }) {
   }
   return didWork;
 }
+
+// Tournament (巅峰对决: 88505 fight + 88502 daily award + 88503 season award)
+export async function runTournament({ client }) {
+  let didWork = false;
+  for (let i = 0; i < 2; i++) {
+    const r = await client.etfRpc(88505, []);
+    if (!r.err) didWork = true;
+    else break;
+  }
+  for (const cmd of [88502, 88503]) {
+    const r = await client.etfRpc(cmd, []);
+    if (!r.err) didWork = true;
+  }
+  return didWork;
+}
+
+// Arena Contest (竞技场大赛: 83303 sign-up + 83305 fight award + 83313 task award)
+export async function runArenaContest({ client }) {
+  let didWork = false;
+  for (const cmd of [83303, 83305, 83313]) {
+    const r = await client.etfRpc(cmd, []);
+    if (!r.err) didWork = true;
+  }
+  return didWork;
+}

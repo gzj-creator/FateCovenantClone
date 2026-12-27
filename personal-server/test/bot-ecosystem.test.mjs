@@ -454,4 +454,14 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
     assert.equal(p.activity.skipStaminaBuyChance, 0, 'all tiers must follow zero-skip optimal stamina policy');
     assert.equal(p.activity.skipArenaChance, 0, 'all tiers must follow zero-skip optimal arena policy');
   }
+
+  // 7. Verify Phase 3 deep progression: Homeland Hook (78202/78201) & Tournament (88505).
+  const hookRows = game.store.inspect(db =>
+    db.prepare('SELECT COUNT(*) AS c FROM hook_state WHERE role_id != ?').get(humanRoleId).c
+  );
+  assert.ok(hookRows >= 1, 'bots must harvest Homeland Hook (78202/78201)');
+  const tourRows = game.store.inspect(db =>
+    db.prepare('SELECT COUNT(*) AS c FROM tournament_role WHERE role_id != ?').get(humanRoleId).c
+  );
+  assert.ok(tourRows >= 1, 'bots at Lv.20+ must participate in Tournament (88505)');
 });

@@ -50,3 +50,18 @@
 - **零跳过最优策略**：[bot-persona.mjs](../../../personal-server/bots/bot-persona.mjs) 全档位 `skipStaminaBuyChance = 0`、`skipArenaChance = 0`，保证全档位策略最优、仅由预算差异产生战力与排行梯队。
 - **登录快照扩展**：[bot-client.mjs](../../../personal-server/bots/bot-client.mjs) 透出模块 `164`（`worldBoss`）、模块 `183`（`actFrameIds`）、模块 `530`（`pitLord`）并导出 `encodeEtf`。
 - **验证**：`node --test personal-server/test/bot-ecosystem.test.mjs` 3/3 通过（新增端到端断言 `world_boss_daily(damage > 0) >= 1`、`pit_lord_state >= 1` 与全档位零跳过不变量）；`check:command-dispatch` 通过（`unrouted: 0`）。
+
+---
+
+## 8. 三期扩展（`BOT5`：全维度战力拉满 + 巅峰对决/竞技场大赛/挂机收菜）
+- **新增 [bot-develop.mjs](../../../personal-server/bots/bot-develop.mjs)**：
+  - 英雄图鉴首次领奖 `655` + 一键升级 `645` + 英雄羁绊 `654` + 热门阵容 `91402` + 装扮图鉴 `76008`；
+  - 5 星英雄觉醒 `640`（`pb_hero_wake_req` 按 `UpStarCost` / `UpStarStone` 自动配石觉醒）；
+  - 装备锻造 `1002`（多轮拉满）+ 装备强化 `1001`（`pb_equip_level_up_req`）；
+  - 圣器完整链：碎片激活/升星 `37060` + 升级 `37070` + 突破 `37071` + 共鸣 `37069` + 圣器图鉴 `37073`；
+  - 精灵碎片激活/升星 `93701` + 精灵图鉴 `93703`。
+- **扩展 [bot-pve.mjs](../../../personal-server/bots/bot-pve.mjs) 与 [bot-activities.mjs](../../../personal-server/bots/bot-activities.mjs)**：
+  - 巅峰对决 `88505`（挑战）+ `88502/88503`（每日/赛季奖励）；
+  - 竞技场大赛 `83303`（报名）+ `83305/83313`（战斗/任务奖励）；
+  - 挂机收菜与免费快速挂机：`78202/78201`（`pb_hook_gather_or_preview_req` `type_list: [10, 27]`）+ `78203`（`pb_hook_fast_gather_req`）。
+- **验证**：`node --test personal-server/test/bot-ecosystem.test.mjs` 3/3 通过（新增端到端断言 `hook_state >= 1` 与 `tournament_role >= 1`）；`check:command-dispatch` 通过（`unrouted: 0`）。

@@ -82,3 +82,17 @@ export async function claimGrowthTargetAndActivities({ client, tables, snapshot 
 
   return claimed;
 }
+
+// Idle & Homeland Hook (挂机收菜 + 免费快速挂机: 78201/78202 pb_hook_gather_or_preview_req, 78203 pb_hook_fast_gather_req)
+export async function runHomelandHook({ client }) {
+  let didWork = false;
+  for (const hookType of [10, 27]) {
+    const prev = await client.pbRpc(78202, 'pb_hook_gather_or_preview_req', { type_list: [hookType] });
+    if (!prev.err) didWork = true;
+    const gath = await client.pbRpc(78201, 'pb_hook_gather_or_preview_req', { type_list: [hookType] });
+    if (!gath.err) didWork = true;
+  }
+  const fast = await client.pbRpc(78203, 'pb_hook_fast_gather_req', { type: 10, count: 1 });
+  if (!fast.err) didWork = true;
+  return didWork;
+}

@@ -21,12 +21,22 @@ import {
   runDragonBounty,
   runPeakTower,
   runWorldBoss,
-  runPitLord
+  runPitLord,
+  runTournament,
+  runArenaContest
 } from './bot-pve.mjs';
 import {
   claimFreeGiftsAndManuals,
-  claimGrowthTargetAndActivities
+  claimGrowthTargetAndActivities,
+  runHomelandHook
 } from './bot-activities.mjs';
+import {
+  developHeroHandbookAndBonds,
+  wakeFiveStarHeroes,
+  developEquipFull,
+  developArtifactsFull,
+  developElves
+} from './bot-develop.mjs';
 import {
   resolveBotPersona,
   scoreProductWeight,
@@ -116,9 +126,10 @@ function loadStaticTables() {
     .filter(id => Number.isSafeInteger(id) && id > 0)
     .sort((a, b) => a - b);
 
-  // Chip maps for hero composition (158) and artifact activation (37060).
+  // Chip maps for hero composition (158), artifact activation (37060), and elf activation (93701).
   const heroChipTids = new Map();
   const artifactChipByTid = new Map();
+  const elfChipByTid = new Map();
   for (const chip of game.Chip?.values?.() ?? []) {
     const tid = Number(chip.tid);
     const pointItem = Number(chip.point_item ?? 0);
@@ -128,6 +139,8 @@ function loadStaticTables() {
       heroChipTids.set(String(tid), { tid, heroTid: pointItem, needNum });
     } else if (artifact.artifacts?.has?.(pointItem)) {
       artifactChipByTid.set(String(tid), { tid, artifactTid: pointItem, needNum });
+    } else if (game.ElvesBase?.has?.(pointItem) || game.Elves?.has?.(pointItem)) {
+      elfChipByTid.set(String(tid), { tid, elfTid: pointItem, needNum });
     }
   }
 
@@ -194,6 +207,7 @@ function loadStaticTables() {
     linearTaskIds,
     heroChipTids,
     artifactChipByTid,
+    elfChipByTid,
     usableBoxTids,
     artifactFetters,
     firstWeekGoals,
@@ -408,18 +422,10 @@ export async function runBotSession({
         else break;
       }
     }
-    // Equip forge strictly gated by FunOpen 1059 (Lv.24).
+    // Equip forge & level-up strictly gated by FunOpen 1059 (Lv.24).
     if (currentGates().equipForge) {
-      for (let i = 0; i < Math.min(rankedHeroes.length, 6); i++) {
-        const cellIndex = i + 1;
-        const baseEquipId = (cellIndex - 1) * 4 + 1;
-        for (let slotOffset = 0; slotOffset < 4; slotOffset++) {
-          const forge = await client.pbRpc(1002, 'pb_equip_forge_req', {
-            equips: [{ index: cellIndex, equip_id: baseEquipId + slotOffset, times: 1 }],
-            is_one_key: false
-          });
-          if (!forge.err) progressed = true;
-        }
+      if (await developEquipFull({ client, activeCount: rankedHeroes.length })) {
+        progressed = true;
       }
     }
     return { progressed, activeLoc };
@@ -708,45 +714,7 @@ export async function runBotSession({
       return changed;
     };
 
-    const developArtifacts = async () => {
-      await fetchHints();
-      let progressed = false;
-      const ownedArtifactIds = new Set((snapshot.artifacts ?? []).map(a => Number(a.tid)));
-      // Activate / star-up artifacts from owned chips (37060).
-      for (const [chipTid, cfg] of tables.artifactChipByTid) {
-        const owned = Number(snapshot.resources.get(chipTid) ?? 0n);
-        if (owned >= cfg.needNum) {
-          const r = await client.pbRpc(37060, 'pb_artifact_star_up_req', { tid: cfg.artifactTid, times: 1 });
-          if (!r.err) {
-            ownedArtifactIds.add(cfg.artifactTid);
-            progressed = true;
-          }
-        }
-      }
-      // Level up owned artifacts (37070).
-      for (const artTid of ownedArtifactIds) {
-        for (let step = 0; step < 5; step++) {
-          const r = await client.pbRpc(37070, 'pb_artifact_level_up_req', { tid: artTid, times: 1 });
-          if (!r.err) progressed = true;
-          else break;
-        }
-      }
-      // Activate any newly eligible artifact resonances / fetters (37069).
-      const activeFetters = new Set((snapshot.artifactFetters ?? []).map(Number));
-      for (const fetter of tables.artifactFetters) {
-        const fTid = Number(fetter.tid);
-        if (activeFetters.has(fTid)) continue;
-        const reqList = Array.isArray(fetter.artifact) ? fetter.artifact : [];
-        if (reqList.length > 0 && reqList.every(([aTid]) => ownedArtifactIds.has(Number(aTid)))) {
-          const r = await client.etfRpc(37069, fTid);
-          if (!r.err) {
-            activeFetters.add(fTid);
-            progressed = true;
-          }
-        }
-      }
-      return progressed;
-    };
+    const developArtifacts = () => developArtifactsFull({ client, tables, snapshot, fetchHints });
 
     // Priority 1: Shop 207 (神秘商店/杂货店) daily bread (2070101001, 1st free, up to 9/day).
     const buyShop207Bread = async () => {
@@ -1076,6 +1044,9 @@ export async function runBotSession({
         return res.progressed;
       });
       await safeStep('develop_artifacts_post', developArtifacts);
+      await safeStep('hero_handbook_and_bonds', () => developHeroHandbookAndBonds({ client, snapshot }));
+      await safeStep('wake_five_star', () => wakeFiveStarHeroes({ client, tables, snapshot, fetchHints }));
+      await safeStep('develop_elves', () => developElves({ client, tables, snapshot, fetchHints }));
     }
     if (developedAfterSweep && activeLoc.length > 0) {
       await safeStep('mission_push_2', async () => (await pushMainMission(20)) > 0);
@@ -1165,6 +1136,13 @@ export async function runBotSession({
         }
         return fought > 0;
       });
+      await safeStep('tournament', () => runTournament({ client }));
+      await safeStep('arena_contest', () => runArenaContest({ client }));
+    }
+
+    // Homeland Hook (常驻家园挂机收菜: 78202 preview + 78201 gather)
+    if (gates.captainRank) {
+      await safeStep('homeland_hook', () => runHomelandHook({ client }));
     }
 
     // Fetch social hints for Stage 6 Guild & Stage 3 Friends
