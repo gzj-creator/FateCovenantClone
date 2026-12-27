@@ -2543,11 +2543,26 @@ export function createLocalGame({
       }
       if (type === 35001 || type === 35002 || type === 35005) {
         try {
-          const permitId = Number(await etfArgument(request.data, 'Invalid standard permit payload'));
+          const raw = await etfArgument(request.data, 'Invalid standard permit payload');
+          let permitId;
+          let level = null;
+          if (Array.isArray(raw) || Array.isArray(raw?.value)) {
+            const items = Array.isArray(raw) ? raw : raw.value;
+            if (items.length === 1) {
+              permitId = Number(items[0]);
+            } else if (items.length === 2 && (type === 35001 || type === 35002)) {
+              permitId = Number(items[0]);
+              level = Number(items[1]);
+            } else {
+              throw new GameError(1, 'Invalid standard permit payload');
+            }
+          } else {
+            permitId = Number(raw);
+          }
           const result = store.transaction(model => type === 35001
-            ? standardPermit.claimFree({ model, permitId })
+            ? standardPermit.claimFree({ model, permitId, level })
             : type === 35002
-              ? standardPermit.claimPaid({ model, permitId })
+              ? standardPermit.claimPaid({ model, permitId, level })
               : standardPermit.claimAll({ model, permitId }));
           send(seq, pack('pb_permit_receive_back', result.response));
           log({ event: 'permit_reward_committed', type, seq, permitId: result.permitId, level: result.level, levels: result.levels.map(row => Number(row.level)) });

@@ -2,6 +2,8 @@
 
 更新时间：2026-12-27（Asia/Singapore）
 
+- [PT3](permit-single-level-claim-20261227.md) 标准通行证单档领奖 `35001`（`req_permit_receive_free`）与 `35002`（`req_permit_receive_pay`）的真实客户端发送 14 字节二元 ETF 列表 `[permitId, level]`（而非 `35005` 一键领的单元素 `[permitId]`）；`gateway.mjs` 不得直接 `Number(await etfArgument(...))`，须解析 `[permitId, level]` 并将 `level` 透传给 `permit-service.mjs` 按单档精准领取。
+
 - [A6](first-week-goal-online-push-20261227.md) `mission.progress` 在同连接通关 `30203` 并推送 `7201`（`FunOpen 1030` 七日指引）后，客户端不会再发 `7000 → 53001`，必须同步通过 `firstWeekGoal.onlineEnterPush()` 推送 `3301`（`pb_act_state_change_back`，携带 `46003` 与 `module_enter_data: pb_first_week_goal`），否则客户端内存缺少活动版本导致界面全显空 `{0}`；TCP 回归必须走真实 `201 → 207` 通关，严禁仅靠手工写库 + 手工 `7000/53001` 代替。
 
 - [B19](npc-same-id-ultimate-michelle-20261227.md) `buildNpcSkillLoadout` 除按 `B4` 装配同号普攻外，必须同时从 `skill-database.json` 按精确同号加载非天极、`type === 'Ultimate'`、`status === 'Executable'` 且非 `metadata fallback` 的主动终结技（如 Boss 蜜雪儿 `3030500` 的 `2303050113` 寒霜风暴 `all-enemies`，全表覆盖 106 个英雄模板 NPC），否则 `resolveActionSkill` 返回 `null` 会退回单体兜底，导致全屏/排/列大招全部只打单体；未入目录的杂兵主动技仍保持不虚构。

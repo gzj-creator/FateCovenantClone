@@ -209,21 +209,31 @@ test('gateway routes 35005 and 105803 over real TCP', async t => {
   }));
   assert.equal(login.err, undefined);
 
-  const standard = await request(35005, 2, await encodeEtf([STANDARD_PERMIT]));
-  assert.equal(standard.err, undefined, JSON.stringify(events.filter(event => event.seq === 2)));
+  const singleFree = await request(35001, 2, await encodeEtf([STANDARD_PERMIT, 1]));
+  assert.equal(singleFree.err, undefined, JSON.stringify(events.filter(event => event.seq === 2)));
+  const singleFreeValue = codec.unpack('pb_permit_receive_back', Buffer.from(singleFree.data, 'base64'));
+  assert.equal(singleFreeValue.permit, undefined);
+  assert.deepEqual(singleFreeValue.levels.map(row => [Number(row.level), row.receive_free]), [[1, true]]);
+
+  const singlePaidUnbought = await request(35002, 3, await encodeEtf([STANDARD_PERMIT, 1]));
+  assert.equal(singlePaidUnbought.err?.err, 25001);
+
+  const standard = await request(35005, 4, await encodeEtf([STANDARD_PERMIT]));
+  assert.equal(standard.err, undefined, JSON.stringify(events.filter(event => event.seq === 4)));
   const standardValue = codec.unpack('pb_permit_receive_back', Buffer.from(standard.data, 'base64'));
   // PermitNewMgr.ParseReceiveData deletes is_discard=true permits (such as 1401/1101/2501)
   // when rsp.permit is present, skipping CheckRedDot clearing. Normal claims must omit permit.
   assert.equal(standardValue.permit, undefined);
-  assert.equal(standardValue.levels.length, 7);
+  assert.equal(standardValue.levels.length, 6);
 
-  const month = await request(105803, 3, Buffer.alloc(0));
+  const month = await request(105803, 5, Buffer.alloc(0));
   assert.equal(month.err, undefined);
   const monthValue = codec.unpack('pb_month_permit_receive_back', Buffer.from(month.data, 'base64'));
   assert.equal(Number(monthValue.month_permit.id), MONTH_PERMIT);
   assert.deepEqual(monthValue.get_list.map(Number), [5101, 5102]);
 
+  assert.ok(events.some(event => event.event === 'permit_reward_committed' && event.type === 35001));
   assert.ok(events.some(event => event.event === 'permit_reward_committed' && event.type === 35005));
   assert.ok(events.some(event => event.event === 'month_permit_reward_committed' && event.type === 105803));
-  assert.equal(events.some(event => event.event === 'unsupported_command' && [35005, 105803].includes(event.type)), false);
+  assert.equal(events.some(event => event.event === 'unsupported_command' && [35001, 35002, 35005, 105803].includes(event.type)), false);
 });

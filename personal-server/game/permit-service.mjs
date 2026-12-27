@@ -131,7 +131,7 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     return level;
   }
 
-  function claim({ model, permitId, free = false, paid = false, paidOnly = false, oneKey = false }) {
+  function claim({ model, permitId, level = null, free = false, paid = false, paidOnly = false, oneKey = false }) {
     const id = Number(permitId);
     if (!Number.isSafeInteger(id) || id <= 0) throw new GameError(1, 'Invalid permit id');
     const permit = tables.PermitBase?.get(id);
@@ -144,17 +144,25 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     if (rows.length === 0) throw new GameError(5, 'Permit level configuration is unavailable');
     const experience = experienceForInfo({ model, permit, info: found.info });
     const maxLevel = currentLevel(rows, experience);
+    let targetLevel = null;
+    if (level !== null && level !== undefined) {
+      const numericLevel = Number(level);
+      if (!Number.isSafeInteger(numericLevel) || numericLevel <= 0) throw new GameError(1, 'Invalid permit level');
+      targetLevel = numericLevel >= 1000 ? numericLevel % 100 : numericLevel;
+      if (!rows.some(row => Number(row.tid) % 100 === targetLevel)) throw new GameError(1, 'Invalid permit level');
+    }
     const levelState = new Map((found.info.levels ?? []).map(row => [Number(row.level), row]));
     const awards = [];
     const changed = [];
 
     for (const row of rows) {
-      const level = Number(row.tid) % 100;
-      if (level > maxLevel || level <= 0 || Number(row.exp) > experience) continue;
-      let state = levelState.get(level);
+      const rowLevel = Number(row.tid) % 100;
+      if (targetLevel !== null && rowLevel !== targetLevel) continue;
+      if (rowLevel > maxLevel || rowLevel <= 0 || Number(row.exp) > experience) continue;
+      let state = levelState.get(rowLevel);
       if (!state) {
-        state = { level };
-        levelState.set(level, state);
+        state = { level: rowLevel };
+        levelState.set(rowLevel, state);
       }
       let levelChanged = false;
       if (free && state.receive_free !== true) {
@@ -343,8 +351,8 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     assertPurchaseAvailable,
     purchase,
     claim,
-    claimFree: ({ model, permitId }) => claim({ model, permitId, free: true }),
-    claimPaid: ({ model, permitId }) => claim({ model, permitId, paid: true, paidOnly: true }),
+    claimFree: ({ model, permitId, level = null }) => claim({ model, permitId, level, free: true }),
+    claimPaid: ({ model, permitId, level = null }) => claim({ model, permitId, level, paid: true, paidOnly: true }),
     claimAll: ({ model, permitId }) => claim({ model, permitId, free: true, paid: true, oneKey: true }),
     prunePhantomPermits,
     repairCorruptedPermits,
