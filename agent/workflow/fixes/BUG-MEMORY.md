@@ -2,6 +2,8 @@
 
 更新时间：2026-12-27（Asia/Singapore）
 
+- [PT4](permit-dynamic-open-and-lifecycle-20261227.md) 标准通行证模块 `38` 由 `permit-service.synchronizeOpenPermits` 按原表 `PermitCycle`（`func_open`、`fix_by_server_open+fix_day`、`cycle_type`）、`PermitType.show_open_limit_type` 前置完结及 `relation_act` 活动运行窗口动态准时开放；不得提前注入未到服龄/未开活动/前置未完结通行证（防止 `PT2` 虚红点复发），不得自动注入 `func_open=0` 的同类兄弟选择变体（交由 `35011` 切换），且 `35008/35009/35010/35011` 由 `gateway.mjs` 直接路由（不再挂在 `benefit-commerce-service` 拒绝表）。
+
 - [PT3](permit-single-level-claim-20261227.md) 标准通行证单档领奖 `35001`（`req_permit_receive_free`）与 `35002`（`req_permit_receive_pay`）的真实客户端发送 14 字节二元 ETF 列表 `[permitId, level]`（而非 `35005` 一键领的单元素 `[permitId]`）；`gateway.mjs` 不得直接 `Number(await etfArgument(...))`，须解析 `[permitId, level]` 并将 `level` 透传给 `permit-service.mjs` 按单档精准领取。
 
 - [A6](first-week-goal-online-push-20261227.md) `mission.progress` 在同连接通关 `30203` 并推送 `7201`（`FunOpen 1030` 七日指引）后，客户端不会再发 `7000 → 53001`，必须同步通过 `firstWeekGoal.onlineEnterPush()` 推送 `3301`（`pb_act_state_change_back`，携带 `46003` 与 `module_enter_data: pb_first_week_goal`），否则客户端内存缺少活动版本导致界面全显空 `{0}`；TCP 回归必须走真实 `201 → 207` 通关，严禁仅靠手工写库 + 手工 `7000/53001` 代替。

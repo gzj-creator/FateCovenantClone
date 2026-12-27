@@ -57,9 +57,7 @@ export const BENEFIT_PROTOBUF_REQUESTS = Object.freeze({
   93401: 'pb_week_common_task_req',
   93402: 'pb_week_common_progress_req',
   93403: 'pb_week_upgrade_gift_req',
-  98630: 'pb_gem_rebate_req',
-  35010: 'pb_permit_select_award_req',
-  35011: 'pb_permit_choose_req'
+  98630: 'pb_gem_rebate_req'
 });
 
 // 拒绝日志只保留可读的标量字段，避免把整包二进制写进事件文件。
@@ -88,7 +86,7 @@ const REFUSAL_FAMILIES = [
   // 真实活动窗口已实现；31052/31053 由独立 UpStarGift service 在进入本
   // benefit-commerce 路由前处理，充值礼包仍由 RechargeMgr 处理。
   { card: 'PAY-VIP', types: [33001, 33002, 76301], reason: 'VipTable 未导出：VIP 等级、礼包与经验兑换配置无证据' },
-  { card: 'PAY-PERMIT', types: [35003, 35004, 35006, 35007, 35008, 35009, 35010, 35011], reason: 'PermitTable 已导出，35001/35002/35005 可结算；35003/35004/35006-35009 的买级、期数调整、福利与手动结算规则未取得，35010/35011 的选奖与换期规则未取得' },
+  { card: 'PAY-PERMIT', types: [35003, 35004, 35006, 35007], reason: 'PermitTable 已导出，35001/35002/35005/35008-35011 可结算；35003/35004/35006/35007 的买级、期数调整、福利与次数规则未取得' },
   { card: 'PAY-FUNDACT', types: [51001], reason: 'FundActTable 未导出：基金活动等级与奖励配置无证据' },
   { card: 'PAY-NOTIFYGIFT', types: [76201], reason: '平台推送礼包数据由 GMC 下发，本服没有对应配置与推送通道' },
   { card: 'PAY-REDENVELOPE', types: [77001, 77002, 77003], reason: 'RedEnvelopeTable 未导出：red_envelope.db/net protobuf 已导出 pb_red_envelope 与复数响应，但红包池、掉落奖励、发送者维度和权威领取位仍无证据' },

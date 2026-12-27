@@ -3,7 +3,7 @@
   "source": {
     "gateway": {
       "path": "personal-server/game/gateway.mjs",
-      "sha256": "F806B7D61201196B0912F1E494FDE224FF6B92F111AB22424996EC745203B636"
+      "sha256": "2727F0F13B6D1AACED25E7F305A3755CA0C5AFE1F6C36E81AE9B033BD032D6EC"
     },
     "catalog": {
       "path": "personal-server/config/command-catalog.json",
@@ -17,12 +17,12 @@
   "method": "runtime supports() snapshot + ordered top-level gateway type conditions + static C2S metadata",
   "summary": {
     "total": 1407,
-    "serviceRoute": 1381,
-    "gatewayRoute": 18,
+    "serviceRoute": 1377,
+    "gatewayRoute": 22,
     "multiOwner": 8,
     "unrouted": 0,
     "requestEncodingMismatch": 183,
-    "requestEncodingUnverified": 936,
+    "requestEncodingUnverified": 935,
     "responseRuntimeUnverified": 1407,
     "responseSchemaMissing": 223
   },
@@ -6503,15 +6503,13 @@
       "shadowedOwners": [],
       "requestEncoding": "etf",
       "requestSchema": null,
-      "runtimeRequestEncoding": "conditional",
+      "runtimeRequestEncoding": "etf",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_permit_receive_back",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
-      "evidenceGaps": [
-        "request_encoding_unverified"
-      ]
+      "evidenceGaps": []
     },
     {
       "type": 35002,
@@ -6527,15 +6525,13 @@
       "shadowedOwners": [],
       "requestEncoding": "etf",
       "requestSchema": null,
-      "runtimeRequestEncoding": "conditional",
+      "runtimeRequestEncoding": "etf",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_permit_receive_back",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
-      "evidenceGaps": [
-        "request_encoding_unverified"
-      ]
+      "evidenceGaps": []
     },
     {
       "type": 35003,
@@ -6599,15 +6595,13 @@
       "shadowedOwners": [],
       "requestEncoding": "etf",
       "requestSchema": null,
-      "runtimeRequestEncoding": "conditional",
+      "runtimeRequestEncoding": "etf",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_permit_receive_back",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
-      "evidenceGaps": [
-        "request_encoding_unverified"
-      ]
+      "evidenceGaps": []
     },
     {
       "type": 35006,
@@ -6663,10 +6657,10 @@
       "module": "PermitCmd",
       "task": "PAY-PERMIT",
       "access": "write",
-      "status": "service_route",
-      "reachableOwner": "benefitCommerce",
+      "status": "gateway_route",
+      "reachableOwner": "gateway",
       "owners": [
-        "benefitCommerce"
+        "gateway"
       ],
       "shadowedOwners": [],
       "requestEncoding": "etf",
@@ -6687,10 +6681,10 @@
       "module": "PermitCmd",
       "task": "PAY-PERMIT",
       "access": "write",
-      "status": "service_route",
-      "reachableOwner": "benefitCommerce",
+      "status": "gateway_route",
+      "reachableOwner": "gateway",
       "owners": [
-        "benefitCommerce"
+        "gateway"
       ],
       "shadowedOwners": [],
       "requestEncoding": "etf",
@@ -6711,21 +6705,23 @@
       "module": "PermitCmd",
       "task": "PAY-PERMIT",
       "access": "write",
-      "status": "service_route",
-      "reachableOwner": "benefitCommerce",
+      "status": "gateway_route",
+      "reachableOwner": "gateway",
       "owners": [
-        "benefitCommerce"
+        "gateway"
       ],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_permit_select_award_req",
-      "runtimeRequestEncoding": "protobuf",
+      "runtimeRequestEncoding": "conditional",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_permit_select_award_back",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
-      "evidenceGaps": []
+      "evidenceGaps": [
+        "request_encoding_unverified"
+      ]
     },
     {
       "type": 35011,
@@ -6733,21 +6729,23 @@
       "module": "PermitCmd",
       "task": "PAY-PERMIT",
       "access": "write",
-      "status": "service_route",
-      "reachableOwner": "benefitCommerce",
+      "status": "gateway_route",
+      "reachableOwner": "gateway",
       "owners": [
-        "benefitCommerce"
+        "gateway"
       ],
       "shadowedOwners": [],
       "requestEncoding": "protobuf",
       "requestSchema": "pb_permit_choose_req",
-      "runtimeRequestEncoding": "protobuf",
+      "runtimeRequestEncoding": "conditional",
       "requestEncodingDifference": false,
       "responseEncoding": "protobuf",
       "responseSchema": "pb_permit_info",
       "responseDefinitionPresent": true,
       "responseRuntimeVerification": "unverified",
-      "evidenceGaps": []
+      "evidenceGaps": [
+        "request_encoding_unverified"
+      ]
     },
     {
       "type": 37009,

@@ -346,6 +346,301 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     return { changed, repairs };
   }
 
+  function maxPeriodForPermit(permitId) {
+    let maxPeriod = 0;
+    for (const row of tables.PermitLevel?.values?.() ?? []) {
+      const parsed = parsePermitLevelTid(row.tid);
+      if (parsed.permitId === permitId && parsed.period > maxPeriod) maxPeriod = parsed.period;
+    }
+    return maxPeriod;
+  }
+
+  function isPermitFinished(info, todayDay) {
+    if (!info) return false;
+    if (info.is_settle === true) return true;
+    const id = Number(info.id);
+    const cy = tables.PermitCycle?.get(id);
+    const cycleLen = Number(cy?.cycle ?? 0);
+    const openDay = Number(info.open_day ?? 0);
+    if (cycleLen > 0 && !cy?.is_keep_loop && openDay > 0 && todayDay >= openDay + cycleLen) {
+      return true;
+    }
+    const period = Number(info.period ?? 0);
+    if (period < maxPeriodForPermit(id)) return false;
+    const rows = levelRows(id, period);
+    if (!rows.length) return false;
+    const byLevel = new Map((info.levels ?? []).map(row => [Number(row.level), row]));
+    for (const row of rows) {
+      const lv = Number(row.tid) % 100;
+      const state = byLevel.get(lv);
+      if (!state || state.receive_free !== true) return false;
+      if (info.is_pay === true && state.receive_permit !== true) return false;
+    }
+    return true;
+  }
+
+  function defaultPermitEntry(permitId, openDay) {
+    return {
+      id: String(permitId),
+      period: 0,
+      open_day: String(openDay),
+      is_pay: false,
+      buy_num: 0,
+      is_settle: false,
+      levels: [],
+      buy_exp: '0',
+      award_idx: 0,
+      is_choose: false,
+      is_join_compensate: false
+    };
+  }
+
+  function findPrimarySlot(moduleValue) {
+    let fallbackIndex = -1;
+    for (let i = 0; i < moduleValue.value.length; i++) {
+      try {
+        const data = codec.unpack('pb_permit_data', rawBinary(moduleValue.value[i]));
+        if ((data.permit_list?.length ?? 0) > 0) return { elementIndex: i, data };
+        if (fallbackIndex < 0) fallbackIndex = i;
+      } catch {
+        continue;
+      }
+    }
+    const target = fallbackIndex >= 0 ? fallbackIndex : Math.min(1, moduleValue.value.length - 1);
+    if (target < 0) return null;
+    try {
+      return { elementIndex: target, data: codec.unpack('pb_permit_data', rawBinary(moduleValue.value[target])) };
+    } catch {
+      return { elementIndex: target, data: { permit_list: [], compensate_day: '0', new_compensate_day: '0' } };
+    }
+  }
+
+  function synchronizeOpenPermits({
+    modules,
+    openFeatureIds = null,
+    readyFeatureIds = null,
+    serverOpenedAt = null,
+    runningActivityWindows = null,
+    at = now()
+  }) {
+    const moduleValue = modules.get(PERMIT_MODULE);
+    if (!moduleValue || !Array.isArray(moduleValue.value)) return { changed: false, added: [] };
+    const slot = findPrimarySlot(moduleValue);
+    if (!slot) return { changed: false, added: [] };
+
+    const atSeconds = Number(at) > 100_000_000_000 ? Math.floor(Number(at) / 1000) : Math.floor(Number(at));
+    if (!Number.isSafeInteger(atSeconds) || atSeconds <= 0) return { changed: false, added: [] };
+    const todayDay = gameDayIndex(atSeconds);
+    const serverOpenDay = serverOpenedAt ? gameDayIndex(serverOpenedAt) : todayDay;
+
+    slot.data.permit_list ??= [];
+    const existingById = new Map();
+    const existingByType = new Map();
+    for (const info of slot.data.permit_list) {
+      const id = Number(info.id);
+      existingById.set(id, info);
+      const base = tables.PermitBase?.get(id);
+      if (base) {
+        const typeId = Number(base.type);
+        if (!existingByType.has(typeId)) existingByType.set(typeId, []);
+        existingByType.get(typeId).push(info);
+      }
+    }
+
+    const isTypeFinished = typeId => {
+      const list = existingByType.get(Number(typeId));
+      return Boolean(list?.length) && list.every(info => isPermitFinished(info, todayDay));
+    };
+
+    const added = [];
+    const sortedPermits = [...(tables.PermitBase?.values?.() ?? [])].sort((a, b) => Number(a.tid) - Number(b.tid));
+    for (const permit of sortedPermits) {
+      const id = Number(permit.tid);
+      if (existingById.has(id) || PHANTOM_RED_DOT_PERMIT_IDS.has(id)) continue;
+      const cy = tables.PermitCycle?.get(id);
+      if (!cy) continue;
+      const pt = tables.PermitType?.get(Number(permit.type));
+      const cycleType = Number(cy.cycle_type ?? 0);
+      const funId = Number(cy.func_open ?? 0);
+      let openDay = null;
+
+      if (cycleType === 5) {
+        const relAct = Number(permit.relation_act ?? 0);
+        const win = relAct > 0 ? runningActivityWindows?.get(relAct) : null;
+        if (!win) continue;
+        if (funId > 0 && openFeatureIds && readyFeatureIds?.has(funId) && !openFeatureIds.has(funId)) continue;
+        openDay = gameDayIndex(win.start);
+      } else {
+        // Sibling choice variants (func_open === 0, e.g. 3002/3003) are selected via 35011.
+        if (funId <= 0) continue;
+        const typeId = Number(permit.type);
+        if (existingByType.has(typeId) && !isTypeFinished(typeId)) continue;
+        const prereqs = Array.isArray(pt?.show_open_limit_type) ? pt.show_open_limit_type : [];
+        if (prereqs.length > 0 && !prereqs.every(prereqType => isTypeFinished(Number(prereqType)))) continue;
+
+        const fixByServer = Boolean(cy.fix_by_server_open);
+        const fixDay = Number(cy.fix_day ?? 0);
+        const fixOffset = fixDay > 0 ? fixDay - 1 : 0;
+        const featureOpen = Boolean(openFeatureIds?.has(funId));
+        const isReadyRule = Boolean(readyFeatureIds?.has(funId));
+        if (isReadyRule) {
+          if (!featureOpen) continue;
+        } else if (!featureOpen) {
+          if (!fixByServer || fixDay <= 0 || todayDay < serverOpenDay + fixOffset) continue;
+        }
+
+        if (fixByServer && prereqs.length === 0) {
+          const baseOpenDay = serverOpenDay + fixOffset;
+          if (todayDay < baseOpenDay) continue;
+          const cycleLen = Number(cy.cycle ?? 0);
+          if (cycleLen > 0) {
+            const stride = cycleLen + Math.max(0, Number(cy.next_cycle_interval ?? 0));
+            if (cy.is_keep_loop || (cycleType === 2 && Number(cy.next_open_fun ?? 0) === 0)) {
+              const periodIdx = Math.floor((todayDay - baseOpenDay) / stride);
+              openDay = baseOpenDay + periodIdx * stride;
+            } else if (todayDay >= baseOpenDay + cycleLen) {
+              continue;
+            } else {
+              openDay = baseOpenDay;
+            }
+          } else {
+            openDay = baseOpenDay;
+          }
+        } else {
+          openDay = todayDay;
+        }
+      }
+
+      if (!Number.isSafeInteger(openDay) || openDay <= 0) continue;
+      const entry = defaultPermitEntry(id, openDay);
+      slot.data.permit_list.push(entry);
+      existingById.set(id, entry);
+      const typeId = Number(permit.type);
+      if (!existingByType.has(typeId)) existingByType.set(typeId, []);
+      existingByType.get(typeId).push(entry);
+      added.push(id);
+    }
+
+    if (added.length > 0) {
+      moduleValue.value[slot.elementIndex] = serializedBinary(codec.pack('pb_permit_data', slot.data));
+      modules.set(PERMIT_MODULE, moduleValue);
+    }
+    return { changed: added.length > 0, added };
+  }
+
+  function manualUpdate({ model, permitId }) {
+    const id = Number(permitId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new GameError(1, 'Invalid permit id');
+    const permit = tables.PermitBase?.get(id);
+    if (!permit) throw new GameError(5, 'Permit configuration is unavailable');
+    const found = findInfo(model, id);
+    const currentPeriod = Number(found.info.period ?? 0);
+    const nextPeriod = currentPeriod + 1;
+    const nextRows = levelRows(id, nextPeriod);
+    if (!nextRows.length) throw new GameError(309, 'Permit has no next period');
+
+    const atSeconds = Number(now());
+    const todayDay = gameDayIndex(atSeconds > 100_000_000_000 ? Math.floor(atSeconds / 1000) : atSeconds);
+    const curRows = levelRows(id, currentPeriod);
+    const experience = experienceForInfo({ model, permit, info: found.info });
+    const maxLevel = currentLevel(curRows, experience);
+    const topLevel = Number(curRows.at(-1)?.tid ?? 0) % 100;
+    if (maxLevel < topLevel) throw new GameError(309, 'Current permit period is not complete');
+
+    // Grant any unclaimed rewards from the completing period before advancing.
+    let resChanges = [];
+    try {
+      const claimed = claim({ model, permitId: id, free: true, paid: true, oneKey: true });
+      resChanges = claimed.response.res.changes;
+    } catch (error) {
+      if (!(error instanceof GameError) || error.code !== PERMIT_NO_ONE_KEY_AWARD) throw error;
+    }
+
+    const updatedFound = findInfo(model, id);
+    updatedFound.info.period = nextPeriod;
+    updatedFound.info.open_day = String(todayDay);
+    updatedFound.info.is_pay = false;
+    updatedFound.info.is_settle = false;
+    updatedFound.info.levels = [];
+    updatedFound.info.buy_exp = '0';
+    persistInfo(model, updatedFound);
+    return {
+      permitId: String(id),
+      period: nextPeriod,
+      response: {
+        permit: [updatedFound.info],
+        res: { changes: resChanges, is_overflow: false }
+      }
+    };
+  }
+
+  function manualSettle({ model, permitId, syncContext = null }) {
+    const id = Number(permitId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new GameError(1, 'Invalid permit id');
+    const permit = tables.PermitBase?.get(id);
+    if (!permit) throw new GameError(5, 'Permit configuration is unavailable');
+    let resChanges = [];
+    try {
+      const claimed = claim({ model, permitId: id, free: true, paid: true, oneKey: true });
+      resChanges = claimed.response.res.changes;
+    } catch (error) {
+      if (!(error instanceof GameError) || error.code !== PERMIT_NO_ONE_KEY_AWARD) throw error;
+    }
+    const found = findInfo(model, id);
+    found.info.is_settle = true;
+    persistInfo(model, found);
+    if (syncContext) {
+      const modules = new Map(model.state.modules.value);
+      const synced = synchronizeOpenPermits({ modules, ...syncContext });
+      if (synced.changed) model.state.modules.value = [...modules];
+    }
+    const refreshed = findInfo(model, id);
+    return {
+      permitId: String(id),
+      response: {
+        permit_data: refreshed.data,
+        res: { changes: resChanges, is_overflow: false }
+      }
+    };
+  }
+
+  function selectAward({ model, request }) {
+    const id = Number(request?.tid ?? 0);
+    const selectIdx = Number(request?.select_idx ?? 0);
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(selectIdx) || selectIdx < 0) {
+      throw new GameError(1, 'Invalid permit select award request');
+    }
+    if (!tables.PermitBase?.has(id)) throw new GameError(5, 'Permit configuration is unavailable');
+    const found = findInfo(model, id);
+    found.info.award_idx = selectIdx;
+    persistInfo(model, found);
+    return { permitId: String(id), awardIdx: selectIdx, response: { award_idx: selectIdx } };
+  }
+
+  function choosePermit({ model, request }) {
+    const curId = Number(request?.cur_permit_id ?? 0);
+    const chooseId = Number(request?.choose_permit_id ?? 0);
+    const awardIndex = Number(request?.award_index ?? 0);
+    if (!Number.isSafeInteger(curId) || curId <= 0 || !Number.isSafeInteger(chooseId) || chooseId <= 0
+      || !Number.isSafeInteger(awardIndex) || awardIndex < 0) {
+      throw new GameError(1, 'Invalid permit choose request');
+    }
+    const curBase = tables.PermitBase?.get(curId);
+    const chooseBase = tables.PermitBase?.get(chooseId);
+    if (!curBase || !chooseBase || Number(curBase.type) !== Number(chooseBase.type)) {
+      throw new GameError(1, 'Permit choose target must belong to the same permit type');
+    }
+    const found = findInfo(model, curId);
+    if (found.info.is_pay === true || (found.info.levels?.length ?? 0) > 0) {
+      throw new GameError(309, 'Permit cannot be switched after purchase or claim');
+    }
+    found.info.id = String(chooseId);
+    found.info.award_idx = awardIndex;
+    found.info.is_choose = true;
+    persistInfo(model, found);
+    return { permitId: String(chooseId), response: found.info };
+  }
+
   return {
     supports,
     assertPurchaseAvailable,
@@ -356,6 +651,11 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
     claimAll: ({ model, permitId }) => claim({ model, permitId, free: true, paid: true, oneKey: true }),
     prunePhantomPermits,
     repairCorruptedPermits,
+    synchronizeOpenPermits,
+    manualUpdate,
+    manualSettle,
+    selectAward,
+    choosePermit,
     permitByRecharge
   };
 }

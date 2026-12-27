@@ -1116,10 +1116,45 @@ export function createLocalGame({
       publish(pushed?.type, pushed?.data, pushed?.target ?? fallbackTarget);
     }
   };
+  const readyPermitFeatureIds = new Set((loadFunOpenRules().rules ?? []).filter(r => r.status === 'ready').map(r => Number(r.funId)));
+  const permitLinkedActivityIds = [...new Set([...(tables.PermitBase?.values?.() ?? [])]
+    .map(p => Number(p.relation_act ?? 0))
+    .filter(id => Number.isSafeInteger(id) && id > 0))];
+  function buildPermitSyncContext(model, atSeconds = secondsClock()) {
+    const funOpenRaw = new Map(model.state.modules.value).get(3);
+    const openIds = funOpenRaw ? openFeatureIds(codec.unpack('res_fun_open_login', rawBinary(funOpenRaw))) : new Set();
+    const runningActivityWindows = new Map();
+    if (calendar.mode === 'schedule') {
+      for (const actId of permitLinkedActivityIds) {
+        try {
+          const override = activityStore.activeOverride(store.serverId, actId, atSeconds);
+          const ev = activityRuntime.evaluate(actId, atSeconds, { override });
+          if (ev?.visible === true && ev?.stage === 'running' && ev.window?.start > 0) {
+            runningActivityWindows.set(actId, ev.window);
+          }
+        } catch {}
+      }
+    }
+    return {
+      openFeatureIds: openIds,
+      readyFeatureIds: readyPermitFeatureIds,
+      serverOpenedAt: calendar.serverOpenedAt,
+      runningActivityWindows,
+      at: atSeconds
+    };
+  }
+  function syncPermitsInModel(model, atSeconds = secondsClock()) {
+    const modules = new Map(model.state.modules.value);
+    const synced = standardPermit.synchronizeOpenPermits({ modules, ...buildPermitSyncContext(model, atSeconds) });
+    if (synced.changed) model.state.modules.value = [...modules];
+    return synced;
+  }
+
   eventBus.on('role.levelUp', event => {
     const model = eventBus.currentModel();
     if (!model) throw new Error('role.levelUp fired without a role transaction');
     const added = features.reconcileModel(model);
+    if (added.length) syncPermitsInModel(model);
     attributePowerCache.invalidate(event.roleId);
     const notifications = store.inspect(db => features.onlineNotificationsForIds(added, model, db));
     if (notifications.length) {
@@ -1147,6 +1182,7 @@ export function createLocalGame({
     const model = eventBus.currentModel();
     const added = features.reconcileModel(model);
     if (!added.length) return;
+    syncPermitsInModel(model);
     const notifications = store.inspect(db => features.onlineNotificationsForIds(added, model, db));
     eventBus.afterCommit(() => {
       for (const notification of notifications) publish(notification.type, notification.data, { kind: 'role', roleId });
@@ -1366,6 +1402,7 @@ export function createLocalGame({
         fameHall.synchronizeModel(model, db, { ensureInitialized: openIds.has(1105) || openIds.has(1218) });
         worldBoss.synchronizeModel(model, db);
         if (openIds.has(ELVES_FEATURE_ID)) elvesService.ensureStarterElf(model, db);
+        syncPermitsInModel(model);
       });
       return {
         state: store.state(),
@@ -2559,17 +2596,57 @@ export function createLocalGame({
           } else {
             permitId = Number(raw);
           }
-          const result = store.transaction(model => type === 35001
-            ? standardPermit.claimFree({ model, permitId, level })
-            : type === 35002
-              ? standardPermit.claimPaid({ model, permitId, level })
-              : standardPermit.claimAll({ model, permitId }));
+          const result = store.transaction(model => {
+            const out = type === 35001
+              ? standardPermit.claimFree({ model, permitId, level })
+              : type === 35002
+                ? standardPermit.claimPaid({ model, permitId, level })
+                : standardPermit.claimAll({ model, permitId });
+            syncPermitsInModel(model);
+            return out;
+          });
           send(seq, pack('pb_permit_receive_back', result.response));
           log({ event: 'permit_reward_committed', type, seq, permitId: result.permitId, level: result.level, levels: result.levels.map(row => Number(row.level)) });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;
           send(seq, Buffer.alloc(0), { err: code });
           log({ event: 'permit_reward_rejected', type, seq, code, message: error.message });
+        }
+        return;
+      }
+      if (type === 35008 || type === 35009 || type === 35010 || type === 35011) {
+        try {
+          let result;
+          if (type === 35008) {
+            const raw = await etfArgument(request.data, 'Invalid permit manual update payload');
+            const permitId = Number(Array.isArray(raw) ? raw[0] : Array.isArray(raw?.value) ? raw.value[0] : raw);
+            result = store.transaction(model => {
+              const out = standardPermit.manualUpdate({ model, permitId });
+              syncPermitsInModel(model);
+              return out;
+            });
+            send(seq, pack('pb_permit_manual_update_back', result.response));
+          } else if (type === 35009) {
+            const raw = await etfArgument(request.data, 'Invalid permit manual settle payload');
+            const permitId = Number(Array.isArray(raw) ? raw[0] : Array.isArray(raw?.value) ? raw.value[0] : raw);
+            result = store.transaction(model => standardPermit.manualSettle({
+              model, permitId, syncContext: buildPermitSyncContext(model)
+            }));
+            send(seq, pack('pb_permit_settle_back', result.response));
+          } else if (type === 35010) {
+            const reqData = unpackRequest('pb_permit_select_award_req', request.data);
+            result = store.transaction(model => standardPermit.selectAward({ model, request: reqData }));
+            send(seq, pack('pb_permit_select_award_back', result.response));
+          } else {
+            const reqData = unpackRequest('pb_permit_choose_req', request.data);
+            result = store.transaction(model => standardPermit.choosePermit({ model, request: reqData }));
+            send(seq, pack('pb_permit_info', result.response));
+          }
+          log({ event: 'permit_lifecycle_committed', type, seq, permitId: result.permitId });
+        } catch (error) {
+          const code = error instanceof GameError ? error.code : 2;
+          send(seq, Buffer.alloc(0), { err: code });
+          log({ event: 'permit_lifecycle_rejected', type, seq, code, message: error.message });
         }
         return;
       }
