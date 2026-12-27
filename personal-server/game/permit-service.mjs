@@ -1,11 +1,14 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { readMissionTables } from '../config/mission-tables.mjs';
 import { GameError } from './hero-progression.mjs';
 import { rechargeHandleForType } from './recharge-rules.mjs';
 import { grantResources } from './resources.mjs';
+import { journeyKey, missionCursorRow, passedChapterCount } from './task-service.mjs';
 import { gameDayIndex } from './time.mjs';
 
 const PERMIT_MODULE = 38;
 const PERMIT_PRODUCT_TYPE = 6;
+const PASSED_CHAPTER_EXP_ITEM = 10;
 const NOT_BUY_PERMIT = 25001;
 const PERMIT_HAS_RECEIVED = 25002;
 const PERMIT_NO_ONE_KEY_AWARD = 25003;
@@ -82,9 +85,17 @@ export function createPermitService({ codec, tables, now = () => Math.floor(Date
   }
 
   function currentExperience({ model, permit }) {
-    const dynamic = tables.PermitDynamicArgs?.get(Number(permit.exp_item));
+    const expItem = Number(permit.exp_item);
+    const dynamic = tables.PermitDynamicArgs?.get(expItem);
     if (dynamic?.lua_interface?.reference === 'PermitUtil.CalcOpenDay') {
       throw new GameError(5, 'Permit open-day experience requires the active permit row');
+    }
+    // MethodTable.DynamicArgs[10] (MissionMgr.GetPassedChapter) is used by chapter
+    // progress permits such as 501 (菖蒲升星), 2901 and 5101.
+    if (expItem === PASSED_CHAPTER_EXP_ITEM) {
+      const row = missionCursorRow(model, codec);
+      const key = journeyKey(row);
+      return key == null ? 0 : passedChapterCount(readMissionTables().sections.values(), key);
     }
     return Number(model.resources.get(String(permit.exp_item))?.num ?? 0);
   }

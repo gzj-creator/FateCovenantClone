@@ -29,7 +29,7 @@ function compareNumbers(actual, expected, operator) {
 }
 
 function numericCondition(actual, args, condition) {
-  const expected = Number(args.level ?? args.day ?? args.missionId ?? args.openTime ?? args.value);
+  const expected = Number(args.level ?? args.day ?? args.missionId ?? args.openTime ?? args.count ?? args.value);
   return compareNumbers(Number(actual), expected, condition?.operator ?? '>=');
 }
 
@@ -69,6 +69,8 @@ function evaluateCondition(condition, role, context, open) {
       return open.has(Number(args.funId ?? args.value));
     case 'create_day':
       return numericCondition(context?.createDay, args, condition);
+    case 'normal_draw_count':
+      return numericCondition(roleNumber(role, 'normalDrawCount', 0), args, condition);
     case 'hero': {
       const heroes = Array.isArray(role?.heroes) ? role.heroes : Array.isArray(role?.heroInfo?.hero_list) ? role.heroInfo.hero_list : [];
       const tid = Number(args.tid ?? args.heroId ?? args.value ?? 0);

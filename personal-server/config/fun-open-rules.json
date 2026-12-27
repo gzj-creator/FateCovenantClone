@@ -21,11 +21,11 @@
   },
   "summary": {
     "rules": 523,
-    "ready": 243,
-    "evidenceGap": 280,
+    "ready": 245,
+    "evidenceGap": 278,
     "uniqueAsserts": 271,
     "mappedAsserts": 271,
-    "readyAsserts": 97,
+    "readyAsserts": 99,
     "dynamicArgs": {
       "1": "GetRoleLv",
       "2": "GetPassedSection",
@@ -3453,8 +3453,16 @@
         "KSHORT",
         "CALLT"
       ],
-      "status": "evidence_gap",
-      "reason": "unmapped_dynamic_arg_GetNormalDrawCount"
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "normal_draw_count",
+          "operator": ">=",
+          "args": {
+            "count": 30
+          }
+        }
+      ]
     },
     {
       "scriptId": 187548001225,
@@ -3513,8 +3521,16 @@
         "KSHORT",
         "CALLT"
       ],
-      "status": "evidence_gap",
-      "reason": "unmapped_dynamic_arg_GetNormalDrawCount"
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "normal_draw_count",
+          "operator": ">=",
+          "args": {
+            "count": 100
+          }
+        }
+      ]
     },
     {
       "scriptId": 955132601229,
@@ -12664,16 +12680,18 @@
       "switch": 0,
       "sysSwitch": 10001,
       "funName": 60936,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "normal_draw_count",
+          "operator": ">=",
+          "args": {
+            "count": 100
+          }
+        }
+      ],
       "asserts": [
         955132601228
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601228,
-          "reason": "unmapped_dynamic_arg_GetNormalDrawCount"
-        }
       ]
     },
     {
@@ -12862,16 +12880,18 @@
       "switch": 0,
       "sysSwitch": 10001,
       "funName": 6624,
-      "status": "evidence_gap",
-      "conditions": [],
+      "status": "ready",
+      "conditions": [
+        {
+          "type": "normal_draw_count",
+          "operator": ">=",
+          "args": {
+            "count": 30
+          }
+        }
+      ],
       "asserts": [
         955132601225
-      ],
-      "evidenceGap": [
-        {
-          "scriptId": 955132601225,
-          "reason": "unmapped_dynamic_arg_GetNormalDrawCount"
-        }
       ]
     },
     {

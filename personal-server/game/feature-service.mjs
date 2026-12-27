@@ -104,9 +104,24 @@ export function createFeatureService({
         log({ event: 'fun_open_mission_parse_failed', message: error?.message ?? String(error) });
       }
     }
+    let normalDrawCount = 0;
+    const heroModule = modules.get(10);
+    const heroSlots = Array.isArray(heroModule?.value) ? heroModule.value : (heroModule ? [heroModule] : []);
+    for (const slot of heroSlots) {
+      try {
+        const info = codec.unpack('pb_hero_draw_info', rawBinary(slot));
+        const normalPool = (info?.recruit_list ?? []).find(entry => Number(entry?.tid) === 1 || String(entry?.draw_lib ?? '') === '1');
+        if (normalPool) {
+          const parsed = Number(normalPool.draw_count ?? 0);
+          if (Number.isSafeInteger(parsed) && parsed >= 0) normalDrawCount = parsed;
+          break;
+        }
+      } catch {}
+    }
     return {
       ...model.role,
       missionId,
+      normalDrawCount,
       guides: model.guides,
       heroInfo: model.heroInfo
     };

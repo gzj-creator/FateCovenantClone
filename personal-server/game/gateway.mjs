@@ -4155,6 +4155,15 @@ export function createLocalGame({
           if (type === 601) {
             const heroGrowth = growthRoad.syncHeroStatistics();
             if (heroGrowth.push) publishResultPushes([heroGrowth.push], { kind: 'role', roleId: connectionRoleId });
+            const featureNotifications = store.transaction((model, db) => {
+              const added = features.reconcileModel(model);
+              if (!added.length) return [];
+              syncPermitsInModel(model);
+              return features.onlineNotificationsForIds(added, model, db);
+            });
+            for (const notification of featureNotifications) {
+              publish(notification.type, notification.data, { kind: 'role', roleId: connectionRoleId });
+            }
           }
           log({ event: 'recruit_committed', type, seq, responseBytes: result.data.length, pushCount: result.pushes?.length ?? 0, ...result.valueForLog });
         } catch (error) {

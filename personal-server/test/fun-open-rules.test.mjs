@@ -17,11 +17,11 @@ test('the exported FunOpen table covers all client rows with source hashes', () 
   assert.equal(new Set(config.rules.map(rule => rule.funId)).size, 523);
   assert.deepEqual(config.summary, {
     rules: 523,
-    ready: 243,
-    evidenceGap: 280,
+    ready: 245,
+    evidenceGap: 278,
     uniqueAsserts: 271,
     mappedAsserts: 271,
-    readyAsserts: 97,
+    readyAsserts: 99,
     dynamicArgs: {
       1: 'GetRoleLv',
       2: 'GetPassedSection',
@@ -132,7 +132,7 @@ test('unproven expressions, dynamic Show lists, empty asserts and non-client tar
 });
 
 test('only proven numeric condition families and comparators are executable', () => {
-  const allowedTypes = new Set(['all', 'any', 'role_level', 'create_day', 'server_day', 'server_open_time', 'mission', 'cross_tournament_open_day', 'cross_divine_or_double_open_time']);
+  const allowedTypes = new Set(['all', 'any', 'role_level', 'create_day', 'server_day', 'server_open_time', 'mission', 'normal_draw_count', 'cross_tournament_open_day', 'cross_divine_or_double_open_time']);
   const allowedOperators = new Set(['>=', '>', '<=', '<', '==', '!=']);
   const assertLeaf = condition => {
     assert.ok(allowedTypes.has(condition.type));
@@ -175,4 +175,13 @@ test('enabled mission-gated rules unlock at their exact original section thresho
   assert.deepEqual([...evaluateFunOpen({ missionId: 30203 }, rules).open].sort((a, b) => a - b), [1005, 1007, 1020, 1021, 1142, 1242]);
   assert.deepEqual([...evaluateFunOpen({ missionId: 30204 }, rules).open].sort((a, b) => a - b), [1005, 1007, 1020, 1021, 1023, 1142, 1242]);
   assert.deepEqual([...evaluateFunOpen({ missionId: 30205 }, rules).open].sort((a, b) => a - b), [1005, 1007, 1020, 1021, 1023, 1024, 1142, 1242]);
+});
+
+test('normal draw count rules 1243 (elite pool) and 1228 (normal wish list) unlock at 30 and 100 draws', () => {
+  const rules = [1228, 1243].map(id => byId.get(id));
+  assert.equal(evaluateFunOpen({ normalDrawCount: 29 }, rules).open.size, 0);
+  assert.deepEqual([...evaluateFunOpen({ normalDrawCount: 30 }, rules).open], [1243]);
+  assert.deepEqual([...evaluateFunOpen({ normalDrawCount: 99 }, rules).open], [1243]);
+  assert.deepEqual([...evaluateFunOpen({ normalDrawCount: 100 }, rules).open].sort((a, b) => a - b), [1228, 1243]);
+  assert.deepEqual([...evaluateFunOpen({ normalDrawCount: 101 }, rules).open].sort((a, b) => a - b), [1228, 1243]);
 });

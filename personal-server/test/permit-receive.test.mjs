@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { once } from 'node:events';
-import { createGameCodec, encodeEtf, rawBinary } from '../protocol/game-codec.mjs';
+import { createGameCodec, encodeEtf, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
+import { GameError } from '../game/hero-progression.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { createPermitService } from '../game/permit-service.mjs';
@@ -236,4 +237,37 @@ test('gateway routes 35005 and 105803 over real TCP', async t => {
   assert.ok(events.some(event => event.event === 'permit_reward_committed' && event.type === 35005));
   assert.ok(events.some(event => event.event === 'month_permit_reward_committed' && event.type === 105803));
   assert.equal(events.some(event => event.event === 'unsupported_command' && [35001, 35002, 35005, 105803].includes(event.type)), false);
+});
+
+test('chapter-progress permit 501 (exp_item=10) evaluates passed chapter count for 35001/35002 claims', t => {
+  const { store } = setup(t, 'permit-chapter-501-');
+  const permits = createPermitService({ codec, tables, now: () => 1798318800 });
+  const setMissionAndPermit501 = (model, missionId, isPay = true) => {
+    const modules = new Map(model.state.modules.value);
+    const mod8 = modules.get(8);
+    mod8.value[0] = serializedBinary(codec.pack('pb_mission', { mission_id: String(missionId) }));
+    modules.set(8, mod8);
+    const mod38 = modules.get(38);
+    const data = codec.unpack('pb_permit_data', rawBinary(mod38.value[0]));
+    data.permit_list = (data.permit_list ?? []).filter(row => Number(row.id) !== 501);
+    data.permit_list.push({ id: '501', period: 0, is_pay: isPay, open_day: '20814', levels: [] });
+    mod38.value[0] = serializedBinary(codec.pack('pb_permit_data', data));
+    modules.set(38, mod38);
+    model.state.modules.value = [...modules];
+  };
+
+  store.transaction(model => setMissionAndPermit501(model, 30205, true));
+  assert.throws(
+    () => store.transaction(model => permits.claimPaid({ model, permitId: 501, level: 1 })),
+    error => error instanceof GameError && error.code === 25002
+  );
+
+  store.transaction(model => setMissionAndPermit501(model, 40210, true));
+  const paidLv1 = store.transaction(model => permits.claimPaid({ model, permitId: 501, level: 1 }));
+  assert.equal(paidLv1.experience, 4);
+  assert.deepEqual(paidLv1.levels.map(row => [Number(row.level), row.receive_permit]), [[1, true]]);
+  assert.throws(
+    () => store.transaction(model => permits.claimPaid({ model, permitId: 501, level: 2 })),
+    error => error instanceof GameError && error.code === 25002
+  );
 });
