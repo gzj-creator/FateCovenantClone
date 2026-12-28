@@ -464,4 +464,8 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
     db.prepare('SELECT COUNT(*) AS c FROM tournament_role WHERE role_id != ?').get(humanRoleId).c
   );
   assert.ok(tourRows >= 1, 'bots at Lv.20+ must participate in Tournament (88505)');
+
+  // 8. Verify 91802 one-way WorldBoss leave no longer triggers Gateway response timeout.
+  const timedOutBots = botOps.store.listBots().filter(b => String(b.last_error ?? '').includes('Gateway response timeout'));
+  assert.equal(timedOutBots.length, 0, 'bots must not time out awaiting one-way 91802 leaveMap');
 });

@@ -6,10 +6,11 @@ import path from 'node:path';
 import { createGameCodec } from '../protocol/game-codec.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
 import { createSeed } from './helpers/game-fixture.mjs';
-import { readSwapArenaTables } from '../config/arena-tables.mjs';
+import { readSwapArenaTables, swapArenaRobotDetailForRank } from '../config/arena-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { grantResources } from '../game/resources.mjs';
 import { createSwapArenaService, swapArenaTierStep } from '../game/swap-arena-service.mjs';
+import { createSwapArenaBattle } from '../game/swap-arena-battle.mjs';
 
 const codec = createGameCodec();
 const tables = readSwapArenaTables();
@@ -208,4 +209,47 @@ test('SwapArena 4033 buyFightTimes returns actual remaining new_num from consume
   assert.equal(String(packet.changes[0].tid), '101500');
   assert.equal(String(packet.changes[0].diff_num), '-30');
   assert.equal(String(packet.changes[0].new_num), String(before - 30n), 'must report real remaining diamond balance, never hardcoded 0');
+});
+
+test('SwapArena battle resolves defender robot power by enemyRank rather than outer fight_tid 5400001', async (t) => {
+  const rank1 = swapArenaRobotDetailForRank(tables, 1);
+  const rank4100 = swapArenaRobotDetailForRank(tables, 4100);
+  const rank4800 = swapArenaRobotDetailForRank(tables, 4800);
+  assert.equal(Number(rank1?.fight_id), 5400001);
+  assert.equal(Number(rank1?.power), 550000);
+  assert.equal(Number(rank4100?.fight_id), 5400045);
+  assert.equal(Number(rank4100?.power), 42000);
+  assert.equal(Number(rank4800?.fight_id), 5400046);
+  assert.equal(Number(rank4800?.power), 41000);
+
+  const { store, service } = makeEnv(t);
+  await service.execute(4031);
+  // Boost attacker heroes so they exceed 42,000 (rank 4100) while remaining far below 550,000 (rank 1).
+  store.transaction((model) => {
+    for (const hero of model.heroInfo?.hero_list ?? []) {
+      hero.level = 55;
+      hero.star = 5;
+      hero.breakthrough_level = 3;
+    }
+    for (const cell of model.heroInfo?.hero_cell_list ?? []) {
+      cell.level = 55;
+      cell.break_level = 3;
+    }
+  });
+  const battle = createSwapArenaBattle({
+    store,
+    codec,
+    swapArena: service,
+    tables,
+    now: () => NOW_MS
+  });
+  // Even if caller passes outer fight_tid=5400001, challenging enemyRank=4100 must use rank 4100 robot (42k power).
+  const res = battle.start({
+    fight_tid: 5400001,
+    stm_type: 1,
+    req: codec.pack('pb_swap_arena_fight_req', { rank: 4100, role_id: '0' })
+  });
+  assert.equal(res.value.enemyRank, 4100);
+  assert.equal(res.value.won, true, 'rank 4100 challenge must fight rank-4100 42k robot, not rank-1 550k boss');
+  assert.equal(res.value.curRank, 4100);
 });

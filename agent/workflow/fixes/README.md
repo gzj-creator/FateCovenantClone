@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [SA5 / BOT6 竞技场按名次匹配守方机器人、人机 91802 超时与高级招募单抽脱困](swap-arena-rank-defender-and-bot-fixes-20261228.md) `arena-tables.mjs` 新增 `swapArenaRobotDetailForRank`、`swap-arena-battle.mjs` 优先按 `enemyRank` 解析守方机器人战力；`bot-brain.mjs` 传对应 `fight_id`、按排名降序选对手打满 5 场并补齐 `eliteTickets >= 1` 单抽；`bot-client.mjs` 新增单向 `etfSend` 供 `bot-pve.mjs` `91802` 使用，消除超时报错。
 - [GA1 公会活跃、雇佣营地首次收获及 TCP 回归](guild-active-20261228.md) 21023、83101/83102、78201 更新角色任务 1、4、7，6101 私推，模块 24 重登，85503/85501/21027 领奖。含 DT1 收包复发和烘焙随机测试修正。
 
 - [DT1 日常任务领取挂机奖励不完成与全量日常 CountStatistics 补齐](daily-task-statistics-wiring-20261227.md) `activity-vitality.mjs` 新增 `recordCountStatistic` 统一写模块 `21` 并推单 binary ETF `2000`，接入挂机 `78201/78203`（槽 `4`）、商店 `1201/1203`（槽 `3`）、好友 `20007/20008`（槽 `7`）、竞技场（槽 `5`）、魔王讨伐战（槽 `58`）、深渊首领（槽 `61`）、荣耀排位战（槽 `37`）与巅峰对决（槽 `50`）。

@@ -9,6 +9,7 @@ import { readGrowthTargetTables } from '../config/growth-target-tables.mjs';
 import { readMysteryShopTables } from '../config/mystery-shop-tables.mjs';
 import { readWorldBossTables } from '../config/world-boss-tables.mjs';
 import { readPitLordTables } from '../config/pit-lord-tables.mjs';
+import { readSwapArenaTables, swapArenaRobotDetailForRank } from '../config/arena-tables.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { serverDayNumber } from '../game/activity-calendar.mjs';
 import {
@@ -83,6 +84,7 @@ function loadStaticTables() {
   const mysteryShop = readMysteryShopTables();
   const worldBoss = readWorldBossTables();
   const pitLord = readPitLordTables();
+  const swapArena = readSwapArenaTables();
   const game = readGameTables();
 
   const orderedSections = [...mission.sections.values()]
@@ -193,6 +195,7 @@ function loadStaticTables() {
 
   cachedTables = {
     mission,
+    swapArena,
     hero,
     peakTower,
     artifact,
@@ -608,6 +611,19 @@ export async function runBotSession({
           });
           if (!r.err) {
             eliteTickets -= 10;
+            pulled = true;
+            continue;
+          }
+        }
+        if (eliteTickets >= 1) {
+          const r = await client.pbRpc(601, 'pb_draw_hero', {
+            draw_lib: 2,
+            draw_type: 0,
+            point_draw_num: 1,
+            specify_item_tid: ELITE_TICKET_TID
+          });
+          if (!r.err) {
+            eliteTickets -= 1;
             pulled = true;
             continue;
           }
@@ -1112,7 +1128,7 @@ export async function runBotSession({
     if (activeLoc.length > 0 && gates.swapArena && rand() >= persona.activity.skipArenaChance) {
       await safeStep('swap_arena', async () => {
         let fought = 0;
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < 5; attempt++) {
           const matchRes = await client.etfRpc(4031, []);
           if (matchRes.err || !matchRes.bytes.length) break;
           let matchData;
@@ -1127,11 +1143,14 @@ export async function runBotSession({
             return r < selfRank;
           });
           if (!list.length) break;
-          // Prefer a winnable / close opponent (lowest power or middle rank) rather than pure random.
-          const sorted = [...list].sort((a, b) => Number(a.power ?? 0) - Number(b.power ?? 0));
+          // Prefer the easiest challengable opponent (highest rank number / lowest robot power)
+          // so bots reliably climb out of rank 5000 instead of hitting higher-tier defenders.
+          const sorted = [...list].sort((a, b) => Number(b.rank ?? 0) - Number(a.rank ?? 0));
           const target = sorted[Math.min(sorted.length - 1, Math.floor(rand() * Math.min(2, sorted.length)))];
+          const robotDetail = swapArenaRobotDetailForRank(tables.swapArena, Number(target.rank));
+          const fightTid = Number(robotDetail?.fight_id ?? 5400046);
           const fightRes = await client.pbRpc(201, 'pb_fight_request', {
-            fight_tid: 5400001,
+            fight_tid: fightTid,
             stm_type: 1,
             req: client.codec.pack('pb_swap_arena_fight_req', {
               rank: Number(target.rank),

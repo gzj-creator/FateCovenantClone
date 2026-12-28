@@ -200,6 +200,12 @@ export function createBotClient({
     return rpc(type, await encodeEtf(value));
   }
 
+  async function etfSend(type, value) {
+    const seq = ++seqCounter;
+    sendRaw(codec.pack('pb_c2s', { type: Number(type), seq, data: await encodeEtf(value) }));
+    return { seq, err: 0, bytes: Buffer.alloc(0) };
+  }
+
   async function pbRpc(type, schema, value) {
     return rpc(type, codec.pack(schema, value));
   }
@@ -224,6 +230,7 @@ export function createBotClient({
     connectAndLogin,
     rpc,
     etfRpc,
+    etfSend,
     pbRpc,
     drainPushes,
     adminGet: path => adminFetch(path, null),

@@ -1,5 +1,5 @@
 import { GameError } from './hero-progression.mjs';
-import { readSwapArenaTables } from '../config/arena-tables.mjs';
+import { readSwapArenaTables, swapArenaRobotDetailForRank } from '../config/arena-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { buildFightReport, battleSeed, rosterFor, simulatePvpBattle } from './pvp-battle.mjs';
@@ -238,7 +238,10 @@ export function createSwapArenaBattle({
     if (typeof swapArena?.assertChallengeAllowed === 'function') {
       swapArena.assertChallengeAllowed(enemyRank, nowMs);
     }
-    const defender = buildDefenderRoster(attacker, target.detail, target.fightTid, enemyRank, fightAttributeTables);
+    const rankDetail = swapArenaRobotDetailForRank(tables, enemyRank);
+    const effectiveDetail = rankDetail ?? target.detail;
+    const effectiveFightTid = Number(effectiveDetail?.fight_id ?? target.fightTid);
+    const defender = buildDefenderRoster(attacker, effectiveDetail, effectiveFightTid, enemyRank, fightAttributeTables);
     const fightId = nowSec * 1000 + (++fightSeq);
     const battleRes = simulatePvpBattle({
       codec,

@@ -189,6 +189,22 @@ export function swapArenaOwnedRobots(tables, robotTid) {
   return tables.robotDetail.get(Number(robotTid)) ?? null;
 }
 
+export function swapArenaRobotDetailForRank(tables, rank, crossStage = 1) {
+  const value = Number(rank);
+  if (!Number.isSafeInteger(value) || value <= 0) return null;
+  const stage = Number(crossStage);
+  let fallback = null;
+  for (const row of tables?.robot ?? []) {
+    const [from, to] = arenaRange(row.range, 'Swap arena robot');
+    if (value < from || value > to) continue;
+    const detail = tables.robotDetail?.get?.(Number(row.detail_id)) ?? null;
+    if (!detail) continue;
+    if (Number(row.cross_stage) === stage) return detail;
+    if (!fallback) fallback = detail;
+  }
+  return fallback;
+}
+
 export function swapArenaFightId(tables, crossStage) {
   for (const row of tables.fightId) {
     if (Number(row.tid) === Number(crossStage)) return row;
