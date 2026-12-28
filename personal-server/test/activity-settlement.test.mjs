@@ -244,3 +244,82 @@ test('an activity without a proven family handler remains running and emits no r
   assert.equal(strictRuntime.gate(1, 'operate', 1_000_250), false);
   assert.equal(e.store.inspect(db => db.prepare('SELECT COUNT(*) AS n FROM game_mails').get().n), 0);
 });
+
+test('12016 ladder king (family 12) settles on stage 50->60 with reverse rank, mail, and 900 red-dot push', t => {
+  const env = fixture(t);
+  const openAt = 1798318800; // 2026-12-27 05:00+08:00
+  const claimAt = 1798462800; // 2026-12-28 21:00+08:00
+  const closeAt = 1798470000; // 2026-12-28 23:00+08:00
+  env.setClock(claimAt);
+  env.activityStore.upsertInstance({
+    serverId: 1, actId: 12016, periodNo: 1, family: '12',
+    openAt, closeAt, showUntil: closeAt, stage: 'running'
+  });
+  env.store.inspect(db => {
+    db.exec(`CREATE TABLE rank_score_reached(rank_id,scope_key,period_key,participant_id,value,first_reached_at);
+      INSERT INTO rank_score_reached VALUES (53,'server:1','persistent','100001','1',${(openAt + 600) * 1000});`);
+  });
+  const settlement = createActivitySettlementService({
+    store: env.store, activityStore: env.activityStore, mail: env.mail,
+    families: createDefaultSettlementFamilies(), now: () => claimAt * 1000
+  });
+  const runtime = createActivityRuntime({
+    store: env.store,
+    calendar: { serverOpenedAt: openAt, activityReferenceOpenedAt: null, windowFor: () => ({ start: openAt, end: closeAt }) },
+    tables, activityStore: env.activityStore, now: () => claimAt * 1000,
+    onSettle: change => settlement.settle(change),
+    onStageChanged: change => settlement.onStageChanged(change)
+  });
+  const changes = runtime.tick(claimAt);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].from, 'running');
+  assert.equal(changes[0].to, 'claim');
+  assert.equal(env.activityStore.instance(1, 12016, 1).stage, 'claim');
+  assert.deepEqual(env.activityStore.listRankSnapshot(1, 12016, 1, 'sprint_53').map(r => [r.rank_no, r.role_id, r.score]), [[1, 100001, '1']]);
+  const mails = env.store.inspect(db => db.prepare('SELECT title, award_json FROM game_mails').all());
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].title, '天梯之王排名奖励');
+  assert.deepEqual(JSON.parse(mails[0].award_json), tables.SprintAward.get(51001).award.map(([tid, count]) => ({ tid, count })));
+  const mailPushes = env.pushes.filter(p => p.type === 900 && p.roleId === ROLE_ID);
+  assert.equal(mailPushes.length, 1, 'settlement mail must trigger 900 red-dot push');
+  const pushedMail = codec.unpack('pb_rev_new_mail_info', mailPushes[0].data);
+  assert.equal(pushedMail.res.changes.length, 1);
+  // Idempotent on repeat tick
+  runtime.tick(claimAt + 60);
+  assert.equal(env.store.inspect(db => db.prepare('SELECT COUNT(*) AS n FROM game_mails').get().n), 1);
+});
+
+test('sprint family 180, baking 1101, monopoly 1033, and tripleMatch 1007 all settle and push 900 mail', t => {
+  const env = fixture(t);
+  env.store.inspect(db => {
+    db.exec(`CREATE TABLE rank_score_reached(rank_id,scope_key,period_key,participant_id,value,first_reached_at);
+      CREATE TABLE rank_entries(rank_id,scope_key,period_key,participant_id,value);
+      INSERT INTO rank_score_reached VALUES
+        (269,'server:1','persistent','100001','2000',1000110000),
+        (286,'server:1','persistent','100001','5000',1000110000),
+        (281,'server:1','persistent','100001','3000',1000110000);
+      INSERT INTO rank_entries VALUES
+        (439,'server:1','persistent','100001','888');`);
+  });
+  const service = createActivitySettlementService({
+    store: env.store, activityStore: env.activityStore, mail: env.mail,
+    families: createDefaultSettlementFamilies(), now: () => 1000250000
+  });
+  const cases = [
+    { actId: 180015, family: '180', version: 15, title: '招募冲榜排名奖励' },
+    { actId: 1039013, family: '1033', version: 13, title: '大富翁个人排名奖励' },
+    { actId: 1017015, family: '1007', version: 14, title: '消消乐积分排名奖励' },
+    { actId: 1101002, family: '1101', version: 2, title: '蜜雪儿的烘焙小屋排行榜奖励' }
+  ];
+  for (const item of cases) {
+    env.activityStore.upsertInstance({
+      serverId: 1, actId: item.actId, periodNo: 1, family: item.family,
+      actVersion: item.version, openAt: WINDOW.start, closeAt: WINDOW.end, stage: 'running'
+    });
+    service.settle({ serverId: 1, actId: item.actId, periodNo: 1 });
+    service.settle({ serverId: 1, actId: item.actId, periodNo: 1 });
+  }
+  const titles = env.store.inspect(db => db.prepare('SELECT title FROM game_mails ORDER BY mail_id').all()).map(r => r.title);
+  assert.deepEqual(titles, cases.map(c => c.title));
+  assert.equal(env.pushes.filter(p => p.type === 900 && p.roleId === ROLE_ID).length, cases.length);
+});

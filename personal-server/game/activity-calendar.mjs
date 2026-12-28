@@ -203,10 +203,19 @@ export function activityStageWindows(config, window) {
     }
     return { stages, reason: null };
   }
-  const stageIds = Array.isArray(config?.stage) ? config.stage : [];
+  const hasActFrameStages = Array.isArray(config?.stage) && config.stage.length > 0;
+  const hasLegacyStages = !hasActFrameStages
+    && Array.isArray(config?.state) && config.state.length > 0
+    && Array.isArray(config?.state_end_day) && config.state_end_day.length === config.state.length
+    && Array.isArray(config?.state_end_time) && config.state_end_time.length === config.state.length;
+  const stageIds = hasActFrameStages ? config.stage : (hasLegacyStages ? config.state : []);
   if (!stageIds.length) return null;
-  const durations = Array.isArray(config?.stage_duration_day) ? config.stage_duration_day : null;
-  const endTimes = Array.isArray(config?.stage_end_time) ? config.stage_end_time : null;
+  const durations = hasActFrameStages
+    ? (Array.isArray(config?.stage_duration_day) ? config.stage_duration_day : null)
+    : config.state_end_day;
+  const endTimes = hasActFrameStages
+    ? (Array.isArray(config?.stage_end_time) ? config.stage_end_time : null)
+    : config.state_end_time;
   const start = seconds(window?.start);
   if (!(start > 0) || !durations || !endTimes
     || durations.length !== stageIds.length || endTimes.length !== stageIds.length) {
@@ -243,6 +252,9 @@ export function activityStageWindows(config, window) {
   });
   if (stages.some(stage => stage.end < stage.start)) {
     return { stages: null, reason: 'invalid_stage_config' };
+  }
+  if (window?.kind === 'override-extend' && seconds(window?.end) > stages.at(-1).end) {
+    stages[stages.length - 1] = { ...stages.at(-1), end: seconds(window.end) };
   }
   return { stages, reason: null };
 }

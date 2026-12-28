@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [AS2 天梯之王（12016）提前消失未发奖及同类排行活动结算补齐](ladder-king-and-activity-settlement-20261228.md) `activity-calendar.mjs` `activityStageWindows` 兼容 `ActivityTable.state/state_end_day/state_end_time` 修复 `12016` 等 201 条阶段活动提前关闭问题；`activity-settlement-families.mjs` 将 `sprintSettlement` 扩展至全部 `SprintType` 家族（`12/13/14/15/180`），修复 `baking`（`1101`）调用并补齐 `monopoly`（`1033`）与 `tripleMatch`（`1007`）结算邮件与 `900` 红点推送。
 - [SA5 / BOT6 竞技场按名次匹配守方机器人、人机 91802 超时与高级招募单抽脱困](swap-arena-rank-defender-and-bot-fixes-20261228.md) `arena-tables.mjs` 新增 `swapArenaRobotDetailForRank`、`swap-arena-battle.mjs` 优先按 `enemyRank` 解析守方机器人战力；`bot-brain.mjs` 传对应 `fight_id`、按排名降序选对手打满 5 场并补齐 `eliteTickets >= 1` 单抽；`bot-client.mjs` 新增单向 `etfSend` 供 `bot-pve.mjs` `91802` 使用，消除超时报错。
 - [GA1 公会活跃、雇佣营地首次收获及 TCP 回归](guild-active-20261228.md) 21023、83101/83102、78201 更新角色任务 1、4、7，6101 私推，模块 24 重登，85503/85501/21027 领奖。含 DT1 收包复发和烘焙随机测试修正。
 

@@ -127,3 +127,38 @@ test('function locks and invisible parents hide child activities', () => {
   assert.equal(child.visible, false);
 });
 
+test('legacy ActivityTable state_end_time keeps 12016 running until Day 2 21:00 then claim 21:00-22:00 and show 22:00-23:00', async () => {
+  const { readGameTables } = await import('../config/game-tables.mjs');
+  const { activityStageWindows, activityWindow } = await import('../game/activity-calendar.mjs');
+  const tables = readGameTables();
+  const cfg12016 = tables.Activity.get(12016);
+  const day1Open = 1798318800; // 2026-12-27 05:00:00+08:00
+  const win12016 = activityWindow(cfg12016, day1Open);
+  assert.equal(win12016.start, day1Open);
+  assert.equal(win12016.end, 1798470000); // 2026-12-28 23:00:00+08:00
+  const atDay2Morning = evaluateActivity({ config: cfg12016, window: win12016, at: day1Open + DAY, serverOpenedAt: day1Open });
+  assert.equal(atDay2Morning.status, ACTIVITY_STATUS.RUNNING);
+  assert.equal(atDay2Morning.visible, true);
+  assert.equal(atDay2Morning.stateId, 50);
+  const atDay2Afternoon = evaluateActivity({ config: cfg12016, window: win12016, at: 1798438000, serverOpenedAt: day1Open });
+  assert.equal(atDay2Afternoon.status, ACTIVITY_STATUS.RUNNING);
+  assert.equal(atDay2Afternoon.visible, true);
+  const atClaim = evaluateActivity({ config: cfg12016, window: win12016, at: 1798462800, serverOpenedAt: day1Open });
+  assert.equal(atClaim.status, ACTIVITY_STATUS.CLAIM);
+  assert.equal(atClaim.stateId, 60);
+  const atShow = evaluateActivity({ config: cfg12016, window: win12016, at: 1798466400, serverOpenedAt: day1Open });
+  assert.equal(atShow.status, ACTIVITY_STATUS.SHOW);
+  assert.equal(atShow.stateId, 90);
+  const atClosed = evaluateActivity({ config: cfg12016, window: win12016, at: 1798470000, serverOpenedAt: day1Open });
+  assert.equal(atClosed.status, ACTIVITY_STATUS.CLOSED);
+
+  let checked = 0;
+  for (const row of tables.Activity.values()) {
+    if (!Array.isArray(row.state) || !row.state.length) continue;
+    const timing = activityStageWindows(row, { start: day1Open, end: day1Open + 30 * DAY });
+    assert.ok(timing?.stages?.length === row.state.length, `Activity ${row.tid} must resolve all stages`);
+    checked += 1;
+  }
+  assert.ok(checked >= 200);
+});
+
