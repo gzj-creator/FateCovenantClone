@@ -234,7 +234,7 @@ import { readNorseRuneTables } from '../config/norse-rune-tables.mjs';
 import { createHeroDrawActivityService } from './hero-draw-activity-service.mjs';
 import { createFantasyDrawService } from './fantasy-draw-service.mjs';
 import { createFantasyEquipmentService } from './fantasy-equipment-service.mjs';
-import { createDefaultRelicDrawGroupResolver, createFantasySharedDrawService } from './fantasy-shared-draw-service.mjs';
+import { createDefaultRelicDrawGroupResolver, createFantasySharedDrawService, fantasyDrawRecruitInfo } from './fantasy-shared-draw-service.mjs';
 import { createArtifactDrawPool } from './artifact-draw-pool.mjs';
 import { createDemigodDrawPool } from './demigod-draw-pool.mjs';
 import { createResidentFantasyDrawPool } from './resident-fantasy-draw-pool.mjs';
@@ -712,7 +712,11 @@ export function createLocalGame({
         pushEvents.push({ kind: 'fantasy_act_draw_update', pushType: 7001, schema: 'pb_fantasy_equip_act_draw', value: pushValue, data: codec.pack('pb_fantasy_equip_act_draw', pushValue) });
       } else if (detail.pool === 'demigod') {
         const draw = demigodAct.recordDraw(model, { count: detail.count }, detail.event?.version);
-        const pushValue = { draw_num: Number(draw.draw_num ?? 0), wish_list: [], version_draw_num: String(draw.version_draw_num ?? '0') };
+        const pushValue = {
+          draw_num: Number(draw.draw_num ?? 0),
+          wish_list: Array.isArray(draw.wish_list) ? draw.wish_list : [],
+          version_draw_num: String(draw.version_draw_num ?? '0')
+        };
         pushEvents.push({ kind: 'demigod_act_draw_update', pushType: 9160, schema: 'pb_demigod_act_draw_back', value: pushValue, data: codec.pack('pb_demigod_act_draw_back', pushValue) });
       } else if (detail.pool === 'resident_fantasy') {
         fantasyEquipAct.recordDraw(model, { count: detail.count }, currentRelicActivityId('fantasy', model, detail.seconds));
@@ -1272,7 +1276,7 @@ export function createLocalGame({
   const hundredDraw=createHundredDrawService({store,codec,tables,calendar,now:clock,random,logger});
   const diamondBankAct=createDiamondBankActService({store,codec,tables,diamondBankTables:readDiamondBankActTables(),calendar,canOperate:canAccessBenefitActivity,now:clock,logger});
   const wallet=localWallet?createWalletService({
-    store,codec,tables,voucher,monthPermit,monthlyCard,permitService:standardPermit,publish,logger,petActivity,premiumActivity:premiumAct,heroDrawActivity,groupBuyActivity:groupBuyAct,buySkinActivity:buySkinAct,hundredDrawActivity:hundredDraw,upStarGift,wishTreasure,wishTree,weekHunt,diamondBankActivity:diamondBankAct,
+    store,codec,tables,voucher,monthPermit,monthlyCard,permitService:standardPermit,publish,logger,petActivity,premiumActivity:premiumAct,heroDrawActivity,groupBuyActivity:groupBuyAct,buySkinActivity:buySkinAct,hundredDrawActivity:hundredDraw,upStarGift,wishTreasure,wishTree,weekHunt,diamondBankActivity:diamondBankAct,demigodActivity:demigodAct,
     serverOpenedAt: calendar.serverOpenedAt,
     rechargeBonus,lineFirstRecharge,rechargeExtraAward,firstWeekGoal,minigameActivity:minigameAct,now:() => Math.floor(clock() / 1000)
   }):undefined;
@@ -1734,11 +1738,82 @@ export function createLocalGame({
         }
         modules.set(14, new E.OtpErlangList([quickSlot, ...keptShopSlots], false));
       }
+      const demigodLogin = currentDemigodId ? (() => {
+        demigodAct.ensureLoginState();
+        return demigodAct.serializeLoginBlocks();
+      })() : null;
+      const fantasyLogin = currentFantasyId ? (() => {
+        fantasyEquipAct.ensureLoginState();
+        return fantasyEquipAct.serializeLoginBlocks();
+      })() : null;
+      const encodeEtfBinaryList = buffers => {
+        const parts = [Buffer.from([0x83, 0x6c, 0, 0, 0, 0])];
+        parts[0].writeUInt32BE(buffers.length, 2);
+        for (const buf of buffers) {
+          const header = Buffer.alloc(5);
+          header[0] = 0x6d;
+          header.writeUInt32BE(buf.length, 1);
+          parts.push(header, buf);
+        }
+        parts.push(Buffer.from([0x6a]));
+        return Buffer.concat(parts);
+      };
+      for (const payload of [demigodLogin, fantasyLogin].filter(Boolean)) {
+        const actId = Number(payload.act_tid);
+        const entry = (activity.act_list ?? []).find(row => Number(row.state_data?.act_id) === actId);
+        if (entry && Array.isArray(payload.blocks) && payload.blocks.length) {
+          entry.module_login_data = encodeEtfBinaryList(payload.blocks.map(block => block.data)).toString('base64');
+        }
+      }
       const afterActivityIds = new Set([
         ...(activity.act_list ?? []).map(entry => Number(entry.state_data?.act_id)),
         ...(activity.act_parallel_list ?? []).flatMap(group => (group.states_data ?? []).map(entry => Number(entry.act_id)))
       ]);
       modules.set(92, binary(pack('pb_act_login', activity)));
+      // Project persisted fantasy/demigod draw_lib pity counters (and active demigod draw_lib)
+      // into module 10 slot 2 (pb_hero_draw_info.recruit_list) so HeroDrawMgr shows the real
+      // remaining guarantee countdown on login instead of "{0}".
+      const existingDrawMod = modules.get(10);
+      const rawDrawSlots = Array.isArray(existingDrawMod)
+        ? existingDrawMod
+        : (Array.isArray(existingDrawMod?.value) ? existingDrawMod.value : null);
+      if (rawDrawSlots && rawDrawSlots.length >= 3) {
+        try {
+          const slot2 = rawDrawSlots[2];
+          const slot2Bytes = slot2 instanceof E.OtpErlangBinary ? slot2.value : rawBinary(slot2);
+          const drawInfo = unpack('pb_hero_draw_info', slot2Bytes);
+          drawInfo.recruit_list ??= [];
+          const persistedPools = store.read().state?.fantasyDrawPools?.pools ?? {};
+          const projectedByLib = new Map();
+          for (const poolState of Object.values(persistedPools)) {
+            const drawLib = Number(poolState?.draw_lib ?? 0);
+            if (!Number.isSafeInteger(drawLib) || drawLib < 1) continue;
+            projectedByLib.set(drawLib, fantasyDrawRecruitInfo(poolState, loginSeconds));
+          }
+          if (demigodLogin) {
+            const demigodDrawRow = relicTables.DemigodDraw?.get?.(Number(demigodLogin.business_version));
+            const demigodDrawLib = Number(demigodDrawRow?.draw_lib ?? 0);
+            if (demigodDrawLib > 0 && !projectedByLib.has(demigodDrawLib)) {
+              projectedByLib.set(demigodDrawLib, fantasyDrawRecruitInfo({
+                draw_lib: String(demigodDrawLib),
+                draw_count: '0',
+                guaranteed_count: '0',
+                daily_draw_count: '0',
+                daily_flush_time: 0,
+                data_version: 0,
+                latest_more_draw_list: []
+              }, loginSeconds));
+            }
+          }
+          if (projectedByLib.size) {
+            drawInfo.recruit_list = drawInfo.recruit_list.filter(entry => !projectedByLib.has(Number(entry?.tid ?? entry?.draw_lib)));
+            for (const info of projectedByLib.values()) drawInfo.recruit_list.push(info);
+            const nextSlots = [...rawDrawSlots];
+            nextSlots[2] = binary(pack('pb_hero_draw_info', drawInfo));
+            modules.set(10, new E.OtpErlangList(nextSlots, false));
+          }
+        } catch {}
+      }
       for (const [moduleId, payload] of explorationLogin.modules) {
         const slot = value => Array.isArray(value) ? new E.OtpErlangList(value.map(binary), false) : binary(value);
         modules.set(moduleId, Array.isArray(payload) ? payload.map(slot) : binary(payload));
@@ -1752,14 +1827,6 @@ export function createLocalGame({
         ...(currentArtifactId ? [currentArtifactId] : [])
       ])].filter(id => activityIsOpen('artifact', id, null, loginSeconds));
       const artifactLogin = artifactIds.length ? artifactDrawAct.loginPayloads({ actTids: artifactIds }) : null;
-      const demigodLogin = currentDemigodId ? (() => {
-        demigodAct.ensureLoginState();
-        return demigodAct.serializeLoginBlocks();
-      })() : null;
-      const fantasyLogin = currentFantasyId ? (() => {
-        fantasyEquipAct.ensureLoginState();
-        return fantasyEquipAct.serializeLoginBlocks();
-      })() : null;
       const loginActivities = [];
       if (artifactLogin) {
         for (const player of artifactLogin.playerList.value.act_data_list ?? []) {

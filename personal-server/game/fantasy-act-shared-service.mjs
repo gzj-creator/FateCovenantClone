@@ -153,6 +153,7 @@ export function createFantasyActSharedService({
   marblesActivityVersion = null,
   marblesRandom = Math.random,
   taskProgressProvider = null,
+  buyLimitInfoFor = null,
   assertOpen
 }) {
   if (!store || typeof store.transaction !== 'function') throw new Error('Fantasy activity store is required');
@@ -312,7 +313,7 @@ export function createFantasyActSharedService({
         }
       } else resourceRows.push([tid, num]);
     }
-    if (resourceRows.length) changes.push(...grantResources(model, resourceRows, tables).changes);
+    if (resourceRows.length) changes.push(...grantResources(model, resourceRows, tables, { codec }).changes);
     return { changes, equipment: created };
   }
 
@@ -704,8 +705,9 @@ export function createFantasyActSharedService({
    * the client decoder ordering is proven.
    */
   function serializeLoginBlocks(kind, actTidValue = null) {
-    return store.transaction(model => {
-      const info = activity(model, kind, Number(now()), actTidValue, 'serialize_login_blocks');
+    return store.transaction((model, db) => {
+      const nowSeconds = Number(now());
+      const info = activity(model, kind, nowSeconds, actTidValue, 'serialize_login_blocks');
       const trialList = Object.values(info.current.trials).map(trial => ({
         tid: Number(trial.tid),
         fantasy_equip: String(trial.fantasy_equip ?? '0'),
@@ -718,25 +720,33 @@ export function createFantasyActSharedService({
         marbles_big_award: Boolean(info.current.daily.marbles.big_award),
         activity_version: Number(info.current.daily.marbles.activity_version ?? info.businessVersion)
       };
+      const buyLimitInfo = typeof buyLimitInfoFor === 'function'
+        ? (buyLimitInfoFor({
+            model, db, kind,
+            actTid: info.actTid,
+            businessVersion: info.businessVersion,
+            seconds: nowSeconds
+          }) ?? undefined)
+        : undefined;
       let state, trialSchema, stateSchema;
       if (kind === 'demigod') {
         stateSchema = 'pb_demigod_act';
         trialSchema = 'pb_demigod_act_trial_data';
         state = {
-          buy_limit_info: undefined,
+          buy_limit_info: buyLimitInfo,
           act_tid: Number(info.actTid),
           draw_num: Number(info.current.draw.draw_num ?? 0),
           draw_award_id: Number(info.current.draw.draw_awards.at(-1) ?? 0),
           draw_awards: (info.current.draw.draw_awards ?? []).map(Number),
           wish_tid: String(info.current.draw.wish_tid ?? '0'),
-          wish_list: [],
+          wish_list: Array.isArray(info.current.draw.wish_list) ? info.current.draw.wish_list : [],
           version_draw_num: String(info.current.draw.version_draw_num ?? '0')
         };
       } else {
         stateSchema = 'pb_fantasy_equip_act';
         trialSchema = 'pb_fantasy_equip_act_trial_data';
         state = {
-          buy_limit_info: undefined,
+          buy_limit_info: buyLimitInfo,
           draw_info: {
             wish_tid: Number(info.current.draw.wish_tid ?? 0),
             normal_guarantee_times: 0,

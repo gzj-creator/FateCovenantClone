@@ -660,3 +660,100 @@ test('default gateway resolver executes resident 226 (1-pull, 5-pull, pity, mult
   game = createLocalGame(options);
   assert.deepEqual(game.store.read().state.fantasyDrawPools, poolsBefore);
 });
+
+test('DemigodAct 102037 syncs module 92 + module 10 recruit_list (no {0}), supports 870363 gift, 601 draw, 98307 award, and relogin persistence', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-demigod-102037-'));
+  const options = {
+    databasePath: path.join(directory, 'game.sqlite'),
+    statePath: path.join(directory, 'absent.json'),
+    capturePath,
+    verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
+    serverOpenedAt: SERVER_OPENED_AT,
+    activityMode: 'all-open',
+    localWallet: true,
+    currentDemigodActivityId: 102037,
+    now: () => GAME_NOW,
+    random: () => 0.5
+  };
+  let game = createLocalGame(options);
+  let client;
+  t.after(async () => {
+    client?.socket.destroy();
+    await game.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  setResources(game.store, [101500, 817002]);
+  client = await connectClient(game, t);
+  const login = await client.request(909103, 1, codec.pack('login', {
+    server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
+  }));
+  assert.equal(login.err, undefined);
+
+  const loginDecoded = await loginActivity(login.data);
+  const modMap = new Map(loginDecoded[2].value);
+  // Module 92 must carry 102037 with non-empty ETF binary list [pb_demigod_act, pb_demigod_act_trial_data, pb_marbles_award_info]
+  const mod92 = codec.unpack('pb_act_login', Buffer.from(modMap.get(92).value));
+  const act102037 = (mod92.act_list ?? []).find(row => Number(row.state_data?.act_id) === 102037);
+  assert.ok(act102037, 'Module 92 must contain 102037');
+  const mod92Data = Buffer.from(act102037.module_login_data, 'base64');
+  assert.ok(mod92Data.length > 0, 'Module 92 module_login_data for 102037 must not be empty');
+  const blocks = (await decodeEtf(mod92Data)).value;
+  assert.equal(blocks.length, 3);
+  const demigodPb = codec.unpack('pb_demigod_act', Buffer.from(blocks[0].value));
+  assert.equal(Number(demigodPb.act_tid), 102037);
+  assert.ok(demigodPb.buy_limit_info, 'pb_demigod_act.buy_limit_info must be populated');
+
+  // Module 10 slot 2 must carry draw_lib 230 so HeroDrawMgr shows real guarantee countdown instead of {0}
+  const mod10Slot2 = codec.unpack('pb_hero_draw_info', Buffer.from(modMap.get(10).value[2].value));
+  const recruit230 = (mod10Slot2.recruit_list ?? []).find(entry => Number(entry.tid) === 230);
+  assert.ok(recruit230, 'Module 10 recruit_list must include draw_lib 230');
+  assert.equal(Number(recruit230.guaranteed_count ?? 0), 0);
+
+  // Purchase DemigodGift 870363 (1000 diamonds -> 3x 817002) via 16005 and verify flag 84 extra_ret_list
+  const buyRes = await client.request(16005, 2, codec.pack('pb_recharge_buy_or_rev_req', {
+    recharge_id: 870363, buy_num: 1, extra_param: await encodeEtf([102037])
+  }));
+  assert.equal(buyRes.err, undefined);
+  const buyBack = codec.unpack('res_buy_or_Rev_gift', Buffer.from(buyRes.data, 'base64'));
+  const extra84 = (buyBack.extra_ret_list ?? []).find(entry => Number(entry.flag) === 84);
+  assert.ok(extra84, '16005 for DemigodGift 870363 must return extra_ret_list flag 84');
+  const limit84 = codec.unpack('pb_recharge_limit_info', Buffer.from(extra84.data, 'base64'));
+  assert.equal(Number(limit84.buy_num_list.find(row => Number(row.recharge_id) === 870363)?.buy_num), 1);
+
+  // Draw 20 times in draw_lib 230 and verify 9160 push + 98307 cumulative award (37001)
+  const drawRes = await client.request(601, 3, codec.pack('pb_draw_hero', { draw_lib: 230, point_draw_num: 20 }));
+  assert.equal(drawRes.err, undefined);
+  const push9160 = codec.unpack('pb_demigod_act_draw_back', Buffer.from((await client.waitPush(9160)).data, 'base64'));
+  assert.equal(Number(push9160.draw_num), 20);
+  assert.equal(String(push9160.version_draw_num), '20');
+
+  const awardRes = await client.request(98307, 4, Buffer.alloc(0));
+  assert.equal(awardRes.err, undefined);
+  const awardBack = codec.unpack('pb_demigod_act_draw_award_back', Buffer.from(awardRes.data, 'base64'));
+  assert.equal(Number(awardBack.draw_award_id), 37001);
+  assert.ok((awardBack.res_change?.changes ?? []).length > 0);
+
+  // Restart server and relogin to verify both module 92 (pb_demigod_act) and module 10 (draw_lib 230) persisted
+  client.socket.destroy();
+  await game.close();
+  game = createLocalGame(options);
+  client = await connectClient(game, t);
+  const relogin = await client.request(909103, 1, codec.pack('login', {
+    server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
+  }));
+  assert.equal(relogin.err, undefined);
+  const reloginMap = new Map((await loginActivity(relogin.data))[2].value);
+  const relogin92 = codec.unpack('pb_act_login', Buffer.from(reloginMap.get(92).value));
+  const reloginAct = (relogin92.act_list ?? []).find(row => Number(row.state_data?.act_id) === 102037);
+  const reloginBlocks = (await decodeEtf(Buffer.from(reloginAct.module_login_data, 'base64'))).value;
+  const reloginDemigod = codec.unpack('pb_demigod_act', Buffer.from(reloginBlocks[0].value));
+  assert.equal(Number(reloginDemigod.draw_num), 20);
+  assert.equal(String(reloginDemigod.version_draw_num), '20');
+  assert.deepEqual((reloginDemigod.draw_awards ?? []).map(Number), [37001]);
+  assert.equal(Number(reloginDemigod.buy_limit_info.buy_num_list.find(row => Number(row.recharge_id) === 870363)?.buy_num), 1);
+
+  const relogin10 = codec.unpack('pb_hero_draw_info', Buffer.from(reloginMap.get(10).value[2].value));
+  const relogin230 = (relogin10.recruit_list ?? []).find(entry => Number(entry.tid) === 230);
+  assert.equal(Number(relogin230.draw_count), 20);
+  assert.equal(Number(relogin230.guaranteed_count), 20);
+});

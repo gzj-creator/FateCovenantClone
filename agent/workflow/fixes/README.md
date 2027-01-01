@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [DG2 耀升半神（102037 / DemigodAct）显示“再招募{0}次”及活动全链路修复](demigod-act-login-module92-and-gifts-20270101.md) `gateway.mjs` 将 `demigodLogin` 提前至模块 `92` 打包前按原服 ETF 二进制列表写入 `pb_act_login.act_list[102037].module_login_data` 并同步投影 `draw_lib=230` 进模块 `10` `recruit_list`；`demigod-act-service.mjs`/`wallet-service.mjs` 补齐 `DemigodGift`（`type=96 / flag=84`）限购 `buy_limit_info` 同步；`fantasy-act-shared-service.mjs` 透传 `{ codec }` 与 `wish_list`。
 - [HA1 荣耀排位战（84005）加减分未按 ELO、对手分错用 2200 上限且战报 `def_change` 误抄玩家分数](hunter-arena-elo-and-report-scores-20270101.md) `hunter-arena-service.mjs` 按 `HunterArenaTable.Const/Level` 实现攻守反向 ELO 与 `min_score=1000` 兜底、按 `Level.range` 生成对手匹配分，并为 `hunter_arena_reports` 幂等迁移持久化独立 `def_old_score/def_new_score` 及排名字段。
 - [RA5 复发复盘：争霸武道会 `12:30–21:00` 报名下一届 `83303` 报“仅显示物品不可操作”（309）](arena-contest-signup-post-finals-20261223.md) `arena-contest-service.mjs:phaseAt` 在比赛进行中（`12:30–21:00`）同步开放 `signUpOpen=true` 以承接客户端“报名下一届” `83303` 请求，保留等级/开服日与同届防重校验。
 - [SA6 抢占天梯进不去、显示“暂无数据”（空服未下发 target=2 服务端功能位 FunOpen 2005）](swap-arena-funopen-gate-1040-20270101.md) `feature-service.mjs:reconcileModel` 按原服抓包登录语义在非 `force_close` 时自动向模块 `3` 下发服务端功能位 `FunOpen 2005`（`TID_SWAP_ARENA`，`target=2`），解除空服/存量角色 `4031–4040` 被拒成 `309` 的问题，并补齐 `emptyRealm` 真实 TCP 回归。

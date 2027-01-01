@@ -1,0 +1,54 @@
+# DG2：耀升半神（102037 / DemigodAct）显示“再招募{0}次”及活动全链路修复
+
+- 日期：2027-01-01
+- 编号：DG2
+- 状态：服务端修复与本地测试完成，待合入 `main` 并部署命运一服；APK 真机待用户验收
+
+## 1. 现象与触发
+
+- 用户反馈：`耀升半神，显示再招募{0}次，然后这个活动所有问题都修复下`。
+- 命运一服当前开启的耀升半神活动为 `102037`（`ActivityTable.func=102`，`version=37`，`DemigodDraw[37].draw_lib=230`，`Guaranteed[106].guaranteed_num=30`，`DemigodGift[37].gift=[870363..870370]`，`DemigodDrawAward[37001..37012]`）。
+
+## 2. 证据路径
+
+- 线上日志（`/data/game/realms/1/data/events.jsonl`，`2027-01-01T06:40:14.721Z`）：
+  ```json
+  {"state_data":{"act_id":102037,"cur_state_id":50,"history_time":[{"state_id":50,"enter_time":1798785614}]},"module_login_data":{"type":"Buffer","data":[]}}
+  ```
+- 原服抓包对照（`personal-server/fixtures/login-modules.seed.json`，同家族 `102033`）：
+  - `102033` 仅在 **模块 `92`**（`pb_act_login.act_list`）下发，不在模块 `183`（`ActFrame`）；其 `module_login_data` 为 21 字节 ETF 二进制列表 `83 6c 00000002 6d 00000004 20 91 9d 06 6d 00000000 6a`（`[pb_demigod_act{act_tid:102033}, pb_demigod_act_trial_data]`）。
+- 源码审计发现的 5 处问题：
+  1. `personal-server/game/gateway.mjs`：`demigodLogin` / `fantasyLogin` 在 `modules.set(92, ...)` 之后才生成，导致模块 `92` 中 `102037` 的 `module_login_data` 恒为空字节 `[]`，客户端 `DemigodActMgr` 读不到 `pb_demigod_act` 直接显示 `再招募{0}次`。
+  2. `personal-server/game/gateway.mjs`：模块 `10` 槽 `2`（`pb_hero_draw_info.recruit_list`）未投影当期 `demigod` 抽卡库（`draw_lib=230`）及持久化 `fantasyDrawPools` 保底计数，导致 `HeroDrawMgr` 读不到 `230` 的保底进度与重登计数。
+  3. `personal-server/game/fantasy-act-shared-service.mjs`：`pb_demigod_act.buy_limit_info` 硬编码 `undefined`，且 `wallet-service.mjs` 未为 `DemigodGift`（`Recharge.type=96`、`RechargeTable.Handle=84`、`870363..870370`）回传 `extra_ret_list`（`flag: 84`，`pb_recharge_limit_info`）。
+  4. `personal-server/game/fantasy-act-shared-service.mjs:312`：`grantAwards()` 调用 `grantResources(model, resourceRows, tables)` 未透传 `{ codec }`，导致 `98307`（累计招募奖励）、`98301`（弹珠）、`98303`（试炼伤害奖励）发放道具缺少 `new_bin`。
+  5. `personal-server/game/gateway.mjs:715` 与 `fantasy-act-shared-service.mjs:734`：`9160` 推送与 `pb_demigod_act` 均硬编码 `wish_list: []`，未透传持久化 `wish_list`。
+
+## 3. 修复内容与影响范围
+
+- `personal-server/game/gateway.mjs`：
+  - 将 `demigodLogin` / `fantasyLogin` 提前至模块 `92` 打包前生成，按原服 ETF 二进制列表格式（`83 6c <count> 6d <len> <pb>... 6a`）写入 `pb_act_login.act_list[act_id].module_login_data`（同时保留模块 `183` 写入兼容）。
+  - 在登录模块 `10` 槽 `2`（`pb_hero_draw_info.recruit_list`）同步投影 `fantasyDrawPools` 持久化保底进度与当期活跃 `DemigodDraw.draw_lib`（如 `230`）。
+  - `onDraw` 推 `9160` 时透传 `draw.wish_list`；向 `createWalletService` 注入 `demigodActivity: demigodAct`。
+- `personal-server/game/demigod-act-service.mjs`：
+  - 新增 `isGiftProduct`、`buildDemigodBuyLimitInfo` 与 `rechargeExtra`（`DEMIGOD_GIFT_RECHARGE_HANDLE = 84`），从权威 `recharge_orders` 按 `buy_cycle_limit`（日限购/周期限购）实时重建 `pb_recharge_limit_info`。
+- `personal-server/game/fantasy-act-shared-service.mjs`：
+  - `grantAwards` 向 `grantResources` 透传 `{ codec }`；`serializeLoginBlocks` 接入 `buyLimitInfoFor` 并透传 `wish_list`。
+- `personal-server/game/wallet-service.mjs`：
+  - `buy()`（`16004`）与 `purchaseDirect()`（`16005`）同步接入 `demigodActivity.rechargeExtra`，回传 `flag: 84` 的 `pb_recharge_limit_info` 并在 `extra_params` 回显 `actId`。
+- `personal-server/test/relic-divine-gateway.test.mjs`：
+  - 新增 `102037` 全链路真实回环 TCP 回归：校验登录模块 `92` 非空 ETF 列表解码 `pb_demigod_act`（含 `act_tid=102037` 与 `buy_limit_info`）、模块 `10` 含 `draw_lib=230`、`16005` 买 `870363` 回 `flag=84`、`601` 20 抽推 `9160`、`98307` 领 `37001` 及重登全量持久化。
+
+## 4. 验证等级
+
+- **组件与临时 TCP 测试**：`relic-divine-gateway.test.mjs`、`demigod-act-service.test.mjs` 共 `10/10` 通过；`audit:command-dispatch` / `check:command-dispatch` 通过（`unrouted: 0`）；全量快速回归 `npm test`（147 个测试文件）通过（`tests=858 pass=851 fail=0 skipped=7`）。
+- **部署验证**：待合入 `origin/main` 后在命运一服备份、冒烟、重启并校验五端口与 SQLite 完整性。
+- **APK 真机验收**：未操作设备/APK，待用户重登查看耀升半神界面、礼包购买、抽卡与累计领奖确认。
+
+## 5. 防复发措施
+
+- `relic-divine-gateway.test.mjs` 端到端断言模块 `92` `102037` `module_login_data` 非空且可按原服 ETF 列表解出 `pb_demigod_act`，同时断言模块 `10` `recruit_list` 包含 `230`、礼包 `flag=84` 与重登持久化。
+
+## 6. 未验证项与已知边界
+
+- `DemigodAct` 版本 `37`（`102037`）原表 `is_simple=true, range=[]` 无试炼关与心愿单；若后续轮换到带试炼/心愿版本，模块 `92` 3 块结构（`pb_demigod_act`、`pb_demigod_act_trial_data`、`pb_marbles_award_info`）与 `98301–98308` 均已就绪；APK 真机展示待用户实测。

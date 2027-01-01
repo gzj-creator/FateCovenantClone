@@ -59,7 +59,7 @@ const parseStoredPayload = json => reviveJsonBuffers(JSON.parse(json ?? '{}'));
 export function createWalletService({
   store, codec, tables, voucher, monthPermit, permitService, monthlyCard, diamondFund, permanentCard, petActivity, premiumActivity, heroDrawActivity,
   groupBuyActivity, buySkinActivity, hundredDrawActivity, upStarGift, wishTreasure, wishTree, weekHunt, rechargeBonus, lineFirstRecharge, rechargeExtraAward, minigameActivity,
-  regularGift, firstWeekGoal, diamondBankActivity,
+  regularGift, firstWeekGoal, diamondBankActivity, demigodActivity,
   serverOpenedAt = store.serverOpenedAt, accountId = 'local-1', phone = '19900000000', publish = () => {}, logger = () => {}, now = () => Math.floor(Date.now() / 1000)
 }) {
   const log = event => { try { logger(event); } catch {} };
@@ -974,6 +974,12 @@ export function createWalletService({
         modules = new Map(model.state.modules.value);
         extraRetList.push(diamondBankRecord.extra);
       }
+      const demigodGiftRecord = demigodActivity?.isGiftProduct?.(product_id)
+        ? demigodActivity.rechargeExtra({ db, roleId: model.state.roleId, accountId: account_id, productId: product_id, at: purchasedAt })
+        : null;
+      if (demigodGiftRecord?.extra) {
+        extraRetList.push(demigodGiftRecord.extra);
+      }
       if (regularGifts.supportsProduct(product_id)) {
         modules = new Map(model.state.modules.value);
         const regularGiftInfo = regularGifts.purchaseExtra({ modules, db, at: purchasedAt });
@@ -1005,6 +1011,7 @@ export function createWalletService({
         ?? hundredDrawGift?.activityId
         ?? upStarGiftRecord?.activityId
         ?? diamondBankRecord?.activityId
+        ?? demigodGiftRecord?.activityId
         ?? (product.type !== DAILY_DISCOUNT_RECHARGE ? requestedActivityId : 0);
       // RegularGiftMgr reads the purchased group ID from extra_params[1]. The
       // client derives the mall tab from floor(groupId / 1000000), then emits
@@ -1359,6 +1366,10 @@ export function createWalletService({
         ? diamondBankActivity.recordGiftPurchase({ model, db, roleId: model.state.roleId, productId: product_id, at: purchasedAt })
         : null;
       if (diamondBankGiftRecord?.extra) extraRetList.push(diamondBankGiftRecord.extra);
+      const demigodDirectGiftRecord = demigodActivity?.isGiftProduct?.(product_id)
+        ? demigodActivity.rechargeExtra({ db, roleId: model.state.roleId, accountId: account_id, productId: product_id, at: purchasedAt })
+        : null;
+      if (demigodDirectGiftRecord?.extra) extraRetList.push(demigodDirectGiftRecord.extra);
       if (regularGifts.supportsProduct(product_id)) {
         const latestModules = new Map(model.state.modules.value);
         const regularGiftInfo = regularGifts.purchaseExtra({ modules: latestModules, db, at: purchasedAt });
