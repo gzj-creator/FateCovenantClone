@@ -1,7 +1,7 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
-import { gameDayIndex } from './time.mjs';
+import { gameDay, gameDayIndex } from './time.mjs';
 
 const DIAMOND_FUND_MODULE = 532;
 const DIAMOND_FUND_RECHARGE = 89;
@@ -86,9 +86,12 @@ function buildDayAwardList(tables, slotKey, day, rng) {
 
 // RechargeTable type 89 is consumed by DiamondFundMgr. Login module 532 owns
 // the fund state, while flag 76 carries the same pb_diamond_fund message in a
-// recharge response. The client treats cycle_time as the end of the active
-// cycle, so reconstruct it from the order time instead of the server restart
-// time; otherwise a restart silently shortens or extends the fund.
+// recharge response.
+// Per diamond_fund.db.proto.bin:
+// - cycle_time (field 1): 周期开启时间 (cycle start timestamp, aligned to 05:00 gameDay)
+// - day_award (field 2): 奖励领取数据 (claimed rewards for the current 15-day cycle; empty when newly purchased)
+// - buy_limit_info (field 3): 限购数据 (refresh_time = cycle_time + 15 * 86400)
+// - day_award_history (field 4): 历史奖励领取数据 (archived claims from prior cycles)
 export function createDiamondFundService({ codec, tables, rng = Math.random }) {
   const fundByRecharge = new Map();
   for (const row of tables.DiamondFundType?.values?.() ?? []) {
@@ -113,56 +116,47 @@ export function createDiamondFundService({ codec, tables, rng = Math.random }) {
     return normalizeInfo(codec.unpack('pb_diamond_fund', rawBinary(moduleValue)));
   }
 
+  function cycleEndOf(slot) {
+    const cycleStart = Number(slot?.cycle_time ?? 0);
+    if (!Number.isSafeInteger(cycleStart) || cycleStart <= 0) return 0;
+    return cycleStart + DIAMOND_FUND_CYCLE_SECONDS;
+  }
+
   function isActive(slot, at) {
-    const cycleTime = Number(slot?.cycle_time ?? 0);
-    return Number.isSafeInteger(cycleTime) && cycleTime > at;
+    const cycleStart = Number(slot?.cycle_time ?? 0);
+    if (!Number.isSafeInteger(cycleStart) || cycleStart <= 0) return false;
+    return at >= cycleStart && at < cycleStart + DIAMOND_FUND_CYCLE_SECONDS;
   }
 
   function unlockedDayCount(slot, at) {
     if (!isActive(slot, at)) return 0;
-    const cycleStart = Number(slot.cycle_time) - DIAMOND_FUND_CYCLE_SECONDS;
+    const cycleStart = Number(slot.cycle_time);
     const days = gameDayIndex(at) - gameDayIndex(cycleStart) + 1;
     return Math.min(DIAMOND_FUND_CYCLE_DAYS, Math.max(1, days));
   }
 
-  function syncSlotDays(slot, slotKey, at) {
-    const unlocked = unlockedDayCount(slot, at);
-    if (unlocked <= 0) return false;
-    slot.day_award ??= [];
-    slot.day_award_history ??= [];
-    let changed = false;
-    for (let day = 1; day <= unlocked; day++) {
-      const idx = day - 1;
-      const alreadyClaimed = (slot.day_award_history[idx]?.award_list?.length ?? 0) > 0;
-      const alreadyPending = (slot.day_award[idx]?.award_list?.length ?? 0) > 0;
-      if (idx >= slot.day_award.length) {
-        slot.day_award.push({ award_list: alreadyClaimed ? [] : buildDayAwardList(tables, slotKey, day, rng) });
-        changed = true;
-      } else if (!alreadyClaimed && !alreadyPending) {
-        slot.day_award[idx] = { award_list: buildDayAwardList(tables, slotKey, day, rng) };
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  function setPurchased(info, fund, purchasedAt, at = purchasedAt) {
-    const cycleTime = purchasedAt + DIAMOND_FUND_CYCLE_SECONDS;
+  function setPurchased(info, fund, purchasedAt) {
+    const cycleStart = gameDay(purchasedAt);
+    const cycleEnd = cycleStart + DIAMOND_FUND_CYCLE_SECONDS;
     const slot = info[fund.slot];
-    slot.cycle_time = cycleTime;
+    if (Array.isArray(slot.day_award) && slot.day_award.some(entry => (entry?.award_list?.length ?? 0) > 0)) {
+      slot.day_award_history = [
+        ...(slot.day_award_history ?? []),
+        ...slot.day_award.filter(entry => (entry?.award_list?.length ?? 0) > 0)
+      ];
+    }
+    slot.cycle_time = cycleStart;
     slot.day_award = [];
-    slot.day_award_history = [];
     slot.buy_limit_info = {
-      refresh_time: cycleTime,
+      refresh_time: cycleEnd,
       buy_num_list: [{
         recharge_id: fund.rechargeTid,
         buy_num: 1,
-        refresh_time: cycleTime,
+        refresh_time: cycleEnd,
         used_extra_times: 0
       }]
     };
-    syncSlotDays(slot, fund.slot, Math.max(purchasedAt, at));
-    return { cycleTime, slot };
+    return { cycleTime: cycleStart, cycleEnd, slot };
   }
 
   function assertPurchaseAvailable({ modules, product, at }) {
@@ -178,13 +172,14 @@ export function createDiamondFundService({ codec, tables, rng = Math.random }) {
     assertPurchaseAvailable({ modules, product, at });
     const info = readInfo(modules);
     const fund = fundByRecharge.get(Number(product.tid));
-    const { cycleTime } = setPurchased(info, fund, at, at);
+    const { cycleTime, cycleEnd } = setPurchased(info, fund, at);
     const data = codec.pack('pb_diamond_fund', info);
     modules.set(DIAMOND_FUND_MODULE, serializedBinary(data));
     model.state.modules.value = [...modules];
     return {
       slot: fund.slot,
       cycleTime,
+      cycleEnd,
       info,
       extraRetList: [{ flag: DIAMOND_FUND_HANDLE_FLAG, data }]
     };
@@ -196,7 +191,7 @@ export function createDiamondFundService({ codec, tables, rng = Math.random }) {
     const info = readInfo(modules);
     const slot = info[slotKey];
     if (!isActive(slot, at)) throw new GameError(5, 'Diamond fund is not active');
-    syncSlotDays(slot, slotKey, at);
+    const unlocked = unlockedDayCount(slot, at);
 
     const rawDay = Array.isArray(dayInput) && dayInput.length === 1 ? dayInput[0] : dayInput;
     const requestedDay = (rawDay === undefined || rawDay === null || rawDay === '' || Number(rawDay) === 0)
@@ -206,28 +201,28 @@ export function createDiamondFundService({ codec, tables, rng = Math.random }) {
       throw new GameError(1, 'Invalid diamond fund day');
     }
 
+    slot.day_award ??= [];
+    const isClaimed = idx => (slot.day_award[idx]?.award_list?.length ?? 0) > 0;
     const indices = [];
     if (requestedDay !== null) {
       const idx = requestedDay - 1;
-      if (idx >= slot.day_award.length) throw new GameError(5, 'Diamond fund day is not unlocked');
-      if (!(slot.day_award[idx]?.award_list?.length > 0)) {
-        throw new GameError(310, 'Diamond fund reward already claimed');
-      }
+      if (requestedDay > unlocked) throw new GameError(5, 'Diamond fund day is not unlocked');
+      if (isClaimed(idx)) throw new GameError(310, 'Diamond fund reward already claimed');
       indices.push(idx);
     } else {
-      for (let idx = 0; idx < slot.day_award.length; idx++) {
-        if ((slot.day_award[idx]?.award_list?.length ?? 0) > 0) indices.push(idx);
+      for (let idx = 0; idx < unlocked; idx++) {
+        if (!isClaimed(idx)) indices.push(idx);
       }
       if (!indices.length) throw new GameError(310, 'Diamond fund reward already claimed');
     }
 
     const pairs = [];
     for (const idx of indices) {
-      const list = slot.day_award[idx].award_list;
+      const day = idx + 1;
+      const list = buildDayAwardList(tables, slotKey, day, rng);
       for (const item of list) pairs.push([Number(item.tid), Number(item.num)]);
-      while (slot.day_award_history.length <= idx) slot.day_award_history.push({ award_list: [] });
-      slot.day_award_history[idx] = { award_list: list.map(item => ({ tid: String(item.tid), num: String(item.num) })) };
-      slot.day_award[idx] = { award_list: [] };
+      while (slot.day_award.length <= idx) slot.day_award.push({ award_list: [] });
+      slot.day_award[idx] = { award_list: list.map(item => ({ tid: String(item.tid), num: String(item.num) })) };
     }
 
     const res = grantResources(model, pairs, tables, { codec });
@@ -255,21 +250,48 @@ export function createDiamondFundService({ codec, tables, rng = Math.random }) {
       : normalizeInfo({});
     let changed = false;
 
-    // The normal purchase path has no business changing once the order is
-    // committed. Repair missing or partial state by replaying purchases from
-    // their original timestamps in chronological order.
+    // Repair missing, partial, or legacy inverted-semantics state (where
+    // cycle_time was mistakenly stored as purchasedAt + 15*86400 and day_award
+    // was pre-populated before claiming).
     for (const { row, purchasedAt } of purchases) {
       const fund = fundByRecharge.get(Number(row.product_id));
       const slot = info[fund.slot];
+      const expectedStart = gameDay(purchasedAt);
+      const expectedEnd = expectedStart + DIAMOND_FUND_CYCLE_SECONDS;
       const hasLimit = slot.buy_limit_info?.buy_num_list?.some(entry =>
         Number(entry.recharge_id) === fund.rechargeTid && Number(entry.buy_num ?? 0) > 0
       );
-      if (isActive(slot, at) && hasLimit) {
-        if (syncSlotDays(slot, fund.slot, at)) changed = true;
+      const storedCycleTime = Number(slot.cycle_time ?? 0);
+      const isLegacyFutureCycle = storedCycleTime > at && storedCycleTime >= purchasedAt + DIAMOND_FUND_CYCLE_SECONDS - 86400;
+      if (isLegacyFutureCycle) {
+        // Migrate legacy DF1 state: cycle_time becomes cycle start, real claims
+        // that were stored in day_award_history move back into day_award, and
+        // synthetic unclaimed entries in day_award are cleared.
+        const migratedClaims = (slot.day_award_history ?? []).map(entry => ({
+          award_list: (entry?.award_list ?? []).map(item => ({ tid: String(item.tid), num: String(item.num) }))
+        }));
+        slot.cycle_time = expectedStart;
+        slot.day_award = migratedClaims;
+        slot.day_award_history = [];
+        slot.buy_limit_info = {
+          refresh_time: expectedEnd,
+          buy_num_list: [{
+            recharge_id: fund.rechargeTid,
+            buy_num: 1,
+            refresh_time: expectedEnd,
+            used_extra_times: 0
+          }]
+        };
+        changed = true;
         continue;
       }
-      setPurchased(info, fund, purchasedAt, at);
-      changed = true;
+      if (isActive(slot, at) && hasLimit) {
+        continue;
+      }
+      if (at >= expectedStart && at < expectedEnd) {
+        setPurchased(info, fund, purchasedAt);
+        changed = true;
+      }
     }
 
     if (!changed && modules.has(DIAMOND_FUND_MODULE)) return false;
@@ -286,6 +308,7 @@ export function createDiamondFundService({ codec, tables, rng = Math.random }) {
     claim,
     restoreFromOrders,
     readInfo,
+    cycleEndOf,
     fundByRecharge
   };
 }

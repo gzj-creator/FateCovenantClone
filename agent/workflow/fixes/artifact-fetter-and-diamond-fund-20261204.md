@@ -48,3 +48,26 @@
 - 本轮不改业务语义，先将复发复盘提交推送 `origin/main`，再从 `origin/main` 精确同步 `game/artifact-service.mjs` 与 `test/artifact-service.test.mjs` 到 `/data/game/realms/1/release/`（同步前备份原文件与 SQLite 在线一致快照）。
 - 重启前直接在 `/data/game/realms/1/release/` 运行远端 `node --test /data/game/realms/1/release/test/artifact-service.test.mjs`（14/14 通过），确保发布目录实际运行代码通过 `37069` `Fetter.tid` 断言，不再只跑工作区本地测试。
 - 严格执行“先合并 `origin/main` 再从 `main` 部署”，禁止用未合入 `main` 的并行工作树覆盖 `/data/game/realms/1/release/`。
+
+## 2027-01-01 复发复盘（DF1 `cycle_time` 与 `day_award` 语义写反）
+
+### 复发现象
+- 2027-01-01 10:24:51（CST，UTC `02:24:51Z`），命运一服角色 `700001` 使用 98 张代金券购买稳健基金 `155001`（`16004` `seq=57`），客户端收到 `flag 76` `pb_diamond_fund` 后界面仍全部显示“已领取”。
+
+### 为什么上一条记录（DF1）没有拦住
+1. 2026-12-04 `a233b50` 修复 DF1 时未核对 `personal-server/assets/protobuf/diamond_fund.db.proto.bin` 的原版字段注释，且当时仅有组件测试、未经过 APK 真机验收。
+2. 原版 `diamond_fund.db.proto.bin` 明确注明：
+   - `uint64 cycle_time = 1; //周期开启时间`
+   - `repeated pb_diamond_day_award day_award = 2; //奖励领取数据`
+   - `pb_recharge_limit_info buy_limit_info = 3; //限购数据`
+   - `repeated pb_diamond_day_award day_award_history = 4; //历史奖励领取数据`
+3. 旧代码把两项语义全部写反：
+   - 把 `cycle_time` 写成了周期结束时间（`purchasedAt + 15 * 86400`，未来 15 天）；
+   - 把 `day_award` 当成“待领取列表”，购买时直接塞入第 1 天 `[{tid:101500, num:1200}]`，客户端将 `day_award` 识别为已领取记录且 `cycle_time` 在未来，导致买完即全部显示“已领取”。
+
+### 修复与防复发措施
+- `personal-server/game/diamond-fund-service.mjs`：
+  - `setPurchased` 将 `cycle_time` 修正为购买当日 05:00 游戏日起点 `gameDay(purchasedAt)`（`buy_limit_info.refresh_time` 保持为 `cycleStart + 15 * 86400`），新购时 `day_award = []`（未领取任何一天）；
+  - `claim`（`93201/93202`）按 `gameDayIndex(at) - gameDayIndex(cycle_time) + 1` 计算已解锁天数（1–15），检查 `day_award[idx]` 为空时才发放奖励并写入 `day_award[idx]`（重复报 `310`）；
+  - `restoreFromOrders` 自动识别并无损迁移线上旧版脏数据（`cycle_time > at` 的未来结束时间 → 改回 `gameDay(purchasedAt)`，将旧版 `day_award_history` 真实已领记录迁回 `day_award` 并清除旧版预填的未领假记录）。
+- `personal-server/test/purchase-flow-regression.test.mjs`：新增断言锁定 `cycle_time === gameDay(purchasedAt) <= at`、刚购买 `day_award.length === 0`、领取后 `day_award[0]` 写入且重复报 `310`、以及旧版 `cycle_time > at` + 预填 `day_award` 自动迁移。
