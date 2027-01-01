@@ -793,6 +793,14 @@ export function createWalletService({
         } else if (hundredDrawGift) {
           const purchaseCount = hundredDrawActivity.giftPurchaseCount(product_id, db, hundredDrawGift.activityId);
           if (purchaseCount >= product.can_buy_times) throw new GameError(307, 'Product purchase limit reached');
+        } else if (diamondBankActivity?.isGiftProduct?.(product_id)) {
+          diamondBankActivity.assertGiftAvailable({
+            db,
+            roleId: model.state.roleId,
+            productId: product_id,
+            at: purchasedAt,
+            buyNum: 1
+          });
         } else if (product.type === DAILY_DISCOUNT_RECHARGE) {
           weekPurchase = resolveWeekHuntPurchase(
             { modules: limitModules, product, extraBuy: extra_buy === true, period, dayIndex: day_index, at: purchasedAt },

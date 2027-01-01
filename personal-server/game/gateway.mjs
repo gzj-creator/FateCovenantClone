@@ -3404,7 +3404,7 @@ export function createLocalGame({
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;
           send(seq, Buffer.alloc(0), { err: code });
-          log({ event: 'benefit_command_rejected', type, seq, code, card, schema, message: error.message });
+          log({ event: 'benefit_command_rejected', type, seq, code, card, schema, message: error.message, payloadHead: payloadBytes(request.data, 32) });
         }
         return;
       }

@@ -262,18 +262,66 @@ test('diamond fund returns flag 76, persists cycle_time as start time with empty
   assert.equal(env.store.transaction(model => BigInt(model.resources.get('101500')?.num ?? 0)), beforeDiamonds + 1200n);
   assert.throws(() => benefit.execute(93201, 1), error => error.code === 310);
 
-  // Also test Fortune Fund (155002) purchase + 93202 claim.
+  // Also test Fortune Fund (155002) purchase + 93202 claim with wrapped/multi-element ETF shapes.
   env.wallet.buy({ product_id: 155002, request_id: 'diamond-fund-fortune' });
   const fortuneAfterBuy = diamondFundInfo(env.store);
   assert.equal(Number(fortuneAfterBuy.fortune.cycle_time), expectedCycleStart);
   assert.equal(fortuneAfterBuy.fortune.day_award.length, 0);
-  const fortuneClaimed = benefit.execute(93202, 1);
+  const fortuneClaimed = benefit.execute(93202, [[1]]);
   const fortuneRsp = codec.unpack('pb_diamond_award_rsp', fortuneClaimed.data);
   assert.equal(fortuneRsp.res_change.changes.length, 1);
   assert.equal(Number(fortuneRsp.res_change.changes[0].tid), 101500);
   assert.ok(Number(fortuneRsp.res_change.changes[0].diff_num) >= 1000);
   assert.equal(fortuneRsp.diamond_fund.fortune.day_award[0].award_list.length, 1);
-  assert.throws(() => benefit.execute(93202, 1), error => error.code === 310);
+  assert.throws(() => benefit.execute(93202, [1, 1]), error => error.code === 310);
+  assert.throws(() => benefit.execute(93202, true), error => error.code === 310);
+  assert.throws(() => benefit.execute(93202, { value: '\x01' }), error => error.code === 310);
+});
+
+test('diamond bank daily discount 138005 via wallet.buy resets on a new game day instead of lifetime 307', async t => {
+  const { createDiamondBankActService } = await import('../game/diamond-bank-act-service.mjs');
+  const { createWalletService } = await import('../game/wallet-service.mjs');
+  const { createVoucherService } = await import('../game/voucher-service.mjs');
+  const { createGameFixture } = await import('./helpers/game-fixture.mjs');
+  let clockSec = FIXED_NOW;
+  const fixture = createGameFixture(t, codec, {
+    prefix: 'fc-db-daily-buy-',
+    seed: { serverOpenedAt: FIXED_NOW - 86400 }
+  });
+  const diamondBankAct = createDiamondBankActService({
+    store: fixture.store,
+    codec,
+    tables,
+    calendar: { serverOpenedAt: FIXED_NOW - 86400, mode: 'all-open' },
+    now: () => clockSec * 1000
+  });
+  const voucher = createVoucherService({ store: fixture.store, tables });
+  const wallet = createWalletService({
+    store: fixture.store,
+    codec,
+    tables,
+    voucher,
+    diamondBankActivity: diamondBankAct,
+    serverOpenedAt: FIXED_NOW - 86400,
+    now: () => clockSec
+  });
+  wallet.credit({ account_id: 'local-1', amount_cents: 20000, request_id: 'db-daily-credit' });
+
+  // Day 1: buy 138005 succeeds and returns flag 121; second buy on Day 1 rejects with 307.
+  wallet.buy({ product_id: 138005, request_id: 'db-daily-day1-first' });
+  assert.throws(
+    () => wallet.buy({ product_id: 138005, request_id: 'db-daily-day1-second' }),
+    error => error.code === 307
+  );
+
+  // Day 2 (+86400s): daily limit resets so 138005 can be purchased again via wallet.buy (16004 path).
+  clockSec = FIXED_NOW + 86400;
+  const day2 = wallet.buy({ product_id: 138005, request_id: 'db-daily-day2-first' });
+  assert.ok(day2.order_id, 'next-day purchase of 138005 via wallet.buy succeeds');
+  assert.throws(
+    () => wallet.buy({ product_id: 138005, request_id: 'db-daily-day2-second' }),
+    error => error.code === 307
+  );
 });
 
 test('permanent card purchase persists module 62, dispatches a recharge event and restores from the order', t => {

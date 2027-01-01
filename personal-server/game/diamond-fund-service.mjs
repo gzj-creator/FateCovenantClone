@@ -185,6 +185,36 @@ export function createDiamondFundService({ codec, tables, rng = Math.random }) {
     };
   }
 
+  function parseRequestedDays(dayInput) {
+    if (dayInput === undefined || dayInput === null || dayInput === '' || typeof dayInput === 'boolean') {
+      return null;
+    }
+    const unwrap = value => {
+      if (value === undefined || value === null || value === '' || typeof value === 'boolean') return [];
+      if (Buffer.isBuffer(value)) return [...value].filter(n => n > 0);
+      if (typeof value === 'string') {
+        const asNum = Number(value);
+        if (Number.isSafeInteger(asNum)) return [asNum];
+        return [...Buffer.from(value, 'latin1')].filter(n => n > 0);
+      }
+      if (typeof value === 'number') return [value];
+      if (typeof value === 'bigint') return [Number(value)];
+      if (Array.isArray(value)) return value.flatMap(unwrap);
+      if (typeof value === 'object' && 'value' in value) return unwrap(value.value);
+      return [];
+    };
+    const flat = unwrap(dayInput);
+    if (!flat.length) return null;
+    const nonZero = flat.filter(n => n !== 0);
+    if (!nonZero.length) return null;
+    // Reject explicitly out-of-range single day arguments (e.g. -1 or 99).
+    if (nonZero.length === 1 && (!Number.isSafeInteger(nonZero[0]) || nonZero[0] < 1 || nonZero[0] > DIAMOND_FUND_CYCLE_DAYS)) {
+      throw new GameError(1, 'Invalid diamond fund day');
+    }
+    const valid = [...new Set(nonZero.filter(n => Number.isSafeInteger(n) && n >= 1 && n <= DIAMOND_FUND_CYCLE_DAYS))];
+    return valid.length ? valid : null;
+  }
+
   function claim({ model, slotKey, dayInput, at }) {
     if (slotKey !== 'steady' && slotKey !== 'fortune') throw new GameError(1, 'Invalid diamond fund type');
     const modules = new Map(model.state.modules.value);
@@ -193,22 +223,18 @@ export function createDiamondFundService({ codec, tables, rng = Math.random }) {
     if (!isActive(slot, at)) throw new GameError(5, 'Diamond fund is not active');
     const unlocked = unlockedDayCount(slot, at);
 
-    const rawDay = Array.isArray(dayInput) && dayInput.length === 1 ? dayInput[0] : dayInput;
-    const requestedDay = (rawDay === undefined || rawDay === null || rawDay === '' || Number(rawDay) === 0)
-      ? null
-      : Number(rawDay);
-    if (requestedDay !== null && (!Number.isSafeInteger(requestedDay) || requestedDay < 1 || requestedDay > DIAMOND_FUND_CYCLE_DAYS)) {
-      throw new GameError(1, 'Invalid diamond fund day');
-    }
+    const requestedDays = parseRequestedDays(dayInput);
 
     slot.day_award ??= [];
     const isClaimed = idx => (slot.day_award[idx]?.award_list?.length ?? 0) > 0;
     const indices = [];
-    if (requestedDay !== null) {
-      const idx = requestedDay - 1;
-      if (requestedDay > unlocked) throw new GameError(5, 'Diamond fund day is not unlocked');
-      if (isClaimed(idx)) throw new GameError(310, 'Diamond fund reward already claimed');
-      indices.push(idx);
+    if (requestedDays !== null) {
+      for (const day of requestedDays) {
+        if (day > unlocked) throw new GameError(5, 'Diamond fund day is not unlocked');
+        const idx = day - 1;
+        if (!isClaimed(idx)) indices.push(idx);
+      }
+      if (!indices.length) throw new GameError(310, 'Diamond fund reward already claimed');
     } else {
       for (let idx = 0; idx < unlocked; idx++) {
         if (!isClaimed(idx)) indices.push(idx);
