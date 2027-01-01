@@ -27,7 +27,7 @@ test('module 113 follows ArenaContestMgr role, act, match binary order', t => {
   assert.equal(match.role1, undefined);
 });
 
-test('83303 sign-up succeeds in post-21:00 resting window (21:47 CST) and returns pb_arena_contest_role, rejects during running 12:30-21:00', async t => {
+test('83303 sign-up succeeds in both post-21:00 resting window and 12:30-21:00 next-session window, and rejects duplicate sign-up', async t => {
   const fixture = createGameFixture(t, codec, { prefix: 'fc-arena-signup-' });
   fixture.store.transaction(model => {
     model.role.level = 57;
@@ -54,8 +54,9 @@ test('83303 sign-up succeeds in post-21:00 resting window (21:47 CST) and return
   // Duplicate sign-up in same period is rejected with code 3.
   await assert.rejects(() => service.execute(83303), err => err.code === 3);
 
-  // During active match window (15:00 UTC+8 = 07:00 UTC, secondsOfDay = 54000 in [45000, 75600)), 83303 is rejected with 309.
-  const runningMs = Date.parse('2026-12-24T07:00:00.000Z');
+  // During active match window on the next period (13:42:25 UTC+8 = 05:42:25 UTC, secondsOfDay = 49345 in [45000, 75600)),
+  // the client shows "报名下一届" and sends 83303; next-period sign-up succeeds and preserves cumulative sign_up_num.
+  const runningMs = Date.parse('2026-12-25T05:42:25.000Z');
   const runningService = createArenaContestService({
     store: fixture.store,
     codec,
@@ -64,5 +65,11 @@ test('83303 sign-up succeeds in post-21:00 resting window (21:47 CST) and return
   });
   const runningAct = codec.unpack('pb_arena_contest_act', runningService.loginPayloads()[1]);
   assert.equal(Boolean(runningAct.is_act_running), true);
-  await assert.rejects(() => runningService.execute(83303), err => err.code === 309);
+  const nextSignUp = await runningService.execute(83303);
+  const nextRole = codec.unpack('pb_arena_contest_role', nextSignUp.data);
+  assert.equal(Number(nextRole.period), 27);
+  assert.equal(Number(nextRole.sign_up_num), 2);
+  assert.equal(Number(nextRole.sign_up_time), Math.floor(runningMs / 1000));
+  // Duplicate sign-up in the same running period is rejected with code 3.
+  await assert.rejects(() => runningService.execute(83303), err => err.code === 3);
 });

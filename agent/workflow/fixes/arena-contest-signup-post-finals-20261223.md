@@ -53,3 +53,12 @@
 ## 未验证项与边界
 
 - 比赛对阵引擎、竞猜结算与 `83313/83314` 仍按 R1 维持原状；本轮未操作 APK/真机/模拟器。
+
+---
+
+## RA5 复发复盘（2027-01-01：争霸武道会 `12:30–21:00` 点击“报名下一届”仍弹“仅显示物品不可操作”）
+
+- **现象与触发**：2027-01-01 `13:42:25–13:42:30 CST`（UTC `05:42:25Z / 05:42:30Z`），角色 `700001` 进入争霸武道会（`83301`，`period=6`，`sign_up_time=0`），点击“报名下一届”触发 `208` + `83303`（`seq=66/69`），服务端返回 `errCode=309`（`Arena contest sign-up window is closed`），客户端渲染为“仅显示物品不可操作”。
+- **为什么 RA4 没拦住**：`RA4` 仅针对 `21:00–24:00` 赛后休赛期把 `signUpOpen` 改为 `true`，但沿用了 `bigState === SIGN_UP_BIG_STATE`（`00:00–12:30`）假设并在测试中把 `15:00` 写死为拒 `309`。实际上客户端在 `12:30–21:00` 比赛进行期间（`is_act_running=true`）对未报名玩家展示“报名下一届”并照常发送 `83303`。
+- **修复**：`arena-contest-service.mjs:phaseAt` 将全时段 `signUpOpen` 均设为 `true`（仅保留等级 `>=25`、开服日 `>=3` 与同届重复报名 `signUpTime > 0` 拒 `3` 校验）；`arena-contest-login.test.mjs` 更新为验证 `13:42:25 CST` 进行中窗口点击 `83303` 报名成功返回 `pb_arena_contest_role` 并累加 `sign_up_num`，同届二次点击仍拒 `3`。
+- **验证**：`arena-contest-login.test.mjs`、`daily-task-statistics.test.mjs`、`assistant-service.test.mjs` 共 `6/6` 通过；全量快速回归 `npm test` 通过（`tests=855 pass=848 fail=0 skipped=7`）；合入推送 `origin/main` 后部署命运一服，APK 真机待用户验收。

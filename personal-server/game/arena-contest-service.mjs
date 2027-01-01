@@ -196,8 +196,10 @@ export function createArenaContestService({
     const secondsOfDay = ((seconds % 86400) + 86400) % 86400;
     const row = arenaContestStateAt(tables, secondsOfDay);
     // ArenaContestTable.State ends at 75600 (21:00 UTC+8). After 21:00 the daily
-    // contest is finished (is_act_running = false) and sign-up is open again so
-    // both manual sign-up and Rabbit Assistant (83303) match the client state.
+    // contest is finished (is_act_running = false). During 12:30-21:00 (big_state >= 2)
+    // the client shows "报名下一届" (sign up for next session) and still sends 83303,
+    // so signUpOpen stays true across all daily phases; duplicate sign-up in the
+    // same period is still guarded by state.signUpTime > 0.
     if (!row) return { secondsOfDay, phase: null, running: false, signUpOpen: true };
     const bigState = Number(row.big_state);
     return {
@@ -207,7 +209,7 @@ export function createArenaContestService({
       arenaType: Number(row.arena_type),
       bigState,
       running: bigState >= RUNNING_BIG_STATE,
-      signUpOpen: bigState === SIGN_UP_BIG_STATE
+      signUpOpen: true
     };
   }
 
