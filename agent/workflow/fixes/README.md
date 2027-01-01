@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [DG1 半神招募（常驻 226 与限时 DemigodDraw）点击报配置出错（errCode 5）](demigod-resident-draw-group-resolver-20270101.md) `fantasy-shared-draw-service.mjs` 新增 `createDefaultRelicDrawGroupResolver` 按权威静态表解析被客户端剥离的 `DrawGroup` 空组（`60101/60102` 及 `DemigodDraw` 56 组），`resident-fantasy-draw-pool.mjs` 支持非保底组碎片/材料发放且仅对整卡触发心愿，`gateway.mjs` 默认接入解析器与多心愿 `pickWish`。
 - [DB5 / DF2 钻石储蓄罐每日特惠 `16004` 跨天误报 `16016` 与钻石基金 `93201/93202` 参数出错](diamond-bank-daily-discount-and-fund-etf-20270101.md) `wallet-service.mjs:buy` 补齐 `diamondBankActivity.assertGiftAvailable` 按当日限购校验；`diamond-fund-service.mjs:claim` 补齐多形态 ETF 参数解包（嵌套/多元素/字符串/布尔）。
 - [DB4 钻石储蓄罐每日任务跨天重复 `task_get` 致连点领不到星钻](diamond-bank-duplicate-task-get-20270101.md) `diamond-bank-act-service.mjs` 的 `parseClaims` 与 `claimTasks` 按 `tid` 去重仅保留最新 `get_time`（自动清洗线上存量重复项）并向 `grantResources` 透传 `{ codec }`。
 - [DF1 复发复盘：钻石基金（532 / 155001 / 93201 / 93202）买后全部显示已领取](artifact-fetter-and-diamond-fund-20261204.md) 核实 `diamond_fund.db.proto.bin` 原注释：`cycle_time` 为周期开启时间（`gameDay(purchasedAt)`）、`day_award` 为已领取记录（新购必为空 `[]`），修正 `diamond-fund-service.mjs` 购买/领奖逻辑并在 `restoreFromOrders` 自动无损迁移线上旧版 `cycle_time > at` 脏数据。

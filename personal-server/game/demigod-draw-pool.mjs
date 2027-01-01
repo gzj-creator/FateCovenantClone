@@ -76,8 +76,8 @@ export function createDemigodDrawPool({
   const drawLibs = [...versionsByLib.keys()].sort((a, b) => a - b);
   if (!drawLibs.length) throw new Error('Demigod draw configuration is empty');
 
-  const groupResolver = drawLib => typeof resolveGroup === 'function'
-    ? resolveGroup(drawLib)
+  const groupResolver = (drawLib, context = null) => typeof resolveGroup === 'function'
+    ? resolveGroup(drawLib, context)
     : tables.DrawGroup.get(drawLib);
 
   function versionFor(drawLib, model, seconds) {
@@ -95,9 +95,9 @@ export function createDemigodDrawPool({
     return version;
   }
 
-  function assertGroups(weightConfig) {
+  function assertGroups(weightConfig, context = null) {
     for (const drawLib of groupIds(weightConfig)) {
-      const row = groupResolver(drawLib);
+      const row = groupResolver(drawLib, context);
       const rewards = Array.isArray(row) ? row : row?.lib_range;
       if (!Array.isArray(rewards) || !rewards.length) {
         fantasyDrawFail(5, `Demigod draw group ${drawLib} has no configured rewards`);
@@ -124,11 +124,12 @@ export function createDemigodDrawPool({
     const guaranteeThreshold = positiveConfig(guaranteeConfig?.guaranteed_num, 'guarantee threshold');
     if (!drawConfig || !weightConfig) fantasyDrawFail(5, 'Demigod draw configuration is missing');
     const normalized = normalizeFantasyDrawRequest(request, drawConfig, { maxDrawCount });
-    assertGroups(weightConfig);
 
     const fantasyRow = tables.DemigodDrawFantasy.get(version.tid);
     const candidateTids = Array.isArray(fantasyRow?.draw_fantasy) ? fantasyRow.draw_fantasy.map(Number) : [];
     if (!candidateTids.length) fantasyDrawFail(5, `Demigod draw version ${version.tid} has no fantasy candidates`);
+    const groupContext = { version, drawLib, weightConfig, candidateTids };
+    assertGroups(weightConfig, groupContext);
     const candidateSet = new Set(candidateTids);
 
     const current = inventory.read(model);
@@ -143,7 +144,7 @@ export function createDemigodDrawPool({
       const group = rollFantasyWeightedGroup({
         weightConfig,
         guaranteed: forced,
-        resolveGroup: groupResolver,
+        resolveGroup: groupId => groupResolver(groupId, groupContext),
         random
       });
       const reward = rollFantasyGroupReward(group, random);
@@ -158,7 +159,7 @@ export function createDemigodDrawPool({
     const equipmentAwards = awards.filter(value => tables.FantasyEquip.has(value.tid));
     const resourceAwards = awards.filter(value => !tables.FantasyEquip.has(value.tid));
     const reward = resourceAwards.length
-      ? grantResources(model, resourceAwards.map(value => [value.tid, value.num]), tables)
+      ? grantResources(model, resourceAwards.map(value => [value.tid, value.num]), tables, { codec })
       : { changes: [] };
     const equipmentChanges = equipmentAwards.length
       ? equipmentRewardChanges({ inventory, current, awards: equipmentAwards, codec, maxInstances: maxDrawCount })

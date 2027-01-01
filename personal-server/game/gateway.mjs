@@ -234,7 +234,7 @@ import { readNorseRuneTables } from '../config/norse-rune-tables.mjs';
 import { createHeroDrawActivityService } from './hero-draw-activity-service.mjs';
 import { createFantasyDrawService } from './fantasy-draw-service.mjs';
 import { createFantasyEquipmentService } from './fantasy-equipment-service.mjs';
-import { createFantasySharedDrawService } from './fantasy-shared-draw-service.mjs';
+import { createDefaultRelicDrawGroupResolver, createFantasySharedDrawService } from './fantasy-shared-draw-service.mjs';
 import { createArtifactDrawPool } from './artifact-draw-pool.mjs';
 import { createDemigodDrawPool } from './demigod-draw-pool.mjs';
 import { createResidentFantasyDrawPool } from './resident-fantasy-draw-pool.mjs';
@@ -485,7 +485,7 @@ export function createLocalGame({
   });
   const secondsClock = () => Math.floor(clock() / 1000);
   const dataDirectory = path.dirname(databasePath ?? statePath);
-  if (relicDrawGroupResolver !== undefined && typeof relicDrawGroupResolver !== 'function') {
+  if (relicDrawGroupResolver !== undefined && relicDrawGroupResolver !== null && typeof relicDrawGroupResolver !== 'function') {
     throw new Error('relicDrawGroupResolver must be a function');
   }
   const artifactActivityRows = new Map([...tables.Activity.values()]
@@ -649,10 +649,18 @@ export function createLocalGame({
       return Number(row?.version) === Number(version?.tid) && activityIsOpen('artifact', actTid, model, seconds);
     }
   });
+  const activeRelicDrawGroupResolver = relicDrawGroupResolver === undefined
+    ? createDefaultRelicDrawGroupResolver({ tables: relicTables, heroTables })
+    : relicDrawGroupResolver;
   const demigodDrawPool = createDemigodDrawPool({
     tables: relicTables, heroTables, inventory: fantasyEquipment.inventory, codec, random,
-    ...(relicDrawGroupResolver ? {
-      resolveGroup: groupId => relicDrawGroupResolver({ kind: 'demigod', groupId: Number(groupId), tables: relicTables })
+    ...(activeRelicDrawGroupResolver ? {
+      resolveGroup: (groupId, context) => activeRelicDrawGroupResolver({
+        kind: 'demigod',
+        groupId: Number(groupId),
+        tables: relicTables,
+        ...(context ?? {})
+      })
     } : {}),
     resolveVersion: ({ drawLib, model, seconds }) => {
       const actTid = currentRelicActivityId('demigod', model, seconds);
@@ -668,9 +676,22 @@ export function createLocalGame({
   });
   const residentFantasyDrawPool = createResidentFantasyDrawPool({
     tables: relicTables, heroTables, inventory: fantasyEquipment.inventory, codec, random,
-    ...(relicDrawGroupResolver ? {
-      resolveGroup: groupId => relicDrawGroupResolver({ kind: 'resident_fantasy', groupId: Number(groupId), tables: relicTables })
+    ...(activeRelicDrawGroupResolver ? {
+      resolveGroup: (groupId, context) => activeRelicDrawGroupResolver({
+        kind: 'resident_fantasy',
+        groupId: Number(groupId),
+        tables: relicTables,
+        ...(context ?? {})
+      })
     } : {}),
+    pickWish: ({ wishList }) => {
+      if (!Array.isArray(wishList) || !wishList.length) return null;
+      const sample = Number(random());
+      const index = sample >= 0 && sample < 1
+        ? Math.min(wishList.length - 1, Math.floor(sample * wishList.length))
+        : 0;
+      return wishList[index];
+    },
     assertOpen: () => true
   });
   const fantasySharedDraw = createFantasySharedDrawService({

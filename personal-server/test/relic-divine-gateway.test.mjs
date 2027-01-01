@@ -464,7 +464,7 @@ test('gateway preserves login blocks, routes every relic command, and pushes aft
   assert.equal(reopenedFantasy.total_draw_times, '10');
 });
 
-test('production 601 uses artifact rewards and rejects empty pools without a custom resolver', async t => {
+test('production 601 uses artifact rewards and rejects empty pools when resolver is explicitly disabled', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-production-draw-gateway-'));
   const logs = [];
   const options = {
@@ -478,6 +478,7 @@ test('production 601 uses artifact rewards and rejects empty pools without a cus
     currentArtifactActivityId: 159001,
     currentDemigodActivityId: 102018,
     currentFantasyActivityId: 74001,
+    relicDrawGroupResolver: null,
     now: () => GAME_NOW,
     random: () => 0.99,
     logger: event => logs.push(event)
@@ -547,4 +548,115 @@ test('production 601 uses artifact rewards and rejects empty pools without a cus
   game = createLocalGame(options);
   assert.deepEqual(game.store.read().state.fantasyDrawPools, poolBefore);
   assert.equal(BigInt(game.store.read().resources.get('670002').num), resourceBefore);
+});
+
+test('default gateway resolver executes resident 226 (1-pull, 5-pull, pity, multi-wish) and demigod 601 without errCode 5', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-default-demigod-gateway-'));
+  const logs = [];
+  const options = {
+    databasePath: path.join(directory, 'game.sqlite'),
+    statePath: path.join(directory, 'absent.json'),
+    capturePath,
+    verifySession: (uid, code) => uid === 'local-user' && code === 'test-session',
+    serverOpenedAt: SERVER_OPENED_AT,
+    activityMode: 'all-open',
+    currentFishingActivityId: 1074011,
+    currentArtifactActivityId: 159001,
+    currentDemigodActivityId: 102018,
+    currentFantasyActivityId: 74001,
+    now: () => GAME_NOW,
+    random: () => 0.5,
+    logger: event => logs.push(event)
+  };
+  let game = createLocalGame(options);
+  let client;
+  t.after(async () => {
+    client?.socket.destroy();
+    await game.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  setResources(game.store, [670002, 677002, 149002, 808002]);
+  client = await connectClient(game, t);
+  const login = await client.request(909103, 1, codec.pack('login', {
+    server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
+  }));
+  assert.equal(login.err, undefined);
+
+  // Resident Fantasy Recruit (draw_lib 226): 1-pull
+  const ticketsBefore = BigInt(game.store.read().resources.get('808002').num);
+  const res1 = await client.request(601, 2, codec.pack('pb_draw_hero', { draw_lib: 226 }));
+  assert.equal(res1.err, undefined);
+  const back1 = codec.unpack('hero_draw_back', Buffer.from(res1.data, 'base64'));
+  assert.equal(back1.recruit_info.draw_lib, '226');
+  assert.equal(back1.recruit_info.draw_count, 1);
+  assert.ok(back1.res.changes.some(change => BigInt(change.diff_num) > 0n));
+  const push1 = codec.unpack('pb_fantasy_draw', Buffer.from((await client.waitPush(10101)).data, 'base64'));
+  assert.equal(push1.total_draw_times, '1');
+
+  // Resident Fantasy Recruit (draw_lib 226): 5-pull (draw_type: 1)
+  const res5 = await client.request(601, 3, codec.pack('pb_draw_hero', { draw_lib: 226, draw_type: 1 }));
+  assert.equal(res5.err, undefined);
+  const back5 = codec.unpack('hero_draw_back', Buffer.from(res5.data, 'base64'));
+  assert.equal(back5.recruit_info.draw_count, 6);
+  const push5 = codec.unpack('pb_fantasy_draw', Buffer.from((await client.waitPush(10101)).data, 'base64'));
+  assert.equal(push5.total_draw_times, '6');
+  assert.equal(ticketsBefore - BigInt(game.store.read().resources.get('808002').num), 6n);
+
+  // Advance to 39 pity and verify 40th pull hits guaranteed group 60101 and grants FantasyEquip
+  game.store.transaction(model => {
+    const pool = model.state.fantasyDrawPools.pools['resident:226'];
+    pool.guaranteed_count = '39';
+    pool.draw_count = '39';
+    pool.total_draw_count = '39';
+    const modules = new Map(model.state.modules.value);
+    const mod = modules.get(518);
+    const draw = codec.unpack('pb_fantasy_draw', rawStored(mod.value[2]));
+    draw.total_draw_times = '39';
+    mod.value[2] = serializedBinary(codec.pack('pb_fantasy_draw', draw));
+    model.state.modules.value = [...modules];
+  });
+  const resPity = await client.request(601, 4, codec.pack('pb_draw_hero', { draw_lib: 226 }));
+  assert.equal(resPity.err, undefined);
+  const backPity = codec.unpack('hero_draw_back', Buffer.from(resPity.data, 'base64'));
+  assert.equal(backPity.recruit_info.guaranteed_count ?? 0, 0);
+  assert.ok(backPity.res.changes.some(change => change.extra && Buffer.from(change.extra, 'base64').length > 0));
+  const pushPity = codec.unpack('pb_fantasy_draw', Buffer.from((await client.waitPush(10101)).data, 'base64'));
+  assert.equal(pushPity.total_draw_times, '40');
+
+  // Multi-wish selection at 200 draws must not fail with errCode 5 ("ambiguous")
+  game.store.transaction(model => {
+    const pool = model.state.fantasyDrawPools.pools['resident:226'];
+    pool.guaranteed_count = '39';
+    pool.draw_count = '200';
+    pool.total_draw_count = '200';
+    const modules = new Map(model.state.modules.value);
+    const mod = modules.get(518);
+    const draw = codec.unpack('pb_fantasy_draw', rawStored(mod.value[2]));
+    draw.total_draw_times = '200';
+    draw.wish_list = [1200719, 1200819];
+    mod.value[2] = serializedBinary(codec.pack('pb_fantasy_draw', draw));
+    model.state.modules.value = [...modules];
+  });
+  const resWish = await client.request(601, 5, codec.pack('pb_draw_hero', { draw_lib: 226 }));
+  assert.equal(resWish.err, undefined);
+  await client.waitPush(10101);
+
+  // Limited Demigod Recruit (draw_lib 94 for activity 102018)
+  const resDemigod = await client.request(601, 6, codec.pack('pb_draw_hero', { draw_lib: 94 }));
+  assert.equal(resDemigod.err, undefined);
+  const backDemigod = codec.unpack('hero_draw_back', Buffer.from(resDemigod.data, 'base64'));
+  assert.equal(backDemigod.recruit_info.draw_lib, '94');
+  assert.equal(backDemigod.recruit_info.draw_count, 1);
+  assert.ok(backDemigod.res.changes.some(change => BigInt(change.diff_num) > 0n));
+  const pushDemigod = codec.unpack('pb_demigod_act_draw_back', Buffer.from((await client.waitPush(9160)).data, 'base64'));
+  assert.equal(pushDemigod.draw_num, 1);
+
+  assert.equal(logs.filter(event => event.event === 'fantasy_shared_draw_rejected').length, 0);
+
+  // Persistence across restart
+  const poolsBefore = structuredClone(game.store.read().state.fantasyDrawPools);
+  client.socket.destroy();
+  await game.close();
+  game = createLocalGame(options);
+  assert.deepEqual(game.store.read().state.fantasyDrawPools, poolsBefore);
 });

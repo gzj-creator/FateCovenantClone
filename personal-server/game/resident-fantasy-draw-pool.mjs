@@ -1,5 +1,5 @@
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
-import { consumeResources } from './resources.mjs';
+import { consumeResources, grantResources } from './resources.mjs';
 import { gameDayIndex } from './time.mjs';
 import {
   assertFantasyDrawSync,
@@ -107,8 +107,8 @@ export function createResidentFantasyDrawPool({
     return ratio;
   }) : [];
 
-  const groupResolver = groupId => typeof resolveGroup === 'function'
-    ? resolveGroup(groupId)
+  const groupResolver = (groupId, context = null) => typeof resolveGroup === 'function'
+    ? resolveGroup(groupId, context)
     : tables.DrawGroup.get(groupId);
 
   function readDrawState(model, seconds) {
@@ -200,9 +200,9 @@ export function createResidentFantasyDrawPool({
       : validateWishTid(selected, totalDraws);
   }
 
-  function assertGroups() {
+  function assertGroups(context = null) {
     for (const groupId of groupIds(weightConfig)) {
-      const row = groupResolver(groupId);
+      const row = groupResolver(groupId, context);
       const rewards = Array.isArray(row) ? row : row?.lib_range;
       if (!Array.isArray(rewards) || !rewards.length) {
         fantasyDrawFail(5, `Resident fantasy draw group ${groupId} has no configured rewards`);
@@ -255,13 +255,16 @@ export function createResidentFantasyDrawPool({
       const group = rollFantasyWeightedGroup({
         weightConfig,
         guaranteed: forced,
-        resolveGroup: groupResolver,
+        resolveGroup: groupId => groupResolver(groupId, { totalDraws: runningTotal }),
         random
       });
       let reward = rollFantasyGroupReward(group, random);
-      validateRewardEquipment(reward.tid, runningTotal);
+      const isEquipmentReward = tables.FantasyEquip.has(reward.tid);
+      if (isEquipmentReward) {
+        validateRewardEquipment(reward.tid, runningTotal);
+      }
 
-      if (wishTid !== null && wishRatios.length) {
+      if (isEquipmentReward && wishTid !== null && wishRatios.length) {
         const ratioIndex = Math.min(Number(wishFailures), wishRatios.length - 1);
         const ratio = wishRatios[ratioIndex];
         const sample = Number(random());
@@ -282,9 +285,23 @@ export function createResidentFantasyDrawPool({
 
     state.wish_fail_times = wishFailures.toString();
     recordFantasyDraw(state, { count: normalized.count, groups: selectedGroups, seconds });
-    const inventoryCurrent = inventory.read(model);
-    const equipmentChanges = equipmentRewardChanges({ inventory, current: inventoryCurrent, awards, codec, maxInstances: maxDrawCount });
-    inventory.save(model, inventoryCurrent);
+    const equipmentAwards = awards.filter(value => tables.FantasyEquip.has(value.tid));
+    const resourceAwards = awards.filter(value => !tables.FantasyEquip.has(value.tid));
+    const resourceReward = resourceAwards.length
+      ? grantResources(model, resourceAwards.map(value => [value.tid, value.num]), tables, { codec })
+      : { changes: [] };
+    let equipmentChanges = [];
+    if (equipmentAwards.length) {
+      const inventoryCurrent = inventory.read(model);
+      equipmentChanges = equipmentRewardChanges({
+        inventory,
+        current: inventoryCurrent,
+        awards: equipmentAwards,
+        codec,
+        maxInstances: maxDrawCount
+      });
+      inventory.save(model, inventoryCurrent);
+    }
 
     const drawState = readDrawState(model, seconds);
     drawState.draw.total_draw_times = state.total_draw_count;
@@ -293,7 +310,7 @@ export function createResidentFantasyDrawPool({
 
     const recruitInfo = fantasyDrawRecruitInfo(state, seconds);
     const value = {
-      res: { changes: [...cost.changes, ...equipmentChanges], is_overflow: false },
+      res: { changes: [...cost.changes, ...resourceReward.changes, ...equipmentChanges], is_overflow: false },
       recruit_info: recruitInfo,
       decompose_args: [],
       pre_args: []

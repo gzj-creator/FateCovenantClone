@@ -311,6 +311,133 @@ export function assertFantasyDrawSync(value, description) {
   return assertSynchronous(value, `${description} must be synchronous`);
 }
 
+function fantasyMaterialRows(tables) {
+  const rows = [...(tables?.FantasyMaterial?.values?.() ?? [])]
+    .map(row => ({ tid: Number(row?.tid), exp: Number(row?.exp ?? 0) }))
+    .filter(row => Number.isSafeInteger(row.tid) && row.tid > 0)
+    .sort((a, b) => a.exp - b.exp || a.tid - b.tid);
+  return rows;
+}
+
+/**
+ * Default reward-group resolver for DrawTable.DrawGroup rows whose server-side
+ * lib_range is stripped in client assets (Resident Fantasy draw_lib 226 and
+ * DemigodDraw versions). Whenever DrawTable.DrawGroup already has non-empty
+ * lib_range entries, those original entries are returned untouched.
+ */
+export function createDefaultRelicDrawGroupResolver({ tables, heroTables }) {
+  const materials = fantasyMaterialRows(tables);
+  const lowMat = materials[0]?.tid ?? null;
+  const midMat = materials[1]?.tid ?? lowMat;
+  const highMat = materials[2]?.tid ?? midMat;
+
+  const residentDraw = heroTables?.Draw?.get?.(226) ?? null;
+  const residentWeight = residentDraw ? tables?.DrawLibWeight?.get?.(Number(residentDraw.group_weight)) : null;
+  const residentGuaranteedGroups = new Set((residentWeight?.guaranteed_group ?? []).map(Number));
+  const residentUnlockRows = [...(tables?.FantasyDrawUnlock?.values?.() ?? [])]
+    .map(row => ({ tid: Number(row?.tid), drawTimes: BigInt(row?.draw_times ?? 0) }))
+    .filter(row => Number.isSafeInteger(row.tid) && row.tid > 0);
+
+  const demigodGroupMeta = new Map();
+  for (const row of tables?.DemigodDraw?.values?.() ?? []) {
+    const versionTid = Number(row?.tid);
+    const drawLib = Number(row?.draw_lib);
+    const draw = heroTables?.Draw?.get?.(drawLib);
+    const weight = draw ? tables?.DrawLibWeight?.get?.(Number(draw.group_weight)) : null;
+    if (!weight) continue;
+    const guaranteed = new Set((weight.guaranteed_group ?? []).map(Number));
+    const candidates = (tables?.DemigodDrawFantasy?.get?.(versionTid)?.draw_fantasy ?? [])
+      .map(Number)
+      .filter(tid => Number.isSafeInteger(tid) && tid > 0);
+    const nonGuaranteedOrder = (weight.weight_group ?? [])
+      .map(entry => Number(entry?.[1]))
+      .filter(gid => Number.isSafeInteger(gid) && !guaranteed.has(gid));
+    for (const gid of new Set([
+      ...(weight.weight_group ?? []).map(entry => Number(entry?.[1])),
+      ...(weight.guaranteed_group ?? []).map(Number)
+    ].filter(Number.isSafeInteger))) {
+      if (!demigodGroupMeta.has(gid)) {
+        demigodGroupMeta.set(gid, {
+          guaranteed: guaranteed.has(gid),
+          primaryNonGuaranteed: nonGuaranteedOrder[0] === gid,
+          candidates: [...candidates]
+        });
+      }
+    }
+  }
+
+  function chipEntriesFor(equipmentTids, specs) {
+    const entries = [];
+    const seen = new Set();
+    for (const equipTid of equipmentTids) {
+      const chipTid = Number(tables?.FantasyChipByPointItem?.get?.(Number(equipTid))?.tid ?? 0);
+      if (!Number.isSafeInteger(chipTid) || chipTid < 1 || seen.has(chipTid)) continue;
+      seen.add(chipTid);
+      for (const [weight, qty] of specs) entries.push([weight, chipTid, qty]);
+    }
+    return entries;
+  }
+
+  return function resolveRelicDrawGroup({ kind, groupId, totalDraws = 0n, candidateTids = null, weightConfig = null }) {
+    const numericGroupId = Number(groupId);
+    const staticRow = tables?.DrawGroup?.get?.(numericGroupId);
+    if (Array.isArray(staticRow?.lib_range) && staticRow.lib_range.length) {
+      return staticRow;
+    }
+
+    if (kind === 'resident_fantasy') {
+      const drawCount = BigInt(totalDraws ?? 0n);
+      const unlocked = residentUnlockRows
+        .filter(row => drawCount >= row.drawTimes)
+        .map(row => row.tid);
+      const equipmentTids = unlocked.length
+        ? unlocked
+        : residentUnlockRows.filter(row => row.drawTimes === 0n).map(row => row.tid);
+      if (residentGuaranteedGroups.has(numericGroupId)) {
+        return { lib_range: equipmentTids.map(tid => [100, tid, 1]) };
+      }
+      const entries = chipEntriesFor(equipmentTids, [[60, 2], [25, 5]]);
+      if (lowMat) entries.push([300, lowMat, 10]);
+      if (midMat) entries.push([180, midMat, 2]);
+      if (highMat) entries.push([60, highMat, 1]);
+      return entries.length ? { lib_range: entries } : undefined;
+    }
+
+    if (kind === 'demigod') {
+      const meta = demigodGroupMeta.get(numericGroupId);
+      const guaranteedSet = new Set((weightConfig?.guaranteed_group ?? []).map(Number));
+      const isGuaranteed = guaranteedSet.size ? guaranteedSet.has(numericGroupId) : Boolean(meta?.guaranteed);
+      const candidates = Array.isArray(candidateTids) && candidateTids.length
+        ? candidateTids.map(Number).filter(tid => Number.isSafeInteger(tid) && tid > 0)
+        : (meta?.candidates ?? []);
+      if (isGuaranteed) {
+        return candidates.length ? { lib_range: candidates.map(tid => [100, tid, 1]) } : undefined;
+      }
+      const nonGuaranteedOrder = (weightConfig?.weight_group ?? [])
+        .map(entry => Number(entry?.[1]))
+        .filter(gid => Number.isSafeInteger(gid) && !guaranteedSet.has(gid));
+      const isPrimaryNonGuaranteed = nonGuaranteedOrder.length
+        ? nonGuaranteedOrder[0] === numericGroupId
+        : Boolean(meta?.primaryNonGuaranteed);
+      const entries = isPrimaryNonGuaranteed
+        ? [
+            ...chipEntriesFor(candidates, [[120, 2], [40, 5]]),
+            ...(midMat ? [[100, midMat, 2]] : []),
+            ...(highMat ? [[40, highMat, 1]] : [])
+          ]
+        : [
+            ...(lowMat ? [[300, lowMat, 10]] : []),
+            ...(midMat ? [[180, midMat, 2]] : []),
+            ...(highMat ? [[60, highMat, 1]] : []),
+            ...chipEntriesFor(candidates, [[40, 1]])
+          ];
+      return entries.length ? { lib_range: entries } : undefined;
+    }
+
+    return staticRow;
+  };
+}
+
 export function createFantasySharedDrawService({
   store,
   codec,
