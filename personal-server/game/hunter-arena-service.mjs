@@ -125,8 +125,20 @@ function ensureTables(db) {
     'locked INTEGER NOT NULL,' +
     'old_score INTEGER NOT NULL,' +
     'new_score INTEGER NOT NULL,' +
+    'def_old_score INTEGER NOT NULL DEFAULT 0,' +
+    'def_new_score INTEGER NOT NULL DEFAULT 0,' +
+    'atk_old_rank INTEGER NOT NULL DEFAULT 0,' +
+    'atk_new_rank INTEGER NOT NULL DEFAULT 0,' +
+    'def_old_rank INTEGER NOT NULL DEFAULT 0,' +
+    'def_new_rank INTEGER NOT NULL DEFAULT 0,' +
     'PRIMARY KEY(role_id, fight_uid))'
   );
+  const reportCols = new Set(db.prepare('PRAGMA table_info(hunter_arena_reports)').all().map(col => col.name));
+  for (const col of ['def_old_score', 'def_new_score', 'atk_old_rank', 'atk_new_rank', 'def_old_rank', 'def_new_rank']) {
+    if (!reportCols.has(col)) {
+      db.exec(`ALTER TABLE hunter_arena_reports ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 0`);
+    }
+  }
   db.exec('CREATE TABLE IF NOT EXISTS hunter_arena_claims (' +
     'role_id INTEGER NOT NULL,' +
     'claim_type TEXT NOT NULL,' +
@@ -134,6 +146,34 @@ function ensureTables(db) {
     'created_at TEXT NOT NULL,' +
     'PRIMARY KEY(role_id, claim_type, claim_key))'
   );
+}
+
+export function hunterArenaLevelForScore(levels, score) {
+  const rows = Array.isArray(levels) ? levels : [];
+  let matched = rows[0] ?? null;
+  for (const row of rows) {
+    if (Number(score) >= Number(row?.integral ?? 0)) matched = row;
+  }
+  return matched;
+}
+
+export function computeHunterArenaScoreChange({ atkScore, defScore, won, constant = {}, levelRow = null }) {
+  const eloK = Math.max(1, Number(constant.elo_k ?? 100));
+  const minWinGain = Math.max(1, Number(constant.min_win_gain ?? 5));
+  const minScore = Math.max(0, Number(constant.min_score ?? 1000));
+  const diffLimit = Math.max(1, Number(levelRow?.integral_diff_limit ?? 800));
+  const eloDivisor = 400 + Math.max(0, Number(levelRow?.elo_index_fix ?? 0));
+  const diff = Math.max(-diffLimit, Math.min(diffLimit, Number(defScore) - Number(atkScore)));
+  const expectedWin = 1 / (1 + Math.pow(10, diff / eloDivisor));
+  const rawMagnitude = won
+    ? Math.max(minWinGain, Math.round(eloK * (1 - expectedWin)))
+    : Math.max(minWinGain, Math.round(eloK * expectedWin));
+  const rawAtkDelta = won ? rawMagnitude : -rawMagnitude;
+  const atkNewScore = Math.max(minScore, Number(atkScore) + rawAtkDelta);
+  const atkDelta = atkNewScore - Number(atkScore);
+  const defNewScore = Math.max(minScore, Number(defScore) - rawAtkDelta);
+  const defDelta = defNewScore - Number(defScore);
+  return { atkNewScore, atkDelta, defNewScore, defDelta, rawAtkDelta };
 }
 
 export function createHunterArenaService({
@@ -252,20 +292,41 @@ export function createHunterArenaService({
 
   function reportsOf(db, roleId, limit) {
     const rows = db.prepare(`SELECT score_change, CAST(fight_uid AS TEXT) AS fight_uid, fight_stamp,
-        CAST(enemy_id AS TEXT) AS enemy_id, is_atk, is_win, locked, old_score, new_score
+        CAST(enemy_id AS TEXT) AS enemy_id, is_atk, is_win, locked, old_score, new_score,
+        def_old_score, def_new_score, atk_old_rank, atk_new_rank, def_old_rank, def_new_rank
       FROM hunter_arena_reports WHERE role_id=? ORDER BY fight_stamp DESC, fight_uid DESC LIMIT ?`)
       .all(roleId, limit);
-    return rows.map((row) => ({
-      score_change: Number(row.score_change),
-      fight_uid: String(row.fight_uid),
-      fight_stamp: Number(row.fight_stamp),
-      enemy: String(row.enemy_id),
-      is_atk: Number(row.is_atk) === 1,
-      atk_change: { old_rank: 0, new_rank: 0, old_score: Number(row.old_score), new_score: Number(row.new_score), rank_type: 0 },
-      def_change: { old_rank: 0, new_rank: 0, old_score: Number(row.old_score), new_score: Number(row.new_score), rank_type: 0 },
-      locked: Number(row.locked) === 1,
-      is_win: Number(row.is_win) === 1
-    }));
+    return rows.map((row) => {
+      const oldScore = Number(row.old_score);
+      const newScore = Number(row.new_score);
+      const scoreChange = Number(row.score_change);
+      const hasDefScore = Number(row.def_old_score) > 0 || Number(row.def_new_score) > 0;
+      const defOldScore = hasDefScore ? Number(row.def_old_score) : oldScore;
+      const defNewScore = hasDefScore ? Number(row.def_new_score) : Math.max(minScore, oldScore - scoreChange);
+      return {
+        score_change: scoreChange,
+        fight_uid: String(row.fight_uid),
+        fight_stamp: Number(row.fight_stamp),
+        enemy: String(row.enemy_id),
+        is_atk: Number(row.is_atk) === 1,
+        atk_change: {
+          old_rank: Number(row.atk_old_rank ?? 0),
+          new_rank: Number(row.atk_new_rank ?? 0),
+          old_score: oldScore,
+          new_score: newScore,
+          rank_type: 0
+        },
+        def_change: {
+          old_rank: Number(row.def_old_rank ?? 0),
+          new_rank: Number(row.def_new_rank ?? 0),
+          old_score: defOldScore,
+          new_score: defNewScore,
+          rank_type: 0
+        },
+        locked: Number(row.locked) === 1,
+        is_win: Number(row.is_win) === 1
+      };
+    });
   }
 
   function seasonWindow(nowMs) {
@@ -483,8 +544,24 @@ export function createHunterArenaService({
       const won = Boolean(battleRes.won);
       const oldScore = state.score;
       const oldRank = selfRank(db, oldScore);
-      const delta = won ? 30 : -10;
-      const newScore = Math.max(minScore, oldScore + delta);
+      const levelRow = hunterArenaLevelForScore(tables.level, oldScore);
+      const [rangeMin, rangeMax] = Array.isArray(levelRow?.range) && levelRow.range.length === 2
+        ? [Number(levelRow.range[0]), Number(levelRow.range[1])]
+        : [-100, 100];
+      const span = Math.max(1, rangeMax - rangeMin + 1);
+      const offset = rangeMin + ((Number(bot.tid ?? 1) * 31 + state.fightTimes * 17) % span);
+      const botScoreCap = Math.max(minScore, Number(bot.score ?? oldScore));
+      const botScore = Math.max(minScore, Math.min(botScoreCap, oldScore + offset));
+      const scored = computeHunterArenaScoreChange({
+        atkScore: oldScore,
+        defScore: botScore,
+        won,
+        constant,
+        levelRow
+      });
+      const newScore = scored.atkNewScore;
+      const delta = scored.atkDelta;
+      const defNewScore = scored.defNewScore;
       state.score = newScore;
       state.maxScore = Math.max(state.maxScore, newScore);
       state.scoreChange = delta;
@@ -509,15 +586,17 @@ export function createHunterArenaService({
       for (const rankId of [RANK_IDS.HUNTER_ARENA_LOCAL, RANK_IDS.HUNTER_ARENA_CROSS, RANK_IDS.HUNTER_ARENA_DOUBLE_CROSS]) {
         try { ranks?.recordScore?.(rankId, model.state.roleId, newScore, nowMs); } catch {}
       }
+      const defOldRank = oldRank + 1;
+      const defNewRank = defOldRank;
       const atkChange = { old_rank: oldRank, new_rank: newRank, old_score: oldScore, new_score: newScore };
-      const botScore = Number(bot.score ?? oldScore);
-      const defChange = { old_rank: oldRank + 1, new_rank: oldRank + 1, old_score: botScore, new_score: Math.max(0, botScore - delta) };
+      const defChange = { old_rank: defOldRank, new_rank: defNewRank, old_score: botScore, new_score: defNewScore };
       const enemyId = -Math.max(1, Number(bot.tid ?? 1));
       db.prepare(`INSERT OR REPLACE INTO hunter_arena_reports
-        (role_id, fight_uid, score_change, fight_stamp, enemy_id, is_atk, is_win, locked, old_score, new_score)
-        VALUES (?,?,?,?,?,?,?,0,?,?)`).run(
+        (role_id, fight_uid, score_change, fight_stamp, enemy_id, is_atk, is_win, locked,
+         old_score, new_score, def_old_score, def_new_score, atk_old_rank, atk_new_rank, def_old_rank, def_new_rank)
+        VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)`).run(
         model.state.roleId, fightId.toString(), delta, nowSec, String(enemyId), 1,
-        won ? 1 : 0, oldScore, newScore
+        won ? 1 : 0, oldScore, newScore, botScore, defNewScore, oldRank, newRank, defOldRank, defNewRank
       );
       const report = buildFightReport({
         id: fightId.toString(),
