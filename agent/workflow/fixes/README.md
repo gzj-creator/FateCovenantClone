@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [SA6 抢占天梯进不去、显示“暂无数据”（空服未下发 target=2 服务端功能位 FunOpen 2005）](swap-arena-funopen-gate-1040-20270101.md) `feature-service.mjs:reconcileModel` 按原服抓包登录语义在非 `force_close` 时自动向模块 `3` 下发服务端功能位 `FunOpen 2005`（`TID_SWAP_ARENA`，`target=2`），解除空服/存量角色 `4031–4040` 被拒成 `309` 的问题，并补齐 `emptyRealm` 真实 TCP 回归。
 - [DG1 半神招募（常驻 226 与限时 DemigodDraw）点击报配置出错（errCode 5）](demigod-resident-draw-group-resolver-20270101.md) `fantasy-shared-draw-service.mjs` 新增 `createDefaultRelicDrawGroupResolver` 按权威静态表解析被客户端剥离的 `DrawGroup` 空组（`60101/60102` 及 `DemigodDraw` 56 组），`resident-fantasy-draw-pool.mjs` 支持非保底组碎片/材料发放且仅对整卡触发心愿，`gateway.mjs` 默认接入解析器与多心愿 `pickWish`。
 - [DB5 / DF2 钻石储蓄罐每日特惠 `16004` 跨天误报 `16016` 与钻石基金 `93201/93202` 参数出错](diamond-bank-daily-discount-and-fund-etf-20270101.md) `wallet-service.mjs:buy` 补齐 `diamondBankActivity.assertGiftAvailable` 按当日限购校验；`diamond-fund-service.mjs:claim` 补齐多形态 ETF 参数解包（嵌套/多元素/字符串/布尔）。
 - [DB4 钻石储蓄罐每日任务跨天重复 `task_get` 致连点领不到星钻](diamond-bank-duplicate-task-get-20270101.md) `diamond-bank-act-service.mjs` 的 `parseClaims` 与 `claimTasks` 按 `tid` 去重仅保留最新 `get_time`（自动清洗线上存量重复项）并向 `grantResources` 透传 `{ codec }`。

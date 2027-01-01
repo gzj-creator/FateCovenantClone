@@ -176,6 +176,14 @@ export function createFeatureService({
       remove = remove.filter(id => id !== 1537);
       if (!current.has(1537) && !add.includes(1537)) add.push(1537);
     }
+    // TID_SWAP_ARENA (2005) is a target=2 server-owned feature (never sent by
+    // type 7000) that is open in the official login capture while the client's
+    // player-level Arena UI gate remains 1040 (TID_ARENA). Ensure empty-realm
+    // and existing roles receive 2005 on login unless explicitly force-closed.
+    if (forced.get(2005) !== 'force_close') {
+      remove = remove.filter(id => id !== 2005);
+      if (!current.has(2005) && !add.includes(2005)) add.push(2005);
+    }
     if (only !== undefined) {
       add = add.filter(funId => funId === only);
       remove = remove.filter(funId => funId === only);
