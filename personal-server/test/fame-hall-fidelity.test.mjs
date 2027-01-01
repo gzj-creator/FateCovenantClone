@@ -301,8 +301,160 @@ test('real temporary TCP opens 1105 and populates module 161 on new-server day 4
 
   const enter = await request(91101, 3, codec.pack('pb_fame_hall_enter_difficult', { difficult: 1 }));
   assert.equal(enter.err, undefined);
+  const enterRsp = codec.unpack('pb_fame_hall_enter_difficult_rsp', Buffer.from(enter.data, 'base64'));
+  assert.equal(Number(enterRsp.fame_hall_data.stage), 101);
+  assert.ok(Number(enterRsp.fame_hall_data.enemy_role_id) > 0, 'enterDifficult assigns a non-zero opponent role id');
+  assert.equal(Number(enterRsp.fame_hall_data.enemy_team_format), 1);
+  assert.equal(enterRsp.fame_hall_data.heroes.length, 6);
+  assert.equal(enterRsp.fame_hall_data.drop, undefined);
   const roleId = Number(moduleEntries.get(1)[1]);
   const persistedMod161 = codec.unpack('pb_fame_hall_role', rawBinary(new Map(game.store.read(roleId).state.modules.value).get(161)));
   assert.equal(Number(persistedMod161.cur_difficult), 1);
-  assert.equal(Number(persistedMod161.stage), 1);
+  assert.equal(Number(persistedMod161.stage), 101);
+  assert.ok(Number(persistedMod161.enemy_role_id) > 0);
+  assert.equal(persistedMod161.heroes.length, 6);
+});
+
+test('real temporary TCP FameHall assigns real opponent, serves 161 opponent info, runs 201/207 battle, drop 91102, and heals legacy state', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-fame-battle-wire-'));
+  const openedAt = 1795852476;
+  const loginAt = openedAt + 15 * 86400;
+  let currentUser = 'fame-opponent-user';
+  const game = createLocalGame({
+    databasePath: path.join(directory, 'game.sqlite'), statePath: path.join(directory, 'legacy.json'),
+    capturePath: new URL('../fixtures/login-modules.seed.json', import.meta.url),
+    launchProfileId: 'fame-hall-battle-test', serverOpenedAt: openedAt,
+    activityWindowAnchor: openedAt - 86400, emptyRealm: true,
+    missionFightPlayback: true,
+    resolveSession: () => ({ userId: currentUser }),
+    now: () => loginAt * 1000
+  });
+  t.after(async () => { await game.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const address = await game.listen(0);
+
+  async function openClient(userId) {
+    currentUser = userId;
+    const socket = net.connect(address.port, '127.0.0.1');
+    t.after(() => socket.destroy());
+    const decoder = new GameFrameDecoder({ maxPayloadBytes: 1048576 });
+    const queue = [], waiters = [];
+    socket.on('data', chunk => {
+      for (const payload of decoder.push(chunk)) {
+        if (waiters.length) waiters.shift()(payload); else queue.push(payload);
+      }
+    });
+    const next = () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('FameHall battle TCP timeout')), 10000);
+      waiters.push(payload => { clearTimeout(timer); resolve(payload); });
+    });
+    const send = bytes => socket.write(encodeGameFrame(bytes));
+    await once(socket, 'connect');
+    send(Buffer.from('verify'));
+    const challenge = parseServerChallenge(await next()), key = 'ClientKey1234567';
+    send(Buffer.concat([Buffer.from(key), localAesBeforeFinal(challenge.clientVerify, key, HANDSHAKE_FIXED_IV,
+      { profile: LOCAL_AES_PROFILE }), challenge.rawFlags, Buffer.from('1.55.090365')]));
+    const request = async (type, seq, data) => {
+      send(codec.pack('pb_c2s', { type, seq, data }));
+      return codec.unpack('pb_s2c', await next());
+    };
+    const loginRes = await request(909103, 1, codec.pack('login', {
+      server_id: 1, channel_uid: userId, verify_code: 'test-session', channel_extra: ''
+    }));
+    const login = await decodeEtf(Buffer.from(loginRes.data, 'base64'));
+    assert.equal(login[0], 1);
+    const modules = new Map(login[2].value);
+    const roleId = Number(modules.get(1)[1]);
+    return { request, roleId, modules, socket };
+  }
+
+  // 1. Create an opponent role first so the realm has another real player.
+  const opponent = await openClient('fame-opponent-user');
+  opponent.socket.destroy();
+
+  // 2. Player logs in and enters difficulty 1.
+  const player = await openClient('fame-challenger-user');
+  assert.notEqual(player.roleId, opponent.roleId);
+  const enterRes = await player.request(91101, 2, codec.pack('pb_fame_hall_enter_difficult', {
+    hero_id: ['2010101', '2010201', '1020601'],
+    difficult: 1
+  }));
+  assert.equal(enterRes.err, undefined);
+  const enterData = codec.unpack('pb_fame_hall_enter_difficult_rsp', Buffer.from(enterRes.data, 'base64')).fame_hall_data;
+  assert.equal(Number(enterData.stage), 101);
+  assert.equal(Number(enterData.enemy_role_id), opponent.roleId, 'matches real non-self opponent role');
+  assert.equal(Number(enterData.enemy_team_format), 1);
+  assert.equal(enterData.heroes.length, 6);
+  assert.equal(enterData.drop, undefined);
+
+  // 3. Query opponent via 161 (pb_function_cache_req) - must return real player_info and player_lineup.
+  const cacheRes = await player.request(161, 3, codec.pack('pb_function_cache_req', {
+    type: 1,
+    item_list: [{ id: String(opponent.roleId), block_id_list: [1, 3] }]
+  }));
+  assert.equal(cacheRes.err, undefined);
+  const cache = codec.unpack('pb_function_cache_back', Buffer.from(cacheRes.data, 'base64'));
+  assert.equal(cache.item_list.length, 1);
+  assert.equal(String(cache.item_list[0].id), String(opponent.roleId));
+  const blockMap = new Map(cache.item_list[0].block_list.map(b => [Number(b.block_id), Buffer.from(b.block_bin, 'base64')]));
+  assert.ok(blockMap.has(1), '161 returns opponent pb_player_info block');
+  assert.ok(blockMap.has(3), '161 returns opponent pb_player_lineup block');
+  const oppInfo = codec.unpack('pb_player_info', blockMap.get(1));
+  assert.equal(String(oppInfo.id), String(opponent.roleId));
+  const oppLineup = codec.unpack('pb_player_lineup', blockMap.get(3));
+  assert.ok(oppLineup.hero_list.length > 0);
+
+  // 4. Start FameHall 201 fight (fight_tid=9200001) and settle via 207 (fight_type=92).
+  const fightRes = await player.request(201, 4, codec.pack('pb_fight_request', {
+    fight_tid: '9200001',
+    enemy_id: String(opponent.roleId),
+    stm_type: 0,
+    req: Buffer.alloc(0)
+  }));
+  assert.equal(fightRes.err, undefined);
+  const fightRsp = codec.unpack('pb_fight_response', Buffer.from(fightRes.data, 'base64'));
+  assert.equal(Number(fightRsp.report.type), 92);
+  assert.equal(String(fightRsp.report.def_role_id), String(opponent.roleId));
+  assert.equal(fightRsp.report.battle_list.length, 1);
+  assert.ok(fightRsp.report.battle_list[0].action_list.length > 0);
+
+  const settleRes = await player.request(207, 5, codec.pack('pb_fight_settlement_request', { fight_type: 92 }));
+  assert.equal(settleRes.err, undefined);
+  const settleRsp = codec.unpack('pb_fight_settlement_response', Buffer.from(settleRes.data, 'base64'));
+  const fhStm = codec.unpack('pb_fame_hall_fight_rsp', Buffer.from(settleRsp.stm.stm_data, 'base64'));
+  assert.equal(Number(fhStm.error ?? 0), 0);
+  if (Number(settleRsp.stm.result) === 1) {
+    assert.equal(Number(fhStm.stage), 102);
+    assert.equal(Number(fhStm.max_stage), 101);
+    assert.ok(fhStm.drop && fhStm.drop.item_list.length === 3, 'stage 101 win offers 3 drop options');
+    const chosenTid = String(fhStm.drop.item_list[0].tid);
+    const dropRes = await player.request(91102, 6, codec.pack('pb_fame_hall_choose_drop_req', {
+      target_tid: '0',
+      drop_tid: chosenTid,
+      is_give_up: false
+    }));
+    assert.equal(dropRes.err, undefined);
+    const dropRsp = codec.unpack('pb_fame_hall_choose_drop_rsp', Buffer.from(dropRes.data, 'base64'));
+    assert.equal(dropRsp.drop, undefined);
+    assert.equal(Number(dropRsp.drop_stage), 1);
+  }
+
+  // 5. Verify legacy broken state (stage=1, enemyRoleId=0, heroes=[], configuration-pending drop) self-heals on 91109.
+  game.store.inspect(db => {
+    db.prepare('UPDATE fame_hall_state SET state_json=? WHERE role_id=?').run(
+      JSON.stringify({
+        heroes: [], artifacts: [], badges: [], stage: 1, maxStage: 0, dropStage: 0,
+        curDifficult: 1, resetTimes: 0, lastSweepTime: 0, clientShow: false, active: true,
+        pendingDrop: { type: 1, options: [], source: 'configuration-pending' }, teamArtifacts: {}
+      }),
+      player.roleId
+    );
+  });
+  const healedRes = await player.request(91109, 7, Buffer.alloc(0));
+  assert.equal(healedRes.err, undefined);
+  const healed = codec.unpack('pb_fame_hall_role', Buffer.from(healedRes.data, 'base64'));
+  assert.equal(Number(healed.stage), 101);
+  assert.equal(Number(healed.enemy_role_id), opponent.roleId);
+  assert.equal(Number(healed.enemy_team_format), 1);
+  assert.equal(healed.heroes.length, 6);
+  assert.equal(healed.drop, undefined);
 });

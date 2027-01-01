@@ -922,7 +922,8 @@ export function createRoleService(options) {
     return codec.unpack(schema, bytes);
   }
 
-  async function playerDataBlock(model, db, typeId, itemId, blockId) {
+  async function playerDataBlock(targetModel, db, typeId, blockId) {
+    if (!targetModel) return null;
     const block = tables?.PlayerDataBlock?.get?.(blockId);
     if (!block) return null;
     const type = tables?.PlayerDataType?.get?.(typeId);
@@ -932,29 +933,39 @@ export function createRoleService(options) {
       const lineups = (block.line_up ?? []).map(Number);
       if (!func || !lineups.some(lineup => (func.lineup ?? []).map(Number).includes(lineup))) return null;
     }
-    if (String(itemId) !== String(model.state.roleId)) return null;
 
     if (block.is_pb) {
+      if (block.pb_struct_type === 'pb_player_lineup') {
+        const allowedLineupTypes = (block.line_up ?? []).map(Number).filter(value => Number.isSafeInteger(value) && value > 0);
+        const allowedSet = new Set(allowedLineupTypes);
+        const existing = (targetModel.playLineups ?? []).filter(lineup => allowedSet.has(Number(lineup?.type)));
+        const existingTypes = new Set(existing.map(lineup => Number(lineup?.type)));
+        const mainLineup = (targetModel.playLineups ?? []).find(lineup => Number(lineup?.type) === 1) ?? (targetModel.playLineups ?? [])[0] ?? null;
+        const lineupList = [...existing];
+        if (mainLineup) {
+          for (const requestedType of allowedLineupTypes) {
+            if (!existingTypes.has(requestedType)) {
+              lineupList.push({ ...structuredClone(mainLineup), type: requestedType });
+            }
+          }
+        }
+        return codec.pack('pb_player_lineup', {
+          hero_list: targetModel.heroInfo?.hero_list ?? [], lineup_list: lineupList
+        });
+      }
       switch (Number(blockId)) {
         case 1:
           return codec.pack('pb_player_info', {
-            id: String(model.state.roleId), server_id: Number(model.state.serverId),
-            name: Buffer.from(roleName(model.role), 'utf8'), level: Number(model.role.level ?? 1),
-            figure_simple_info: ensureFigure(model.role)
+            id: String(targetModel.state.roleId), server_id: Number(targetModel.state.serverId),
+            name: Buffer.from(roleName(targetModel.role), 'utf8'), level: Number(targetModel.role.level ?? 1),
+            figure_simple_info: ensureFigure(targetModel.role)
           });
         case 2: {
-          const guildLogin = decodeModule(model, 24, null, 'pb_res_guild_login', { guild_applies: [] });
+          const guildLogin = decodeModule(targetModel, 24, null, 'pb_res_guild_login', { guild_applies: [] });
           return codec.pack('pb_player_guild', guildLogin.guild ?? {});
         }
-        case 3: {
-          const allowedLineupTypes = new Set((block.line_up ?? []).map(Number));
-          const lineupList = (model.playLineups ?? []).filter(lineup => allowedLineupTypes.has(Number(lineup?.type)));
-          return codec.pack('pb_player_lineup', {
-            hero_list: model.heroInfo?.hero_list ?? [], lineup_list: lineupList
-          });
-        }
         case 4: {
-          const loginTime = decodeModule(model, 1, 2, 'pb_login_time', {});
+          const loginTime = decodeModule(targetModel, 1, 2, 'pb_login_time', {});
           return codec.pack('pb_player_login', {
             last_login_time: Number(loginTime.last_login ?? currentSeconds()),
             last_logout_time: Number(loginTime.last_logout ?? currentSeconds() - 1),
@@ -962,17 +973,17 @@ export function createRoleService(options) {
           });
         }
         case 7: {
-          const artifact = decodeModule(model, 50, 0, 'pb_artifact_info', { artifact_list: [], skill_list: [] });
+          const artifact = decodeModule(targetModel, 50, 0, 'pb_artifact_info', { artifact_list: [], skill_list: [] });
           return codec.pack('pb_player_artifact', {
             artifact_list: artifact.artifact_list ?? [], tid_list: artifact.skill_list ?? []
           });
         }
         case 12: {
-          const skin = decodeModule(model, 65, 0, 'pb_skin_info', { skin_list: [] });
+          const skin = decodeModule(targetModel, 65, 0, 'pb_skin_info', { skin_list: [] });
           return codec.pack('pb_skin_block', { skin_list: skin.skin_list ?? [] });
         }
         case 13: {
-          const info = haveInfo(db, model.state.roleId, model.role);
+          const info = haveInfo(db, targetModel.state.roleId, targetModel.role);
           return codec.pack('pb_role_figure_block', {
             stable_title_info: info.stable_title_info,
             limit_title_list: info.limit_title_list
@@ -980,27 +991,43 @@ export function createRoleService(options) {
         }
         case 16: {
           const lineupType = Number((block.line_up ?? [])[0] ?? 1);
-          return codec.pack('pb_attr_lineup_all_info', buildLineupAttrInfo({ model, lineupType, heroTables, attributeTables, codec }));
+          return codec.pack('pb_attr_lineup_all_info', buildLineupAttrInfo({ model: targetModel, lineupType, heroTables, attributeTables, codec }));
+        }
+        case 20: {
+          let rank = 0;
+          try {
+            const row = db.prepare('SELECT rank FROM swap_arena_state WHERE role_id=?').get(targetModel.state.roleId);
+            rank = Number(row?.rank ?? 0);
+          } catch {}
+          return codec.pack('pb_swap_arena_role_brief', { rank });
         }
         case 21:
-          return moduleBytes(model, 10, 3) ?? codec.pack('pb_hero_all_handbook_record', { records: [], own_rev: Buffer.alloc(0) });
+          return moduleBytes(targetModel, 10, 3) ?? codec.pack('pb_hero_all_handbook_record', { records: [], own_rev: Buffer.alloc(0) });
         case 22:
-          return moduleBytes(model, 10, 4) ?? codec.pack('pb_role_hero_favour', {});
+          return moduleBytes(targetModel, 10, 4) ?? codec.pack('pb_role_hero_favour', {});
         default:
           return null;
       }
     }
 
     if (block.pb_struct_type === 'binary') {
-      return moduleBytes(model, 35, null);
+      return moduleBytes(targetModel, 35, null);
     }
     let value = null;
     if (Number(blockId) === 5) {
-      const mission = decodeModule(model, 8, 0, 'pb_mission', {});
+      const mission = decodeModule(targetModel, 8, 0, 'pb_mission', {});
       value = Number(mission.mission_id ?? 0);
     }
+    if (Number(blockId) === 6) {
+      let layer = 0;
+      try {
+        const row = db.prepare('SELECT max_layer FROM peak_tower_state WHERE role_id=?').get(targetModel.state.roleId);
+        layer = Number(row?.max_layer ?? 0);
+      } catch {}
+      value = Math.max(0, layer);
+    }
     if (Number(blockId) === 24) {
-      const fashion = decodeModule(model, 110, null, 'pb_fashion_data', { cur_id: 0, info_list: [] });
+      const fashion = decodeModule(targetModel, 110, null, 'pb_fashion_data', { cur_id: 0, info_list: [] });
       value = Number(fashion.cur_id ?? 0);
     }
     if (!Number.isSafeInteger(value) || value < 0) return null;
@@ -1014,13 +1041,28 @@ export function createRoleService(options) {
     const model = store.read();
     const db = store.inspect(value => value);
     const localRoleId = String(model.state.roleId);
+    const targetCache = new Map([[localRoleId, model]]);
+    const resolveTargetModel = id => {
+      if (targetCache.has(id)) return targetCache.get(id);
+      const numericId = Number(id);
+      let loaded = null;
+      if (Number.isSafeInteger(numericId) && numericId > 0) {
+        try {
+          const exists = db.prepare('SELECT 1 FROM roles WHERE role_id=?').get(numericId);
+          if (exists) loaded = store.read(numericId);
+        } catch {}
+      }
+      targetCache.set(id, loaded);
+      return loaded;
+    };
     const itemList = [];
     for (const item of items.slice(0, 64)) {
       const id = String(item?.id ?? '0');
+      const targetModel = resolveTargetModel(id);
       const requested = [...new Set((item?.block_id_list ?? []).map(Number).filter(value => Number.isSafeInteger(value)))];
       const blockList = [];
       for (const blockId of requested) {
-        const bytes = await playerDataBlock(model, db, typeId, id, blockId);
+        const bytes = await playerDataBlock(targetModel, db, typeId, blockId);
         if (bytes !== null) blockList.push({ block_id: blockId, block_bin: Buffer.from(bytes) });
       }
       itemList.push({ id, block_list: blockList });

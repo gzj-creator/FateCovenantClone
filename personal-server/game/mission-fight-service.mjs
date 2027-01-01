@@ -955,11 +955,11 @@ function combinedChanges(...groups) {
 
 export const MISSION_FIGHT_COMMAND_TYPES = Object.freeze([201, 202, 203, 204, 207, 213, 503, 506]);
 
-export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, peakTowerBattle = null, pitLordBattle = null, soulTrialBattle = null, dreamTrialBattle = null, worldBossBattle = null, swapArenaBattle = null, onSettlementCommitted = null, combatSnapshot }) {
+export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, peakTowerBattle = null, pitLordBattle = null, soulTrialBattle = null, dreamTrialBattle = null, worldBossBattle = null, swapArenaBattle = null, fameHallBattle = null, onSettlementCommitted = null, combatSnapshot }) {
   const log = event => { try { logger(event); } catch {} };
   let pending = null, lastReport = null, lastSettlement = null, fightIds = 0;
   const subBattles = [
-    swapArenaBattle, dreamTrialBattle, soulTrialBattle,
+    fameHallBattle, swapArenaBattle, dreamTrialBattle, soulTrialBattle,
     pitLordBattle, peakTowerBattle, worldBossBattle, eliteBattle
   ].filter(Boolean);
   function clearSubBattles(except = null) {
@@ -1192,13 +1192,16 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     // stream the scene stalls on a nil FightStepScheduler, so refuse until report playback exists.
     if (!playbackEnabled) throw new GameError(5, 'Mission fight playback is not implemented yet');
     const combat = combatSnapshot?.();
+    if (fameHallBattle && fameHallBattle.matches(request)) {
+      clearSubBattles(fameHallBattle);
+      const fh = fameHallBattle.start(request, combat);
+      pending = null;
+      lastSettlement = null;
+      lastReport = fh.report ?? null;
+      return { value: fh.value, data: fh.data };
+    }
     if (swapArenaBattle && swapArenaBattle.matches(request)) {
-      if (dreamTrialBattle) dreamTrialBattle.exit();
-      if (soulTrialBattle) soulTrialBattle.exit();
-      if (pitLordBattle) pitLordBattle.exit();
-      if (peakTowerBattle) peakTowerBattle.exit();
-      if (worldBossBattle) worldBossBattle.exit();
-      if (eliteBattle) eliteBattle.exit();
+      clearSubBattles(swapArenaBattle);
       const sa = swapArenaBattle.start(request, combat);
       pending = null;
       lastSettlement = null;
@@ -1468,6 +1471,14 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       try { requestedFightType = Number(codec.unpack('pb_fight_settlement_request', bytes)?.fight_type ?? 0); } catch {}
     }
     if (requestedFightType !== REPORT_TYPE_CLIENT || !pending) {
+      if (fameHallBattle && fameHallBattle.hasPending()) return fameHallBattle.settlement(bytes);
+    }
+    if (fameHallBattle && !pending && !swapArenaBattle?.hasPending?.() && !worldBossBattle?.hasPending?.() && !dreamTrialBattle?.hasPending?.() && !soulTrialBattle?.hasPending?.() && !pitLordBattle?.hasPending?.() && !peakTowerBattle?.hasPending?.() && !eliteBattle?.hasPending?.() && bytes?.length) {
+      if (requestedFightType === 92 && fameHallBattle.hasLastSettlement()) {
+        return fameHallBattle.settlement(bytes);
+      }
+    }
+    if (requestedFightType !== REPORT_TYPE_CLIENT || !pending) {
       if (swapArenaBattle && swapArenaBattle.hasPending()) return swapArenaBattle.settlement(bytes);
     }
     if (swapArenaBattle && !pending && !worldBossBattle?.hasPending?.() && !dreamTrialBattle?.hasPending?.() && !soulTrialBattle?.hasPending?.() && !pitLordBattle?.hasPending?.() && !peakTowerBattle?.hasPending?.() && !eliteBattle?.hasPending?.() && bytes?.length) {
@@ -1566,13 +1577,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     let request;
     try { request = codec.unpack('pb_fight_exit', bytes); } catch {}
     const isForce = Boolean(request?.is_force);
-    if (swapArenaBattle) swapArenaBattle.exit();
-    if (dreamTrialBattle) dreamTrialBattle.exit();
-    if (soulTrialBattle) soulTrialBattle.exit();
-    if (pitLordBattle) pitLordBattle.exit();
-    if (peakTowerBattle) peakTowerBattle.exit();
-    if (worldBossBattle) worldBossBattle.exit();
-    if (eliteBattle) eliteBattle.exit();
+    clearSubBattles();
     // OnLeave sends a forced exit even when Fight.exit disables the exit
     // button. Acknowledge the scene cleanup and preserve that fight for 207.
     if (isForce && request.fight_type === REPORT_TYPE_CLIENT && pending?.canExit === false && !pending.committed) {

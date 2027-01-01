@@ -207,6 +207,7 @@ import { readTopArenaTables } from '../config/top-arena-tables.mjs';
 import { createGeneralDungeonService } from './general-dungeon-service.mjs';
 import { readGeneralDungeonTables } from '../config/general-dungeon-tables.mjs';
 import { createFameHallService } from './fame-hall-service.mjs';
+import { createFameHallBattle } from './fame-hall-battle.mjs';
 import { createWorldBossService, WORLD_BOSS_FEATURE_ID } from './world-boss-service.mjs';
 import { createPitLordService, PIT_LORD_MODULE_ID } from './pit-lord-service.mjs';
 import { createRedCliffService } from './red-cliff-service.mjs';
@@ -2178,6 +2179,7 @@ export function createLocalGame({
       dreamTrialBattle: createDreamTrialBattle({ store, codec, rankService: ranks, gameTables: tables, logger: log, now: clock }),
       worldBossBattle: createWorldBossBattle({ store, codec, worldBoss, rankService: ranks, logger: log, now: clock }),
       swapArenaBattle: createSwapArenaBattle({ store, codec, swapArena, ranks, logger: log, now: clock }),
+      fameHallBattle: createFameHallBattle({ store, codec, fameHall, logger: log, now: clock }),
       // BATTLE-REPORT: every committed journey win becomes the pass record that
       // ReportCmd 211 lists. pass_tid is the FightTable row the battle reported
       // (pb_fight_report.tid) and id is the cleared mission id.
