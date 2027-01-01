@@ -433,3 +433,48 @@ test('the configured activity window gates every command', t => {
   const data = codec.pack('pb_diamond_bank_act_base_req', { act_id: String(ACT_ID), value: ['101'] });
   assert.throws(() => service.execute(TASK_TYPE, data), error => error.code === 309);
 });
+
+test('daily task re-claim on a new day replaces prior get_time instead of appending duplicate tid entries', t => {
+  let clockSec = DAY_ONE;
+  const harness = setup(t);
+  const service = createDiamondBankActService({
+    store: harness.store,
+    codec,
+    tables,
+    diamondBankTables: bankTables,
+    calendar: { serverOpenedAt: SERVER_OPENED_AT, mode: 'all-open' },
+    now: () => clockSec * 1000,
+    logger: () => {}
+  });
+  seedDiamonds(harness.store);
+  open(service);
+  setStatistic(harness.store, 29, '1', 60);
+
+  // Day 1 claim of daily task 101
+  const day1Rsp = claimTasks(service, [101]);
+  assert.equal(day1Rsp.value.role_data.task_get.filter(entry => Number(entry.tid) === 101).length, 1);
+  assert.equal(Number(day1Rsp.value.role_data.task_get.find(entry => Number(entry.tid) === 101).get_time), DAY_ONE);
+
+  // Day 2 re-claim of daily task 101 must replace old get_time with Day 2 timestamp (no duplicate tid)
+  clockSec = DAY_ONE + 86400;
+  const day2Rsp = claimTasks(service, [101]);
+  const entries = day2Rsp.value.role_data.task_get.filter(entry => Number(entry.tid) === 101);
+  assert.equal(entries.length, 1, 'task_get must keep exactly one entry per tid');
+  assert.equal(Number(entries[0].get_time), clockSec, 'task_get must carry the latest get_time');
+
+  // Legacy duplicate task_get_json rows in SQLite are also deduplicated on read/sync
+  harness.store.inspect(db => {
+    db.prepare('UPDATE diamond_bank_role_state SET task_get_json=? WHERE act_id=?').run(
+      JSON.stringify([
+        { tid: 101, get_time: DAY_ONE - 86400 },
+        { tid: 101, get_time: DAY_ONE },
+        { tid: 101, get_time: clockSec }
+      ]),
+      ACT_ID
+    );
+  });
+  const dupRsp = claimTasks(service, [101]);
+  const deduped = dupRsp.value.role_data.task_get.filter(entry => Number(entry.tid) === 101);
+  assert.equal(deduped.length, 1);
+  assert.equal(Number(deduped[0].get_time), clockSec);
+});

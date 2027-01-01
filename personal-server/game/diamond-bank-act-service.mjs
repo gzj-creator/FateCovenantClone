@@ -76,10 +76,17 @@ function parseClaims(text) {
   try {
     const value = JSON.parse(text ?? '[]');
     if (!Array.isArray(value)) return [];
-    return value
-      .map(entry => ({ tid: toInteger(entry?.tid), get_time: toInteger(entry?.get_time) }))
-      .filter(entry => Number.isSafeInteger(entry.tid) && entry.tid > 0
-        && Number.isSafeInteger(entry.get_time) && entry.get_time > 0);
+    const latestByTid = new Map();
+    for (const entry of value) {
+      const tid = toInteger(entry?.tid);
+      const getTime = toInteger(entry?.get_time);
+      if (!Number.isSafeInteger(tid) || tid <= 0 || !Number.isSafeInteger(getTime) || getTime <= 0) continue;
+      const prev = latestByTid.get(tid);
+      if (!prev || getTime > prev.get_time) {
+        latestByTid.set(tid, { tid, get_time: getTime });
+      }
+    }
+    return [...latestByTid.values()].sort((left, right) => left.get_time - right.get_time || left.tid - right.tid);
   } catch {
     return [];
   }
@@ -566,13 +573,14 @@ export function createDiamondBankActService({
         tid: entry.tid,
         ...partitionGrantableResources(entry.award, tables)
       }));
-      const res = grantResources(model, partitioned.flatMap(entry => entry.grantable), tables);
+      const res = grantResources(model, partitioned.flatMap(entry => entry.grantable), tables, { codec });
       const createdAt = new Date(at * 1000).toISOString();
       const insertPending = db.prepare(
         'INSERT INTO pending_rewards(role_id,source_key,item_tid,quantity,res_type,reason,status,created_at) VALUES (?,?,?,?,?,?,\'pending\',?)'
       );
+      const claimsByTid = new Map(claims.map(entry => [Number(entry.tid), entry]));
       for (const entry of partitioned) {
-        claims.push({ tid: entry.tid, get_time: at });
+        claimsByTid.set(Number(entry.tid), { tid: entry.tid, get_time: at });
         const sourceKey = [SOURCE_PREFIX.slice(0, -1), actId, 'task', entry.tid, at].join(':');
         for (const reward of entry.pending) {
           insertPending.run(
@@ -581,7 +589,9 @@ export function createDiamondBankActService({
           );
         }
       }
-      state.task_get_json = JSON.stringify(claims.sort((left, right) => left.get_time - right.get_time || left.tid - right.tid));
+      state.task_get_json = JSON.stringify(
+        [...claimsByTid.values()].sort((left, right) => left.get_time - right.get_time || left.tid - right.tid)
+      );
       saveRoleState(db, state);
       refreshStoredLogin(model, db, act, roleId);
       log({
