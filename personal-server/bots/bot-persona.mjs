@@ -148,11 +148,53 @@ export function heroScore(hero, heroTable, genre = null) {
   return score;
 }
 
+function heroFrontlinePriority(hero, heroTable) {
+  const cfg = heroTable?.get?.(Number(hero?.tid));
+  if (!cfg) return 2;
+  // profession: 1=defender/tank, 2=warrior/frontline, 3=assassin/dps, 4=support/mage
+  // hero_position: 1=front, 2=mid/back
+  const pos = Number(cfg.hero_position ?? 0);
+  const prof = Number(cfg.profession ?? 0);
+  if (pos === 1 || prof === 1) return 0;
+  if (prof === 2) return 1;
+  return 2;
+}
+
 export function buildActiveLineup(snapshot, heroTable, genre = null) {
-  const rankedHeroes = [...(snapshot?.heroes ?? [])]
+  const topSix = [...(snapshot?.heroes ?? [])]
     .filter(h => h?.uid && !isRetiredHero(h.tid))
     .sort((a, b) => heroScore(b, heroTable, genre) - heroScore(a, heroTable, genre))
     .slice(0, 6);
+  // Arrange front-row tanks/warriors in loc 1..3 and back-row DPS/supports in loc 4..6.
+  const rankedHeroes = [...topSix].sort((a, b) => {
+    const posDiff = heroFrontlinePriority(a, heroTable) - heroFrontlinePriority(b, heroTable);
+    if (posDiff !== 0) return posDiff;
+    return heroScore(b, heroTable, genre) - heroScore(a, heroTable, genre);
+  });
+  const activeLoc = rankedHeroes.map((h, idx) => ({
+    hero_id: String(h.uid),
+    loc: idx + 1
+  }));
+  return { rankedHeroes, activeLoc };
+}
+
+// Build best 6-hero lineup restricted to a single camp (1..4) for Camp Tower (936xx).
+export function buildCampLineup(snapshot, heroTable, campId) {
+  const camp = Number(campId);
+  const eligible = [...(snapshot?.heroes ?? [])]
+    .filter(h => {
+      if (!h?.uid || isRetiredHero(h.tid)) return false;
+      const cfg = heroTable?.get?.(Number(h.tid));
+      const hCamp = Number(cfg?.camp ?? 0);
+      return hCamp === camp || hCamp === 9;
+    })
+    .sort((a, b) => heroScore(b, heroTable, null) - heroScore(a, heroTable, null))
+    .slice(0, 6);
+  const rankedHeroes = [...eligible].sort((a, b) => {
+    const posDiff = heroFrontlinePriority(a, heroTable) - heroFrontlinePriority(b, heroTable);
+    if (posDiff !== 0) return posDiff;
+    return heroScore(b, heroTable, null) - heroScore(a, heroTable, null);
+  });
   const activeLoc = rankedHeroes.map((h, idx) => ({
     hero_id: String(h.uid),
     loc: idx + 1

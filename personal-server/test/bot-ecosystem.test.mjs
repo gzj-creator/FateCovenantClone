@@ -17,7 +17,7 @@ import {
 } from '../bots/bot-config.mjs';
 import { selectCandidateProducts, heroScore, findNeededBreakthroughSweep } from '../bots/bot-brain.mjs';
 import { evaluateBotGates, BOT_FUN_OPEN } from '../bots/bot-gates.mjs';
-import { resolveBotPersona, selectWishlistHeroes } from '../bots/bot-persona.mjs';
+import { resolveBotPersona, selectWishlistHeroes, buildActiveLineup, buildCampLineup } from '../bots/bot-persona.mjs';
 import { createBotOperations, createBotStore } from '../bots/bot-store.mjs';
 import { createBotClient } from '../bots/bot-client.mjs';
 import { createBotRunner } from '../bots/bot-runner.mjs';
@@ -468,4 +468,41 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
   // 8. Verify 91802 one-way WorldBoss leave no longer triggers Gateway response timeout.
   const timedOutBots = botOps.store.listBots().filter(b => String(b.last_error ?? '').includes('Gateway response timeout'));
   assert.equal(timedOutBots.length, 0, 'bots must not time out awaiting one-way 91802 leaveMap');
+
+  // 9. Verify Phase 4 Smart Bot v2: dailyLedger, structured coverage metrics, full socialHints, and camp/positioning lineup helpers.
+  const activeBots = botOps.store.listBots().filter(b => b.status === 'active');
+  assert.ok(activeBots.length >= 1, 'at least one bot should be active');
+  const whaleAfter = activeBots.find(b => b.bot_id === whale.bot_id) ?? activeBots[0];
+  assert.ok(whaleAfter.stats?.dailyLedger && Array.isArray(whaleAfter.stats.dailyLedger.done), 'Phase 4 bot must persist dailyLedger in stats');
+  assert.ok(whaleAfter.stats?.coverage && Array.isArray(whaleAfter.stats.coverage.rewards), 'Phase 4 bot must record structured coverage metrics');
+  assert.ok(whaleAfter.stats.coverage.rewards.length >= 2, 'Phase 4 bot must claim multiple reward families');
+  assert.ok(whaleAfter.stats.coverage.develop.length >= 1, 'Phase 4 bot must record development coverage');
+  assert.ok(Number(whaleAfter.stats.rpcCount ?? 0) > 0, 'Phase 4 bot must track session rpcCount');
+
+  const fullHints = botOps.socialHints(whaleAfter.role_id);
+  assert.ok(Array.isArray(fullHints.activeActivities), 'socialHints must expose activeActivities array');
+  assert.ok(Object.keys(fullHints.resources ?? {}).length >= 3, 'socialHints must expose full non-zero resources');
+
+  // Camp lineup & frontline positioning verification.
+  const fakeHeroes = [
+    { uid: 'u1', tid: 1001, star: 3, lv: 20 },
+    { uid: 'u2', tid: 1002, star: 3, lv: 20 },
+    { uid: 'u3', tid: 2001, star: 3, lv: 20 }
+  ];
+  const fakeTable = new Map([
+    [1001, { tid: 1001, quality: 50, camp: 1, profession: 3, hero_position: 2 }],
+    [1002, { tid: 1002, quality: 50, camp: 1, profession: 1, hero_position: 1 }],
+    [2001, { tid: 2001, quality: 50, camp: 2, profession: 1, hero_position: 1 }]
+  ]);
+  const { rankedHeroes } = buildActiveLineup({ heroes: fakeHeroes }, fakeTable);
+  assert.equal(rankedHeroes[0].tid, 1002, 'frontline tank/defender must be placed ahead of backline DPS');
+  const camp1 = buildCampLineup({ heroes: fakeHeroes }, fakeTable, 1);
+  assert.equal(camp1.rankedHeroes.length, 2, 'buildCampLineup must filter to requested camp');
+  assert.equal(camp1.rankedHeroes[0].tid, 1002, 'camp lineup must keep frontline priority');
+
+  // FameHall strict FunOpen 1218 gate (Lv.32 + Day 2).
+  const g32d1 = evaluateBotGates({ openFeatures: new Set(), level: 32, missionId: 70210, sectionOrderIndex: new Map([[70210, 50]]), serverDay: 1 });
+  assert.equal(g32d1.fameHall, false, 'FameHall must remain locked on Day 1 without FunOpen 1218');
+  const g32d2 = evaluateBotGates({ openFeatures: new Set(), level: 32, missionId: 70210, sectionOrderIndex: new Map([[70210, 50]]), serverDay: 2 });
+  assert.equal(g32d2.fameHall, true, 'FameHall unlocks at Lv.32 + Day 2');
 });

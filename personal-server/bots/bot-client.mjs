@@ -44,9 +44,16 @@ export function createBotClient({
   let socket = null;
   let seqCounter = 0;
   let connected = false;
+  let roleIdRef = 0;
   const queue = [];
   const waiters = [];
   const pushes = [];
+  const stats = {
+    rpcCount: 0,
+    okCount: 0,
+    errCount: 0,
+    errorsByCmd: Object.create(null)
+  };
 
   async function adminFetch(pathname, body = null) {
     if (!adminUrl || !adminToken) throw new Error('Admin URL and token are required');
@@ -175,19 +182,29 @@ export function createBotClient({
       }
     }
     const parsed = parseLoginSnapshot(modules, codec);
+    roleIdRef = parsed.roleId || roleIdRef;
     return { auth, modules, snapshot: parsed };
   }
 
   async function rpc(type, data = Buffer.alloc(0)) {
+    const cmdType = Number(type);
     const seq = ++seqCounter;
-    sendRaw(codec.pack('pb_c2s', { type: Number(type), seq, data }));
+    stats.rpcCount += 1;
+    sendRaw(codec.pack('pb_c2s', { type: cmdType, seq, data }));
     for (;;) {
       const response = codec.unpack('pb_s2c', await nextFrame());
       if (Number(response.seq ?? 0) === seq) {
         const bytes = Buffer.from(response.data ?? '', 'base64');
+        const err = response.err ? (Number(response.err?.err ?? response.err?.code ?? response.err) || 1) : 0;
+        if (err) {
+          stats.errCount += 1;
+          stats.errorsByCmd[cmdType] = (stats.errorsByCmd[cmdType] ?? 0) + 1;
+        } else {
+          stats.okCount += 1;
+        }
         return {
           seq,
-          err: response.err ? (Number(response.err?.err ?? response.err?.code ?? response.err) || 1) : 0,
+          err,
           bytes,
           raw: response
         };
@@ -225,6 +242,8 @@ export function createBotClient({
 
   return {
     codec,
+    stats,
+    get roleId() { return roleIdRef; },
     get connected() { return connected; },
     sdkPhoneLogin,
     connectAndLogin,
@@ -298,10 +317,30 @@ export function parseLoginSnapshot(modules, codec) {
   const guild = safeUnpack('pb_res_guild_login', moduleBuffer(modules.get(24), 0)) ?? {};
   const guildId = String(guild.guildId ?? guild.guild?.id ?? '') || null;
 
+  // Module 38: active standard permits (pb_permit_login / pb_permit_data)
+  const permitLogin = safeUnpack('pb_permit_login', moduleBuffer(modules.get(38), 0))
+    ?? safeUnpack('pb_role_permit_info', moduleBuffer(modules.get(38), 0));
+  const activePermitIds = [];
+  const rawPermits = permitLogin?.permits ?? permitLogin?.permit_list ?? permitLogin?.list ?? [];
+  if (Array.isArray(rawPermits)) {
+    for (const entry of rawPermits) {
+      const pid = Number(entry?.tid ?? entry?.permit_tid ?? entry?.id ?? 0);
+      if (Number.isSafeInteger(pid) && pid > 0) activePermitIds.push(pid);
+    }
+  }
+
   // Module 50: artifacts
   const artifactInfo = safeUnpack('pb_artifact_info', moduleBuffer(modules.get(50), 0)) ?? {};
   const artifacts = Array.isArray(artifactInfo.artifact_list) ? artifactInfo.artifact_list : [];
   const artifactFetters = Array.isArray(artifactInfo.fetter_list) ? artifactInfo.fetter_list : [];
+
+  // Module 51: first recharge
+  const firstRecharge = safeUnpack('pb_first_recharge_login', moduleBuffer(modules.get(51), 0))
+    ?? safeUnpack('pb_first_recharge', moduleBuffer(modules.get(51), 0))
+    ?? null;
+
+  // Module 62: permanent card
+  const permanentCard = safeUnpack('pb_permanent_card', moduleBuffer(modules.get(62), 0)) ?? null;
 
   // Module 162: mystery shop
   const mysteryShop = safeUnpack('pb_mystery_shop_login', moduleBuffer(modules.get(162), 0)) ?? null;
@@ -309,14 +348,30 @@ export function parseLoginSnapshot(modules, codec) {
   // Module 164: world boss (slot 0 is pb_world_boss_server)
   const worldBoss = safeUnpack('pb_world_boss_server', moduleBuffer(modules.get(164), 0)) ?? null;
 
-  // Module 183: ActFrame active activity IDs (pb_act_role_login)
+  // Module 183: ActFrame active activity entries (pb_act_role_login)
   const actFrameLogin = safeUnpack('pb_act_role_login', moduleBuffer(modules.get(183), 0));
-  const actFrameIds = (actFrameLogin?.data_list ?? [])
-    .map(entry => Number(entry?.act_stage?.act_id ?? entry?.act_stage?.tid ?? 0))
-    .filter(id => Number.isSafeInteger(id) && id > 0);
+  const actFrameEntries = [];
+  const actFrameIds = [];
+  for (const entry of actFrameLogin?.data_list ?? []) {
+    const stageObj = entry?.act_stage ?? {};
+    const actId = Number(stageObj.act_id ?? stageObj.tid ?? 0);
+    if (!Number.isSafeInteger(actId) || actId <= 0) continue;
+    actFrameIds.push(actId);
+    actFrameEntries.push({
+      actId,
+      stage: Number(stageObj.stage ?? 0),
+      endTime: Number(stageObj.end_time ?? stageObj.stage_end_time ?? 0)
+    });
+  }
 
   // Module 530: pit lord (pb_pit_lord_sys)
   const pitLord = safeUnpack('pb_pit_lord_sys', moduleBuffer(modules.get(530), 0)) ?? null;
+
+  // Module 532: diamond fund (pb_diamond_fund_data)
+  const diamondFund = safeUnpack('pb_diamond_fund_data', moduleBuffer(modules.get(532), 0)) ?? null;
+
+  // Module 547: linear first recharge (pb_line_first_recharge)
+  const lineFirstRecharge = safeUnpack('pb_line_first_recharge', moduleBuffer(modules.get(547), 0)) ?? null;
 
   return {
     roleId,
@@ -334,11 +389,17 @@ export function parseLoginSnapshot(modules, codec) {
     peakTowerLayer: Number(peakTower.layer ?? 0),
     guild,
     guildId: guildId && guildId !== '0' ? guildId : null,
+    activePermitIds,
     artifacts,
     artifactFetters,
+    firstRecharge,
+    permanentCard,
     mysteryShop,
     worldBoss,
     actFrameIds,
-    pitLord
+    actFrameEntries,
+    pitLord,
+    diamondFund,
+    lineFirstRecharge
   };
 }

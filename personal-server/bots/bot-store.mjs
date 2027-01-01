@@ -406,16 +406,38 @@ export function createBotOperations({ databasePath, serverOpenedAt, gameStore = 
         : null;
       const normalDrawCount = Math.max(0, Number(drawRankRow?.value ?? 0) || 0);
       const resourceRows = hasTable('resources')
-        ? db.prepare("SELECT tid, amount FROM resources WHERE role_id=? AND tid IN ('101500','2002','3002','100012900','122702','201500','101800')").all(roleId)
+        ? db.prepare("SELECT tid, amount FROM resources WHERE role_id=? AND CAST(amount AS INTEGER) > 0").all(roleId)
         : [];
       const resources = {};
       for (const row of resourceRows) resources[String(row.tid)] = String(row.amount ?? '0');
+
+      const activeActivities = [];
+      if (hasTable('activity_instances')) {
+        try {
+          const rows = db.prepare(
+            "SELECT activity_id, family, start_time, end_time FROM activity_instances WHERE status = 'open' OR status = 'active' ORDER BY activity_id ASC"
+          ).all();
+          for (const row of rows) {
+            const actId = Number(row.activity_id ?? 0);
+            if (actId > 0) {
+              activeActivities.push({
+                actId,
+                family: String(row.family ?? ''),
+                startTime: Number(row.start_time ?? 0),
+                endTime: Number(row.end_time ?? 0)
+              });
+            }
+          }
+        } catch {}
+      }
+
       return {
         roleId,
         roleLevel,
         rolePower,
         normalDrawCount,
         resources,
+        activeActivities,
         pendingFriendApplies,
         friendIds,
         pendingGuildApplies,

@@ -1,4 +1,6 @@
 import { encodeEtf } from './bot-client.mjs';
+import { swapArenaRobotDetailForRank } from '../config/arena-tables.mjs';
+import { buildCampLineup } from './bot-persona.mjs';
 
 function isBossClearedFromBin(bossBin, bossTid) {
   if (!bossBin || !bossTid) return false;
@@ -179,5 +181,131 @@ export async function runArenaContest({ client }) {
     const r = await client.etfRpc(cmd, []);
     if (!r.err) didWork = true;
   }
+  return didWork;
+}
+
+// Swap Arena (抢占天梯: 4031 match -> 201 fight easiest climbable opponent -> 4038 first-rank award)
+// Peaks during 20:00-21:55 UTC+8 right before the 22:00 daily settlement window.
+export async function runSwapArenaSmart({ client, tables, activeLoc, nowSec = Math.floor(Date.now() / 1000), rand = Math.random, ctx = null }) {
+  if (!activeLoc.length) return false;
+  const utc8Hour = Math.floor(((nowSec + 8 * 3600) % 86400) / 3600);
+  const isPreSettleRush = utc8Hour >= 20 && utc8Hour < 22;
+  const maxAttempts = isPreSettleRush ? 7 : 5;
+  let fought = 0;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const matchRes = await client.etfRpc(4031, []);
+    if (matchRes.err || !matchRes.bytes.length) break;
+    let matchData;
+    try { matchData = client.codec.unpack('pb_swap_arena_match_toc', matchRes.bytes); } catch { break; }
+    const allEntries = (matchData?.match_list ?? []).filter(m => Number(m?.rank ?? 0) > 0);
+    const selfEntry = allEntries.find(m => Number(m?.role_id ?? 0) === Number(client.roleId));
+    const selfRank = Number(selfEntry?.rank ?? 5000);
+    const list = allEntries.filter(m => {
+      const r = Number(m.rank);
+      if (r === selfRank) return false;
+      if (selfRank > 20 && r <= 10) return false;
+      return r < selfRank;
+    });
+    if (!list.length) break;
+    const sorted = [...list].sort((a, b) => Number(b.rank ?? 0) - Number(a.rank ?? 0));
+    const target = sorted[Math.min(sorted.length - 1, Math.floor(rand() * Math.min(2, sorted.length)))];
+    const robotDetail = swapArenaRobotDetailForRank(tables.swapArena, Number(target.rank));
+    const fightTid = Number(robotDetail?.fight_id ?? 5400046);
+    const fightRes = await client.pbRpc(201, 'pb_fight_request', {
+      fight_tid: fightTid,
+      stm_type: 1,
+      req: client.codec.pack('pb_swap_arena_fight_req', {
+        rank: Number(target.rank),
+        role_id: String(Number(target.role_id ?? 0))
+      }),
+      loc: [{ team_id: 1, loc: activeLoc }]
+    });
+    if (fightRes.err) break;
+    fought++;
+  }
+
+  // Claim first-rank milestone awards (4038) after climbing.
+  if (fought > 0) {
+    ctx?.recordCoverage?.('pve', 'swap_arena');
+    for (let awardId = 1; awardId <= 12; awardId++) {
+      const r = await client.etfRpc(4038, awardId);
+      if (!r.err) ctx?.recordCoverage?.('rewards', 'swap_arena_4038');
+    }
+  }
+  return fought > 0;
+}
+
+// Phase 4D: Mid/late-game PVE/PVP sweepers (Elite Mission, Camp Tower, Trials, Hunter/Top/Overall PVP, Martial Club, Tower Defense).
+export async function runExpandedPveAndPvp({ client, snapshot, tables, gates, ctx = null }) {
+  let didWork = false;
+  const g = gates ?? {};
+  const mark = (cat, tag) => { didWork = true; ctx?.recordCoverage?.(cat, tag); };
+
+  // 1. Elite Mission box & chapter pass awards (87002 / 87003)
+  if (g.eliteMission) {
+    const boxRes = await client.pbRpc(87002, 'pb_elite_mission_box_award_req', {
+      box_id_list: [1, 2, 3, 4, 5, 6],
+      common_task_id_list: []
+    });
+    if (!boxRes.err) mark('pve', 'elite_mission_87002');
+    const chRes = await client.etfRpc(87003, 1);
+    if (!chRes.err) mark('pve', 'elite_mission_87003');
+  }
+
+  // 2. Camp Tower (93601 cross award / 93602 first award) — verifies camp lineup availability first
+  if (g.campTower) {
+    for (let camp = 1; camp <= 4; camp++) {
+      const { activeLoc: campLoc } = buildCampLineup(snapshot, tables.hero?.Hero, camp);
+      if (!campLoc.length) continue;
+      const firstRes = await client.pbRpc(93602, 'pb_camp_tower_first_award_req', { first_tid: String(camp * 1000 + 1) });
+      if (!firstRes.err) mark('pve', 'camp_tower_93602');
+      const crossRes = await client.pbRpc(93601, 'pb_camp_tower_cross_award_req', { first_tid: String(camp * 1000 + 1) });
+      if (!crossRes.err) mark('pve', 'camp_tower_93601');
+    }
+  }
+
+  // 3. Soul Trial (87104/87105) & Scarlet Trial (89101)
+  if (g.soulTrial) {
+    for (const cmd of [87104, 87105]) {
+      const r = await client.etfRpc(cmd, []);
+      if (!r.err) mark('pve', `soul_trial_${cmd}`);
+    }
+  }
+  if (g.scarletTrial) {
+    const r = await client.etfRpc(89101, []);
+    if (!r.err) mark('pve', 'scarlet_trial_89101');
+  }
+
+  // 4. Fame Hall stage awards (91103) — strictly gated by FunOpen 1218 (Lv.32 + Day 2)
+  if (g.fameHall) {
+    const r = await client.etfRpc(91103, []);
+    if (!r.err) mark('pve', 'fame_hall_91103');
+  }
+
+  // 5. Hunter Arena (84002/84003), Martial Club (84401/84431/84432), Top Arena (98505/98527), Overall PVP (101102/101103), Tower Defense (97603)
+  if (g.hunterArena) {
+    for (const cmd of [84002, 84003]) {
+      const r = await client.etfRpc(cmd, []);
+      if (!r.err) mark('pve', `hunter_arena_${cmd}`);
+    }
+  }
+  if (g.martialClub) {
+    for (const cmd of [84401, 84431, 84432]) {
+      const r = await client.etfRpc(cmd, []);
+      if (!r.err) mark('pve', `martial_club_${cmd}`);
+    }
+  }
+  if (g.towerDefense) {
+    const r = await client.etfRpc(97603, []);
+    if (!r.err) mark('pve', 'tower_defense_97603');
+  }
+  if (g.swapArena) {
+    for (const cmd of [98505, 98527, 101102, 101103]) {
+      const r = await client.etfRpc(cmd, []);
+      if (!r.err) mark('pve', `pvp_award_${cmd}`);
+    }
+  }
+
   return didWork;
 }

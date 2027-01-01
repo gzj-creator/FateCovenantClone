@@ -1,7 +1,8 @@
 // Full combat-power maximization helpers for bots:
 // Hero Handbook (655/645), Hero Bonds (654), Team Genre (91402), Skin Handbook (76008),
-// 5-Star Awakening (640), Equip Forge/LevelUp (1002/1001), Artifacts (37060/37070/37071/37069/37073),
-// and Elves (93701/93703).
+// 5-Star Awakening (640), Equip Forge/LevelUp/Refine/Inscription (1002/1001/1004/1005),
+// Artifacts (37060/37070/37071/37069/37073), Elves (93701/93703),
+// and Phase 4C endgame systems (803/103101/84501/82601/83201/701/702/85701/89801-89804/653).
 
 export async function developHeroHandbookAndBonds({ client, snapshot }) {
   let progressed = false;
@@ -101,6 +102,20 @@ export async function developEquipFull({ client, activeCount }) {
     }
     if (!roundHit) break;
   }
+
+  // 3. Equip Refine (1004) & Inscription (1005) across active slots.
+  for (let equipId = 1; equipId <= count * 4; equipId++) {
+    const ref = await client.pbRpc(1004, 'pb_equip_refine_one_key_req', {
+      equip_id: equipId,
+      target_level: 1
+    });
+    if (!ref.err) progressed = true;
+    const ins = await client.pbRpc(1005, 'pb_equip_inscription_req', {
+      equip_id: equipId,
+      target_level: 1
+    });
+    if (!ins.err) progressed = true;
+  }
   return progressed;
 }
 
@@ -164,5 +179,79 @@ export async function developElves({ client, tables, snapshot, fetchHints }) {
       await client.pbRpc(93703, 'pb_elves_up_book_req', { elves_tid: String(cfg.elfTid) });
     }
   }
+  return progressed;
+}
+
+// Phase 4C: Mid/late-game progression systems (Pre-Lineup Power sync 803, Camp Halo,
+// Tactics, Destiny, Cabin & Intelli, Museum, Hero Legend, and Hero Favor awards).
+export async function developEndgameSystems({ client, snapshot, gates, ctx = null }) {
+  let progressed = false;
+  const g = gates ?? {};
+  const mark = tag => { progressed = true; ctx?.recordCoverage?.('develop', tag); };
+
+  // 1. Sync pre-lineup combat power (803) so power milestones & rankings reflect latest strength.
+  const syncRes = await client.etfRpc(803, []);
+  if (!syncRes.err) mark('power_sync_803');
+
+  // 2. Camp Halo (103101): upgrade camps 1..4 when unlocked.
+  if (g.campHalo) {
+    for (let camp = 1; camp <= 4; camp++) {
+      const r = await client.etfRpc(103101, camp);
+      if (!r.err) mark('camp_halo_103101');
+    }
+  }
+
+  // 3. Tactics (84501): level up available tactic nodes.
+  if (g.tactics) {
+    for (let nodeId = 1; nodeId <= 6; nodeId++) {
+      const r = await client.etfRpc(84501, nodeId);
+      if (!r.err) mark('tactics_84501');
+    }
+  }
+
+  // 4. Destiny (82601)
+  if (g.destiny) {
+    const r = await client.etfRpc(82601, []);
+    if (!r.err) mark('destiny_82601');
+  }
+
+  // 5. Cabin (83201) + Intelli (701 unlock / 702 batch handle)
+  if (g.cabin) {
+    for (let cell = 1; cell <= 3; cell++) {
+      const u = await client.etfRpc(83201, cell);
+      if (!u.err) mark('cabin_unlock_83201');
+    }
+  }
+  if (g.intelli) {
+    const i1 = await client.etfRpc(701, []);
+    if (!i1.err) mark('intelli_701');
+    const i2 = await client.etfRpc(702, []);
+    if (!i2.err) mark('intelli_702');
+  }
+
+  // 6. Museum popularity awards (85701)
+  if (g.museum) {
+    const mRes = await client.etfRpc(85701, []);
+    if (!mRes.err) mark('museum_85701');
+  }
+
+  // 7. Hero Legend book awards (89801..89804)
+  if (g.heroLegend) {
+    for (const cmd of [89801, 89802, 89803, 89804]) {
+      const r = await client.etfRpc(cmd, []);
+      if (!r.err) mark(`hero_legend_${cmd}`);
+    }
+  }
+
+  // 8. Hero Favor level awards (653) for top owned heroes
+  const heroTids = [...new Set((snapshot?.heroes ?? []).map(h => Number(h.tid)).filter(id => id > 0))].slice(0, 6);
+  for (const tid of heroTids) {
+    const r = await client.pbRpc(653, 'pb_hero_favour_level_award_req', {
+      hero_tid: tid,
+      tid_list: [1, 2, 3, 4, 5]
+    });
+    if (!r.err) mark('hero_favor_653');
+  }
+
   return progressed;
 }
