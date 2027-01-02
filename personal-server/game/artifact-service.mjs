@@ -101,6 +101,11 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
     if (!row) fail(UNAVAILABLE, 'Artifact ' + tid + ' is not owned');
     const before = JSON.stringify(artifactResourceRow(row));
     const normalized = artifactResourceRow(row, config, tables.qualityOf(tid));
+    // Legacy chip activation granted stage 1 even without a Forge row.
+    // The client reads each unlocked stage before sending a breakthrough.
+    if (normalized.stage === 1 && (!tables.forge(tid, 1) || normalized.forge_list.every(count => count === 0))) {
+      normalized.stage = 0;
+    }
     if (!normalized.quality) fail(UNAVAILABLE, 'Artifact quality is not recovered for ' + tid);
     Object.assign(row, normalized);
     return { row, config, changed: before !== JSON.stringify(normalized) };
@@ -135,8 +140,7 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
           star_node: 0,
           level: 0,
           break_level: 0,
-          stage: 1,
-          forge_list: [0, 0, 0, 0]
+          stage: 0
         }, config, tables.qualityOf(tid));
         if (!row.quality) fail(UNAVAILABLE, 'Artifact quality is not recovered for ' + tid);
         info.artifact_list ??= [];

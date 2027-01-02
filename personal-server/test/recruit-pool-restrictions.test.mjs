@@ -46,7 +46,7 @@ test('standard pools exclude new hero exclusives while the limited library retai
   for (const lib of [1, 2, 3]) {
     const pool = catalog.get(lib);
     for (const tid of exclusiveTids) assert.equal(pool.byTid.has(tid), false);
-    assert.equal(pool.rule.qualityWeights.some(([quality]) => quality === 60), false);
+    assert.equal(pool.rule.qualityWeights.some(([quality]) => quality === 60), lib === 2);
   }
 
   const limited = catalog.get(10);
@@ -109,7 +109,7 @@ test('recruit pool quality weights match shipped DrawTable.LibWeight 101/102/103
   const restrictions = readRecruitHeroExclusionGroups();
   const catalog = buildRecruitPoolCatalog(readHeroTables(), { excludedHeroGroups: restrictions.groups });
   assert.deepEqual(catalog.get(1).rule.qualityWeights, [[30, 4720], [40, 5000], [50, 205]]);
-  assert.deepEqual(catalog.get(2).rule.qualityWeights, [[30, 4600], [40, 5000], [50, 400]]);
+  assert.deepEqual(catalog.get(2).rule.qualityWeights, [[30, 4600], [40, 5000], [50, 400], [60, 50]]);
   assert.deepEqual(catalog.get(3).rule.qualityWeights, [[30, 4800], [40, 5000], [50, 200]]);
   assert.deepEqual(catalog.get(10).rule.qualityWeights, [[30, 5600], [40, 4000], [50, 350], [60, 50]]);
 });

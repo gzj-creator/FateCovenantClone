@@ -343,5 +343,22 @@ test('37060 activates unowned SSR/UR artifacts from ItemTable.Chip need_num and 
   assert.equal(Number(urRes.artifact.tid), 400110);
   assert.equal(Number(urRes.artifact.quality), 60);
   assert.equal(Number(urRes.artifact.star), 5);
+  assert.equal(Number(urRes.artifact.stage ?? 0), 0);
   assert.equal(resourceNum(env.store, 7001002), 0);
+});
+
+test('module 50 repairs legacy chip activation before 37071 and preserves earned forge stages', t => {
+  const env = setup(t, { roleLevel: 52 });
+  owned(env.store, 400210, { stage: 1, level: 40 });
+  owned(env.store, 300610, { stage: 1, forge_list: [62, 12, 5] });
+  addResource(env.store, BREAK_ITEM, 23);
+  assert.equal(env.service.ensureLoginState().changed, true);
+  assert.equal(artifactRow(env.store, 400210).stage ?? 0, 0);
+  assert.equal(artifactRow(env.store, 300610).stage, 1);
+  assert.equal(env.service.ensureLoginState().changed, false);
+  const result = env.service.execute(ARTIFACT_COMMANDS.breakLevelUp, 400210);
+  const { artifact } = codec.unpack('pb_artifact_break_level_up_rsp', result.data);
+  assert.equal(artifact.level, 40);
+  assert.equal(artifact.break_level, 1);
+  assert.equal(resourceNum(env.store, BREAK_ITEM), 3);
 });

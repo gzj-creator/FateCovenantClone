@@ -282,19 +282,24 @@ export function createSocialCommunityService({
     return { data: Buffer.alloc(0), value: { mapId } };
   }
 
-  const PUSH_REALTIME_MAP_NODE_MOVE = 4103;
+  const PUSH_REALTIME_MAP_UPDATE_NODES = 4104;
+  const UPDATE_TYPE_MOVE = 2;
 
   function movePush(mapId, actor, locIndex, { directPosition = false, point = [] } = {}) {
+    // RTMapMgr.RevMoveMapNode (4103) throws. UpdateDecorations decodes MOVE from extra_data.
+    const movement = codec.pack('pb_realtime_map_node_move_back', {
+      map_id: String(mapId),
+      node_id: String(actor),
+      loc_index: Number(locIndex) || 0,
+      direct_position: directPosition,
+      point: point.map(String)
+    });
     return {
-      type: PUSH_REALTIME_MAP_NODE_MOVE,
-      data: codec.pack('pb_realtime_map_move_back_list', {
-        move_back_list: [{
+      type: PUSH_REALTIME_MAP_UPDATE_NODES,
+      data: codec.pack('pb_realtime_map_update_node_back_list', {
+        update_list: [{
           map_id: String(mapId),
-          node_id: String(actor),
-          loc_index: Number(locIndex) || 0,
-          direct_position: Boolean(directPosition),
-          extra_bin: Buffer.alloc(0),
-          point: Array.isArray(point) ? point.map(value => String(value)) : []
+          update_infos: [{ id: String(actor), update_type: UPDATE_TYPE_MOVE, extra_data: movement }]
         }]
       })
     };

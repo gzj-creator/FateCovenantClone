@@ -348,11 +348,17 @@ test('category 4: baking settlement family snapshots rank_entries and enqueues #
   const ctx = {
     serverId: 1,
     instance: { family: 'baking', version: 2 },
-    runGlobalStep: (_name, fn) => fixture.store.inspect(db => fn({
+    globalStep: (_name, fn) => fixture.store.inspect(db => fn({
       db,
-      snapshotRanking: (boardKey, rows) => snapshots.push({ boardKey, rows })
+      snapshotRanking: (boardKey, rows) => snapshots.push({
+        boardKey,
+        rows: rows.map((row, index) => ({ roleId: row.roleId, rank: index + 1, score: String(row.score) }))
+      })
     })),
-    runRoleStep: (roleId, _name, fn) => fn({
+    ranking: key => snapshots.find(s => s.boardKey === key).rows.map(row => ({
+      role_id: row.roleId, rank_no: row.rank, score: row.score
+    })),
+    roleStep: (roleId, _name, fn) => fn({
       enqueueMail: msg => mails.push({ roleId, ...msg })
     })
   };

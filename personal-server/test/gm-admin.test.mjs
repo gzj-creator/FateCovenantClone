@@ -484,6 +484,8 @@ test('GM publishes and rolls back realm hero numbers while a live journey fight 
   assert.equal(player.response.err, undefined);
   f.game.store.transaction(model => {
     model.state.gmEnabled = true;
+    // Isolate the hero override from the figure-rank bonus included in GM status.
+    model.role.figure_simple_info.rank = 0;
     model.state.rolePower = { lineup_type: 1, power: '999' };
   }, player.roleId);
   async function packet(type, schema, bytes) {

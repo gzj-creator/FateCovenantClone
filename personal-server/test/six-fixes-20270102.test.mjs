@@ -163,7 +163,7 @@ function seedGuild(store, roleId = 700001, guildId = 900001) {
   });
 }
 
-test('GE3: RealtimeMap 75004/75005/75003 push 4103 pb_realtime_map_move_back_list', t => {
+test('GE4: RealtimeMap 75004/75005/75003 deliver MOVE via 4104 UpdateDecorations', t => {
   const { store } = makeStore(t);
   seedGuild(store, 700001, 900001);
   const guildRoster = createGuildRosterService({ store, codec, now: () => 1798853885000 });
@@ -174,25 +174,29 @@ test('GE3: RealtimeMap 75004/75005/75003 push 4103 pb_realtime_map_move_back_lis
   community.execute(75001, { map_id: mapId });
 
   const move = community.execute(75004, { map_id: mapId, dest_loc: 30024, point: ['10', '20'] });
-  assert.equal(move.pushes?.length, 1);
-  assert.equal(move.pushes[0].type, 4103);
-  const moveBack = codec.unpack('pb_realtime_map_move_back_list', move.pushes[0].data);
-  assert.equal(moveBack.move_back_list.length, 1);
-  assert.equal(Number(moveBack.move_back_list[0].map_id), mapId);
-  assert.equal(Number(moveBack.move_back_list[0].node_id), 700001);
-  assert.equal(Number(moveBack.move_back_list[0].loc_index), 30024);
-  assert.equal(Boolean(moveBack.move_back_list[0].direct_position), false);
+  function decodeMove(result) {
+    assert.equal(result.pushes.length, 1);
+    assert.equal(result.pushes[0].type, 4104);
+    const { update_list } = codec.unpack('pb_realtime_map_update_node_back_list', result.pushes[0].data);
+    assert.equal(Number(update_list[0].map_id), mapId);
+    const [node] = update_list[0].update_infos;
+    assert.equal(node.update_type, 2);
+    const movement = codec.unpack('pb_realtime_map_node_move_back', Buffer.from(node.extra_data, 'base64'));
+    assert.equal(Number(movement.map_id), mapId);
+    assert.equal(Number(movement.node_id), 700001);
+    return movement;
+  }
+  const moveBack = decodeMove(move);
+  assert.equal(moveBack.loc_index, 30024);
+  assert.equal(Boolean(moveBack.direct_position), false);
 
   const tp = community.execute(75005, { map_id: mapId, dest_loc: 10027 });
-  assert.equal(tp.pushes?.length, 1);
-  const tpBack = codec.unpack('pb_realtime_map_move_back_list', tp.pushes[0].data);
-  assert.equal(Boolean(tpBack.move_back_list[0].direct_position), true);
+  assert.equal(decodeMove(tp).direct_position, true);
 
   const born = community.execute(75003, undefined);
-  assert.equal(born.pushes?.length, 1);
-  const bornBack = codec.unpack('pb_realtime_map_move_back_list', born.pushes[0].data);
-  assert.equal(Number(bornBack.move_back_list[0].loc_index), 10027);
-  assert.equal(Boolean(bornBack.move_back_list[0].direct_position), true);
+  const bornBack = decodeMove(born);
+  assert.equal(bornBack.loc_index, 10027);
+  assert.equal(bornBack.direct_position, true);
 });
 
 test('GD1: GuildDuel schedule (Mon 05:00 - Sun 22:00), login func_data slot 7, and 90701 match data', t => {

@@ -317,6 +317,21 @@ test('gateway routes 93602, 93603, 104702 and the renewed 104701 on a temporary 
   assert.equal(self.state, 1);
   assert.equal(self.loc_index, 10027);
   assert.ok(self.extra_data);
+  const moved = await request(75004, 40, codec.pack('pb_realtime_map_role_move_req', {
+    map_id: 90000114, dest_loc: 30024, point: ['10', '20']
+  }));
+  assert.equal(moved.err, undefined);
+  const push = codec.unpack('pb_s2c', await next());
+  assert.equal(push.type, 4104);
+  const updates = codec.unpack('pb_realtime_map_update_node_back_list', Buffer.from(push.data, 'base64'));
+  const [mapUpdate] = updates.update_list;
+  assert.equal(Number(mapUpdate.map_id), 90000114);
+  const [nodeUpdate] = mapUpdate.update_infos;
+  assert.equal(nodeUpdate.update_type, 2);
+  const movement = codec.unpack('pb_realtime_map_node_move_back', Buffer.from(nodeUpdate.extra_data, 'base64'));
+  assert.equal(movement.node_id, self.id);
+  assert.equal(movement.loc_index, 30024);
+  assert.deepEqual(movement.point, ['10', '20']);
   const pre = codec.unpack('pb_guild_explore_enter_pre_back', Buffer.from(entry.func_data, 'base64')).pre_person;
   const node = pre.monster_list.find(row => row.map_node_id === 30017);
   const challenge = codec.pack('pb_fight_request', { fight_tid: 8300004, req: encodeEtfInteger(node.map_node_id) });
