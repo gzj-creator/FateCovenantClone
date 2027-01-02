@@ -166,8 +166,18 @@ test('role names use ChangeName, reject occupied names, persist, and decode rand
   const accepted = await role.execute(105, { etf: new E.OtpErlangList([], false) });
   assert.equal(accepted.value.recorded, true);
   assert.ok(accepted.value.safeMissionId > 0);
+  assert.equal(Buffer.isBuffer(accepted.data) && accepted.data.length === 0, true);
   await assert.rejects(() => role.execute(105, { etf: [1] }), error => error.code === 1);
   await assert.rejects(() => role.execute(105, { etf: { value: [], improper: true } }), error => error.code === 1);
+
+  const recommend = await role.execute(110, { etf: 50 });
+  assert.equal(recommend.value.recommendLv, 50);
+  assert.equal(Buffer.isBuffer(recommend.data) && recommend.data.length === 0, true);
+  assert.equal(env.store.inspect(db => db.prepare('SELECT recommend_lv FROM role_profile_extra WHERE role_id=?').get(ROLE_ID).recommend_lv), 50);
+  const titleAttr = await role.execute(1306, {});
+  assert.equal(Buffer.isBuffer(titleAttr.data) && titleAttr.data.length === 0, true);
+  const refreshedPower = await role.execute(1314, {});
+  assert.equal(Buffer.isBuffer(refreshedPower.data) && refreshedPower.data.length === 0, true);
 
   await assert.rejects(() => role.execute(111, {}), error => error.code === 1);
   await assert.rejects(() => role.execute(112, {}), error => error.code === 1);

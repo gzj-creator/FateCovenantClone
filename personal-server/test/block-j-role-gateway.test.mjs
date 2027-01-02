@@ -196,6 +196,17 @@ test('block J role/support commands survive real loopback framing and SQLite reo
   assert.equal(increaseBack.skin_info.increase_level, 1);
   assert.deepEqual(increaseBack.res.changes.map(row => [row.tid, row.diff_num]), [['628002', '-3']]);
 
+  // R11: 110 (req_role_set_recommend_lv) is sent as an RPC during login and
+  // must return an empty pb_s2c ACK frame rather than being silently dropped.
+  const recommendAck = await connection.request(110, 13, await encodeEtf(50));
+  assert.equal(recommendAck.seq, 13);
+  assert.equal(recommendAck.err, undefined);
+  assert.equal(Buffer.from(recommendAck.data ?? '', 'base64').length, 0);
+  assert.equal(
+    game.store.inspect(db => db.prepare('SELECT recommend_lv FROM role_profile_extra WHERE role_id=?').get(game.store.read().state.roleId).recommend_lv),
+    50
+  );
+
   connection.socket.destroy();
   await game.close();
   game = null;

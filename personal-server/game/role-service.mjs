@@ -427,7 +427,7 @@ export function createRoleService(options) {
       }
       writeExtra(db, roleId, { pass_all_mission_at: currentSeconds() });
       audit(db, roleId, 'record_pass_all_mission', { recordedAt: currentSeconds(), safeMissionId });
-      return { value: { recorded: true, safeMissionId }, data: null };
+      return { value: { recorded: true, safeMissionId }, data: Buffer.alloc(0) };
     });
   }
 
@@ -451,7 +451,7 @@ export function createRoleService(options) {
     if (level === null || level < 0 || level > maxRoleLevel()) throw new GameError(1, 'Invalid recommend level');
     return store.transaction((model, db) => {
       writeExtra(db, model.state.roleId, { recommend_lv: level });
-      return { value: { recommendLv: level }, data: null };
+      return { value: { recommendLv: level }, data: Buffer.alloc(0) };
     });
   }
 
@@ -637,7 +637,7 @@ export function createRoleService(options) {
       const row = tables?.FigureTitle?.get?.(tid) ?? null;
       const attrs = Array.isArray(row?.attrs) ? row.attrs : [];
       model.state.roleTitleAttr = { tid, attrs, hero_attrs: row?.hero_attrs ?? [], computed_at: currentSeconds() };
-      return { value: { tid, attrs: attrs.length }, data: null };
+      return { value: { tid, attrs: attrs.length }, data: Buffer.alloc(0) };
     });
   }
 
@@ -940,7 +940,7 @@ export function createRoleService(options) {
     return store.transaction(model => {
       const power = lineupPower(model);
       model.state.rolePower = { lineup_type: 1, power, computed_at: currentSeconds(), hero_number_version: heroNumberVersion() };
-      return { value: { power }, data: null };
+      return { value: { power }, data: Buffer.alloc(0) };
     });
   }
 
