@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "evidenceLevel": "L2",
+  "source": "用户批准的战斗设计方案 §5.2–§5.6",
+  "basisPoints": 10000,
+  "fortitudeValor": { "amplitude": 0.5, "scale": 10000 },
+  "sharpnessResolve": { "amplitude": 0.4, "scale": 8000 },
+  "etchingClarity": { "hitAmplitude": 0.3, "protectionAmplitude": 0.25, "scale": 8000 },
+  "damageLayers": {
+    "ordinary": { "minimum": 0.1, "maximum": 5 },
+    "final": { "minimum": 0.1, "maximum": 5 },
+    "divine": { "minimum": 0.2, "maximum": 3 },
+    "absolute": { "minimum": 0.2, "maximum": 3 }
+  },
+  "pressure": { "amplitude": 0.2, "scale": 20000, "sourceGroupCap": 0.2 }
+}

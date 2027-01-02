@@ -1,0 +1,42 @@
+{
+  "equipment": [
+    { "id": "training-charm", "expectedTiers": [0], "skills": ["opening-heal"] }
+  ],
+  "skills": [
+    {
+      "id": "opening-heal",
+      "tier": 0,
+      "description": "At the start of battle, restore up to 200 HP to the wearer.",
+      "effects": ["opening-heal-restore"],
+      "tests": ["opening-heal-capped", "opening-heal-unequipped"],
+      "evidence": ["Original example design"]
+    }
+  ],
+  "effects": [
+    {
+      "id": "opening-heal-restore",
+      "trigger": "battle.start",
+      "rule": "If equipped, restore min(200, maxHp - hp) HP to the wearer once per battle.",
+      "tests": ["opening-heal-capped", "opening-heal-unequipped"]
+    }
+  ],
+  "tests": [
+    {
+      "id": "opening-heal-capped",
+      "input": { "equipped": true, "hp": 900, "maxHp": 1000 },
+      "expected": { "hp": 1000 }
+    },
+    {
+      "id": "opening-heal-unequipped",
+      "input": { "equipped": false, "hp": 900, "maxHp": 1000 },
+      "expected": { "hp": 900 }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "implement-original-example",
+      "status": "PENDING",
+      "dependencies": []
+    }
+  ]
+}
