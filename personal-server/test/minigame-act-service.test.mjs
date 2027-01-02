@@ -1039,11 +1039,18 @@ test('spirit courtyard 105014 adds intimacy exp with MSB-first BitBlock, 105003 
   assert.equal(resource(world.store, 41002), 5n);
   assert.ok(addLand.res.changes.some(c => c.tid === '41002' && c.diff_num === '-5'));
 
-  // 105006 entrust refresh returns diamond cost in res and increments entrust_update_times
-  const refreshRes = codec.unpack('pb_res_spirit_courtyard_update_task', world.service.execute(105006, {}).data);
+  // 105006 entrust refresh with specific uid refreshes ONLY that entrust and keeps others intact
+  const beforeList = taskRes.role_info.entrust_task_list;
+  assert.equal(beforeList.length, 4);
+  const targetUid = Number(beforeList[1].uid);
+  const refreshRes = codec.unpack('pb_res_spirit_courtyard_update_task', world.service.execute(105006, { value: targetUid, values: [targetUid] }).data);
   assert.equal(Number(refreshRes.role_info.entrust_update_times), 1);
   assert.ok(refreshRes.res.changes.some(c => c.tid === '101500' && c.diff_num === '-50'));
   assert.equal(refreshRes.role_info.entrust_task_list.length, 4);
+  assert.equal(String(refreshRes.role_info.entrust_task_list[0].uid), String(beforeList[0].uid));
+  assert.notEqual(String(refreshRes.role_info.entrust_task_list[1].uid), String(beforeList[1].uid));
+  assert.equal(String(refreshRes.role_info.entrust_task_list[2].uid), String(beforeList[2].uid));
+  assert.equal(String(refreshRes.role_info.entrust_task_list[3].uid), String(beforeList[3].uid));
 
   // 105010 fruit merge uses ItemStage + Crop.rage + MergeNumAddW -> target level 3
   const mergeReq = await world.service.decode(105010, codec.pack('pb_req_spirit_courtyard_fruit_merge', {

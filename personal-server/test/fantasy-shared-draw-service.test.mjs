@@ -316,15 +316,15 @@ test('demigod draw creates five unique fantasy instances and round-trips pb_res_
   assert.equal(resource(f.store, 149002), before - 5n);
   assert.equal(response.decompose_args.length, 0);
   const equipChanges = response.res.changes.filter(change => change.extra?.length);
-  assert.equal(equipChanges.length, 5);
-  for (const change of equipChanges) {
-    const equip = codec.unpack('pb_fantasy_equip', Buffer.from(change.extra, 'base64'));
-    assert.equal(equip.tid, '1200119');
-    assert.equal(change.diff_num, '1');
-  }
+  assert.equal(equipChanges.length, 1);
+  const equip = codec.unpack('pb_fantasy_equip', Buffer.from(equipChanges[0].extra, 'base64'));
+  assert.equal(equip.tid, '1200119');
+  assert.equal(equipChanges[0].diff_num, '1');
+  // Remaining 4 duplicate draws of unique 1200119 convert to 4 * 60 = 240 chips (434002)
+  assert.equal(resource(f.store, 434002), 240n);
   const info = equipmentInfo(f.store);
-  assert.equal(info.equips.length, 5);
-  assert.equal(new Set(info.equips.map(value => value.uid)).size, 5);
+  assert.equal(info.equips.length, 1);
+  assert.equal(new Set(info.equips.map(value => value.uid)).size, 1);
   assert.equal(info.max_equip_id, Math.max(...info.equips.map(value => value.uid)));
 });
 
@@ -374,8 +374,9 @@ test('resident five-draw updates only block 0 and block 2 while preserving forma
   assert.equal(resource(f.store, 808002), before - 5n);
   assert.deepEqual(moduleBlocks(f.store)[1], formationBefore);
   const info = equipmentInfo(f.store);
-  assert.equal(info.equips.length, 6);
-  assert.equal(new Set(info.equips.map(value => value.uid)).size, 6);
+  // Existing 1200719 + newly drawn unique 1200119; duplicate pulls convert to chips
+  assert.equal(info.equips.length, 2);
+  assert.equal(new Set(info.equips.map(value => value.uid)).size, 2);
   assert.deepEqual(drawInfo(f.store).wish_list, [1200719, 1200819]);
   assert.equal(drawInfo(f.store).total_draw_times, '205');
   assert.equal(drawInfo(f.store).left_buy_times, 10);

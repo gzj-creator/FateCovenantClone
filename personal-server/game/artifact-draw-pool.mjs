@@ -145,7 +145,7 @@ export function createArtifactDrawPool({
 
     const reward = grantResources(model, awards.map(value => [value.tid, value.num]), tables);
     recordFantasyDraw(state, { count: normalized.count, groups: selectedGroups, seconds });
-    const recruitInfo = fantasyDrawRecruitInfo(state, seconds);
+    const recruitInfo = fantasyDrawRecruitInfo(state, seconds, drawConfig);
     const value = {
       res: { changes: [...cost.changes, ...reward.changes], is_overflow: false },
       recruit_info: recruitInfo,

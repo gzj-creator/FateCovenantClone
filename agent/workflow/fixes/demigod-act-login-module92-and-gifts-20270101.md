@@ -95,3 +95,10 @@
 - **根因**：`personal-server/game/skin-service.mjs:toggleIgnore`（`76006`，及 `chooseExchange` `76004`）返回 `data: null`，`gateway.mjs:2736` 在 `TS1` 后仅对非 `null/undefined` 的 `result.data` 回帧，导致客户端发送 `76006` 后一直等待该 `seq` 的回包直至超时断线。
 - **修复**：`skin-service.mjs` 的 `76006`/`76004` 改为返回 `data: Buffer.alloc(0)` 空 ACK 帧；`block-j-role-support.test.mjs` 补齐 `Buffer.isBuffer(data)` 断言。
 - **验证等级**：组件回归通过 + 命运一服部署校验通过；APK 真机待用户验收。
+
+## DG12 常驻半神招募（`draw_lib=226`）保底倒计时一直显示 40 不减少（2027-01-02）
+- **现象与触发**：常驻半神招募界面一直显示“再招募 40 次 100% 出自选”，抽卡后数字不减。
+- **证据**：`HeroTable.Draw[226]` 配置为 `is_record_by_type: true`、`draw_type: 1049`、`guaranteed: 103`（`guaranteed_num: 40`）；线上库 `role_id=700001` 的 `fantasyDrawPools['resident:226'].guaranteed_count` 已实际累计到 `24`。客户端 `HeroDataMgr:GetRecruitInfoByDrawLib(226)` 按 `GetRecruitTid(226) = 1049` 查找 `pb_hero_recruit.tid`。
+- **根因**：`personal-server/game/fantasy-shared-draw-service.mjs:fantasyDrawRecruitInfo` 写死了 `tid: Number(state.draw_lib)`（`226`）而非按 `drawConfig.is_record_by_type ? drawConfig.draw_type : drawLib` 输出 `tid: 1049`，导致 `601` 回包与登录模块 `10` 槽 `2` 均未被客户端 `GetRecruitInfoByDrawLib(226)` 命中，始终显示 `40 - 0 = 40`。
+- **修复**：`fantasyDrawRecruitInfo(state, seconds, drawConfig)` 按 `is_record_by_type` 计算 `tid` 并同步 `high_guaranteed_count = guaranteed_count`；`resident-fantasy-draw-pool.mjs`、`demigod-draw-pool.mjs`、`artifact-draw-pool.mjs` 与 `gateway.mjs` 全部传入 `drawConfig`，登录模块 `10` 槽 `2` 过滤时同时去重 `draw_lib` 与 `tid`。
+- **验证等级**：组件与网关回归通过 + 命运一服部署校验通过；APK 真机待用户验收。

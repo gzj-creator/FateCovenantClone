@@ -739,46 +739,55 @@ export function createMinigameActService({
     return candidates.at(-1) ?? t.spirit.EntrustQuality.rows[0];
   }
 
+  function createSingleSpiritEntrust(roleId, quality, nextUid) {
+    const pool = t.spirit.EntrustOrder.rows.filter(order => Number(order.quality) === quality);
+    const fallbackPool = pool.length ? pool : t.spirit.EntrustOrder.rows;
+    const order = weightedPick(fallbackPool, { random, label: 'Spirit courtyard entrust' });
+    const libRows = t.spirit.EntrustOrderLib.rows.filter(candidate => Number(candidate.lib) === Number(order.lib));
+    const libs = [];
+    const pickedFruits = new Set();
+    let remaining = [...libRows];
+    for (let pick = 0; pick < Number(order.num ?? 1); pick += 1) {
+      const poolToPick = remaining.length ? remaining : libRows;
+      const chosen = weightedPick(poolToPick, { random, label: 'Spirit courtyard entrust lib' });
+      libs.push(Number(chosen.tid));
+      pickedFruits.add(Number(chosen.fruit));
+      remaining = remaining.filter(candidate => Number(candidate.tid) !== Number(chosen.tid) && !pickedFruits.has(Number(candidate.fruit)));
+    }
+    return {
+      uid: nextUid.toString(),
+      tid: Number(order.tid),
+      lib: libs,
+      is_public: false,
+      is_finish: false,
+      role_id: int64(roleId, 'spirit courtyard entrust role id', { min: 1n }),
+      assist_role_id: '0'
+    };
+  }
+
+  function nextSpiritEntrustUid(state) {
+    let nextUid = BigInt(state.next_entrust_uid ?? 0);
+    for (const existing of state.entrusts ?? []) {
+      const uidVal = BigInt(existing.uid ?? 0);
+      if (uidVal > nextUid) nextUid = uidVal;
+    }
+    return nextUid;
+  }
+
   function generateSpiritEntrusts(state, roleId, { keepFinished = false } = {}) {
     const kept = keepFinished ? (state.entrusts ?? []).filter(entry => entry.is_finish) : [];
     const qualityRow = spiritQualityRow(state.intimacy_lv ?? 1, state.entrust_count ?? 0);
     const qualityPlan = Array.isArray(qualityRow?.task_quality_list) && qualityRow.task_quality_list.length
       ? qualityRow.task_quality_list
       : [[10, 4]];
-    let nextUid = BigInt(state.next_entrust_uid ?? 0);
-    for (const existing of state.entrusts ?? []) {
-      const uidVal = BigInt(existing.uid ?? 0);
-      if (uidVal > nextUid) nextUid = uidVal;
-    }
+    let nextUid = nextSpiritEntrustUid(state);
     const generated = [...kept];
     const targetSlots = qualityPlan.flatMap(([quality, count]) => Array.from({ length: Math.max(0, Number(count)) }, () => Number(quality)));
     const needed = Math.max(0, targetSlots.length - kept.length);
     for (let i = 0; i < needed; i += 1) {
       const quality = targetSlots[kept.length + i] ?? targetSlots[0] ?? 10;
-      const pool = t.spirit.EntrustOrder.rows.filter(order => Number(order.quality) === quality);
-      const fallbackPool = pool.length ? pool : t.spirit.EntrustOrder.rows;
-      const order = weightedPick(fallbackPool, { random, label: 'Spirit courtyard entrust' });
-      const libRows = t.spirit.EntrustOrderLib.rows.filter(candidate => Number(candidate.lib) === Number(order.lib));
-      const libs = [];
-      const pickedFruits = new Set();
-      let remaining = [...libRows];
-      for (let pick = 0; pick < Number(order.num ?? 1); pick += 1) {
-        const poolToPick = remaining.length ? remaining : libRows;
-        const chosen = weightedPick(poolToPick, { random, label: 'Spirit courtyard entrust lib' });
-        libs.push(Number(chosen.tid));
-        pickedFruits.add(Number(chosen.fruit));
-        remaining = remaining.filter(candidate => Number(candidate.tid) !== Number(chosen.tid) && !pickedFruits.has(Number(candidate.fruit)));
-      }
       nextUid += 1n;
-      generated.push({
-        uid: nextUid.toString(),
-        tid: Number(order.tid),
-        lib: libs,
-        is_public: false,
-        is_finish: false,
-        role_id: int64(roleId, 'spirit courtyard entrust role id', { min: 1n }),
-        assist_role_id: '0'
-      });
+      generated.push(createSingleSpiritEntrust(roleId, quality, nextUid));
     }
     state.next_entrust_uid = nextUid.toString();
     state.entrusts = generated;
@@ -1268,13 +1277,36 @@ export function createMinigameActService({
 
   register(105006, {
     card: 'PLAY-SPIRITCOURTYARD', encoding: 'etf',
-    handler: () => run('spirit', ctx => {
+    handler: request => run('spirit', ctx => {
       const state = spiritState(ctx);
+      const rawTarget = request?.value ?? request?.values?.[0] ?? null;
+      const targetUid = rawTarget !== null && rawTarget !== undefined && String(rawTarget) !== ''
+        ? int64(rawTarget, 'spirit courtyard entrust uid', { min: 1n })
+        : null;
+      let targetIndex = -1;
+      if (targetUid !== null) {
+        targetIndex = (state.entrusts ?? []).findIndex(entry => String(entry.uid) === targetUid);
+        if (targetIndex < 0) throw new GameError(1, 'Unknown spirit courtyard entrust');
+        if (state.entrusts[targetIndex].is_finish) throw new GameError(311, 'Spirit courtyard entrust is already finished');
+      }
       const costs = t.spirit.EntrustRefreshCost.rows;
       const row = costs[Math.min(Number(state.refresh_times ?? 0), costs.length - 1)];
       const spent = spend(ctx, awardsOf(row.cost_list, 'Spirit courtyard refresh cost'), 'Spirit courtyard');
       state.refresh_times = Number(state.refresh_times ?? 0) + 1;
-      generateSpiritEntrusts(state, ctx.roleId, { keepFinished: true });
+      if (targetIndex >= 0) {
+        const qualityRow = spiritQualityRow(state.intimacy_lv ?? 1, state.entrust_count ?? 0);
+        const qualityPlan = Array.isArray(qualityRow?.task_quality_list) && qualityRow.task_quality_list.length
+          ? qualityRow.task_quality_list
+          : [[10, 4]];
+        const targetSlots = qualityPlan.flatMap(([quality, count]) => Array.from({ length: Math.max(0, Number(count)) }, () => Number(quality)));
+        const existingOrder = t.spirit.EntrustOrder.byTid.get(Number(state.entrusts[targetIndex].tid));
+        const quality = targetSlots[targetIndex] ?? Number(existingOrder?.quality ?? 10);
+        const nextUid = nextSpiritEntrustUid(state) + 1n;
+        state.next_entrust_uid = nextUid.toString();
+        state.entrusts[targetIndex] = createSingleSpiritEntrust(ctx.roleId, quality, nextUid);
+      } else {
+        generateSpiritEntrusts(state, ctx.roleId, { keepFinished: true });
+      }
       saveSpiritState(ctx.db, ctx.roleId, state, ctx.at);
       return { schema: 'pb_res_spirit_courtyard_update_task', actKey: SPIRIT_KEY, value: { role_info: spiritRole(state), res: resOf(spent) } };
     })

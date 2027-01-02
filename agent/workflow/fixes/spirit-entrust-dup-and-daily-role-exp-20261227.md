@@ -61,3 +61,9 @@
 - 角色 `700001` 在本次修复前已领取的今日 3 条日常任务未做手工经验回补，仅对修复后新领取的日常任务即时生效。
 - `DailyTask.dynamic_award` 全表为空数组、`weekend_bonus_item` 周末额外加成不在本轮改动范围。
 - APK 真机弹窗与经验条实时增长表现待用户实测确认。
+
+## SC4 妖灵庭院刷新单条委托误刷全部委托（`105006`，2027-01-02）
+- **现象与触发**：在妖灵庭院点击任意一条委托的刷新按钮，其余未完成委托也被全部刷新。
+- **证据**：线上 `/data/game/realms/1/data/events.jsonl`（`03:34:24`、`03:35:10`）显示 `105006`（`req_spirit_courtyard_update_task`）携带 3 字节 ETF 小整数（目标委托 `uid`），而 `minigame-act-service.mjs:1271` 的 handler 写成 `() => ...` 完全忽略请求参数并整表调用 `generateSpiritEntrusts(..., { keepFinished: true })`。
+- **修复**：抽出 `createSingleSpiritEntrust` 与 `nextSpiritEntrustUid`，`105006` 读取 `request?.value ?? request?.values?.[0]` 定位目标委托并仅原地替换该条目（已完成报 `311`、未知报 `1`），保持其余委托不变；`minigame-act-service.test.mjs` 补齐单条定向刷新回归断言。
+- **验证等级**：组件与网关回归通过 + 命运一服部署校验通过；APK 真机待用户验收。

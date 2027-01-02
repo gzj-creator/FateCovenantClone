@@ -1839,7 +1839,7 @@ export function createLocalGame({
           for (const poolState of Object.values(persistedPools)) {
             const drawLib = Number(poolState?.draw_lib ?? 0);
             if (!Number.isSafeInteger(drawLib) || drawLib < 1) continue;
-            projectedByLib.set(drawLib, fantasyDrawRecruitInfo(poolState, loginSeconds));
+            projectedByLib.set(drawLib, fantasyDrawRecruitInfo(poolState, loginSeconds, heroTables.Draw?.get?.(drawLib)));
           }
           if (demigodLogin) {
             const demigodDrawRow = relicTables.DemigodDraw?.get?.(Number(demigodLogin.business_version));
@@ -1853,11 +1853,16 @@ export function createLocalGame({
                 daily_flush_time: 0,
                 data_version: 0,
                 latest_more_draw_list: []
-              }, loginSeconds));
+              }, loginSeconds, heroTables.Draw?.get?.(demigodDrawLib)));
             }
           }
           if (projectedByLib.size) {
-            drawInfo.recruit_list = drawInfo.recruit_list.filter(entry => !projectedByLib.has(Number(entry?.tid ?? entry?.draw_lib)));
+            const projectedRecordTids = new Set([...projectedByLib.values()].map(info => Number(info.tid)));
+            drawInfo.recruit_list = drawInfo.recruit_list.filter(entry =>
+              !projectedByLib.has(Number(entry?.draw_lib)) &&
+              !projectedByLib.has(Number(entry?.tid)) &&
+              !projectedRecordTids.has(Number(entry?.tid))
+            );
             for (const info of projectedByLib.values()) drawInfo.recruit_list.push(info);
             const nextSlots = [...rawDrawSlots];
             nextSlots[2] = binary(pack('pb_hero_draw_info', drawInfo));

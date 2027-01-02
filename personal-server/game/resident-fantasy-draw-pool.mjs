@@ -310,7 +310,7 @@ export function createResidentFantasyDrawPool({
     drawState.draw.wish_fail_times = state.wish_fail_times;
     writeDrawState(model, drawState);
 
-    const recruitInfo = fantasyDrawRecruitInfo(state, seconds);
+    const recruitInfo = fantasyDrawRecruitInfo(state, seconds, drawConfig);
     const value = {
       res: { changes: [...cost.changes, ...resourceReward.changes, ...equipmentChanges], is_overflow: false },
       recruit_info: recruitInfo,

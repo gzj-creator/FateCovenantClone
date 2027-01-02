@@ -155,15 +155,20 @@ export function normalizeFantasyDrawRequest(request, drawConfig, { maxDrawCount 
   };
 }
 
-export function fantasyDrawRecruitInfo(state, seconds) {
+export function fantasyDrawRecruitInfo(state, seconds, drawConfig = null) {
+  const drawLib = Number(state.draw_lib);
+  const recordTid = drawConfig?.is_record_by_type && Number(drawConfig.draw_type) > 0
+    ? Number(drawConfig.draw_type)
+    : drawLib;
+  const guaranteedCount = Number(state.guaranteed_count);
   return {
-    tid: Number(state.draw_lib),
+    tid: recordTid,
     draw_lib: String(state.draw_lib),
     free_count: 0,
     daily_flush_time: Number(state.daily_flush_time),
     draw_count: Number(state.draw_count),
-    guaranteed_count: Number(state.guaranteed_count),
-    high_guaranteed_count: 0,
+    guaranteed_count: guaranteedCount,
+    high_guaranteed_count: guaranteedCount,
     wish_hero_list: [],
     next_progress_award_index: 0,
     last_award_count: 0,

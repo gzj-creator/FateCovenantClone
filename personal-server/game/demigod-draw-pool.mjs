@@ -167,7 +167,7 @@ export function createDemigodDrawPool({
     if (equipmentAwards.length) inventory.save(model, current);
 
     recordFantasyDraw(state, { count: normalized.count, groups: selectedGroups, seconds });
-    const recruitInfo = fantasyDrawRecruitInfo(state, seconds);
+    const recruitInfo = fantasyDrawRecruitInfo(state, seconds, drawConfig);
     const value = {
       res: { changes: [...cost.changes, ...reward.changes, ...equipmentChanges], is_overflow: false },
       recruit_info: recruitInfo,

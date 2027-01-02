@@ -587,8 +587,10 @@ test('default gateway resolver executes resident 226 (1-pull, 5-pull, pity, mult
   const res1 = await client.request(601, 2, codec.pack('pb_draw_hero', { draw_lib: 226 }));
   assert.equal(res1.err, undefined);
   const back1 = codec.unpack('hero_draw_back', Buffer.from(res1.data, 'base64'));
+  assert.equal(back1.recruit_info.tid, 1049);
   assert.equal(back1.recruit_info.draw_lib, '226');
   assert.equal(back1.recruit_info.draw_count, 1);
+  assert.equal(back1.recruit_info.guaranteed_count, 1);
   assert.ok(back1.res.changes.some(change => BigInt(change.diff_num) > 0n));
   const push1 = codec.unpack('pb_fantasy_draw', Buffer.from((await client.waitPush(10101)).data, 'base64'));
   assert.equal(push1.total_draw_times, '1');
@@ -597,7 +599,9 @@ test('default gateway resolver executes resident 226 (1-pull, 5-pull, pity, mult
   const res5 = await client.request(601, 3, codec.pack('pb_draw_hero', { draw_lib: 226, draw_type: 1 }));
   assert.equal(res5.err, undefined);
   const back5 = codec.unpack('hero_draw_back', Buffer.from(res5.data, 'base64'));
+  assert.equal(back5.recruit_info.tid, 1049);
   assert.equal(back5.recruit_info.draw_count, 6);
+  assert.equal(back5.recruit_info.guaranteed_count, 6);
   const push5 = codec.unpack('pb_fantasy_draw', Buffer.from((await client.waitPush(10101)).data, 'base64'));
   assert.equal(push5.total_draw_times, '6');
   assert.equal(ticketsBefore - BigInt(game.store.read().resources.get('808002').num), 6n);
