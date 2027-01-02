@@ -5,7 +5,8 @@
 import { readMissionTables } from '../config/mission-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { readPeakTowerTables } from '../config/peak-tower-tables.mjs';
-import { readTaskActivityTables, readFunctionManualTables } from '../config/item-task-tables.mjs';
+import { readFunctionManualTables } from '../config/item-task-tables.mjs';
+import { readHeroBondTables } from '../config/hero-bond-tables.mjs';
 import { readArtifactTables } from '../config/artifact-tables.mjs';
 import { readFirstWeekGoalTables } from '../config/first-week-goal-tables.mjs';
 import { readGrowthRoadTables } from '../config/growth-road-tables.mjs';
@@ -33,6 +34,8 @@ import {
 } from './bot-shops.mjs';
 import {
   runDragonBounty,
+  advanceElite,
+  claimJourneyBoxes,
   runPeakTower,
   runWorldBoss,
   runPitLord,
@@ -130,11 +133,7 @@ function loadStaticTables() {
   const orderedTower = [...(peakTower?.layers?.values?.() ?? [])]
     .sort((a, b) => Number(a.tid) - Number(b.tid));
 
-  const taskTables = readTaskActivityTables();
-  const linearTaskIds = [...(taskTables?.LinearTask?.keys?.() ?? [])]
-    .map(Number)
-    .filter(id => Number.isSafeInteger(id) && id > 0)
-    .sort((a, b) => a - b);
+  const linearTasks = Map.groupBy([...game.LinearTask.values()].sort((a, b) => a.sortOrder - b.sortOrder), row => row.type);
 
   const heroChipTids = new Map();
   const artifactChipByTid = new Map();
@@ -213,7 +212,9 @@ function loadStaticTables() {
     matToSweepTids,
     orderedBosses,
     orderedTower,
-    linearTaskIds,
+    linearTasks,
+    game,
+    eliteStages: [...game.EliteMission.values()].sort((a, b) => a.index - b.index),
     heroChipTids,
     artifactChipByTid,
     elfChipByTid,
@@ -326,24 +327,41 @@ export async function runBotSession({
     ctx.activeLoc = activeLoc;
     if (!activeLoc.length) return { progressed: false, activeLoc };
 
-    const existingPreset = ctx.snapshot?.lineup?.pre_lineups?.[0];
+    const saved = ctx.snapshot.lineup;
+    const existingPreset = saved.pre_lineups?.find(row => row.index === saved.cur_pre_index) ?? saved.pre_lineups?.[0];
+    const owned = new Map(ctx.snapshot.heroes.map(hero => [Number(hero.tid), hero]));
+    const reserved = new Set(rankedHeroes.map(hero => Number(hero.tid)));
+    const bonds = readHeroBondTables().Fetter;
+    const fighters = rankedHeroes.map((hero, idx) => {
+      const index = idx + 1;
+      const cell = existingPreset?.lineup?.fighter_list?.find(row => row.index === index);
+      const partners = bonds.get(Number(hero.tid))?.dragon ?? [];
+      const partner = partners.map(([tid]) => owned.get(Number(tid)))
+        .filter(row => row && !reserved.has(Number(row.tid)))
+        .sort((a, b) => (b.star ?? 0) - (a.star ?? 0))[0];
+      if (partner) reserved.add(Number(partner.tid));
+      const equip_ids = ctx.snapshot.equips.filter(item => item.tid && Math.ceil(item.id / 4) === index).map(item => item.id);
+      return { index, hero_id: String(hero.uid), loc: index, equip_ids, relic_ids: cell?.relic_ids ?? [],
+        fetter_tid: partner?.tid ?? 0 };
+    });
+    const artifact_list = [...ctx.snapshot.artifacts].sort((a, b) => b.quality - a.quality || (b.level ?? 0) - (a.level ?? 0))
+      .slice(0, tables.artifact.normal.wore_max).map(row => Number(row.tid));
     const preset = {
       index: Number(existingPreset?.index ?? 1),
       lineup: {
         ...(existingPreset?.lineup ?? {}),
         team_id: Number(existingPreset?.lineup?.team_id ?? 1),
-        fighter_list: rankedHeroes.map((h, idx) => ({
-          index: idx + 1,
-          hero_id: String(h.uid),
-          loc: idx + 1
-        }))
+        fighter_list: fighters,
+        artifact_list
       },
       select_camp: Number(existingPreset?.select_camp ?? 0)
     };
-    await client.pbRpc(209, 'pb_edit_pre_lineup_req', {
+    const edit = await client.pbRpc(209, 'pb_edit_pre_lineup_req', {
       pre_lineup_list: [preset],
       handle_types: []
     });
+    if (edit.err) throw new Error(`209 lineup rejected: ${edit.err}`);
+    ctx.snapshot.lineup = client.codec.unpack('pb_edit_pre_lineup_rsp', edit.bytes).role_lineup;
 
     let progressed = false;
     // Upgrade active hero cells evenly across all 6 slots (round-robin).
@@ -392,7 +410,7 @@ export async function runBotSession({
     }
 
     if (ctx.gates().equipForge) {
-      if (await developEquipFull({ client, activeCount: rankedHeroes.length })) {
+      if (await developEquipFull({ client, activeCount: rankedHeroes.length, snapshot: ctx.snapshot })) {
         progressed = true;
         ctx.recordCoverage('develop', 'equip_full');
       }
@@ -741,6 +759,7 @@ export async function runBotSession({
       let roundDelta = false;
 
       // A. Harvest paid & free rewards + idle hook
+      if (await ctx.safeStep('journey_boxes', () => claimJourneyBoxes(ctx))) roundDelta = true;
       if (await ctx.safeStep('paid_and_welfare', () => claimPaidAndWelfareRewards(ctx))) roundDelta = true;
       if (await ctx.safeStep('milestones_and_permits', () => claimAllMilestonesAndPermits(ctx))) roundDelta = true;
       if (await ctx.safeStep('tasks_and_sprints', () => claimAllTasksGoalsAndSprints(ctx))) roundDelta = true;
@@ -761,13 +780,13 @@ export async function runBotSession({
       const { activeLoc } = buildActiveLineup(ctx.snapshot, tables.hero.Hero, persona.genre);
       ctx.activeLoc = activeLoc;
       if (ctx.activeLoc.length > 0) {
-        const devRes = await ctx.safeStep('lineup_and_develop', syncLineupAndDevelop);
+        const devRes = await ctx.safeStep('lineup_and_develop', syncLineupAndDevelop, { critical: loopRound === 1 });
         if (devRes?.progressed) roundDelta = true;
         if (await ctx.safeStep('develop_artifacts', () => developArtifactsFull({ client, tables, snapshot: ctx.snapshot, fetchHints: () => ctx.fetchHints() }))) roundDelta = true;
-        if (await ctx.safeStep('hero_handbook_and_bonds', () => developHeroHandbookAndBonds({ client, snapshot: ctx.snapshot }))) roundDelta = true;
+        if (loopRound === 1 && await ctx.safeStep('hero_handbook_and_bonds', () => developHeroHandbookAndBonds({ client, snapshot: ctx.snapshot }))) roundDelta = true;
         if (await ctx.safeStep('wake_five_star', () => wakeFiveStarHeroes({ client, tables, snapshot: ctx.snapshot, fetchHints: () => ctx.fetchHints() }))) roundDelta = true;
         if (await ctx.safeStep('develop_elves', () => developElves({ client, tables, snapshot: ctx.snapshot, fetchHints: () => ctx.fetchHints() }))) roundDelta = true;
-        if (await ctx.safeStep('develop_endgame', () => developEndgameSystems({ client, snapshot: ctx.snapshot, gates: ctx.gates(), ctx }))) roundDelta = true;
+        if (await ctx.safeStep('develop_endgame', () => developEndgameSystems({ client, snapshot: ctx.snapshot, gates: ctx.gates(), ctx }), { critical: loopRound === 1 })) roundDelta = true;
       }
 
       // D. Mainline push + Stamina & Targeted Breakthrough Sweep
@@ -777,6 +796,9 @@ export async function runBotSession({
         if (Number(cleared) > 0) roundDelta = true;
       }
       if (loopRound === 1 && ctx.gates().staminaExtras) {
+        if (ctx.activeLoc.length && ctx.gates().eliteMission) {
+          await ctx.safeStep('elite_missions', () => advanceElite(ctx));
+        }
         if (await ctx.safeStep('stamina_and_sweep', runStaminaAndSweep)) roundDelta = true;
       }
 
@@ -799,9 +821,10 @@ export async function runBotSession({
     await ctx.safeStep('act_shop', () => claimActShopRewards(ctx));
 
     if (ctx.activeLoc.length > 0 && tables.orderedBosses.length > 0) {
-      await ctx.safeStep('dragon_bounty', () => runDragonBounty({
+      const clearedBoss = await ctx.safeStep('dragon_bounty', () => runDragonBounty({
         client, tables, snapshot: ctx.snapshot, activeLoc: ctx.activeLoc, missionId: ctx.missionId, serverDay
-      }));
+      }), { critical: true });
+      if (clearedBoss) ctx.recordCoverage('pve', 'dragon_bounty');
     }
 
     if (ctx.activeLoc.length > 0 && g.captainRank) {
@@ -814,10 +837,15 @@ export async function runBotSession({
 
     if (g.captainRank) {
       await ctx.safeStep('captain_rank', async () => {
-        const r1 = await client.etfRpc(1312, []);
-        const r2 = await client.etfRpc(1313, [0, 1]);
-        const r3 = await client.etfRpc(1313, [1, 1]);
-        return !r1.err || !r2.err || !r3.err;
+        let changed = false;
+        for (;;) {
+          const level = await client.etfRpc(1313, 0);
+          const power = await client.etfRpc(1313, 1);
+          if (!level.err || !power.err) changed = true;
+          if (ctx.isBudgetExhausted() || (await client.etfRpc(1312, [])).err) break;
+          changed = true;
+        }
+        return changed;
       });
     }
 
@@ -871,6 +899,10 @@ export async function runBotSession({
       return a || b || c;
     }, { critical: true });
 
+    await ctx.safeStep('refresh_power', async () => {
+      const result = await client.rpc(1314);
+      return !result.err;
+    }, { critical: true });
     // Sync server leaderboards (2001 [3, roleId] = combat power)
     try { await client.etfRpc(2001, [3, ctx.roleId]); } catch {}
 

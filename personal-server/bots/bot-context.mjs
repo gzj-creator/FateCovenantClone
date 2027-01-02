@@ -137,6 +137,7 @@ export function createBotSessionContext({
         const h = await client.adminGet(`/api/bots/social-hints?roleId=${ctx.roleId}`);
         ctx.hints = h;
         if (h?.resources && typeof h.resources === 'object' && ctx.snapshot?.resources) {
+          ctx.snapshot.resources.clear();
           for (const [tid, amount] of Object.entries(h.resources)) {
             try { ctx.snapshot.resources.set(String(tid), BigInt(amount)); } catch {}
           }

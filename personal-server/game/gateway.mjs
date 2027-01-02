@@ -76,13 +76,13 @@ import { readGameTables } from '../config/game-tables.mjs';
 import { readOnlineGiftTables } from '../config/online-gift-tables.mjs';
 import { createOnlineGiftService } from './online-gift-service.mjs';
 import { createWalletService } from './wallet-service.mjs';
-import { repairLegacyDuplicateHeroCounts, repairLegacyPetAndElvesInitStats } from './resources.mjs';
+import { diamondSpendStatistics, repairLegacyDuplicateHeroCounts, repairLegacyPetAndElvesInitStats } from './resources.mjs';
 import { createWelfareService } from './welfare-service.mjs';
 import { createTaskService } from './task-service.mjs';
 import { createEveryTaskService } from './every-task-service.mjs';
 import { createSprintService } from './sprint-service.mjs';
 import { createItemBoxService } from './item-box-service.mjs';
-import { createMissionFightService, ensureMissionBossPassBits, MISSION_FIGHT_COMMAND_TYPES } from './mission-fight-service.mjs';
+import { createMissionFightService, ensureMissionBossPassBits, missionBossPassList, MISSION_FIGHT_COMMAND_TYPES } from './mission-fight-service.mjs';
 import { createBattleRecordService } from './battle-record-service.mjs';
 import { createCommonMapService } from './common-map-service.mjs';
 import { createStarMissionService } from './star-mission-service.mjs';
@@ -110,7 +110,7 @@ import { createGuildCrusadeService } from './guild-crusade-service.mjs';
 import { createGuildAuctionService } from './guild-auction-service.mjs';
 import { readGuildCoopTables } from '../config/guild-coop-tables.mjs';
 import { activityWindow, createActivityCalendar, serverDayNumber } from './activity-calendar.mjs';
-import { DEFAULT_TIMEZONE_OFFSET_SECONDS } from './time.mjs';
+import { DEFAULT_TIMEZONE_OFFSET_SECONDS, gameDayIndex } from './time.mjs';
 import { createAccRechargeService } from './acc-recharge-service.mjs';
 import { createGroupBuyActService } from './group-buy-act-service.mjs';
 import { readGroupBuyActTables } from '../config/group-buy-act-tables.mjs';
@@ -1279,6 +1279,7 @@ export function createLocalGame({
   });
   eventBus.on('countStat.updated', ({ roleId, statTid, expandIds, data }) => {
     if (!data || !Number.isSafeInteger(Number(statTid))) return;
+    if (statTid === 21 && !diamondBankAct.hasOpenDeposit(roleId)) return;
     const payload = wrapEtfBinary(codec.pack('pb_count_statics_send_list', {
       data_list: [{ data, expand_id_list: (expandIds ?? []).map(Number), stat_tid: Number(statTid) }]
     }));
@@ -1510,6 +1511,15 @@ export function createLocalGame({
       const storedModules = new Map(state.modules.value);
       features.maskLogin(storedModules);
       const modules = new Map(revive({ ...state.modules, value: [...storedModules] }).value);
+      if (state.diamondSpendDaily) {
+        modules.set(5, binary(pack('pb_currency_data', diamondSpendStatistics(state, codec, gameDayIndex(loginSeconds)))));
+      }
+      const missionSlots = modules.get(8)?.value;
+      if (Array.isArray(missionSlots)) {
+        while (missionSlots.length < 4) missionSlots.push(binary(Buffer.alloc(0)));
+        const pass_list = store.inspect(db => missionBossPassList(db, state.serverId));
+        missionSlots[4] = binary(pack('pb_mission_boss_pass', { pass_list }));
+      }
       // Legacy random boxes could grant NPCs. BagpackMgr checks their missing
       // upgrade chip during login. Filter the wire copy and retain the original rows.
       const heroSlot = modules.get(10)?.value?.[0];
@@ -2281,11 +2291,16 @@ export function createLocalGame({
         if (Number(fight_type) !== activityFight.reportType || String(store.currentRoleId()) !== activityFight.roleId) {
           throw new GameError(5, 'Activity settlement does not match the battle');
         }
+        if (activityFight.finish && !activityFight.settlement) {
+          activityFight.settlement = activityFight.finish().settlement;
+          delete activityFight.finish;
+        }
         activityFight.awaiting = false;
         return { data: activityFight.settlement };
       }
       if (type === 202 && activityFight) {
         activityFight.awaiting = false;
+        if (activityFight.finish) activityFight = null;
         return { data: Buffer.alloc(0) };
       }
       if (type !== 201) return null;
@@ -2295,7 +2310,9 @@ export function createLocalGame({
       const request = unpackRequest('pb_fight_request', bytes);
       const tid = Number(request.fight_tid);
       const inner = Buffer.from(request.req ?? '', 'base64');
-      if (tid >= 12030001 && tid <= 12030100) {
+      if (martialClub.matchesPersonalFight(tid)) {
+        activityFight = martialClub.personalFight(request);
+      } else if (tid >= 12030001 && tid <= 12030100) {
         activityFight = await destinyPve.fight(unpackRequest('pb_destiny_pve_fight_req', inner), request);
       } else if (isExploreFight(tid)) {
         const nodeId = await singleIdArgument(inner, 'Invalid exploration node');

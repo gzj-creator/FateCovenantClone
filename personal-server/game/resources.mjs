@@ -889,6 +889,19 @@ export function grantResources(model, awards, tables, options = {}) {
   return { changes };
 }
 
+export function diamondSpendStatistics(state, codec, day) {
+  const module = new Map(state.modules.value).get(5);
+  const currency = codec.unpack('pb_currency_data', rawBinary(module));
+  const statistics = currency.statistics ?? { list: [] };
+  const counts = Array.from({ length: 31 }, (_, offset) => String(state.diamondSpendDaily?.[day - offset] ?? 0));
+  const row = statistics.list.find(entry => entry.id === '1015001') ?? { id: '1015001' };
+  row.mod_day = String(day);
+  row.count_list = counts;
+  row.total = String(counts.reduce((sum, count) => sum + BigInt(count), 0n));
+  if (!statistics.list.includes(row)) statistics.list.push(row);
+  return { ...currency, statistics };
+}
+
 export function consumeResources(model, costs, insufficientCode = 301, options = {}) {
   const totals = new Map();
   for (const [id, amount] of costs) {
@@ -947,9 +960,13 @@ export function consumeResources(model, costs, insufficientCode = 301, options =
       model.state.diamondSpendDaily ??= {};
       const prev = Number(model.state.diamondSpendDaily[dayKey] ?? 0);
       model.state.diamondSpendDaily[dayKey] = prev + Number(amount);
-      // Keep only recent 14 days so metadata stays compact.
+      // CountStatistics[21] retains 31 business days.
       const keys = Object.keys(model.state.diamondSpendDaily).sort((a, b) => Number(a) - Number(b));
-      while (keys.length > 14) delete model.state.diamondSpendDaily[keys.shift()];
+      while (keys.length > 31) delete model.state.diamondSpendDaily[keys.shift()];
+      if (model.state.modules?.value) {
+        const { statistics } = diamondSpendStatistics(model.state, codec, Number(dayKey));
+        emitModelEvent(model, 'countStat.updated', { statTid: 21, expandIds: [1015001], data: statistics });
+      }
     }
     changes.push(change);
   }

@@ -7,6 +7,8 @@ import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { hasBit, readRawBitBlock } from '../game/bit-block.mjs';
 import { BATTLE_RESULT } from '../game/battle-engine.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
+import { createTaskService } from '../game/task-service.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 
 const codec = createGameCodec();
 const missionTables = readMissionTables();
@@ -121,6 +123,8 @@ test('201->207 mission boss fight (恶龙悬赏) commits clear, boss_bin bit, on
   assert.equal(settled.is_boss, true);
   assert.equal(Number(settled.boss_tid), 1);
   assert.equal(Number(settled.boss_pass_item?.key), 1);
+  assert.equal(settle.pushes[0].type, 8801);
+  assert.equal(codec.unpack('pb_mission_boss_pass_item', settle.pushes[0].data).value, 1);
   assert.ok(Number(settled.boss_pass_item?.value) >= 1);
   assert.equal(hasBit(readRawBitBlock(settled.mission?.boss_bin ?? ''), 1), true);
   assert.equal(String(settled.mission?.mission_id), '140202');
@@ -135,6 +139,7 @@ test('201->207 mission boss fight (恶龙悬赏) commits clear, boss_bin bit, on
   // Re-fighting Boss 1 succeeds but does NOT duplicate first-clear rewards
   env.service.execute(201, buildBossFightWire({ bossTid: 1, fightTid: 100101, stmType: 0 }));
   const secondSettle = env.service.execute(207, codec.pack('pb_fight_settlement_request', { fight_type: 1 }));
+  assert.deepEqual(secondSettle.pushes, []);
   const secondDecoded = codec.unpack('mission_to_client', Buffer.from(
     codec.unpack('pb_fight_settlement_response', secondSettle.data).stm.stm_data, 'base64'
   ));
@@ -178,7 +183,12 @@ test('201 mission boss fight supports sync settlement (stm_type=1) and enforces 
   );
 
   // Sync settlement (stm_type=1) commits immediately on 201
+  const tasks = createTaskService({ store: env.store, codec, tables: readGameTables() });
+  assert.throws(() => tasks.execute(9010, 10130), /not complete/);
   const syncRes = env.service.execute(201, buildBossFightWire({ bossTid: 2, fightTid: 100201, stmType: 1 }));
+  assert.equal(tasks.execute(9010, 10130).value.task.receive_tid, 10130);
+  assert.equal(tasks.execute(9010, 10130).value.res_change.changes.length, 0);
+  assert.throws(() => tasks.execute(9010, 10158), /not complete/);
   const syncRsp = codec.unpack('pb_fight_response', syncRes.data);
   assert.equal(Boolean(syncRsp.report.finish), true);
   assert.equal(hasBit(readRawBitBlock(readMission(env.store).boss_bin ?? ''), 2), true);

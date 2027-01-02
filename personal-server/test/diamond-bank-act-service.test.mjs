@@ -239,6 +239,14 @@ test('DiamondBankActCmd 110201 rejects an unfinished task and an unknown task', 
   assert.throws(() => service.execute(TASK_TYPE, unknown), error => error.code === 5);
 });
 
+test('opening deposit counts on its business day only', t => {
+  const harness = setup(t);
+  seedDiamonds(harness.store);
+  open(harness.service);
+  harness.setTime(DAY_TWO);
+  assert.throws(() => claimTasks(harness.service, [103]), error => error.code === 311);
+});
+
 test('DiamondBankActCmd 110201 evaluates recharge, login, and diamond-spend tasks and enforces daily gift limits with flag 121', t => {
   const harness = setup(t);
   const service = harness.service;

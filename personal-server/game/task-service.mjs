@@ -688,11 +688,9 @@ export function currentTaskProgress(model, config, codec, tables, db = null, opt
   if (progressType === 0) {
     if (progressFun === 0) return 1;
     if (progressFun === GUILD_JOINED_PROGRESS) return guildJoinedProgress(model, codec);
-    if (progressFun === MISSION_DEFEATED_BOSS_PROGRESS) {
-      return missionDefeatedBossProgress(model, codec, config.task_param ?? typeConfig.progress_param ?? 0, false);
-    }
-    if (progressFun === ELITE_MISSION_DEFEATED_BOSS_PROGRESS) {
-      return missionDefeatedBossProgress(model, codec, config.task_param ?? typeConfig.progress_param ?? 0, true);
+    if (progressFun === MISSION_DEFEATED_BOSS_PROGRESS || progressFun === ELITE_MISSION_DEFEATED_BOSS_PROGRESS) {
+      const bossTid = config.target_param || config.task_param || typeConfig.progress_param;
+      return missionDefeatedBossProgress(model, codec, bossTid, progressFun === ELITE_MISSION_DEFEATED_BOSS_PROGRESS);
     }
     throw new GameError(5, 'Linear task progress is not implemented');
   }

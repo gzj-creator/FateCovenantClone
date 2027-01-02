@@ -261,6 +261,10 @@ test('DiamondBankActCmd 110201-110203 answer over the temporary handshake and su
   // A single-element ETF tuple decodes through the same path.
   const reopened = await client.request(110203, 4, encodeEtfIntegerTuple([ACT_ID]));
   assert.equal(reopened.err, undefined);
+  const spend = client.pushes.find(frame => frame.type === 2000);
+  assert.ok(spend);
+  const stats = codec.unpack('pb_count_statics_send_list', (await decodeEtf(client.payloadOf(spend))).value);
+  assert.equal(stats.data_list.find(row => row.stat_tid === 21).data.list.find(row => row.id === '1015001').count_list[0], '1000');
   assert.deepEqual(codec.unpack('pb_res_to_client', client.payloadOf(reopened)).changes, []);
 
   const claimed = await client.request(110201, 5, taskRequest([101]));
@@ -292,6 +296,8 @@ test('DiamondBankActCmd 110201-110203 answer over the temporary handshake and su
   game = openGame(databasePath);
   client = await connectClient(t, game);
   const reopenedModules = await loginModules(client);
+  const currency = codec.unpack('pb_currency_data', reopenedModules.get(5).value);
+  assert.equal(currency.statistics.list.find(row => row.id === '1015001').count_list[0], '1000');
   const reopenedActivity = codec.unpack('pb_act_login', Array.from(reopenedModules.get(92).value));
   const reopenedEntry = bankEntry(reopenedActivity);
   assert.equal(reopenedEntry.payload.is_buy, true);

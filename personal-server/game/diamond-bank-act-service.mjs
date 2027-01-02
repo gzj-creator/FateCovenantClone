@@ -469,14 +469,7 @@ export function createDiamondBankActService({
     if (statisticsRow.custom_login) {
       if (statisticsType === 21 && typeConfig.stat_expand.map(Number).includes(1015001)) {
         const dayKey = String(gameDayIndex(at));
-        const tracked = Number(model.state?.diamondSpendDaily?.[dayKey] ?? 0);
-        // Legacy fallback: opening the diamond bank itself spends Ver.open_use_item (1000 diamonds).
-        const openSpent = state?.is_buy
-          ? (configFor(act)?.open_use_item ?? [])
-            .filter(([tid]) => Number(tid) === 101500)
-            .reduce((sum, [, count]) => sum + Number(count || 0), 0)
-          : 0;
-        return Math.max(tracked, openSpent);
+        return Number(model.state?.diamondSpendDaily?.[dayKey] ?? 0);
       }
       throw new GameError(5, `Diamond bank custom statistics slot ${statisticsType} is unavailable`);
     }
@@ -624,7 +617,7 @@ export function createDiamondBankActService({
         log({ event: 'diamond_bank_open_duplicate_acknowledged', actId });
         return { value: res, data: codec.pack('pb_res_to_client', res) };
       }
-      const spent = consumeResources(model, cost, 301, { codec, now: () => at });
+      const spent = consumeResources(model, cost, 301, { codec, now: at * 1000 });
       // Ver.open_add_num is not read by the client: it is the deposit the bank
       // holds after opening. Minting it into Ver.act_item keeps the displayed
       // "saved diamonds" (MainForm._RefreshSaveDiamond reads the owned count)
@@ -668,7 +661,7 @@ export function createDiamondBankActService({
       if (deposit <= 0) throw new GameError(311, 'Diamond bank has no deposit to claim');
       const capped = Math.min(deposit, maxLimit);
       const payout = Math.floor(capped * rage / 10000);
-      const spent = consumeResources(model, [[actItem, capped]], 311, { codec, now: () => at });
+      const spent = consumeResources(model, [[actItem, capped]], 311, { codec, now: at * 1000 });
       const granted = payout > 0 ? grantResources(model, [[addItem, payout]], tables, { codec }) : { changes: [] };
       state.is_get = true;
       saveRoleState(db, state);
@@ -689,6 +682,10 @@ export function createDiamondBankActService({
     supports: type => [TASK_TYPE, AWARD_TYPE, BUY_TYPE].includes(Number(type)),
     currentActivity: (at = currentSeconds()) => selectActivity(loadActivity(), at),
     activityIds,
+    hasOpenDeposit(roleId) {
+      const act = selectActivity();
+      return Boolean(act && store.inspect(db => roleState(db, roleId, act).is_buy));
+    },
     isBankActivity: actId => activityIds.includes(Number(actId)),
     isGiftProduct,
     assertGiftAvailable,

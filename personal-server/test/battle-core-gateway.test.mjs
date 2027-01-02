@@ -286,6 +286,49 @@ test('an interrupted non-exitable journey can settle its original report while a
   assert.equal(stamina(), after);
 });
 
+test('martial club personal challenge routes three teams through 201 and 207 exactly once', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-martial-'));
+  const databasePath = path.join(directory, 'game.sqlite');
+  seedDatabase(databasePath);
+  const events = [];
+  const game = openGame(databasePath, { logger: event => events.push(event) });
+  t.after(async () => {
+    await game.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const client = await connectClient(t, game);
+  const loc = game.store.transaction(model => {
+    model.role.level = 53;
+    const teams = [1, 2, 3].map(team_id => ({ team_id, loc: [] }));
+    for (const [index, hero] of model.heroInfo.hero_list.slice(0, 6).entries()) {
+      hero.level = 300;
+      hero.quality = 50;
+      hero.breakthrough_level = 30;
+      hero.star = 10;
+      const team = teams[index % 3];
+      team.loc.push({ hero_id: hero.uid, loc: team.loc.length + 1 });
+    }
+    return teams;
+  });
+  const start = (seq, boss) => client.request(201, seq, codec.pack('pb_fight_request', {
+    fight_tid: 4000000 + boss, loc, req: codec.pack('pb_martial_club_fight_req', { boss_id: boss })
+  }));
+  assert.ok((await start(2, 2)).err);
+  const response = await start(3, 1);
+  assert.equal(response.err, undefined, events.findLast(row => row.event === 'fight_rejected')?.message);
+  const report = codec.unpack('pb_fight_response', client.payloadOf(response)).report;
+  assert.equal(report.type, 61);
+  assert.equal(report.battle_list.length, 3);
+  assert.equal(report.final_result, 1);
+  const settle = seq => client.request(207, seq, codec.pack('pb_fight_settlement_request', { fight_type: 61 }));
+  const reply = client.payloadOf(await settle(4));
+  const stm = codec.unpack('pb_fight_settlement_response', reply).stm;
+  const result = codec.unpack('pb_martial_club_role_res', Buffer.from(stm.stm_data, 'base64'));
+  assert.equal(result.role.pass_boss, 1);
+  assert.equal(result.pass_count, 1);
+  assert.deepEqual(client.payloadOf(await settle(5)), reply);
+});
+
 test('ReportCmd/CommonMapCmd/StarMissionCmd answer over the temporary handshake and survive a reopen', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-battle-core-gateway-'));
   const databasePath = path.join(directory, 'game.sqlite');
@@ -357,11 +400,17 @@ test('ReportCmd/CommonMapCmd/StarMissionCmd answer over the temporary handshake 
   const value = codec.unpack('pb_pass_record', client.payloadOf(listed));
   assert.equal(value.pass_info_list.length, 1);
   assert.equal(String(value.pass_info_list[0].fight_id), '7700120201');
+  game.store.inspect(db => db.prepare('INSERT INTO reward_claims VALUES (?,?,?,?)').run(
+    game.store.currentRoleId(), 'mission_boss_clear', '4', new Date(NOW_MS).toISOString()
+  ));
 
   await game.close();
   game = openGame(databasePath);
   client = await connectClient(t, game);
   const reopened = await client.request(211, 9, codec.pack('pb_pass_record_req', { pass_tid: PASS_TID, id: BUSINESS_ID }));
+  const loginModules = new Map((await decodeEtf(client.payloadOf(client.login)))[2].value);
+  const counts = codec.unpack('pb_mission_boss_pass', loginModules.get(8).value[4].value);
+  assert.deepEqual(counts.pass_list.map(row => [row.key, row.value]), [[4, 1]]);
   assert.equal(codec.unpack('pb_pass_record', client.payloadOf(reopened)).pass_info_list.length, 1);
   // The chapter award claim survives the reopen and is not paid twice.
   const replayed = await client.request(89602, 12, codec.pack('pb_star_mission_chapter_award_req', {

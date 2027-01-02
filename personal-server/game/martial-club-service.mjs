@@ -4,6 +4,11 @@ import { grantResources } from './resources.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
 import { readMartialClubTables } from '../config/martial-club-tables.mjs';
 import { buildFightReport, rosterFor, simulatePvpBattle } from './pvp-battle.mjs';
+import { readGeneratedTables } from '../config/hero-tables.mjs';
+import { tableAsset } from '../assets.mjs';
+import { readMissionTables } from '../config/mission-tables.mjs';
+import { simulateMultiTeamEncounter } from './mission-fight-service.mjs';
+import { serializedBinary } from '../protocol/game-codec.mjs';
 
 // MartialClubCmd: 84401 req_martial_club_first_award, 84404 create_team ... 84426 relic.
 //
@@ -403,6 +408,59 @@ export function createMartialClubService({
   const inviteAllCd = Math.max(0, Number(tables.teamConst.inviteAllCd ?? 0));
   const addBotCd = Math.max(0, Number(tables.teamConst.addBotCd ?? 0));
   const queryTeamMax = Math.max(1, Number(tables.teamConst.queryTeamMax ?? 1));
+  const personalBosses = new Map([...tables.clubBosses.values()].map(row => [row.fightId, row]));
+
+  function personalFight(request) {
+    const tid = Number(request.fight_tid);
+    const boss = personalBosses.get(tid);
+    const input = codec.unpack('pb_martial_club_fight_req', Buffer.from(request.req ?? '', 'base64'));
+    if (!boss || boss.tid !== input.boss_id) fail(CODE_INVALID, 'Martial club boss mismatch');
+    const model = store.read();
+    const roleId = model.state.roleId;
+    const chapter = tables.chapters.get(boss.chapter);
+    if (model.role.level < chapter.unlockLevel || boss.tid > roleState(roleId).passBoss + 1) {
+      fail(CODE_STATE, 'Martial club stage is not open');
+    }
+    const fightTables = readGeneratedTables(tableAsset('MartialClubFightTable.data.json'), ['Fight', 'Team', 'Fighter']);
+    const fight = fightTables.Fight.get(tid);
+    const at = now();
+    const { attributeTables, heroSkillMultipliers } = combatSnapshot();
+    const result = simulateMultiTeamEncounter({
+      codec, model, mission: { missionId: tid }, request, attributeTables, heroSkillMultipliers, at,
+      encounter: { mission: { fight: tid }, fight, fightTables, tables: readMissionTables(), seedKey: `martial:${roleId}:${tid}:${at}` }
+    });
+    const sync = Number(request.stm_type) === 1;
+    const report = {
+      id: String(at), tid, type: fight.type, atk_role_id: roleId, def_role_id: 0,
+      battle_list: result.battleList, team_count: result.teamCount, time: seconds(at),
+      final_result: result.finalResult, req: request.req, finish: sync
+    };
+    const finish = () => store.transaction((current, db) => {
+      if (current.state.roleId !== roleId) fail(CODE_STATE, 'Martial club role changed');
+      const state = readRole(db, roleId, now(), allowedPerDay);
+      let changes = [];
+      if (result.finalResult === 1 && state.passBoss + 1 === boss.tid) {
+        changes = grantResources(current, boss.firstAward, resourceTables(), { codec, db }).changes;
+        state.passBoss = boss.tid;
+        state.passTeamAward = setBit(state.passTeamAward, boss.tid);
+        writeRole(db, state, now());
+        const slot = new Map(current.state.modules.value).get(MARTIAL_CLUB_MODULE_ID);
+        if (Array.isArray(slot?.value)) slot.value[0] = serializedBinary(codec.pack('pb_martial_club_role', rolePayloadOf(state, now())));
+      }
+      const pass_count = db.prepare('SELECT COUNT(*) AS n FROM martial_club_role WHERE pass_boss>=?').get(boss.tid).n;
+      const payload = codec.pack('pb_martial_club_role_res', {
+        role: rolePayloadOf(state, now()), res: resPacket(changes), pass_count
+      });
+      const stm = { result: result.finalResult, stm_data: payload, exception: false };
+      return {
+        settlement: codec.pack('pb_fight_settlement_response', { stm }),
+        data: sync ? codec.pack('pb_fight_response', { report, rsp: {}, stm }) : undefined
+      };
+    });
+    const session = { reportType: fight.type, roleId: String(roleId) };
+    if (sync) return { ...session, ...finish() };
+    return { ...session, data: codec.pack('pb_fight_response', { report, rsp: {} }), finish };
+  }
 
   function supports(type) { return SUPPORTED.includes(Number(type)); }
 
@@ -1214,6 +1272,8 @@ export function createMartialClubService({
 
   return {
     supports,
+    matchesPersonalFight: tid => personalBosses.has(tid),
+    personalFight,
     execute,
     firstAward,
     createTeam,

@@ -302,7 +302,8 @@ export function parseLoginSnapshot(modules, codec) {
   const missionId = Number(mission.mission_id ?? 0);
 
   // Module 9: lineup
-  const lineup = safeUnpack('pb_lineup_login', moduleBuffer(modules.get(9), 0)) ?? {};
+  const lineupLogin = safeUnpack('pb_lineup_login', moduleBuffer(modules.get(9)));
+  const lineup = safeUnpack('pb_role_lineup', Buffer.from(lineupLogin?.pre_lineup ?? '', 'base64')) ?? {};
 
   // Module 10: heroes (slot 0 is pb_hero_info { hero_list, cell_list })
   const mod10Slot0 = moduleBuffer(modules.get(10), 0);
@@ -384,6 +385,15 @@ export function parseLoginSnapshot(modules, codec) {
     mission,
     missionId,
     lineup,
+    equips: safeUnpack('pb_role_equip', moduleBuffer(modules.get(12)))?.equips ?? [],
+    monthlyCards: safeUnpack('pb_monthly_card_info', moduleBuffer(modules.get(20)))?.card_list ?? [],
+    intelligence: safeUnpack('pb_intelli_info', moduleBuffer(modules.get(27)))?.intelli_list ?? [],
+    linearTasks: safeUnpack('pb_linear_task_data', moduleBuffer(modules.get(90)))?.task_list ?? [],
+    destiny: safeUnpack('pb_destiny_data', moduleBuffer(modules.get(107))),
+    cabins: safeUnpack('pb_campsite_data', moduleBuffer(modules.get(114)))?.groups_data ?? [],
+    tactics: safeUnpack('pb_tactics_master', moduleBuffer(modules.get(125)))?.info_list ?? [],
+    elite: safeUnpack('pb_elite_mission', moduleBuffer(modules.get(140))) ?? {},
+    linearLevels: safeUnpack('pb_linear_level_role', moduleBuffer(modules.get(535)))?.linear_levels ?? [],
     heroes,
     cells,
     peakTowerLayer: Number(peakTower.layer ?? 0),

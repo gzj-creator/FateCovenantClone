@@ -30,10 +30,12 @@ export async function openBoxesAndComposeChips(ctx) {
   }
 
   const chipBatch = [];
+  const ownedHeroes = new Set(snapshot.heroes.map(hero => Number(hero.tid)));
   for (const [tid, cfg] of tables.heroChipTids ?? []) {
+    if (ownedHeroes.has(cfg.heroTid)) continue;
     const owned = Number(snapshot.resources.get(tid) ?? 0n);
     const count = Math.floor(owned / cfg.needNum);
-    if (count > 0) chipBatch.push({ tid: cfg.tid, num: Math.min(count * cfg.needNum, 600) });
+    if (count > 0) chipBatch.push({ tid: cfg.tid, num: 1 });
   }
   if (chipBatch.length > 0) {
     const res = await client.pbRpc(158, 'pb_one_key_compose', { one_key_compose: chipBatch.slice(0, 20) });

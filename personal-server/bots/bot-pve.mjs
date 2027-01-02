@@ -1,24 +1,56 @@
 import { encodeEtf } from './bot-client.mjs';
 import { swapArenaRobotDetailForRank } from '../config/arena-tables.mjs';
 import { buildCampLineup } from './bot-persona.mjs';
+import { hasBit, readRawBitBlock } from '../game/bit-block.mjs';
 
-function isBossClearedFromBin(bossBin, bossTid) {
-  if (!bossBin || !bossTid) return false;
-  const buf = Buffer.isBuffer(bossBin)
-    ? bossBin
-    : (typeof bossBin === 'string' && bossBin.length ? Buffer.from(bossBin, 'base64') : null);
-  if (!buf || !buf.length) return false;
-  const bitIdx = Number(bossTid) - 1;
-  const byteIdx = Math.floor(bitIdx / 8);
-  if (byteIdx < 0 || byteIdx >= buf.length) return false;
-  // Core.BitBlock uses MSB-first bit ordering (bit 0 = 0x80).
-  return (buf[byteIdx] & (0x80 >> (bitIdx % 8))) !== 0;
+export async function claimJourneyBoxes(ctx) {
+  const { mission } = ctx.tables;
+  const current = mission.sections.get(ctx.missionId);
+  if (!current) return false;
+  const bits = readRawBitBlock(ctx.snapshot.mission.box_award);
+  const ids = [...mission.boxes.values()].filter(box => !hasBit(bits, box.tid) &&
+    (box.belong_chapter < current.belong_chapter ||
+      (box.belong_chapter === current.belong_chapter && box.need_pass <= current.index))).map(box => box.tid);
+  if (!ids.length) return false;
+  const result = await ctx.client.etfRpc(506, ids);
+  if (result.err) return false;
+  ctx.snapshot.mission = ctx.client.codec.unpack('pb_mission_rsp', result.bytes).mission;
+  ctx.recordCoverage('rewards', 'journey_boxes_506');
+  return true;
+}
+
+export async function advanceElite(ctx) {
+  const { client, snapshot, tables } = ctx;
+  const current = tables.game.EliteMission.get(Number(snapshot.elite.mission_id))?.index ?? 0;
+  let progress = current;
+  for (const row of tables.eliteStages) {
+    if (row.index <= current) continue;
+    if (row.index !== progress + 1 || progress >= current + 6 || ctx.isBudgetExhausted()) break;
+    const result = await client.pbRpc(201, 'pb_fight_request', {
+      fight_tid: row.fight, stm_type: 1,
+      req: client.codec.pack('pb_elite_mission_req', { mission_id: row.tid }),
+      loc: [{ team_id: 1, loc: ctx.activeLoc }]
+    });
+    if (result.err || client.codec.unpack('pb_fight_response', result.bytes).stm?.result !== 1) break;
+    snapshot.elite.mission_id = String(row.tid);
+    progress = row.index;
+  }
+  const received = readRawBitBlock(snapshot.elite.box_award_bin);
+  const eligible = [...tables.game.Box.values()].filter(row =>
+    !hasBit(received, row.tid) && tables.game.EliteMission.get(row.open_mission_id)?.index <= progress);
+  if (eligible.length) {
+    const result = await client.pbRpc(87002, 'pb_elite_mission_box_award_req', { box_id_list: eligible.map(row => row.tid) });
+    if (!result.err) ctx.recordCoverage('rewards', 'elite_boxes_87002');
+  }
+  if (progress > current) ctx.recordCoverage('pve', 'elite_fight');
+  return progress > current;
 }
 
 // Dragon Bounty (恶龙悬赏: MissionTable.Boss 1..10)
 export async function runDragonBounty({ client, tables, snapshot, activeLoc, missionId, serverDay }) {
   if (!activeLoc.length || !tables.orderedBosses?.length) return false;
   const currentChapter = Math.floor(Number(missionId || 0) / 10000);
+  const cleared = readRawBitBlock(snapshot.mission?.boss_bin);
   let clearedAny = false;
   for (const boss of tables.orderedBosses) {
     const bossTid = Number(boss.tid);
@@ -26,7 +58,7 @@ export async function runDragonBounty({ client, tables, snapshot, activeLoc, mis
     const openServerDay = Number(boss.open_server_day ?? 0);
     if (openChapter > 0 && currentChapter < openChapter) continue;
     if (openServerDay > 0 && serverDay < openServerDay) continue;
-    if (isBossClearedFromBin(snapshot.mission?.boss_bin, bossTid)) continue;
+    if (hasBit(cleared, bossTid)) continue;
     const startRes = await client.pbRpc(201, 'pb_fight_request', {
       fight_tid: Number(boss.fight),
       stm_type: 1,
@@ -35,7 +67,7 @@ export async function runDragonBounty({ client, tables, snapshot, activeLoc, mis
     });
     if (startRes.err) continue;
     const fightRsp = client.codec.unpack('pb_fight_response', startRes.bytes);
-    const result = Number(fightRsp?.report?.final_result ?? fightRsp?.stm?.result ?? 1);
+    const result = Number(fightRsp?.report?.final_result ?? fightRsp?.stm?.result);
     if (result === 1) {
       clearedAny = true;
     } else {
@@ -250,15 +282,12 @@ export async function runExpandedPveAndPvp({ client, snapshot, tables, gates, ct
   const g = gates ?? {};
   const mark = (cat, tag) => { didWork = true; ctx?.recordCoverage?.(cat, tag); };
 
-  // 1. Elite Mission box & chapter pass awards (87002 / 87003)
-  if (g.eliteMission) {
-    const boxRes = await client.pbRpc(87002, 'pb_elite_mission_box_award_req', {
-      box_id_list: [1, 2, 3, 4, 5, 6],
-      common_task_id_list: []
-    });
-    if (!boxRes.err) mark('pve', 'elite_mission_87002');
-    const chRes = await client.etfRpc(87003, 1);
-    if (!chRes.err) mark('pve', 'elite_mission_87003');
+  if (g.eliteMission && snapshot.elite.mission_id) {
+    const stage = tables.game.EliteMission.get(Number(snapshot.elite.mission_id));
+    if (stage) {
+      const result = await client.etfRpc(87003, stage.belong_chapter);
+      if (!result.err) mark('pve', 'elite_mission_87003');
+    }
   }
 
   // 2. Camp Tower (93601 cross award / 93602 first award) — verifies camp lineup availability first

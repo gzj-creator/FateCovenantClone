@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [MB3 / MB4 / BOT5 / MC1 / SH6 / DB6](dragon-count-bot-growth-20270102.md) 恶龙人数、冰封帝王领奖、人机养成、四柱个人挑战、月卡货架和钻石储蓄罐进度。
+
 - [LG30](guild-data-login-20270102.md) 171 公会资料缓存查询返回 5，补 base/simple/detail 及批量读取。
 
 - [TA2](tactics-chapter-points-20270102.md) 84501 跨章天赋升级配置出错，四章统一按实耗计点并对齐重置退款。

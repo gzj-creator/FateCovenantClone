@@ -346,6 +346,22 @@ test('gateway serves shop info and purchases over the real TCP handshake', async
   assert.equal(Number(towerPreview.hook[0].type), 10);
 });
 
+test('412 monthly card shop uses configured cells independently of display sorting', t => {
+  const env = setup(t);
+  setResource(env, 8501900, 100);
+  const items = env.service.shopInfo(412).items_groups[0].item_list;
+  assert.equal(items.length, 30);
+  for (const [index, item] of items.entries()) {
+    assert.equal(Math.floor(Number(item.tid) / 1000), tables.ShopCellLib.get(4120101 + index * 100).shop_item_lib);
+  }
+  const buy = (cell_index, seq) => env.service.execute(1201, {
+    shop_id: 412, cell_index, shop_item_id: 4120101001, count: 1
+  }, { connection: 'monthly', seq });
+  assert.throws(() => buy(2, 1), error => error.code === 1);
+  assert.ok(buy(1, 2).value.changes.some(row => Number(row.tid) === 8501900 && Number(row.diff_num) === -10));
+  assert.throws(() => buy(1, 3), error => error.code === 307);
+});
+
 test('spirit courtyard manual refresh shop 301 supports free/paid refresh, shelf cell purchase, and auto-refresh', t => {
   let clock = NOW;
   const env = setup(t, { now: () => clock });

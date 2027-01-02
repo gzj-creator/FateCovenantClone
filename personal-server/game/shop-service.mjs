@@ -198,8 +198,16 @@ export function createShopService({
     if (!cellLibsByShop.has(shopId)) cellLibsByShop.set(shopId, []);
     cellLibsByShop.get(shopId).push(row);
   }
-  for (const rows of cellLibsByShop.values()) {
+  for (const [shopId, rows] of cellLibsByShop) {
     rows.sort((left, right) => Number(left.tid) - Number(right.tid));
+    // Fixed cell shops use the configured slot for both the timer and purchase.
+    // sort_weight only affects presentation. Random shelves retain their own order.
+    if (!tables.ShopCellAutoRefresh?.has(shopId)) continue;
+    const cells = rows.map(row => itemsByLib.get(Number(row.shop_item_lib)));
+    if (cells.length === catalogue.get(shopId)?.length && cells.every(items => items?.length === 1)
+        && new Set(cells.map(items => items[0].tid)).size === cells.length) {
+      catalogue.set(shopId, cells.map(items => items[0]));
+    }
   }
 
   function itemLibOf(tid) {

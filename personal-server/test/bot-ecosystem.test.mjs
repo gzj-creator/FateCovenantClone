@@ -21,6 +21,24 @@ import { resolveBotPersona, selectWishlistHeroes, buildActiveLineup, buildCampLi
 import { createBotOperations, createBotStore } from '../bots/bot-store.mjs';
 import { createBotClient } from '../bots/bot-client.mjs';
 import { createBotRunner } from '../bots/bot-runner.mjs';
+import { runDragonBounty } from '../bots/bot-pve.mjs';
+import { createGameCodec } from '../protocol/game-codec.mjs';
+
+test('dragon bounty reads boss tid bits without skipping the next boss', async () => {
+  const codec = createGameCodec();
+  const attempts = [];
+  const client = {
+    codec,
+    async pbRpc(type, schema, input) {
+      attempts.push(codec.unpack('mission_fight_req', input.req).boss_tid);
+      return { bytes: codec.pack('pb_fight_response', { report: { final_result: 1 } }) };
+    }
+  };
+  await runDragonBounty({ client, activeLoc: [{}], missionId: 120205, serverDay: 7,
+    tables: { orderedBosses: [1, 2, 3, 4].map(tid => ({ tid, fight: 100001 + tid * 100 })) },
+    snapshot: { mission: { boss_bin: Buffer.from([0x68]) } } });
+  assert.deepEqual(attempts, [3]);
+});
 
 const SERVER_OPENED_AT = Math.floor(Date.parse('2026-12-26T05:00:00+08:00') / 1000);
 

@@ -4,6 +4,8 @@
 import { readCombatPowerTables } from '../config/combat-power-tables.mjs';
 import { readLinearLevelTables } from '../config/linear-level-tables.mjs';
 import { readCareerLifeTables } from '../config/career-life-tables.mjs';
+import { rechargeDayIndex } from '../game/recharge-rules.mjs';
+import { hasBit, readRawBitBlock } from '../game/bit-block.mjs';
 
 const FALLBACK_PERMIT_IDS = Object.freeze([501, 1101, 1201, 1301, 1401, 2901, 5101]);
 const GROWTH_TARGET_ACT_ID = 18003;
@@ -25,7 +27,7 @@ function loadRewardTables() {
       .filter(r => Number(r?.tid ?? r?.id ?? 0) > 0)
       .map(r => ({
         tid: Number(r.tid ?? r.id),
-        needPower: Number(r.combat_power ?? r.power ?? r.need_power ?? r.condition ?? 0)
+        needPower: Number(r.breakValue)
       }))
       .sort((a, b) => a.tid - b.tid);
   } catch {}
@@ -33,15 +35,7 @@ function loadRewardTables() {
   let linearLevelRows = [];
   try {
     const ll = readLinearLevelTables();
-    const raw = ll?.boxes ?? ll?.rows ?? ll?.LinearLevel ?? ll;
-    const iter = raw instanceof Map ? raw.values() : Object.values(raw ?? {});
-    linearLevelRows = [...iter]
-      .filter(r => Number(r?.tid ?? r?.index ?? 0) > 0)
-      .map(r => ({
-        type: Number(r.type ?? 1),
-        index: Number(r.index ?? r.tid),
-        needLv: Number(r.level ?? r.need_lv ?? r.need_level ?? 0)
-      }));
+    linearLevelRows = [...ll.boxesByType.values()].flatMap(boxes => [...boxes.values()]);
   } catch {}
 
   let careerChapters = [];
@@ -59,9 +53,9 @@ function loadRewardTables() {
 
 // 1. Claim all pending mail (welcome gifts, daily arena settlement, sprint settlement, etc.)
 export async function claimAllMail(ctx) {
-  const res = await ctx.client.etfRpc(3005, []);
+  const res = await ctx.client.rpc(3002);
   if (!res.err) {
-    ctx.recordCoverage('rewards', 'mail_3005');
+    ctx.recordCoverage('rewards', 'mail_3002');
     return true;
   }
   return false;
@@ -99,12 +93,23 @@ export async function claimPaidAndWelfareRewards(ctx) {
   }
 
   // Monthly Card daily claim (17001)
-  if (!ctx.isDoneToday('monthly_card_17001') && ctx.spentCents > 0) {
-    const cardList = [1, 2, 3].map(card_id => ({ card_id, day: ctx.serverDay }));
-    const r = await client.pbRpc(17001, 'req_get_monthly_card_reward', { card_list: cardList });
+  for (const card of snapshot.monthlyCards ?? []) {
+    const key = `monthly_card_${card.id}_${card.start_day}`;
+    const config = ctx.tables.game.MonthlyCard.get(Number(card.id));
+    const elapsed = rechargeDayIndex(ctx.nowSec) - Number(card.start_day) + 1;
+    if (!config || elapsed < 1 || elapsed > config.reward_period || ctx.isDoneToday(key)) continue;
+    const received = readRawBitBlock(card.got_reward);
+    const days = [];
+    for (let day = 1; day <= elapsed; day++) {
+      if (!hasBit(received, day)) days.push(day);
+    }
+    if (!days.length) continue;
+    const r = await client.pbRpc(17001, 'req_get_monthly_card_reward', {
+      card_list: [{ card_id: card.id, day: days }]
+    });
     if (!r.err) {
       claimed = true;
-      ctx.markDoneToday('monthly_card_17001');
+      ctx.markDoneToday(key);
       ctx.recordCoverage('rewards', 'monthly_card_17001');
     }
   }
@@ -296,7 +301,8 @@ export async function claimAllMilestonesAndPermits(ctx) {
   if (rTables.linearLevelRows.length > 0 && curLv >= 5) {
     const byType = new Map();
     for (const row of rTables.linearLevelRows) {
-      if (row.needLv > 0 && curLv < row.needLv) continue;
+      const progress = snapshot.linearLevels.find(entry => entry.type === row.type);
+      if (!progress || !(progress.level >= row.pass_fight) || hasBit(readRawBitBlock(progress.box_award), row.index)) continue;
       if (ctx.isDoneToday(`ll_${row.type}_${row.index}`)) continue;
       if (!byType.has(row.type)) byType.set(row.type, []);
       byType.get(row.type).push(row.index);
@@ -344,17 +350,12 @@ export async function claimAllMilestonesAndPermits(ctx) {
   }
 
   // Dynamic + Standard Permits one-key claim (35005) & daily welfare (35006)
-  const permitIds = [...new Set([...(snapshot?.activePermitIds ?? []), ...FALLBACK_PERMIT_IDS])];
+  const permitIds = snapshot?.activePermitIds ?? FALLBACK_PERMIT_IDS;
   for (const permitId of permitIds) {
     const r = await client.etfRpc(35005, [permitId]);
     if (!r.err) {
       claimed = true;
       ctx.recordCoverage('rewards', 'permit_35005');
-    }
-    const w = await client.etfRpc(35006, [permitId]);
-    if (!w.err) {
-      claimed = true;
-      ctx.recordCoverage('rewards', 'permit_welfare_35006');
     }
   }
 
@@ -368,21 +369,23 @@ export async function claimAllTasksGoalsAndSprints(ctx) {
   const g = ctx.gates();
   let claimed = false;
 
-  // Linear Tasks (9010): no artificial 60-item cap — scan until consecutive locked misses.
-  let linearMisses = 0;
-  for (const taskId of tables.linearTaskIds ?? []) {
-    if (ctx.isDoneToday(`lt_${taskId}`)) continue;
-    const r = await client.etfRpc(9010, taskId);
-    if (!r.err) {
+  // Resume each chain from its login cursor. Never skip a locked prerequisite.
+  for (const [type, chain] of tables.linearTasks) {
+    let current = snapshot.linearTasks.find(task => task.type === type);
+    const start = current ? chain.findIndex(task => task.tid === current.receive_tid) + 1 : 0;
+    for (const task of chain.slice(start)) {
+      if (ctx.isBudgetExhausted()) break;
+      const r = await client.etfRpc(9010, task.tid);
+      if (r.err) break;
+      const received = client.codec.unpack('pb_linear_task_receive_back', r.bytes).task;
+      if (!received || received.receive_tid !== task.tid) break;
+      if (current) current.receive_tid = received.receive_tid;
+      else {
+        current = received;
+        snapshot.linearTasks.push(current);
+      }
       claimed = true;
-      linearMisses = 0;
-      ctx.markDoneToday(`lt_${taskId}`);
       ctx.recordCoverage('rewards', 'linear_task_9010');
-    } else if (r.err === 310 || r.err === 307) {
-      ctx.markDoneToday(`lt_${taskId}`);
-    } else {
-      linearMisses++;
-      if (linearMisses >= 8) break;
     }
   }
 

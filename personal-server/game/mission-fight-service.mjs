@@ -39,6 +39,16 @@ const RESULT_LOSS = BATTLE_RESULT.LOSS;
 const STM_TYPE_SYNC = 1;
 const BOSS_CLEAR_CLAIM_TYPE = 'mission_boss_clear';
 const BOSS_AWARD_CLAIM_TYPE = 'mission_boss_award';
+
+export function missionBossPassList(db, serverId) {
+  // A zero begin_time tells MissionMgr to display only the actual clear count.
+  return db.prepare(`SELECT c.claim_key AS key, COUNT(DISTINCT c.role_id) AS value
+    FROM reward_claims c JOIN roles r ON r.role_id=c.role_id
+    WHERE c.claim_type=? AND r.server_id=? GROUP BY c.claim_key ORDER BY CAST(c.claim_key AS INTEGER)`)
+    .all(BOSS_CLEAR_CLAIM_TYPE, serverId)
+    .map(row => ({ key: Number(row.key), value: row.value, begin_time: '0' }));
+}
+
 // FightTable.TypeClient ids are TID_FIGHT_TYPE_* values. FightTable.lua sets
 // TID_FIGHT_TYPE_MISSION = 1; id 3 is TID_FIGHT_TYPE_PEAK_TOWER and has
 // multi_fight_model = 1 (four teams x five battles). Journey missions must use 1.
@@ -1114,11 +1124,12 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       if (!boss) throw new GameError(5, 'Mission boss configuration is missing');
       let res = { changes: [], is_overflow: false };
       let bossPassItem;
+      const pushes = [];
       if (targetPending.result === RESULT_WIN) {
         const key = String(bossTid);
         const createdAt = new Date(Number(now())).toISOString();
-        db.prepare('INSERT OR IGNORE INTO reward_claims VALUES (?,?,?,?)')
-          .run(model.state.roleId, BOSS_CLEAR_CLAIM_TYPE, key, createdAt);
+        const firstClear = db.prepare('INSERT OR IGNORE INTO reward_claims VALUES (?,?,?,?)')
+          .run(model.state.roleId, BOSS_CLEAR_CLAIM_TYPE, key, createdAt).changes;
         const currentBossBits = readRawBitBlock(current.boss_bin ?? '');
         const currentBossPassBits = readRawBitBlock(current.boss_pass_bin ?? '');
         let missionChanged = false;
@@ -1147,20 +1158,15 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
             res = { changes: reward.changes, is_overflow: false };
           }
         }
-        const passCount = Number(
-          db.prepare('SELECT COUNT(DISTINCT role_id) AS n FROM reward_claims WHERE claim_type=? AND claim_key=?')
-            .get(BOSS_CLEAR_CLAIM_TYPE, key)?.n ?? 1
-        );
-        bossPassItem = {
-          key: bossTid,
-          value: Math.max(1, passCount),
-          begin_time: String(Math.floor(Number(now()) / 1000))
-        };
+        bossPassItem = missionBossPassList(db, model.state.serverId).find(row => row.key === bossTid);
+        if (firstClear) {
+          pushes.push({ type: 8801, data: codec.pack('pb_mission_boss_pass_item', bossPassItem), target: { kind: 'server' } });
+        }
       }
       const value = missionValue(current, targetPending.mission, targetPending.result, res, bossPassItem);
       const stm = { result: targetPending.result, stm_data: codec.pack('mission_to_client', value), exception: false };
       const data = codec.pack('pb_fight_settlement_response', { stm });
-      return { stm, data, value };
+      return { stm, data, value, pushes };
     });
   }
 
@@ -1440,7 +1446,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
         lastReport = report;
         lastSettlement = { value: { stm: committed.stm }, data: committed.data };
         log({ event: 'mission_boss_fight_committed', bossTid: mission.bossTid, fightTid, reportType: report.type, enemySource: encounter.source, attackerCount: outcome.attackerCount, defenderCount: outcome.defenderCount, actionCount: outcome.actionCount, rounds: outcome.rounds, result: outcome.finalResult, committed: true });
-        return { value: { stm: committed.stm, mission: committed.value }, data: codec.pack('pb_fight_response', { report, rsp: {}, stm: committed.stm }) };
+        return { value: { stm: committed.stm, mission: committed.value }, data: codec.pack('pb_fight_response', { report, rsp: {}, stm: committed.stm }), pushes: committed.pushes };
       }
       const previewValue = missionValue(current, mission, outcome.finalResult, { changes: [], is_overflow: false });
       const stm = { result: outcome.finalResult, stm_data: codec.pack('mission_to_client', previewValue), exception: false };
@@ -1607,7 +1613,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       pending.committed = true;
       lastSettlement = { value: { stm: committed.stm }, data: committed.data };
       log({ event: 'mission_boss_fight_committed', bossTid: pending.mission.bossTid, fightTid: pending.fightTid, result: pending.result });
-      return lastSettlement;
+      return { ...lastSettlement, pushes: committed.pushes };
     }
     const committed = commitSettlement(), missionId = pending.mission.missionId, previousMissionId = committed.previousMissionId;
     pending.stm = committed.stm;
