@@ -107,18 +107,33 @@ export function createDemigodActService({ store, codec, tables, now, activityTid
     return allGiftProductIds.has(Number(productId));
   }
 
-  function rechargeExtra({ db, roleId, accountId = null, productId, at }) {
+  function rechargeExtra({ model = null, db, roleId, accountId = null, productId, at }) {
     if (!isGiftProduct(productId)) return null;
     const active = resolveCurrentAct();
     if (!active) return null;
     const info = buildDemigodBuyLimitInfo({
       tables, db, roleId, accountId, version: active.version, seconds: Number(at ?? now())
     });
+    const persisted = model?.state?.fantasyActivities?.demigod?.activities?.[String(active.actTid)]
+      ?? model?.state?.fantasyActivities?.demigod?.activities?.[active.actTid]
+      ?? null;
+    const draw = persisted?.draw ?? null;
+    const drawAwards = Array.isArray(draw?.draw_awards) ? draw.draw_awards.map(Number) : [];
+    const demigodPayload = {
+      buy_limit_info: info,
+      act_tid: Number(active.actTid),
+      draw_num: Number(draw?.draw_num ?? 0),
+      draw_award_id: Number(drawAwards.at(-1) ?? 0),
+      draw_awards: drawAwards,
+      wish_tid: String(draw?.wish_tid ?? '0'),
+      wish_list: Array.isArray(draw?.wish_list) ? draw.wish_list : [],
+      version_draw_num: String(draw?.version_draw_num ?? '0')
+    };
     return {
       activityId: active.actTid,
       extra: {
         flag: DEMIGOD_GIFT_RECHARGE_HANDLE,
-        data: codec.pack('pb_recharge_limit_info', info)
+        data: codec.pack('pb_demigod_act', demigodPayload)
       }
     };
   }

@@ -732,8 +732,9 @@ test('DemigodAct 102037 syncs module 92 + module 10 recruit_list (no {0}), suppo
   const buyBack = codec.unpack('res_buy_or_Rev_gift', Buffer.from(buyRes.data, 'base64'));
   const extra84 = (buyBack.extra_ret_list ?? []).find(entry => Number(entry.flag) === 84);
   assert.ok(extra84, '16005 for DemigodGift 870363 must return extra_ret_list flag 84');
-  const limit84 = codec.unpack('pb_recharge_limit_info', Buffer.from(extra84.data, 'base64'));
-  assert.equal(Number(limit84.buy_num_list.find(row => Number(row.recharge_id) === 870363)?.buy_num), 1);
+  const demigod84 = codec.unpack('pb_demigod_act', Buffer.from(extra84.data, 'base64'));
+  assert.equal(Number(demigod84.act_tid), 102037);
+  assert.equal(Number(demigod84.buy_limit_info?.buy_num_list?.find(row => Number(row.recharge_id) === 870363)?.buy_num), 1);
 
   // Draw 20 times in draw_lib 230 and verify 9160 push + 98307 cumulative award (37001)
   const drawRes = await client.request(601, 3, codec.pack('pb_draw_hero', { draw_lib: 230, point_draw_num: 20 }));

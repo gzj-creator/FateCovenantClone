@@ -52,3 +52,17 @@
 ## 6. 未验证项与已知边界
 
 - `DemigodAct` 版本 `37`（`102037`）原表 `is_simple=true, range=[]` 无试炼关与心愿单；若后续轮换到带试炼/心愿版本，模块 `92` 3 块结构（`pb_demigod_act`、`pb_demigod_act_trial_data`、`pb_marbles_award_info`）与 `98301–98308` 均已就绪；APK 真机展示待用户实测。
+
+---
+
+## 7. DG5 复发复盘（2027-01-02）：`flag=84` 载荷须为完整 `pb_demigod_act`
+
+### 7.1 现象与证据
+- 2027-01-02 10:34:30（CST，UTC `02:34:30Z`），角色 `700001` 通过 `16004` 购买耀升半神（瓦尔基里）招募礼包 `870364`（每日限购 1 次），服务端已返回 `flag=84` 且库内已记单；3 秒后玩家再次点击同一礼包触发 `16016`（`Product purchase limit reached`），界面未即时显示“已售罄”。
+
+### 7.2 为什么 `DG2` 没拦住
+- `DG2` 实现 `demigod-act-service.mjs:rechargeExtra` 时未经 APK 真机验收，将 `flag=84` 载荷推定为裸 `pb_recharge_limit_info`；而登录模块 `92` 实际下发的是 `pb_demigod_act`（其中 `buy_limit_info` 为 field 1 嵌套消息，wireType=2），裸 `pb_recharge_limit_info` 的 field 1 为 varint `refresh_time`（wireType=0），导致客户端 `DemigodActMgr` 解码 `flag=84` 读空、无法即时刷新已售罄状态。
+
+### 7.3 修复与防复发
+- `demigod-act-service.mjs:rechargeExtra` 改为打包完整 `pb_demigod_act`（包含 `buy_limit_info`、`act_tid` 及当前活动抽卡/领奖/心愿状态），`wallet-service.mjs` 的 `buy()` 与 `purchaseDirect()` 透传 `model`。
+- `relic-divine-gateway.test.mjs` 改为按 `pb_demigod_act` 解码 `flag=84` 并断言 `act_tid=102037` 与 `buy_limit_info.buy_num_list`。

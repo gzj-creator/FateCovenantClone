@@ -975,7 +975,7 @@ export function createWalletService({
         extraRetList.push(diamondBankRecord.extra);
       }
       const demigodGiftRecord = demigodActivity?.isGiftProduct?.(product_id)
-        ? demigodActivity.rechargeExtra({ db, roleId: model.state.roleId, accountId: account_id, productId: product_id, at: purchasedAt })
+        ? demigodActivity.rechargeExtra({ model, db, roleId: model.state.roleId, accountId: account_id, productId: product_id, at: purchasedAt })
         : null;
       if (demigodGiftRecord?.extra) {
         extraRetList.push(demigodGiftRecord.extra);
@@ -1368,7 +1368,7 @@ export function createWalletService({
         : null;
       if (diamondBankGiftRecord?.extra) extraRetList.push(diamondBankGiftRecord.extra);
       const demigodDirectGiftRecord = demigodActivity?.isGiftProduct?.(product_id)
-        ? demigodActivity.rechargeExtra({ db, roleId: model.state.roleId, accountId: account_id, productId: product_id, at: purchasedAt })
+        ? demigodActivity.rechargeExtra({ model, db, roleId: model.state.roleId, accountId: account_id, productId: product_id, at: purchasedAt })
         : null;
       if (demigodDirectGiftRecord?.extra) extraRetList.push(demigodDirectGiftRecord.extra);
       if (regularGifts.supportsProduct(product_id)) {
