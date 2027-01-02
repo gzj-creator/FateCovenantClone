@@ -17,6 +17,7 @@ import { createSocialCommunityService } from '../game/social-community-service.m
 import { createGuildActivityService } from '../game/guild-activity-service.mjs';
 import { createGuildRosterService, guildDuelSchedule } from '../game/guild-roster-service.mjs';
 import { createMissionFightService, ensureMissionBossPassBits } from '../game/mission-fight-service.mjs';
+import { grantResources } from '../game/resources.mjs';
 import { hasBit, rawBitBlock, setBit } from '../game/bit-block.mjs';
 
 const codec = createGameCodec();
@@ -79,6 +80,31 @@ test('RR2: 1313(0) claims eligible powerBit when levelBit is already claimed so 
   assert.equal(res2.value.changes, 0);
   const res3 = await roleService.execute(1313, { etf: 1 });
   assert.equal(res3.value.changes, 0);
+
+  // RR3: At rank 5 (FigureRank[5].power=1,200,000), when server partial power (922,611)
+  // lags behind full client power (>=1.2M), explicit 1313(1) must still grant the one-time
+  // 50-diamond power milestone, set bit 10, stay idempotent, and unblock 1312 once level>=54.
+  store.transaction(model => {
+    model.role.figure_simple_info.rank = 5;
+    model.role.level = 52;
+    model.state.rolePower = { lineup_type: 1, power: '922611', computed_at: 1798855608, hero_number_version: 0 };
+  });
+  const rank5Power = await roleService.execute(1313, { etf: 1 });
+  assert.equal(rank5Power.value.changes, 1);
+  const rank5Back = codec.unpack('pb_role_figure_rank_award_back', rank5Power.data);
+  assert.equal(rank5Back.res.changes.find(c => c.tid === '101500')?.diff_num, '50');
+  const rank5Bits = Buffer.from(rank5Back.rank_award_bin, 'base64');
+  assert.equal(hasBit(rank5Bits, 9), false);
+  assert.equal(hasBit(rank5Bits, 10), true);
+  // Idempotent repeat
+  assert.equal((await roleService.execute(1313, { etf: 1 })).value.changes, 0);
+  // Once level reaches 54 and items are owned, 1312 must not fail with 431
+  store.transaction(model => {
+    model.role.level = 54;
+    grantResources(model, [[36002, 10]], tables, { codec });
+  });
+  const up6 = await roleService.execute(1312, {});
+  assert.equal(up6.value.rank, 6);
 });
 
 test('W10: RegularGift 2090001 cash purchase double-wraps extra_params as [[25001001]] and updates buy_num 1 -> 2', async t => {

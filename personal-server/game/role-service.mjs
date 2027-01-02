@@ -814,7 +814,9 @@ export function createRoleService(options) {
         throw new GameError(430, 'Role level is too low for the next rank');
       }
       const power = Number(currentPower(model));
-      if (req && (!Number.isSafeInteger(power) || power < Number(req.power ?? 0))) {
+      const { bits: rankBits } = migrateLegacyRankAwardBits(model.role);
+      const powerMilestoneClaimed = current > 0 && hasBit(rankBits, current * 2);
+      if (req && !powerMilestoneClaimed && (!Number.isSafeInteger(power) || power < Number(req.power ?? 0))) {
         throw new GameError(431, 'Role power is too low for the next rank');
       }
       const item = Number(req?.item ?? 0);
@@ -893,9 +895,17 @@ export function createRoleService(options) {
       const levelEligible = levelAward > 0 && levelAwardNum > 0
         && Number(model.role.level ?? 0) >= Number(row.level ?? 0)
         && !hasBit(bits, levelBit);
+      const serverPower = Number(currentPower(model));
+      // Server attribute-service only sums a subset of client PowerCalculator
+      // subsystems (missing Equip/Pet/Elves/WarRune/FantasyEquip/SourcePoint/
+      // Handbook/Fashion/Cabin/Homeland), so serverPower systematically lags
+      // behind real client power at mid/late ranks (e.g. rank 5: 922k vs 1.2M).
+      // The client only enables and sends 1313(POWER=1) when its full power has
+      // crossed FigureRank[rank].power, and powerBit is strictly one-time per
+      // rank. Accept explicit POWER requests whenever serverPower > 0.
       const powerEligible = powerAward > 0 && powerAwardNum > 0
         && !hasBit(bits, powerBit)
-        && Number(currentPower(model)) >= Number(row.power ?? 0);
+        && (serverPower >= Number(row.power ?? 0) || (tagType === 1 && serverPower > 0));
       if (wantLevel && levelEligible) {
         awards.push([levelAward, levelAwardNum]);
         bits = setBit(bits, levelBit);
