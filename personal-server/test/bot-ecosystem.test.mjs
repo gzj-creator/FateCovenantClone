@@ -21,8 +21,16 @@ import { resolveBotPersona, selectWishlistHeroes, buildActiveLineup, buildCampLi
 import { createBotOperations, createBotStore } from '../bots/bot-store.mjs';
 import { createBotClient } from '../bots/bot-client.mjs';
 import { createBotRunner } from '../bots/bot-runner.mjs';
-import { runDragonBounty } from '../bots/bot-pve.mjs';
+import { claimJourneyBoxes, runDragonBounty } from '../bots/bot-pve.mjs';
+import { readMissionTables } from '../config/mission-tables.mjs';
 import { createGameCodec } from '../protocol/game-codec.mjs';
+
+test('12-5 claims only unlocked chapter boxes despite section index 106', async () => {
+  let requested;
+  const client = { etfRpc: async (type, ids) => { requested = ids; return { err: 5 }; } };
+  await claimJourneyBoxes({ client, tables: { mission: readMissionTables() }, missionId: 120205, snapshot: { mission: {} } });
+  assert.deepEqual(requested.filter(id => id >= 26), [26]);
+});
 
 test('dragon bounty reads boss tid bits without skipping the next boss', async () => {
   const codec = createGameCodec();

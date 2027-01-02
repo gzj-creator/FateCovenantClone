@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [BOT6](dragon-count-bot-growth-20270102.md) 506 按本章实过关数批量领奖，补体力后再挑战精英。
+
 - [MB3 / MB4 / BOT5 / MC1 / SH6 / DB6](dragon-count-bot-growth-20270102.md) 恶龙人数、冰封帝王领奖、人机养成、四柱个人挑战、月卡货架和钻石储蓄罐进度。
 
 - [LG30](guild-data-login-20270102.md) 171 公会资料缓存查询返回 5，补 base/simple/detail 及批量读取。

@@ -8,9 +8,14 @@ export async function claimJourneyBoxes(ctx) {
   const current = mission.sections.get(ctx.missionId);
   if (!current) return false;
   const bits = readRawBitBlock(ctx.snapshot.mission.box_award);
+  const passes = new Map();
+  for (const row of mission.sections.values()) {
+    if (row.belong_chapter > current.belong_chapter) continue;
+    if (row.belong_chapter === current.belong_chapter && row.index > current.index) continue;
+    passes.set(row.belong_chapter, (passes.get(row.belong_chapter) ?? 0) + 1);
+  }
   const ids = [...mission.boxes.values()].filter(box => !hasBit(bits, box.tid) &&
-    (box.belong_chapter < current.belong_chapter ||
-      (box.belong_chapter === current.belong_chapter && box.need_pass <= current.index))).map(box => box.tid);
+    (passes.get(box.belong_chapter) ?? 0) >= box.need_pass).map(box => box.tid);
   if (!ids.length) return false;
   const result = await ctx.client.etfRpc(506, ids);
   if (result.err) return false;

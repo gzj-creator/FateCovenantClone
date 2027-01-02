@@ -1,5 +1,7 @@
 # Bug 记忆与防复发清单
 
+- [BOT6](dragon-count-bot-growth-20270102.md) 506 必须按章统计已通过的行数，12-5 的 section.index=106 仅能取本章 26 号箱，禁止同批混入 27/28。
+
 - [MB3 / MB4 / BOT5 / MC1 / SH6 / DB6](dragon-count-bot-growth-20270102.md) 恶龙验模块 8 第五块、8801、相邻 Boss 位和 10130 target_param。人机按真实请求和入账检查。四柱 201/207 要验三队和幂等。412 按 CellLib 配格。钻石花费验模块 5 与 2000，开罐成本按业务日。
 
 - [LG30](guild-data-login-20270102.md) 登录弹窗须按连接检查全部 errCode，含 10507、91307 后的 171 公会缓存请求。逐块解码并验证缺失 ID。

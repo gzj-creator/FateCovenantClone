@@ -603,6 +603,9 @@ export async function runBotSession({
       }
     }
 
+    if (ctx.activeLoc.length && ctx.gates().eliteMission) {
+      if (await ctx.safeStep('elite_missions', () => advanceElite(ctx))) didWork = true;
+    }
     if (ctx.gates().missionSweep) {
       await ctx.fetchHints();
       let stamina = ctx.resourceAmount(STAMINA_TID);
@@ -796,9 +799,6 @@ export async function runBotSession({
         if (Number(cleared) > 0) roundDelta = true;
       }
       if (loopRound === 1 && ctx.gates().staminaExtras) {
-        if (ctx.activeLoc.length && ctx.gates().eliteMission) {
-          await ctx.safeStep('elite_missions', () => advanceElite(ctx));
-        }
         if (await ctx.safeStep('stamina_and_sweep', runStaminaAndSweep)) roundDelta = true;
       }
 
