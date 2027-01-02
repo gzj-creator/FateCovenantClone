@@ -4,6 +4,7 @@ import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources, rewardHandlerFor } from './resources.mjs';
 import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { buildRecruitPoolCatalog } from './recruit-pool-rules.mjs';
+import { readRecruitHeroExclusionGroups } from '../config/recruit-hero-groups.mjs';
 
 // Backpack item commands (ItemCmd). Only rules fully described by shipped configuration run:
 // ItemTable.Random_Box -> DrawTable lib (weighted group + weighted award), including configured guarantees.
@@ -75,21 +76,11 @@ export function createItemBoxService({ store, codec, tables, heroTables = null, 
       };
       const standardHeroByQuality = new Map();
       if (heroTables?.Hero?.size) {
-        try {
-          const catalog = buildRecruitPoolCatalog(heroTables);
-          const normal = catalog.get(1);
-          for (const q of [30, 40, 50, 60]) {
-            const entries = normal?.byQuality?.get?.(q) ?? [];
-            if (entries.length) standardHeroByQuality.set(q, entries.map(e => Number(e.tid)));
-          }
-        } catch {}
-        for (const q of [30, 40, 50, 60]) {
-          if (!standardHeroByQuality.has(q)) {
-            standardHeroByQuality.set(
-              q,
-              [...heroTables.Hero.values()].filter(h => Number(h.quality) === q).map(h => Number(h.tid))
-            );
-          }
+        const catalog = buildRecruitPoolCatalog(heroTables, {
+          excludedHeroGroups: readRecruitHeroExclusionGroups().groups
+        });
+        for (const [quality, entries] of catalog.get(1).byQuality) {
+          standardHeroByQuality.set(quality, entries.map(entry => entry.tid));
         }
         const ssr = standardHeroByQuality.get(50) ?? [];
         const sr = standardHeroByQuality.get(40) ?? [];

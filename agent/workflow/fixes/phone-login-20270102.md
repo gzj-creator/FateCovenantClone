@@ -5,3 +5,9 @@
 回归先断言登录模块 14 只放 508，保留独立查询 5080001。按本地 `analysis/scratchpad/time-temple-20261108/project/5428673847989881000-GuildDuelData.lua.bin` 第 389 行原型的 TGETB 1/2/3，逐块解码公会、个人、服务器。
 
 gateway 登录缓存只下发商店 508，guild-activity-service 和 guild-roster-service 的实时与初始数据统一顺序。relic-divine-gateway、six-fixes-20270102、guild-activity-service 组件与临时 TCP 共 22/22。analysis/phone-login-all.log 全量 2626 通过、4 跳过、0 失败。真机重登待核。
+
+## LG28 / 随机箱复发复盘
+
+复现两条失败断言后改为传入招募排除组，去除全表回退。仅从模块 10 的发送副本过滤图鉴外且 chip=0 的模板，保留 SQLite 原记录。item-box-service 和 relic-divine-gateway 19/19，含模拟旧库登录、验证持久行保留和重复转碎片。analysis/phone-login-npc.log 全量零失败。冷启动登录和战力界面待真机核验。
+
+13c0f6d 已含 R11，合并全量 2626/0/4，远端 `/var/backups/fc-13c0f6d`，冒烟 22/22、双服务和五端口正常、双库 ok。14:13 同进程重连仍停在加载页。`Info_2027_01_02- -14_03_52.txt` 的 ResKit:195 报 invalid res tid 0。HeroDevelopMgr:849 直接读 config.chip，ProjectBehaviour:195 协程直接调用 BagpackMgr.OnItemLoginEvent → CheckAllGetHeroRedDot。700001 最近新增 8 个图鉴外零碎片模板，23050b3 备份中没有。旧 1581200 测试只用随机值 0 且只计返回条数，漏掉池尾 NPC。实测未传 newHeroExclusive 会抛错，item-box-service 捕获后退至全表。补池尾与登录模块 10 断言。

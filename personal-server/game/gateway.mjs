@@ -1510,6 +1510,20 @@ export function createLocalGame({
       const storedModules = new Map(state.modules.value);
       features.maskLogin(storedModules);
       const modules = new Map(revive({ ...state.modules, value: [...storedModules] }).value);
+      // Legacy random boxes could grant NPCs. BagpackMgr checks their missing
+      // upgrade chip during login. Filter the wire copy and retain the original rows.
+      const heroSlot = modules.get(10)?.value?.[0];
+      if (heroSlot?.value) {
+        const info = unpack('pb_hero_info', heroSlot.value);
+        const visible = info.hero_list.filter(hero => {
+          const config = heroTables.Hero.get(Number(hero.tid));
+          return !(config?.not_in_guide && config.chip === 0);
+        });
+        if (visible.length !== info.hero_list.length) {
+          logger({ event: 'login_npc_templates_filtered', count: info.hero_list.length - visible.length });
+          modules.get(10).value[0] = binary(pack('pb_hero_info', { ...info, hero_list: visible }));
+        }
+      }
       const fashion = modules.get(FASHION_LOGIN_MODULE_ID);
       if (fashion instanceof E.OtpErlangBinary) {
         const data = projectFashionLoginModule(fashion.value, codec);

@@ -229,6 +229,16 @@ test('guaranteed random box counters and stock roll back when award encoding fai
   assert.deepEqual(env.store.state(), before);
 });
 
+test('1581200 tail draw excludes NPC templates with no upgrade chip', t => {
+  const env = setup(t, { random: () => 0.999999 });
+  addBox(env, 1581200, 60);
+  const result = env.service.open([{ tid: 1581200, num: 60 }]);
+  const reward = result.value.changes.find(row => Number(row.diff_num) > 0);
+  const tid = Number(reward.tid);
+  const hero = heroTables.Hero.get(tid) ?? [...heroTables.Hero.values()].find(row => row.chip === tid);
+  assert.ok(hero?.chip > 0 && hero.quality === 50);
+});
+
 test('1581200 shard box rolls stripped SSR hero pool with batch_use_num=60, 11200/401200 grant heroes, and all box reward families are supported', t => {
   const env = setup(t, { random: () => 0 });
   addBox(env, 1581200, 70);

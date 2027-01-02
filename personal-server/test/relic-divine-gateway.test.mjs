@@ -687,6 +687,9 @@ test('DemigodAct 102037 syncs module 92 + module 10 recruit_list (no {0}), suppo
     fs.rmSync(directory, { recursive: true, force: true });
   });
   setResources(game.store, [101500, 817002]);
+  game.store.transaction(model => {
+    model.heroInfo.hero_list.push({ tid: '9001700', uid: '9001700', level: 1, star: 1, count: 1 });
+  });
   client = await connectClient(game, t);
   const login = await client.request(909103, 1, codec.pack('login', {
     server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
@@ -695,6 +698,9 @@ test('DemigodAct 102037 syncs module 92 + module 10 recruit_list (no {0}), suppo
 
   const loginDecoded = await loginActivity(login.data);
   const modMap = new Map(loginDecoded[2].value);
+  const visible = codec.unpack('pb_hero_info', Buffer.from(modMap.get(10).value[0].value));
+  assert.ok(visible.hero_list.length && !visible.hero_list.some(hero => Number(hero.tid) === 9001700));
+  assert.ok(game.store.read().heroInfo.hero_list.some(hero => Number(hero.tid) === 9001700));
   // Module 92 must carry 102037 with non-empty ETF binary list [pb_demigod_act, pb_demigod_act_trial_data, pb_marbles_award_info]
   const mod92 = codec.unpack('pb_act_login', Buffer.from(modMap.get(92).value));
   // DG3: Module 14 must preload Shop 502 (period=37, 7 items in currency 6831900)
