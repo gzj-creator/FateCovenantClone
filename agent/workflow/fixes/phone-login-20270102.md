@@ -11,3 +11,7 @@ gateway 登录缓存只下发商店 508，guild-activity-service 和 guild-roste
 复现两条失败断言后改为传入招募排除组，去除全表回退。仅从模块 10 的发送副本过滤图鉴外且 chip=0 的模板，保留 SQLite 原记录。item-box-service 和 relic-divine-gateway 19/19，含模拟旧库登录、验证持久行保留和重复转碎片。analysis/phone-login-npc.log 全量零失败。冷启动登录和战力界面待真机核验。
 
 13c0f6d 已含 R11，合并全量 2626/0/4，远端 `/var/backups/fc-13c0f6d`，冒烟 22/22、双服务和五端口正常、双库 ok。14:13 同进程重连仍停在加载页。`Info_2027_01_02- -14_03_52.txt` 的 ResKit:195 报 invalid res tid 0。HeroDevelopMgr:849 直接读 config.chip，ProjectBehaviour:195 协程直接调用 BagpackMgr.OnItemLoginEvent → CheckAllGetHeroRedDot。700001 最近新增 8 个图鉴外零碎片模板，23050b3 备份中没有。旧 1581200 测试只用随机值 0 且只计返回条数，漏掉池尾 NPC。实测未传 newHeroExclusive 会抛错，item-box-service 捕获后退至全表。补池尾与登录模块 10 断言。
+
+8a31d2c 已推送并部署一服，`/var/backups/fc-8a31d2c/` 原文件和双库在线备份，远端 19/19。双服务 active、五端口正常、18883 仅回环、双库 ok。14:26:01 一服 events.jsonl 显示 700001 登录过滤 8 行。14:03:52 启动的旧进程仍在加载页，重连后仍见 SdkLoginForm:563 和 GuildRedEnvelopeActiveMgr:108，待用户冷启动。后台另有 175001、182503、1024001、1051005、1095003 结算处理缺口。
+
+真机 `Info_2027_01_02- -12_49_35.txt` 12:59 源点穿卸的 fight_power 10514202 → 11226724 → 10870463 → 10514202。SourcePointUtil:223 对主队调用 AttrUpdate.UpdateDesignated，日志无法验证弹窗和动画。
