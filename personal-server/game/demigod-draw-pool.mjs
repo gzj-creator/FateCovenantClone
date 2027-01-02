@@ -12,6 +12,7 @@ import {
 } from './fantasy-shared-draw-service.mjs';
 
 const POOL_NAME = 'demigod';
+export const DEMIGOD_SHOP_ITEM_PER_DRAW = 100;
 
 function positiveConfig(value, field) {
   const number = Number(value);
@@ -158,6 +159,11 @@ export function createDemigodDrawPool({
 
     const equipmentAwards = awards.filter(value => tables.FantasyEquip.has(value.tid));
     const resourceAwards = awards.filter(value => !tables.FantasyEquip.has(value.tid));
+    const shopItemTid = Number(tables.DemigodShop?.get?.(version.tid)?.shop_item ?? 0);
+    if (Number.isSafeInteger(shopItemTid) && shopItemTid > 0 && tables.Item?.has?.(shopItemTid)) {
+      const shopItemCount = normalized.count * DEMIGOD_SHOP_ITEM_PER_DRAW;
+      resourceAwards.push({ tid: shopItemTid, num: shopItemCount });
+    }
     const reward = resourceAwards.length
       ? grantResources(model, resourceAwards.map(value => [value.tid, value.num]), tables, { codec })
       : { changes: [] };
@@ -166,7 +172,11 @@ export function createDemigodDrawPool({
       : [];
     if (equipmentAwards.length) inventory.save(model, current);
 
+    const prevGranted = BigInt(state.shop_item_granted_draws ?? '0');
     recordFantasyDraw(state, { count: normalized.count, groups: selectedGroups, seconds });
+    if (Number.isSafeInteger(shopItemTid) && shopItemTid > 0 && tables.Item?.has?.(shopItemTid)) {
+      state.shop_item_granted_draws = (prevGranted + BigInt(normalized.count)).toString();
+    }
     const recruitInfo = fantasyDrawRecruitInfo(state, seconds, drawConfig);
     const value = {
       res: { changes: [...cost.changes, ...reward.changes, ...equipmentChanges], is_overflow: false },

@@ -9,6 +9,9 @@ import { createGameCodec, decodeEtf, encodeEtf, rawBinary } from '../protocol/ga
 import { createGameFixture } from './helpers/game-fixture.mjs';
 import { createWorldBossService, WORLD_BOSS_LOGIN_MODULE_ID } from '../game/world-boss-service.mjs';
 import { createWorldBossBattle, DEFAULT_WORLD_BOSS_BATTLE_HP, parseWorldBossFightRequest, sumSimulationDamage, WORLD_BOSS_REPORT_TYPE } from '../game/world-boss-battle.mjs';
+import { createItemBoxService } from '../game/item-box-service.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { readHeroTables } from '../config/hero-tables.mjs';
 import { createMissionFightService } from '../game/mission-fight-service.mjs';
 import { readWorldBossTables } from '../config/world-boss-tables.mjs';
 import { readWorldBossFightTables } from '../config/world-boss-fight-tables.mjs';
@@ -74,6 +77,7 @@ test('WorldBoss 201/207 battle handles fight_tid=9300027, grants alive_award onc
   assert.ok(BigInt(bossDefenders[0].final_hp) > 0n, 'boss should survive single challenge instead of dying at 94,485 HP');
 
   const settleReq = codec.pack('pb_fight_settlement_request', { fight_type: WORLD_BOSS_REPORT_TYPE });
+  const diamondsBefore = BigInt(fixture.store.read().resources.get('101500')?.num ?? '0');
   const settleRes = await fight.execute(207, settleReq);
   const stmRsp = codec.unpack('pb_fight_settlement_response', settleRes.data);
   const atkBack = codec.unpack('pb_world_boss_atk_back', Buffer.from(stmRsp.stm.stm_data, 'base64'));
@@ -81,7 +85,14 @@ test('WorldBoss 201/207 battle handles fight_tid=9300027, grants alive_award onc
   assert.equal(Number(atkBack.atk_count.count), 1);
   assert.ok(Number(atkBack.atk_count.flush_time) > 0, 'pb_count_flush must set flush_time (not dropped time field)');
   assert.ok(BigInt(atkBack.max_damage) > 0n);
-  assert.ok(atkBack.res.changes.length >= 1);
+  // alive_award diamonds are granted to the role, while pb_world_boss_atk_back.res.changes
+  // must contain ONLY damage_box items so the settlement "open boxes" button never sends 151 for non-boxes.
+  const diamondsAfter = BigInt(fixture.store.read().resources.get('101500')?.num ?? '0');
+  assert.equal(diamondsAfter, diamondsBefore + 100n, 'alive_award diamonds must still be granted on effective attack');
+  const validBoxTids = new Set([1621200, 1521200, 1511200]);
+  for (const ch of atkBack.res?.changes ?? []) {
+    assert.ok(validBoxTids.has(Number(ch.tid)), `atk_back.res.changes must only contain damage boxes, got ${ch.tid}`);
+  }
 
   // Second attack same day: non-effective attack (still playable, no duplicate alive_award)
   await fight.execute(201, reqBytes);
@@ -303,9 +314,16 @@ test('WorldBoss recordFight grants WorldBossTable.Damage boxes on effective atta
   const first = worldBoss.recordFight({ boss: boss1, damage: 10000000 });
   assert.equal(first.value.isEffectAtk, true);
   const diffByTid = new Map(first.value.changes.map(c => [Number(c.tid), Number(c.diff_num)]));
+  assert.equal(first.value.changes.length, 3, 'atk_back.res.changes must only contain the 3 damage boxes (no non-box alive_award)');
   assert.equal(diffByTid.get(1621200), 12, 'Boss 1 max damage should grant 12 blue boxes');
   assert.equal(diffByTid.get(1521200), 8, 'Boss 1 max damage should grant 8 purple boxes');
   assert.equal(diffByTid.get(1511200), 4, 'Boss 1 max damage should grant 4 orange boxes');
+  // Every entry returned in pb_world_boss_atk_back.res.changes must open cleanly via type 151 (ItemBox)
+  const itemBox = createItemBoxService({ store: fixture.store, codec, tables: readGameTables(), heroTables: readHeroTables() });
+  for (const ch of first.value.changes) {
+    const opened = itemBox.open([{ tid: Number(ch.tid), num: Number(ch.diff_num) }]);
+    assert.ok(opened.value.changes.length >= 2, `damage box ${ch.tid} x${ch.diff_num} must open cleanly`);
+  }
 
   // Same day second attack: non-effective attack grants 0 boxes
   const second = worldBoss.recordFight({ boss: boss1, damage: 20000000 });

@@ -1478,6 +1478,9 @@ export function createLocalGame({
       onlineGift.beginSession();
       rankAchieve.ensureLoginState();
       growthRoad.ensureLoginState(clock());
+      if (currentRelicActivityId('demigod')) {
+        demigodAct.ensureLoginState();
+      }
       store.transaction((model, db) => {
         features.reconcileModel(model);
         lineFirstRecharge.synchronizeModel(model, db);

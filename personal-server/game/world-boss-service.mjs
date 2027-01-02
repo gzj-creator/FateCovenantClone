@@ -369,7 +369,7 @@ export function createWorldBossService({
       state.inMap = false;
       writeState(db, model.state.roleId, state, now());
       log({ event: 'world_boss_map_left' });
-      return { value: { left: true }, data: null, noReply: true };
+      return { value: { left: true }, data: Buffer.alloc(0) };
     });
   }
 
@@ -543,12 +543,13 @@ export function createWorldBossService({
             .run(day, Number(boss.tid), Number(roleId), nextTotal.toString(), new Date(nowMs).toISOString());
           log({ event: 'world_boss_kill_recorded', day, bossTid: Number(boss.tid), roleId: String(roleId) });
         }
-        const awards = [
-          ...pairs(boss.alive_award, 'World boss alive reward'),
-          ...damageBoxAwards(boss, dmgBig)
-        ];
-        if (awards.length) {
-          const granted = grantResources(model, awards, resourceTables(), { codec });
+        const aliveAwards = pairs(boss.alive_award, 'World boss alive reward');
+        const boxAwards = damageBoxAwards(boss, dmgBig);
+        if (aliveAwards.length) {
+          grantResources(model, aliveAwards, resourceTables(), { codec });
+        }
+        if (boxAwards.length) {
+          const granted = grantResources(model, boxAwards, resourceTables(), { codec });
           changes = granted.changes;
         }
         curAtk += 1;

@@ -79,7 +79,8 @@ test('WorldBoss enter, damage history, kill receive and achievement use real rec
   const map = codec.unpack('pb_world_boss_server', entered.data);
   assert.equal(map.cur_boss.tid, 1);
   const left = await service.execute(91802);
-  assert.equal(left.noReply, true);
+  assert.equal(left.noReply, undefined);
+  assert.equal(Buffer.isBuffer(left.data) && left.data.length === 0, true);
   service.recordDamage(fixture.store.state().roleId, 3600000000, { dayIndex: 1 });
   const history = codec.unpack('pb_world_boss_history_rank', (await service.execute(91804)).data);
   assert.equal(history.rank_list.length > 0, true);

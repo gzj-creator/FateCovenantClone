@@ -9,6 +9,8 @@ import {
   FANTASY_EQUIP_TYPE_UNIQUE
 } from './fantasy-equipment-inventory.mjs';
 import { resolveDemigodActVersion, resolveFantasyActVersion } from './fantasy-act-tables.mjs';
+import { DEMIGOD_SHOP_ITEM_PER_DRAW } from './demigod-draw-pool.mjs';
+import { FANTASY_DRAW_STATE_KEY } from './fantasy-shared-draw-service.mjs';
 
 export const FANTASY_ACT_STATE_KEY = 'fantasyActState';
 export const FANTASY_ACT_STATE_VERSION = 1;
@@ -705,8 +707,31 @@ export function createFantasyActSharedService({
     return clone(trial);
   }
 
+  function backfillDemigodShopItems(model, info) {
+    const shopItemTid = Number(allTables.DemigodShop?.get?.(info.businessVersion)?.shop_item ?? 0);
+    if (!Number.isSafeInteger(shopItemTid) || shopItemTid < 1 || !tables.Item?.has?.(shopItemTid)) return;
+    const drawRow = allTables.DemigodDraw?.get?.(info.businessVersion);
+    const drawLib = Number(drawRow?.draw_lib ?? 0);
+    if (!Number.isSafeInteger(drawLib) || drawLib < 1) return;
+    const poolKey = `demigod:${info.businessVersion}:${drawLib}`;
+    const poolState = model.state?.[FANTASY_DRAW_STATE_KEY]?.pools?.[poolKey];
+    if (!poolState) return;
+    const totalDraws = BigInt(String(poolState.total_draw_count ?? poolState.draw_count ?? '0'));
+    const grantedDraws = BigInt(String(poolState.shop_item_granted_draws ?? '0'));
+    if (totalDraws <= grantedDraws) return;
+    const missingDraws = Number(totalDraws - grantedDraws);
+    if (missingDraws > 0) {
+      grantResources(model, [[shopItemTid, missingDraws * DEMIGOD_SHOP_ITEM_PER_DRAW]], tables, { codec });
+      poolState.shop_item_granted_draws = totalDraws.toString();
+    }
+  }
+
   function ensureState(kind, actTidValue = null) {
-    return store.transaction(model => clone(activity(model, kind, Number(now()), actTidValue, 'ensure_state').current));
+    return store.transaction(model => {
+      const info = activity(model, kind, Number(now()), actTidValue, 'ensure_state');
+      if (kind === 'demigod') backfillDemigodShopItems(model, info);
+      return clone(info.current);
+    });
   }
 
   function createReferenceProvider() {

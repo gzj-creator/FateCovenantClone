@@ -168,10 +168,10 @@ test('WorldBoss 91801/91802 succeed before 8-10 without 309, FunOpen 1224 opens 
   assert.equal(Boolean(enterMap.is_close), false);
   assert.deepEqual(enterMap.map_role_list.map(String), ['100001']);
 
-  // Leave map (91802) is fire-and-forget (noReply) and must NOT send a 309 error frame!
-  conn.send(91802, 4, await encodeEtf([]));
-  await new Promise(resolve => setTimeout(resolve, 40));
-  assert.equal(conn.queue.length, 0, '91802 leave_map must not emit a 309 error frame');
+  // Leave map (91802) must return an empty ACK frame without 309 (prevents 7s client RPC timeout).
+  const leaveRes = await conn.request(91802, 4, await encodeEtf([]));
+  assert.equal(leaveRes.err, undefined, '91802 leave_map must succeed with an empty ACK frame');
+  assert.equal(Buffer.from(leaveRes.data ?? '', 'base64').length, 0);
 
   // Reward commands 91803/91805 MUST still require FunOpen 1224 (309)!
   const gated91803 = await conn.request(91803, 5, await encodeEtf([]));

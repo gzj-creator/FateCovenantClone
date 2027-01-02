@@ -111,8 +111,7 @@ export async function runWorldBoss({ client, tables, snapshot, activeLoc }) {
     });
     if (!achRes.err) didWork = true;
   }
-  // 91802 (leaveMap) is a one-way notification (noReply: true); do not await a response frame.
-  await client.etfSend(91802, []);
+  await client.etfRpc(91802, []);
   return didWork;
 }
 

@@ -740,12 +740,23 @@ test('DemigodAct 102037 syncs module 92 + module 10 recruit_list (no {0}), suppo
   assert.equal(Number(demigod84.act_tid), 102037);
   assert.equal(Number(demigod84.buy_limit_info?.buy_num_list?.find(row => Number(row.recharge_id) === 870363)?.buy_num), 1);
 
-  // Draw 20 times in draw_lib 230 and verify 9160 push + 98307 cumulative award (37001)
+  // Draw 20 times in draw_lib 230 and verify 9160 push + DemigodShop 6831900 currency grant + 98307 award (37001)
   const drawRes = await client.request(601, 3, codec.pack('pb_draw_hero', { draw_lib: 230, point_draw_num: 20 }));
   assert.equal(drawRes.err, undefined);
+  const drawBack = codec.unpack('hero_draw_back', Buffer.from(drawRes.data, 'base64'));
+  const crestChange = (drawBack.res?.changes ?? []).find(c => Number(c.tid) === 6831900);
+  assert.ok(crestChange, 'DemigodDraw 230 must grant DemigodShop currency 6831900 in hero_draw_back.res.changes');
+  assert.equal(Number(crestChange.diff_num), 2000, '20 draws must grant 20 * 100 = 2000 divine crests (6831900)');
+  assert.equal(Number(game.store.read().resources.get('6831900')?.num ?? 0), 2000);
   const push9160 = codec.unpack('pb_demigod_act_draw_back', Buffer.from((await client.waitPush(9160)).data, 'base64'));
   assert.equal(Number(push9160.draw_num), 20);
   assert.equal(String(push9160.version_draw_num), '20');
+
+  // Legacy backfill: simulate 5 un-credited draws (shop_item_granted_draws=15 vs total=20) and verify idempotent backfill on relogin
+  game.store.transaction(model => {
+    const pool = model.state.fantasyDrawPools.pools['demigod:37:230'];
+    pool.shop_item_granted_draws = '15';
+  });
 
   // Real client sends 6-byte ETF integer DemigodDrawAward.tid (37001) on 98307 (DG8)
   const awardRes = await client.request(98307, 4, await encodeEtf(37001));
@@ -779,4 +790,11 @@ test('DemigodAct 102037 syncs module 92 + module 10 recruit_list (no {0}), suppo
   const relogin230 = (relogin10.recruit_list ?? []).find(entry => Number(entry.tid) === 230);
   assert.equal(Number(relogin230.draw_count), 20);
   assert.equal(Number(relogin230.guaranteed_count), 20);
+  // Relogin backfilled the 5 un-credited draws (2000 -> 2500) and is idempotent on further logins
+  assert.equal(Number(game.store.read().resources.get('6831900')?.num ?? 0), 2500);
+  const relogin2 = await client.request(909103, 2, codec.pack('login', {
+    server_id: 1, channel_uid: 'local-user', verify_code: 'test-session', channel_extra: ''
+  }));
+  assert.equal(relogin2.err, undefined);
+  assert.equal(Number(game.store.read().resources.get('6831900')?.num ?? 0), 2500);
 });
