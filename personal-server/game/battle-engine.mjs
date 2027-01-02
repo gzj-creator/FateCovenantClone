@@ -18,6 +18,8 @@ import {
   effectiveCritMultiplier,
   effectiveDamageBonus,
   effectiveDamageReduction,
+  warCriticalBonus,
+  warDamageFactor,
   effectiveEnergyBonus,
   effectiveIgnoreDefense,
   effectiveShieldBonus,
@@ -47,6 +49,8 @@ import {
 import { initProprietaryBattle, tianjiCostFor } from './effects/proprietary-rules.mjs';
 import { isTianjiAbility } from '../config/fight-ability-types.mjs';
 import { syncModifierReport } from './effects/modifier-report.mjs';
+import { registerA12, resolveLock } from './effects/unique/1201219.mjs';
+import { registerB01, prepareWar, resolveWar, expireWar } from './effects/divine/1202919.mjs';
 
 let initAssistFetterBattle = null;
 try {
@@ -174,7 +178,8 @@ function normalizeUnit(unit, skillDatabase) {
     reviveHpRatio: Math.max(0.05, Math.min(0.75, Number(unit.reviveHpRatio ?? 0.3))),
     // New fields for skill system
     skills,
-    baseModifiers: unit.baseModifiers,
+    baseModifiers: unit.baseModifiers?.slice() ?? [],
+    equipment: unit.equipment,
     legacyCatalogActionFallback: !Array.isArray(unit.skills),
     buffs: [],
     debuffs: [],
@@ -296,9 +301,9 @@ function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
   const critChance = effectiveCritChance({
     ...actor,
     critChance: actor.critChance ?? behavior.critChance,
-  }, target, actionType);
+  }, target, actionType, warCriticalBonus(actor, state));
   const critical = nextRandom(state) < critChance;
-  const ignoreDefense = effectiveIgnoreDefense(actor, actionType);
+  const ignoreDefense = effectiveIgnoreDefense(actor, target, actionType, state.allUnits);
   const raw = mitigateDamageByDefense(
     effectiveAttack(actor) * multiplier + bonus,
     actor,
@@ -309,7 +314,7 @@ function emitDamage(actionId, actor, target, multiplier, state, bonus = 0) {
   let damage = Math.max(1, Math.floor(
     raw * variance * (1 + effectiveDamageBonus(actor, actionType, target, state.allUnits)) * critMultiplier
   ));
-  damage = Math.max(1, Math.floor(damage * (1 - effectiveDamageReduction(target, actionType))));
+  damage = Math.max(1, Math.floor(damage * (1 - effectiveDamageReduction(target, actionType)) * warDamageFactor(actor, target)));
   const oldShield = target.shield;
   // Shield, 超凡生命 and HP are resolved in one shared helper so the effect
   // executor and this fallback path cannot disagree about what a hit does.
@@ -856,7 +861,8 @@ function executeExtraAction(events, actor, allUnits, state, request) {
     executeAttack(events, actionId, actor, targets,
       useSkill ? behavior.skillMultiplier : behavior.basicMultiplier, state);
   }
-  if (!useSkill) gainNormalTianji(actor, catalogSkill, events);
+  finishEquipmentAction(actor, state);
+  if (!useSkill && !request.warEcho) gainNormalTianji(actor, catalogSkill, events);
   state.actionContext.phase = 'after';
   if (!tianji) consumeTriggerCount(actor, useSkill ? 'ultimate' : 'attack', actionModifiers);
   processUnitTriggers(events, actor, useSkill ? 'on-skill-use' : 'on-attack', state, actionId);
@@ -915,6 +921,26 @@ function startAction(state, events, actor, actionId, targets, abilityId, actionT
     ...(ordinaryUltimate ? { ordinaryUltimate: true } : {})
   });
   delete context.eventStart;
+  if (state.hasWar || actor.lockTier) {
+    context.equipmentHits = new Set();
+    if (state.hasWar) prepareWar(actor, state, targets);
+  }
+}
+
+function finishEquipmentAction(actor, state) {
+  const context = state.actionContext;
+  if (!context.equipmentHits || !actor.alive) return;
+  context.phase = 'equipment';
+  const results = [];
+  const executor = new EffectExecutor(state);
+  if (actor.lockTier) {
+    for (const target of context.equipmentHits) resolveLock(actor, target, context.actionType, executor, results);
+  }
+  if (actor.war) resolveWar(actor, state, executor, results);
+  if (results.length) appendEffectResults(state.events, state.currentActionId, results, actor, state);
+  if (context.warEcho) {
+    enqueueProprietaryAction(state, { actorId: actor.id, kind: context.actionType, warEcho: true });
+  }
 }
 
 function finishAction(events, state, actionId, endKind = 'action-end') {
@@ -1074,6 +1100,7 @@ function executeTurn(events, actor, allUnits, state) {
     executeAttack(events, actionId, actor, targets, behavior.basicMultiplier, state);
   }
 
+  finishEquipmentAction(actor, state);
   if (!useSkill) {
     if (canGainEnergy(actor)) {
       actor.energy = Math.min(FIGHT_ENERGY_MAX, actor.energy + FIGHT_ENERGY_GAIN * (1 + effectiveEnergyBonus(actor)));
@@ -1243,6 +1270,14 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
   // the engine writes to so a shield destruction or a summon absorb is visible
   // in the same report order.
   turnState.events = events;
+  for (const unit of allUnits) {
+    if (!unit.equipment?.abilityId) continue;
+    if (unit.equipment.tid === 1201219 && unit.role === 2020601) registerA12(unit);
+    if (unit.equipment.tid === 1202919) {
+      registerB01(unit, turnState);
+      turnState.hasWar = true;
+    }
+  }
   // register passive triggers
   for (const u of allUnits) {
     registerPassiveTriggers(u, skillDatabase, turnState);
@@ -1325,6 +1360,7 @@ export function simulateBattle({ attackers, defenders, captains = [], seed = 1, 
     drainProprietaryActions(events, turnState);
     runArtifactActions(events, turnState, executeArtifactAction, 'round-end');
     flushFullTianji(events, allUnits, turnState);
+    if (turnState.hasWar) for (const unit of allUnits) expireWar(unit, round);
     events.push({ kind: 'round-end', round });
     overRound = round;
     if (!living(defenderTeam).length) {

@@ -208,6 +208,17 @@ export function effectiveDamageBonus(unit, actionType = null, target = null, all
   return Math.max(MIN_EFFECT_BONUS, statTotal(unit, STAT_TYPES.DAMAGE_BONUS, actionType, target, allUnits));
 }
 
+export function warDamageFactor(actor, target) {
+  const bonus = actor.war?.active ? (actor.equipment.star >= 7 ? 0.6 : 0.3) : 0;
+  return 1 + bonus + statTotal(target, 'war-final-vulnerability');
+}
+
+export function warCriticalBonus(actor, state) {
+  const bonus = actor.war?.active ? (actor.equipment.star >= 7 ? 0.6 : 0.3) : 0;
+  const context = state?.actionContext;
+  return bonus + (context?.stomp && context.phase === 'action' && context.actorId === actor.id ? 0.5 : 0);
+}
+
 export function effectiveDamageReduction(unit, actionType = null, attacker = null, allUnits = null) {
   const reduction = statTotal(unit, STAT_TYPES.DAMAGE_REDUCTION, actionType, attacker, allUnits);
   const artifactReduction = actionType === 'artifact'
@@ -344,6 +355,11 @@ export function recordActionDamage(actor, target, oldHp, newHp, absorbed, state)
   actor.damageDealt = (actor.damageDealt || 0) + hpDamage;
   target.damageTaken = (target.damageTaken || 0) + hpDamage;
   const totals = state?.actionContext?.damage;
+  const context = state?.actionContext;
+  if (context?.equipmentHits && context.phase === 'action' && context.actorId === actor.id
+      && actor.team !== target.team && (hpDamage > 0 || absorbed > 0)) {
+    context.equipmentHits.add(target);
+  }
   if (totals instanceof Map && (!state.actionContext.phase || state.actionContext.phase === 'action')) {
     const previous = totals.get(actor.id) ?? { hpDamage: 0, absorbed: 0 };
     totals.set(actor.id, { hpDamage: previous.hpDamage + hpDamage, absorbed: previous.absorbed + absorbed });
@@ -474,7 +490,7 @@ export class EffectExecutor {
       };
     }
     const ignoreDefense = Math.max(0, Math.min(1,
-      finiteNumber(effect.ignoreDefense) + effectiveIgnoreDefense(actor, actionType)
+      finiteNumber(effect.ignoreDefense) + effectiveIgnoreDefense(actor, target, actionType, this.state.allUnits)
     ));
     baseDamage = mitigateDamageByDefense(baseDamage, actor, target, {
       ignoreDefense,
@@ -487,7 +503,8 @@ export class EffectExecutor {
 
     // Check crit
     const canCrit = effect.canCrit !== false && !isTrueDamage;
-    const critChance = effectiveCritChance(actor, target, actionType, effect.critRateBonus);
+    const critChance = effectiveCritChance(actor, target, actionType,
+      finiteNumber(effect.critRateBonus) + warCriticalBonus(actor, this.state));
     const isCrit = canCrit && this.random() < critChance;
     const critMultiplier = isCrit
       ? (effect.critMultiplier || effectiveCritMultiplier(actor, target, actionType)) + finiteNumber(effect.critMultiplierBonus)
@@ -499,7 +516,8 @@ export class EffectExecutor {
       * critMultiplier
     ));
     const damageReduction = effectiveDamageReduction(target, actionType);
-    finalDamage = Math.max(1, Math.floor(finalDamage * (1 - damageReduction)));
+    const warFactor = isTrueDamage || isPercentHp ? 1 : warDamageFactor(actor, target);
+    finalDamage = Math.max(1, Math.floor(finalDamage * (1 - damageReduction) * warFactor));
     // "单个目标的伤害不超过…" clauses are per-effect ceilings, not a global cap.
     if (effect.damageCap) {
       finalDamage = capDamage(finalDamage, effect.damageCap, {
@@ -518,7 +536,8 @@ export class EffectExecutor {
     const base = attackRatio === undefined
       ? Math.min(effectiveMaxHp(target) * targetMaxHpRatio, effectiveMaxHp(actor) * casterMaxHpCap)
       : effectiveAttack(actor) * attackRatio;
-    const perStack = Math.max(1, Math.floor(base));
+    const dotBonus = actor.war?.active ? (actor.equipment.star >= 9 ? 0.3 : 0.15) : 0;
+    const perStack = Math.max(1, Math.floor(base * (1 + dotBonus)));
     return {
       ...this.applyDamage(perStack * modifierStacks(status), actor, target, { statusTick: true }),
       status: status.id,

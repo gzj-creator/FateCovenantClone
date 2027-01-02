@@ -6,6 +6,7 @@ import { gatherFetterAttributes, ownedHeroesForFetters, teamFetterAttributes } f
 import { artifactModuleBytes, collectArtifactAttributes, equippedArtifactAbilities } from './artifact-rules.mjs';
 import { collectLeaderEquipAttributes, leaderEquipModuleBytes } from './leader-equip-rules.mjs';
 import { STAT_TYPES } from './effects/effect-types.mjs';
+import { fantasyInventoryBytes, resolveEquipped } from './equipment-skill-context.mjs';
 
 // AttrType percentage values use 10000 = 100%. HeroAttrCollect uses a separate
 // divisor of 100 for BaseAttrNew growth; StarAddAttr.*_sum_add are cumulative
@@ -332,8 +333,18 @@ export function powerFromStats(stats, attributeTables = readAttributeTables()) {
 
 // Assemble one persisted hero into final fight attributes. Every contribution is
 // recorded in sources so an operator can explain a single number end to end.
+const fantasyModifiers = new Map([
+  [15, { statType: STAT_TYPES.CRIT_RESIST }],
+  [58, { statType: STAT_TYPES.IGNORE_DEFENSE_RESIST }],
+  [59, { statType: STAT_TYPES.STATUS_HIT }],
+  [60, { statType: STAT_TYPES.STATUS_RESIST }],
+  [65, { statType: STAT_TYPES.DAMAGE_BONUS, actionType: 'attack' }],
+  [66, { statType: STAT_TYPES.DAMAGE_BONUS, actionType: 'ultimate' }]
+]);
+
 export function assembleHeroAttributes({
-  hero, heroTables, attributeTables = readAttributeTables(), overrides = {}, globalAttrs = {}, ownedHeroes, artifactHeroAttrs, leaderEquipHeroAttrs
+  hero, heroTables, attributeTables = readAttributeTables(), overrides = {}, globalAttrs = {}, ownedHeroes,
+  artifactHeroAttrs, leaderEquipHeroAttrs, equipment
 }) {
   if (!hero) fail(5, 'Hero state missing');
   const tid = Number(hero.tid);
@@ -444,6 +455,11 @@ export function assembleHeroAttributes({
   addExchangedSources(sources, flat, rate, attributeTables, 'global:tactics', globalAttrs);
   addExchangedSources(sources, flat, rate, attributeTables, 'global:artifact', artifactHeroAttrs);
   addExchangedSources(sources, flat, rate, attributeTables, 'global:leader-equip', leaderEquipHeroAttrs);
+  if (equipment) {
+    for (const [family, attrs] of [['star', equipment.starAttrs], ['level', equipment.levelAttrs], ['skill', equipment.skillAttrs]]) {
+      addExchangedSources(sources, flat, rate, attributeTables, 'fantasy-' + family + ':' + equipment.uid, new Map(attrs));
+    }
+  }
 
   const fightAttrs = {
     [FIGHT_ATTR.HP]: finalStat(flat, rate, FIGHT_ATTR.HP, FIGHT_ATTR.HP_RATE, 1, 0),
@@ -454,6 +470,14 @@ export function assembleHeroAttributes({
     [FIGHT_ATTR.CRIT_HARM]: Math.max(0, Math.round(rate.get(FIGHT_ATTR.CRIT_HARM) ?? 0))
   };
   const combatAttrs = [], baseModifiers = [];
+  for (const [attr, value] of equipment?.skillAttrs ?? []) {
+    const modifier = fantasyModifiers.get(attr);
+    if (!modifier || !value) continue;
+    const { key } = resolveFightAttr(attributeTables, attr);
+    fightAttrs[key] = value;
+    combatAttrs.push({ type: key, value });
+    baseModifiers.push({ ...modifier, magnitude: value / ATTR_SCALE });
+  }
   for (const [key, statType] of [
     [FIGHT_ATTR.DAMAGE_BONUS, STAT_TYPES.DAMAGE_BONUS],
     [FIGHT_ATTR.DAMAGE_REDUCTION, STAT_TYPES.DAMAGE_REDUCTION]
@@ -473,7 +497,7 @@ export function assembleHeroAttributes({
     uid: hero.uid === undefined ? null : String(hero.uid),
     tid, level, star, breakLevel, quality: base.quality, configuredQuality: quality, camp,
     profession: Number(config.profession ?? 0),
-    fightAttrs, stats, sources, notes, combatAttrs, baseModifiers,
+    fightAttrs, stats, sources, notes, combatAttrs, baseModifiers, equipment,
     power: calcAttrPower(calcAttrValues(powerAttrs, attributeTables), attributeTables),
     powerSource: 'PowerCalculator.CalcAttrPower'
   };
@@ -536,11 +560,12 @@ export function assembleLineup({
   const ownedHeroes = ownedHeroesForFetters(model.heroInfo?.hero_list);
   const artifacts = collectArtifactAttributes({ model, codec });
   const leaderEquips = collectLeaderEquipAttributes({ model, codec });
+  const equipped = resolveEquipped(model, codec);
   const entries = lineupFighters(model, target).map(({ hero, teamId, loc, fetterTid }) => ({
     ...assembleHeroAttributes({
       hero, heroTables, attributeTables, globalAttrs, ownedHeroes,
       artifactHeroAttrs: artifacts.heroAttrs,
-      leaderEquipHeroAttrs: leaderEquips.heroAttrs
+      leaderEquipHeroAttrs: leaderEquips.heroAttrs, equipment: equipped.get(hero)
     }),
     hero, teamId, loc, assistHero: ownedHeroes.get(fetterTid)
   }));
@@ -575,7 +600,7 @@ export function buildLineupAttrInfo({
     teamFetterAttributes(team).forEach((attrs, index) => fetterAttrs.set(team[index], attrs));
   }
   const attrList = assembled.entries.map(entry => {
-    const loadout = buildHeroSkillLoadout({ hero: entry.hero, heroTables });
+    const loadout = buildHeroSkillLoadout({ hero: entry.hero, heroTables, equipment: entry.equipment });
     const fightAttrs = { ...entry.fightAttrs };
     for (const [attr, value] of fetterAttrs.get(entry)) {
       if (!value) continue;
@@ -626,6 +651,9 @@ export function lineupAttributeStateKey({ model, lineupType = 1, globalAttrs = {
     lineup,
     artifactState: artifactModuleBytes(model).toString('base64'),
     leaderEquipState: leaderEquipModuleBytes(model).toString('base64'),
+    fantasyState: fantasyInventoryBytes(model).toString('base64'),
+    fantasyOwners: (model.heroInfo?.hero_list ?? []).filter(hero => Number(hero.fantasy_equip) > 0)
+      .map(hero => [hero.uid, hero.fantasy_equip]),
     heroes: lineupFighters(model, lineup).map(entry => heroStateKey(entry.hero)),
     ownedHeroes: [...ownedHeroesForFetters(model.heroInfo?.hero_list)]
       .map(([tid, hero]) => [tid, Number(hero.star ?? 0)])

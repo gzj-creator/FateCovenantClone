@@ -14,6 +14,7 @@ import { resolveFightTeam } from './fight-team-resolver.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { readTacticsTables } from '../config/tactics-tables.mjs';
 import { collectTacticsBaseValues } from './tactics-state.mjs';
+import { applyEquipmentOpening, resolveEquipped } from './equipment-skill-context.mjs';
 import { applyLineupFetters } from './lineup-fetter.mjs';
 import { ownedHeroesForFetters } from './hero-fetter-rules.mjs';
 import { artifactWearLimit, collectArtifactAttributes, equippedArtifactAbilities } from './artifact-rules.mjs';
@@ -515,6 +516,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     ? { heroAttrs: new Map(), captainAttrs: new Map(), owned: new Map() }
     : collectArtifactAttributes({ model, codec });
   const leaderEquips = collectLeaderEquipAttributes({ model, codec });
+  const equipped = resolveEquipped(model, codec);
   const attackers = selected.members.map((entry, index) => {
     if (seenLocations.has(entry.loc)) throw new GameError(5, 'Journey lineup location is duplicated');
     if (seenHeroes.has(entry.heroId)) throw new GameError(5, 'Journey lineup hero is duplicated');
@@ -527,7 +529,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     const assembled = assembleHeroAttributes({
       hero, heroTables: config.tables.heroes, attributeTables, globalAttrs, ownedHeroes,
       artifactHeroAttrs: artifacts.heroAttrs,
-      leaderEquipHeroAttrs: leaderEquips.heroAttrs
+      leaderEquipHeroAttrs: leaderEquips.heroAttrs, equipment: equipped.get(hero)
     });
     const level = assembled.level, quality = assembled.quality, maxHp = assembled.stats.hp;
     const combat = {
@@ -537,7 +539,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       speed: assembled.stats.speed,
       initialEnergy: cfg.initialEnergy
     };
-    const skillLoadout = buildHeroSkillLoadout({ hero, heroTables: config.tables.heroes });
+    const skillLoadout = buildHeroSkillLoadout({ hero, heroTables: config.tables.heroes, equipment: assembled.equipment });
     const abilities = skillLoadout.abilityIds;
     const actionIds = selectFightActionIds(abilities);
     return {
@@ -555,7 +557,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
       speed: combat.speed, initialEnergy: combat.initialEnergy,
       ...actionIds,
       skills: skillLoadout.skills, hero, assistHero: ownedHeroes.get(entry.fetterTid), baseModifiers: assembled.baseModifiers,
-      power: assembled.power
+      power: assembled.power, equipment: assembled.equipment
     };
   });
   const attackerLevel = Math.max(...attackers.map(unit => unit.level));
@@ -651,6 +653,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
     critMultiplier: unit.critMultiplier,
     initialEnergy: unit.initialEnergy,
     baseModifiers: unit.baseModifiers,
+    equipment: unit.equipment,
     skills: unit.skills
   });
   const skills = config.disableArtifact ? [] : equippedArtifactAbilities(selected.team, artifacts.owned).slice(0, artifactWearLimit(model, at));
@@ -666,6 +669,7 @@ export function reportBattle(codec, model, mission, request, attributeTables, en
   for (const unit of attackers) unit.final_hp = finalHp.get(unit.id) ?? unit.final_hp;
   for (const unit of defenders) unit.final_hp = finalHp.get(unit.id) ?? 0;
   const fighters = [captain, ...attackers, ...defenders];
+  applyEquipmentOpening(fighters, simulation);
   const brief = (team, members) => ({ team_list: [{
     team_index: team,
     fighter_list: members.map(unit => ({ tid: unit.role, is_mutant: Boolean(unit.is_mutant) }))

@@ -11,7 +11,9 @@ test('audit catches a lost tier, a missing conversion, an unresolved clause and 
   data.skills.pop();
   data.skills[0].description = '{0}';
   data.attributes.find(a => a.attrId === 43).paths.pop();
+  data.tasks[0].status = 'PENDING';
   data.tasks[1].status = 'UNIT_VERIFIED';
+  data.tasks[1].verification = [];
   data.acceptance.pop();
   const errors = audit(data);
   for (const message of ['Missing tiers','Skill A01-00','Attribute 43','Predecessor CORE-02','Missing evidence CORE-02']) {

@@ -1,6 +1,7 @@
 import { GameError } from './hero-progression.mjs';
 import { assembleLineup, combatCriticalStats, powerFromStats } from './attribute-service.mjs';
 import { buildHeroSkillLoadout, selectFightActionIds } from './hero-skill-loadout.mjs';
+import { applyEquipmentOpening } from './equipment-skill-context.mjs';
 import { readAttributeTables } from '../config/attribute-tables.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { BATTLE_RESULT, FIGHT_ATTR, FIGHT_ENERGY_MAX, openingEnergy, simulateBattle } from './battle-engine.mjs';
@@ -72,7 +73,7 @@ function initialFightAttributes(initialEnergy, { tianji = false, initialTianji =
 
 function fightersOf(entries, { team, teamIndex, idBase, heroTables }) {
   return entries.map((entry, index) => {
-    const loadout = buildHeroSkillLoadout({ hero: entry.hero, heroTables });
+    const loadout = buildHeroSkillLoadout({ hero: entry.hero, heroTables, equipment: entry.equipment });
     const abilities = loadout.abilityIds;
     const initialEnergy = openingEnergy(abilities);
     const actionIds = selectFightActionIds(abilities);
@@ -114,6 +115,7 @@ function fightersOf(entries, { team, teamIndex, idBase, heroTables }) {
       initialEnergy,
       ...actionIds,
       skills: loadout.skills,
+      equipment: entry.equipment,
       baseModifiers: entry.baseModifiers?.slice(),
       hero: entry.hero,
       assistHero: entry.assistHero
@@ -141,6 +143,7 @@ const combatUnit = unit => ({
   critMultiplier: unit.critMultiplier,
   initialEnergy: unit.initialEnergy,
   baseModifiers: unit.baseModifiers,
+  equipment: unit.equipment,
   skills: unit.skills
 });
 
@@ -177,6 +180,7 @@ export function simulatePvpBattle({ codec, attacker, defender, seedText, heroTab
   for (const unit of attackers) unit.final_hp = finalHp.get(unit.id) ?? unit.final_hp;
   for (const unit of defenders) unit.final_hp = finalHp.get(unit.id) ?? 0;
   const fighters = [attackCaptain, ...attackers, ...captains.slice(1), ...defenders];
+  applyEquipmentOpening(fighters, simulation);
   const brief = (team, members) => ({
     team_list: [{
       team_index: team,

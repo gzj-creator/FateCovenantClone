@@ -112,7 +112,7 @@ export function breakthroughPassiveIds(hero, heroTables) {
 // Build the authoritative battle loadout from persisted hero progression. The
 // catalog contains many definitions for a hero; this function is the gate that
 // decides which definitions are part of the current fight.
-export function buildHeroSkillLoadout({ hero, heroTables, skillDatabase = loadSkillDatabase() }) {
+export function buildHeroSkillLoadout({ hero, heroTables, equipment, skillDatabase = loadSkillDatabase() }) {
   const tid = Number(hero?.tid ?? 0);
   const config = heroTables?.Hero?.get(tid);
   if (!config) fail(5, 'Hero skill configuration missing');
@@ -223,6 +223,7 @@ export function buildHeroSkillLoadout({ hero, heroTables, skillDatabase = loadSk
   if (Number(hero?.diff ?? 0) > 0) addPassiveReference(Number(heroTables?.Diff?.get(tid)?.skill ?? 0), 'hero-diff');
   if (rare) addPassiveReference(Number(heroTables?.Rare?.get(tid)?.skill ?? 0), 'hero-rare');
 
+  if (equipment?.abilityId) abilityIds.add(equipment.abilityId);
   const skills = [...selected.values()].map(entry => entry.skill);
   return {
     tid,

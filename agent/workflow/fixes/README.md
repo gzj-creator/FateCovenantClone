@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [FC1](fantasy-combat-20270102.md) 半神战斗装配、主队伤害基线与技能回归。
+
 - [FH4 复盘](fame-hall-opponent-battle-20270101.md) 勇闯名人堂开始战斗报“未拥有的冒险者无法在名人堂使用”：修正 `resolveInitialHeroes`/`resolveDefenderHeroTids` 读取 `playLineups.team_list[0].fighter_list` 的 `hero_id` 并自愈未开打存量档。
 
 - [GT2 / GB1 / GA3 / GE6 / DG17](tourer-boss-explore-demigod-exp-20270102.md) 峡谷飞车 `83701` 结算、公会讨伐 `91311` 购买火球术等 7 项技能道具、公会任务 `1631200`/`1641200` 自动开箱、龙息之地 `201` 补 `stm` 与半神淬炼累计 `level_exp` 自愈。

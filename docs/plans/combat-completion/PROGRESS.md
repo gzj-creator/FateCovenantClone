@@ -4,7 +4,7 @@
 
 |任务|状态|证据|
 |---|---|---|
-|[CORE-01 装备实例上下文](09-tasks/engine/CORE-01.md)|PENDING|待执行|
+|[CORE-01 装备实例上下文](09-tasks/engine/CORE-01.md)|UNIT_VERIFIED|agent/workflow/fixes/fantasy-combat-20270102.md|
 |[CORE-02 全属性数据结构](09-tasks/attributes/CORE-02.md)|PENDING|待执行|
 |[CORE-03 属性转换](09-tasks/attributes/CORE-03.md)|PENDING|待执行|
 |[CORE-04 职业阵营站位](09-tasks/attributes/CORE-04.md)|PENDING|待执行|

@@ -8,8 +8,8 @@
     "example": "uid=17 绑定一次，背包、派驻和失效引用返回空",
     "test": "test/combat-CORE-01.test.mjs",
     "dependencies": [],
-    "status": "PENDING",
-    "verification": []
+    "status": "UNIT_VERIFIED",
+    "verification": ["agent/workflow/fixes/fantasy-combat-20270102.md"]
   },
   {
     "id": "CORE-02",

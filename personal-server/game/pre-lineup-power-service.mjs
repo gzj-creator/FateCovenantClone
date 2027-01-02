@@ -3,6 +3,7 @@ import { assembleHeroAttributes } from './attribute-service.mjs';
 import { ownedHeroesForFetters } from './hero-fetter-rules.mjs';
 import { collectArtifactAttributes } from './artifact-rules.mjs';
 import { collectLeaderEquipAttributes } from './leader-equip-rules.mjs';
+import { resolveEquipped } from './equipment-skill-context.mjs';
 
 // HERO-COMBATPOWER 803 / req_update_pre_lineup_power.
 //
@@ -83,6 +84,7 @@ export function createPreLineupPowerService({
     const globalAttrs = globalAttrsForModel(model) ?? {};
     const { heroAttrs: artifactHeroAttrs } = collectArtifactAttributes({ model, codec });
     const { heroAttrs: leaderEquipHeroAttrs } = collectLeaderEquipAttributes({ model, codec });
+    const equipped = resolveEquipped(model, codec);
     let teamPower = 0;
     const fightersPower = [];
     for (const fighter of fighters) {
@@ -91,7 +93,8 @@ export function createPreLineupPowerService({
         fail(CODE_STATE, `R1 803 HERO-COMBATPOWER: fighter ${fighter.hero_id} is not owned`);
       }
       const assembled = assembleHeroAttributes({
-        hero, heroTables, attributeTables, globalAttrs, ownedHeroes, artifactHeroAttrs, leaderEquipHeroAttrs
+        hero, heroTables, attributeTables, globalAttrs, ownedHeroes, artifactHeroAttrs, leaderEquipHeroAttrs,
+        equipment: equipped.get(hero)
       });
       const power = stateInteger(assembled.power, 'hero power');
       fighter.power = String(power);
