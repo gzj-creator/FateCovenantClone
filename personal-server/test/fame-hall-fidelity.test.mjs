@@ -457,4 +457,47 @@ test('real temporary TCP FameHall assigns real opponent, serves 161 opponent inf
   assert.equal(Number(healed.enemy_team_format), 1);
   assert.equal(healed.heroes.length, 6);
   assert.equal(healed.drop, undefined);
+
+  // 6. Verify legacy unstarted run (stage=101, maxStage=0, no heroesSource) with mismatched starter heroes
+  //    re-syncs to playLineups type-1 team_list[0].fighter_list hero_id on 91109.
+  game.store.transaction(model => {
+    let main = (model.playLineups ?? []).find(l => Number(l?.type) === 1);
+    if (!main) {
+      main = { type: 1, team_list: [{ team_id: 1, fighter_list: [] }] };
+      model.playLineups.push(main);
+    }
+    main.team_list = [{
+      ...(main.team_list?.[0] ?? { team_id: 1 }),
+      fighter_list: [
+        { loc: 1, index: 1, hero_id: '5040201' },
+        { loc: 2, index: 2, hero_id: '4030401' },
+        { loc: 3, index: 3, hero_id: '3040101' },
+        { loc: 4, index: 4, hero_id: '4030501' },
+        { loc: 5, index: 5, hero_id: '2040201' },
+        { loc: 6, index: 6, hero_id: '3030501' }
+      ]
+    }];
+  }, player.roleId);
+  game.store.inspect(db => {
+    db.prepare('UPDATE fame_hall_state SET state_json=? WHERE role_id=?').run(
+      JSON.stringify({
+        heroes: [
+          { tid: 2010101, star: 0, quality: 30 },
+          { tid: 2010201, star: 0, quality: 30 }
+        ],
+        artifacts: [], badges: [], stage: 101, maxStage: 0, dropStage: 0,
+        curDifficult: 1, enemyRoleId: opponent.roleId, enemyTeamFormat: 1,
+        resetTimes: 0, lastSweepTime: 0, clientShow: false, active: true,
+        pendingDrop: null, teamArtifacts: {}
+      }),
+      player.roleId
+    );
+  });
+  const syncedRes = await player.request(91109, 8, Buffer.alloc(0));
+  assert.equal(syncedRes.err, undefined);
+  const synced = codec.unpack('pb_fame_hall_role', Buffer.from(syncedRes.data, 'base64'));
+  assert.deepEqual(
+    synced.heroes.map(h => Number(h.tid)),
+    [5040201, 4030401, 3040101, 4030501, 2040201, 3030501]
+  );
 });

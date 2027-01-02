@@ -236,9 +236,12 @@ export function createFameHallService({
     if (ordered.length < targetCount) {
       const mainLineup = (model.playLineups ?? []).find(l => Number(l?.type) === 1) ?? (model.playLineups ?? [])[0];
       const uidToTid = new Map((model.heroInfo?.hero_list ?? []).map(h => [String(h?.uid), Number(h?.tid)]));
-      const fighters = mainLineup?.cur_pre_lineup?.[0]?.fighter_list ?? [];
+      const fighters = mainLineup?.team_list?.[0]?.fighter_list
+        ?? mainLineup?.cur_pre_lineup?.[0]?.fighter_list
+        ?? [];
       for (const fighter of fighters) {
-        const tid = Number(fighter?.hero_tid ?? 0) || uidToTid.get(String(fighter?.hero_uid ?? ''));
+        const rawId = fighter?.hero_tid ?? fighter?.hero_id ?? fighter?.hero_uid;
+        const tid = uidToTid.get(String(rawId ?? '')) || Number(rawId ?? 0);
         if (tid) add(tid);
       }
     }
@@ -321,8 +324,25 @@ export function createFameHallService({
           state.enemyTeamFormat = pickEnemyTeamFormat(state.curDifficult, state.stage);
           changed = true;
         }
+        const firstStage = fameHallFirstStage(tables, state.curDifficult);
         if (!Array.isArray(state.heroes) || state.heroes.length === 0) {
           state.heroes = resolveInitialHeroes(model, [], state.curDifficult);
+          state.heroesSource = 'synced_main_lineup';
+          changed = true;
+        } else if (
+          !state.heroesSource
+          && Number(state.stage) === Number(firstStage)
+          && Number(state.maxStage ?? 0) === 0
+          && Number(state.dropStage ?? 0) === 0
+        ) {
+          // Legacy FH2 auto-healed runs read the wrong playLineups field and fell
+          // back to starter heroes instead of type-1 main lineup, causing client
+          // "未拥有的冒险者无法在名人堂使用" on fight start. Re-sync unstarted runs.
+          const synced = resolveInitialHeroes(model, [], state.curDifficult);
+          const curIds = state.heroes.map(h => Number(h?.tid)).join(',');
+          const nextIds = synced.map(h => Number(h?.tid)).join(',');
+          state.heroesSource = 'synced_main_lineup';
+          if (nextIds && curIds !== nextIds) state.heroes = synced;
           changed = true;
         }
         if (state.pendingDrop?.source === 'configuration-pending') {
@@ -457,6 +477,7 @@ export function createFameHallService({
       state.stage = firstStage;
       state.dropStage = 0;
       state.heroes = resolveInitialHeroes(model, requestedHeroes, difficult);
+      state.heroesSource = requestedHeroes.length > 0 ? 'request' : 'synced_main_lineup';
       state.artifacts = [];
       state.badges = [];
       state.fantasyEquips = [];

@@ -178,8 +178,12 @@ export function createFameHallBattle({
           const enemyModel = store.read(enemyRoleId);
           const mainLineup = (enemyModel.playLineups ?? []).find(l => Number(l?.type) === 1) ?? (enemyModel.playLineups ?? [])[0];
           const uidToTid = new Map((enemyModel.heroInfo?.hero_list ?? []).map(h => [String(h?.uid), Number(h?.tid)]));
-          for (const fighter of (mainLineup?.cur_pre_lineup?.[0]?.fighter_list ?? [])) {
-            const tid = Number(fighter?.hero_tid ?? 0) || uidToTid.get(String(fighter?.hero_uid ?? ''));
+          const fighters = mainLineup?.team_list?.[0]?.fighter_list
+            ?? mainLineup?.cur_pre_lineup?.[0]?.fighter_list
+            ?? [];
+          for (const fighter of fighters) {
+            const rawId = fighter?.hero_tid ?? fighter?.hero_id ?? fighter?.hero_uid;
+            const tid = uidToTid.get(String(rawId ?? '')) || Number(rawId ?? 0);
             if (tid) add(tid);
           }
           for (const hero of (enemyModel.heroInfo?.hero_list ?? [])) {

@@ -54,3 +54,10 @@
 
 - 难度 7–12 多队阵型（`EnemyTeamFormat[2..4]` 双 3 人队）当前首队按 `team_format[0]` 参与单场对战；后续若有真机多波证据再按双波扩展。
 - APK 真机视觉与挑战验收待用户完成。
+
+## 8. 2027-01-02 FH4 复发复盘：开始战斗报“未拥有的冒险者无法在名人堂使用”
+
+- **现象**：角色 `700001` 打开名人堂点“开始战斗”未发 `201`，客户端直接弹“未拥有的冒险者无法在名人堂使用”。
+- **为什么 FH2 没拦住**：`fame-hall-service.mjs:resolveInitialHeroes` 与 `fame-hall-battle.mjs:resolveDefenderHeroTids` 读取 `model.playLineups` 主阵容时写错了字段名（读 `cur_pre_lineup[0].fighter_list` 的 `hero_tid`/`hero_uid`，实际 `pb_lineup` 存于 `team_list[0].fighter_list` 且英雄字段为 `hero_id`），导致主阵容读取永远为空并回退到 `hero_list` 前 6 名新手英雄；而 `FH2` 回归用例中测试角色主阵容与新手英雄重合，未测出两者不重合的场景。
+- **修复**：统一从 `team_list[0].fighter_list`（兼容 `cur_pre_lineup`）读取 `hero_tid ?? hero_id ?? hero_uid`；`91101` 记录 `heroesSource`，`normalizeState` 对无 `heroesSource` 且未开打（`stage === firstStage && maxStage === 0 && dropStage === 0`）的存量档自动重同步为主阵容。
+- **新增断言**：`fame-hall-fidelity.test.mjs` 新增主阵容 `[5040201, 4030401, 3040101, 4030501, 2040201, 3030501]` 与旧新手 `heroes` 不重合时的 `91109` 自愈回归断言。

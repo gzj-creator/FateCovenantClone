@@ -1,5 +1,7 @@
 # Bug 记忆与防复发清单
 
+- [FH4 复盘，更新 FH2](fame-hall-opponent-battle-20270101.md) `fame-hall-service.mjs:resolveInitialHeroes` 与 `fame-hall-battle.mjs:resolveDefenderHeroTids` 读取 `model.playLineups` 主阵容必须读 `team_list[0].fighter_list` 的 `hero_id`（严禁只读 `cur_pre_lineup[0].fighter_list` 的 `hero_tid`/`hero_uid` 导致永远落空并回退到初始 6 英雄，致客户端名人堂开战按主阵容校验报“未拥有的冒险者无法在名人堂使用”）；`normalizeState` 须对无 `heroesSource` 的未开打存量档（`stage===firstStage && maxStage===0 && dropStage===0`）自动重同步至主阵容。
+
 - [GT2 / GB1 / GA3 / GE6 / DG17](tourer-boss-explore-demigod-exp-20270102.md) 峡谷飞车 `83701` 按 `pb_grand_tourer_mini_game_req` 与 `GrandTourerTable.Const.award_num_range` 封顶发钻并同步模块 `145`；公会讨伐 `91311` 须覆盖 `ItemTable` 全部 `type=15` 技能道具（`103300..703300`）；`grantResources` 自动展开 `Random_Box.auto_open=true` 且 `lib_range` 完整的随机箱（如 `1631200`/`1641200`），严禁误展开 `auto_open=false` 宝箱（`1621200`）；`activityFightResponse` 在 `stm_type=0` 时亦须随 `pb_fight_response` 下发 `stm`（避免 `exit=false` 龙息之地 `201` 触发 `FightMgr.lua:218` 不进战）；`FantasyLevelUp.need_exp` 为累计总经验，`87606` 严禁逐级相减并在 `ensureLoginState()` 自愈 `level_exp < curNeed`（防 `-7800/1280`）。
 
 - [INS1](friendly-inspire-20270102.md) 友方行动回能须从 UpStageTalent 遍历两种鼓舞 ID 的 36 人，核实门槛、每个 actionId 的增量和缺失目录行。
