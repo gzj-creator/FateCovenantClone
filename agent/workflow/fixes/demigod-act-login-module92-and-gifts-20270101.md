@@ -102,3 +102,13 @@
 - **根因**：`personal-server/game/fantasy-shared-draw-service.mjs:fantasyDrawRecruitInfo` 写死了 `tid: Number(state.draw_lib)`（`226`）而非按 `drawConfig.is_record_by_type ? drawConfig.draw_type : drawLib` 输出 `tid: 1049`，导致 `601` 回包与登录模块 `10` 槽 `2` 均未被客户端 `GetRecruitInfoByDrawLib(226)` 命中，始终显示 `40 - 0 = 40`。
 - **修复**：`fantasyDrawRecruitInfo(state, seconds, drawConfig)` 按 `is_record_by_type` 计算 `tid` 并同步 `high_guaranteed_count = guaranteed_count`；`resident-fantasy-draw-pool.mjs`、`demigod-draw-pool.mjs`、`artifact-draw-pool.mjs` 与 `gateway.mjs` 全部传入 `drawConfig`，登录模块 `10` 槽 `2` 过滤时同时去重 `draw_lib` 与 `tid`。
 - **验证等级**：组件与网关回归通过 + 命运一服部署校验通过；APK 真机待用户验收。
+
+## DG13 角色装备专属半神报错“未传任务参数位”（`87601` 专属英雄锁，2027-01-02）
+
+- **现象**：用户给角色穿戴半神时提示“未传任务参数位，请检查服务端代码”。
+- **证据**：线上 `events.jsonl` 2027-01-02T03:40:40Z–03:44:12Z 连接 `c08812ca…` 的 `87601` seq 39/40/42/93/94/96/97 全部 `errCode 308`，`fantasy_equipment_rejected` 消息 `Fantasy equipment does not match this hero`。`FantasyEquipTable` 24 个 `type=2` 专属半神均带 `hero`（专属技能归属），客户端仍把它们列给任意英雄并发出 `87601`；现有 R1 规则、客户端证据中均无“专属半神只能给绑定英雄穿戴”的依据，该锁来自 `ce02b64` 规划文档的无证据推定。线上 `role 700001` 的 `3040101`（职业 2）穿戴瓦尔基里 `1202919`（职业 1）也说明穿戴不按职业/英雄锁。
+- **根因**：`fantasy-equipment-service.mjs:checkWearable` 在 `cfg.hero > 0 && cfg.hero !== hero.tid` 时以 `308` 拒绝，客户端把 308 显示为“未传任务参数位”。
+- **修复**：删除 `checkWearable` 的专属英雄锁（同时作用于 `87601` 与自定义编队 `87611/87613`）；`FantasyEquip.hero` 仅表示专属技能归属。活动试炼 `fantasy-act-shared-service.mjs` 对试炼指定英雄的匹配校验保留不动。
+- **验证**：新增 `DG13 87601 lets any hero wear an exclusive demigod bound to another hero`；`fantasy-equipment-service`、`relic-divine-gateway`、`demigod-act-service` 全绿 + `npm run check:command-dispatch`。等级：组件 + 部署；APK 真机待用户验收。
+- **防复发**：服务端对客户端可发起的操作新增“拒绝”门槛前，必须有原表/客户端/抓包证据；规划文档里的推定规则不得直接变成 308 拒绝。
+- **未验证**：专属半神穿在非绑定英雄时专属技能是否生效由战斗侧决定，未取得原客户端技能判定证据。

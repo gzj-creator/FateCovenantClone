@@ -240,6 +240,22 @@ test('87601/87603 use the hero TID, permit an unrelated hero UID, and keep repea
   assertSnapshot(f, beforeInvalidHero);
 });
 
+test('DG13 87601 lets any hero wear an exclusive demigod bound to another hero', t => {
+  const f = fixture(t);
+  const equip = grantEquipment(f, UNIQUE_MATCH_4030801);
+  assert.notEqual(Number(tables.FantasyEquip.get(UNIQUE_MATCH_4030801).hero), HERO_2010201);
+  const put = decodeResponse(
+    runPb(f, 87601, 'pb_fantasy_equip_put_on_req', {
+      hero_tid: HERO_2010201,
+      equip: { uid: equip.uid, tid: equip.tid }
+    }),
+    'pb_fantasy_equip_put_on_rsp'
+  );
+  assert.equal(Number(put.changed_hero[0].tid), HERO_2010201);
+  assert.equal(Number(put.changed_hero[0].fantasy_equip), Number(equip.uid));
+  assert.equal(Number(put.put_on_equip.tid), UNIQUE_MATCH_4030801);
+});
+
 test('87601 reports both owners on cross-hero replacement and does not duplicate formation rows', t => {
   const f = fixture(t);
   const first = grantEquipment(f, SP_Q60);
@@ -800,17 +816,8 @@ test('87611 round-trips custom fantasy PB and rejects bad hero, lineup, and equi
   assert.equal(Number(custom.fantasy_list[0].fantasy_uid), Number(main.uid));
   assert.deepEqual(custom.fantasy_list[0].bless_fantasy.map(Number), [Number(blessing.uid)]);
 
+  // DG13: exclusive demigods are no longer hero-locked, so a non-bound hero is not an invalid identity here.
   const beforeInvalid = snapshot(f);
-  assert.throws(
-    () => runPb(f, 87611, 'pb_fantasy_equip_lineup_custom_req', {
-      hero_tid: HERO_2010201,
-      equip: { uid: main.uid, tid: main.tid },
-      bless_equip: [],
-      lineup_type: 1
-    }),
-    expectCode(308)
-  );
-  assertSnapshot(f, beforeInvalid);
   assert.throws(
     () => runPb(f, 87611, 'pb_fantasy_equip_lineup_custom_req', {
       hero_tid: HERO_4030801,

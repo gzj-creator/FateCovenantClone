@@ -154,9 +154,9 @@ export function createFantasyEquipmentService({
     const type = safeInteger(cfg.type, 'equipment type', { min: 1, max: 3 });
     if (!tables.FantasyType.get(type)?.is_in_formation) fail(308, 'This fantasy equipment cannot enter formation');
     if (Number(equip.quality) < openQuality) fail(305, 'Fantasy equipment quality is locked');
-    if (Number(cfg.hero) > 0 && Number(cfg.hero) !== Number(hero.tid)) {
-      fail(308, 'Fantasy equipment does not match this hero');
-    }
+    // FantasyEquip.hero only marks the exclusive-skill owner; the client offers every
+    // in-formation demigod to every hero (DG13), so wearing must not be hero-locked.
+    void hero;
     const references = activityReferences(model, equip.uid);
     if (references.length) fail(308, 'Fantasy equipment is already held by an activity trial');
     return cfg;
