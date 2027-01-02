@@ -66,3 +66,18 @@
 ### 7.3 修复与防复发
 - `demigod-act-service.mjs:rechargeExtra` 改为打包完整 `pb_demigod_act`（包含 `buy_limit_info`、`act_tid` 及当前活动抽卡/领奖/心愿状态），`wallet-service.mjs` 的 `buy()` 与 `purchaseDirect()` 透传 `model`。
 - `relic-divine-gateway.test.mjs` 改为按 `pb_demigod_act` 解码 `flag=84` 并断言 `act_tid=102037` 与 `buy_limit_info.buy_num_list`。
+
+---
+
+## 8. DG8 补充修复（2027-01-02）：`98307` 招募次数奖励携带 ETF `awardTid` 报参数出错
+
+- **现象与证据**：线上 `events.jsonl` `03:07:18Z` / `03:07:19Z`（`seq 22/24`，`type: 98307`，`bytes: 6`）均触发 `relic_activity_rejected` `code: 1` `Fantasy activity command takes no parameters`。
+- **根因**：`gateway.mjs` 将 `98307` 归入 `noParameterEtfCommands`，而客户端实际发送 6 字节 ETF 整数 `DemigodDrawAward.tid`（如 `37001`）。
+- **修复**：`gateway.mjs` 将 `98307` 改为 `optionalScalarEtfActivityCommands`；`demigod-act-service.mjs` 与 `fantasy-act-shared-service.mjs:claimDemoGodDrawAward` 支持按传入 `awardTid` 精准领奖（重复 `310`、未达 `307`），同时兼容空参旧调用。
+
+## DG9 瓦尔基里觉醒 `87616` 报错“未传任务参数位”（2027-01-02）
+- **现象与触发**：玩家拥有瓦尔基里（`1202919`，`FantasyEquip.type = 3`、`quality = 60`、`star = 5`）点击觉醒时，客户端发送 `87616`（`req_fantasy_equip_ur_star_up`，16 字节帧 = 8 字节头 + 8 字节 `pb_fantasy_awakening_req { equip: { uid, tid }, cost_list: [] }`），服务端返回 `errCode: 308`（客户端错误码表映射为“未传任务参数位”）。
+- **证据**：线上 `/data/game/realms/1/data/events.jsonl`（`2027-01-02T03:08:14Z..03:08:56Z`，`seq 43..52`）记录 `fantasy_equipment_rejected`：`code: 308`, `message: "Only q70 SP fantasy equipment uses UR star-up"`；`FantasySpStarUp` 表完整配置了 `60005..60010`（`quality = 60`，`ur_cost_num`/`sp_god_stone_tid`）与 `70005..70010`。
+- **根因**：`personal-server/game/fantasy-equipment-service.mjs:urStarUp` 误将门槛写成 `Number(equip.quality) < 70`，把 `type = 3`、`quality = 60` 的 UR/半神幻武（如瓦尔基里 `1202919`）直接拒成 `308`，且升星后未调用 `putFormationIfWorn` 同步上阵星级。
+- **修复**：`urStarUp` 门槛修正为 `typeOf(equip) !== FANTASY_EQUIP_TYPE_SP_GOD || Number(equip.quality) < 60`，并补调 `putFormationIfWorn(model, current, equip)`；`fantasy-equipment-service.test.mjs` 新增 `SP_Q60`（`1202919`）空 `cost_list` `87616` 升星持久化回归，非 SP 类型（`UNIQUE_MATCH_4030801`）仍保持 `308` 拒绝。
+- **验证等级**：组件与网关回归通过 + 命运一服部署校验通过；APK 真机待用户验收。

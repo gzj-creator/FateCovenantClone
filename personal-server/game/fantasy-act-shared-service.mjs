@@ -603,15 +603,29 @@ export function createFantasyActSharedService({
     return clone(info.current.draw);
   }
 
-  function claimDemoGodDrawAward(actTidValue = null) {
+  function claimDemoGodDrawAward(actTidValue = null, requestedAwardTid = null) {
     return store.transaction(model => {
       const seconds = Number(now());
       const info = activity(model, 'demigod', seconds, actTidValue, 'claim_demigod_draw_award');
       const awards = tableMap(tables, 'DemigodDrawAward');
       if (!awards) fail(5, 'Demigod draw award configuration is unavailable');
-      const rows = [...awards.values()].filter(row => Math.floor(Number(row.tid) / 1000) === Number(info.businessVersion)).sort((left, right) => Number(left.draw_num) - Number(right.draw_num));
-      const row = rows.find(value => !info.current.draw.draw_awards.includes(Number(value.tid)) && BigInt(info.current.draw.version_draw_num ?? 0) >= BigInt(value.draw_num));
-      if (!row) fail(307, 'No demigod draw award is available');
+      const rows = [...awards.values()]
+        .filter(row => Math.floor(Number(row.tid) / 1000) === Number(info.businessVersion))
+        .sort((left, right) => Number(left.draw_num) - Number(right.draw_num));
+      let row;
+      if (requestedAwardTid !== null && requestedAwardTid !== undefined) {
+        const raw = Array.isArray(requestedAwardTid) ? requestedAwardTid[0]
+          : (requestedAwardTid && typeof requestedAwardTid === 'object' ? (requestedAwardTid.value ?? requestedAwardTid.tid ?? requestedAwardTid.id) : requestedAwardTid);
+        const targetTid = integer(raw, 'demigod draw award tid', { min: 1 });
+        const matched = rows.find(value => Number(value.tid) === targetTid);
+        if (!matched) fail(1, 'Unknown demigod draw award tid');
+        if (info.current.draw.draw_awards.includes(targetTid)) fail(310, 'Demigod draw award already claimed');
+        if (BigInt(info.current.draw.version_draw_num ?? 0) < BigInt(matched.draw_num)) fail(307, 'Demigod draw count is insufficient');
+        row = matched;
+      } else {
+        row = rows.find(value => !info.current.draw.draw_awards.includes(Number(value.tid)) && BigInt(info.current.draw.version_draw_num ?? 0) >= BigInt(value.draw_num));
+        if (!row) fail(307, 'No demigod draw award is available');
+      }
       const current = inventory.read(model);
       const granted = grantAwards(model, awardRows(row, ['draw_award', 'award']), current);
       inventory.save(model, current);

@@ -146,7 +146,7 @@ export function createDemigodActService({ store, codec, tables, now, activityTid
       case 98304: return shared.wearTrialEquipment('demigod', input);
       case 98305: return shared.wearTrialBless('demigod', input);
       case 98306: return shared.copyTrial('demigod', input);
-      case 98307: return shared.claimDemoGodDrawAward();
+      case 98307: return shared.claimDemoGodDrawAward(null, input);
       case 98308: return shared.setWish('demigod', input);
       default: throw Object.assign(new Error('Unsupported demigod activity command'), { code: 1 });
     }

@@ -2165,7 +2165,8 @@ export function createLocalGame({
     88930: 'pb_fantasy_act_wear_bless_req',
     88932: 'pb_fantasy_act_task_reward_req'
   });
-  const noParameterEtfCommands = new Set([98301, 98302, 98307, 88922, 88927]);
+  const noParameterEtfCommands = new Set([98301, 98302, 88922, 88927]);
+  const optionalScalarEtfActivityCommands = new Set([98307]);
   const scalarEtfActivityCommands = new Set([98306, 98308, 88924, 88931]);
   // Triple match commands: the protobuf ones are unpacked, the rest (fight retry,
   // giveup and record, pvp giveup) arrive as a bare Erlang term.
@@ -4068,6 +4069,8 @@ export function createLocalGame({
           if (noParameterEtfCommands.has(Number(type))) {
             const unexpected = await etfArgument(request.data, 'Invalid fantasy activity payload', { optional: true });
             if (unexpected !== null) throw new GameError(1, 'Fantasy activity command takes no parameters');
+          } else if (optionalScalarEtfActivityCommands.has(Number(type))) {
+            input = await etfArgument(request.data, 'Invalid fantasy activity scalar', { optional: true });
           } else if (scalarEtfActivityCommands.has(Number(type))) {
             input = await etfArgument(request.data, 'Invalid fantasy activity scalar');
           } else {

@@ -1078,7 +1078,36 @@ test('q60 quality-up keeps its equipment tid and can continue through 87616 afte
   assert.equal(Number(restored.star), 6);
 });
 
-test('87616 advances q70 SP star to max, persists, and rejects the wrong quality or forged cost list', t => {
+test('87616 advances q60 SP (Valkyrie 1202919) star-up with empty cost_list and persists', t => {
+  const f = fixture(t);
+  const equip = grantEquipment(f, SP_Q60, { star: 5 });
+  const chip = tables.FantasyChipByPointItem.get(SP_Q60);
+  const row = tables.FantasySpStarUp.get(60005);
+  addResources(f, [
+    [chip.tid, Number(row.ur_cost_num)],
+    [row.sp_god_stone_tid, Number(row.sp_god_stone_num)]
+  ]);
+
+  const response = decodeResponse(
+    runPb(f, 87616, 'pb_fantasy_awakening_req', {
+      equip: { uid: equip.uid, tid: equip.tid },
+      cost_list: []
+    }),
+    'pb_fantasy_equip_dev_rsp'
+  );
+  assert.equal(Number(response.new_equip.tid), SP_Q60);
+  assert.equal(Number(response.new_equip.quality), 60);
+  assert.equal(Number(response.new_equip.star), 6);
+  assert.equal(Number(response.new_equip.star_node ?? 0), 0);
+  assert.equal(resourceNumber(f, chip.tid), 0);
+  assert.equal(resourceNumber(f, row.sp_god_stone_tid), 0);
+
+  f.reopen();
+  const restored = inventoryData(f).equips.find(value => Number(value.uid) === Number(equip.uid));
+  assert.equal(Number(restored.star), 6);
+});
+
+test('87616 advances q70 SP star to max, persists, and rejects non-SP type or forged cost list', t => {
   const f = fixture(t);
   const equip = grantEquipment(f, SP_Q70, { star: 5 });
   const chip = tables.FantasyChipByPointItem.get(SP_Q70);
@@ -1089,16 +1118,16 @@ test('87616 advances q70 SP star to max, persists, and rejects the wrong quality
   ];
   addResources(f, correctCosts.map(value => [value.tid, value.num]));
 
-  const q60 = grantEquipment(f, SP_Q60, { star: 5 });
-  const beforeWrongQuality = snapshot(f);
+  const nonSp = grantEquipment(f, UNIQUE_MATCH_4030801, { star: 5 });
+  const beforeWrongType = snapshot(f);
   assert.throws(
     () => runPb(f, 87616, 'pb_fantasy_awakening_req', {
-      equip: { uid: q60.uid, tid: q60.tid },
+      equip: { uid: nonSp.uid, tid: nonSp.tid },
       cost_list: []
     }),
     expectCode(308)
   );
-  assertSnapshot(f, beforeWrongQuality);
+  assertSnapshot(f, beforeWrongType);
   assert.throws(
     () => runPb(f, 87616, 'pb_fantasy_awakening_req', {
       equip: { uid: equip.uid, tid: equip.tid },
@@ -1106,7 +1135,7 @@ test('87616 advances q70 SP star to max, persists, and rejects the wrong quality
     }),
     expectCode(1)
   );
-  assertSnapshot(f, beforeWrongQuality);
+  assertSnapshot(f, beforeWrongType);
 
   const response = decodeResponse(
     runPb(f, 87616, 'pb_fantasy_awakening_req', {

@@ -743,11 +743,14 @@ test('DemigodAct 102037 syncs module 92 + module 10 recruit_list (no {0}), suppo
   assert.equal(Number(push9160.draw_num), 20);
   assert.equal(String(push9160.version_draw_num), '20');
 
-  const awardRes = await client.request(98307, 4, Buffer.alloc(0));
+  // Real client sends 6-byte ETF integer DemigodDrawAward.tid (37001) on 98307 (DG8)
+  const awardRes = await client.request(98307, 4, await encodeEtf(37001));
   assert.equal(awardRes.err, undefined);
   const awardBack = codec.unpack('pb_demigod_act_draw_award_back', Buffer.from(awardRes.data, 'base64'));
   assert.equal(Number(awardBack.draw_award_id), 37001);
   assert.ok((awardBack.res_change?.changes ?? []).length > 0);
+  const dupAward = await client.request(98307, 5, await encodeEtf(37001));
+  assert.equal(dupAward.err?.err, 310);
 
   // Restart server and relogin to verify both module 92 (pb_demigod_act) and module 10 (draw_lib 230) persisted
   client.socket.destroy();

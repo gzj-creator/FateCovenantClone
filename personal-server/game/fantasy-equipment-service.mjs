@@ -616,14 +616,15 @@ export function createFantasyEquipmentService({
     return store.transaction(model => {
       const current = inventory.read(model);
       const equip = inventory.find(current, input?.equip);
-      if (typeOf(equip) !== FANTASY_EQUIP_TYPE_SP_GOD || Number(equip.quality) < 70) {
-        fail(308, 'Only q70 SP fantasy equipment uses UR star-up');
+      if (typeOf(equip) !== FANTASY_EQUIP_TYPE_SP_GOD || Number(equip.quality) < 60) {
+        fail(308, 'Only q60+ SP fantasy equipment uses UR star-up');
       }
       const plan = advanceSp(equip, 1);
       validateAwakeningCostList(input?.cost_list, plan.costs);
       const spent = consumeResources(model, plan.costs, 301);
       equip.star = plan.star;
       equip.star_node = plan.node;
+      putFormationIfWorn(model, current, equip);
       inventory.save(model, current);
       const value = { res: resourceResponse(spent), new_equip: equip };
       return { value, data: codec.pack('pb_fantasy_equip_dev_rsp', value) };
