@@ -185,7 +185,12 @@ export function readTacticsTables(file = defaultPath) {
       const chapter = chapters.get(Number(chapterTid));
       if (!chapter) return null;
       let total = 0;
-      for (const node of nodesByChapter.get(chapter.tid)) total += Number(levels.get(node.tid) ?? 0);
+      for (const node of nodesByChapter.get(chapter.tid)) {
+        const level = Number(levels.get(node.tid) ?? 0);
+        for (let index = 0; index < level; index++) {
+          total += attrs.get(node.levelAttrs[index]).cost;
+        }
+      }
       return total;
     },
     collectBaseValues(levels) {

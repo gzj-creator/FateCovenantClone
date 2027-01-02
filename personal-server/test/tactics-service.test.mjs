@@ -176,20 +176,42 @@ test('parent and cross-chapter prerequisites reject without spending resources o
   setResources(env.store, 50);
   const service = env.make();
 
-  assert.throws(() => service.execute(84501, 2), error => error.code === 5);
-  assert.throws(() => service.execute(84501, 101), error => error.code === 5);
+  assert.throws(() => service.execute(84501, 2), error => error.code === 52601);
+  assert.throws(() => service.execute(84501, 101), error => error.code === 52601);
   assert.equal(resourceAmount(env.store), 50);
   assert.equal(moduleBytes(env.store).length, 0);
 
   env.store.transaction(model => {
     const levels = new Map([...tables.nodes.keys()].map(tid => [tid, 0]));
     for (const tid of [1, 2, 6, 3, 7, 8]) levels.set(tid, 5);
-    assert.equal(tables.totalPoints(levels, 1), 30);
+    assert.equal(tables.totalPoints(levels, 1), 36);
     writeTacticsLevels(model, codec, tables, levels);
   });
   const response = codec.unpack('pb_tactics_level_up_back', service.execute(84501, 101).data);
   assert.deepEqual(response.node_info, { node_tid: 101, level: 1 });
   assert.equal(stateLevels(env.store).get(101), 1);
+});
+
+test('all chapter gates count spent points and only check the first root upgrade', t => {
+  const env = setup(t);
+  setResources(env.store, 10);
+  for (const [chapter, points] of [[1, 30], [2, 48], [3, 54]]) {
+    const root = tables.rootForChapter(chapter + 1).tid;
+    const levels = new Map([...tables.nodes.keys()].map(tid => [tid, 0]));
+    const nodes = tables.nodesByChapter.get(chapter);
+    if (chapter === 1) {
+      for (const node of nodes) levels.set(node.tid, 3);
+      levels.set(4, 5);
+    } else {
+      for (const node of nodes.slice(0, points / 6)) levels.set(node.tid, 5);
+    }
+    assert.equal(tables.totalPoints(levels, chapter), points);
+    env.store.transaction(model => writeTacticsLevels(model, codec, tables, levels));
+    const service = env.make();
+    assert.equal(service.execute(84501, root).value.node_info.level, 1);
+    assert.equal(service.execute(84502, chapter).valueForLog.refund, points);
+    assert.equal(service.execute(84501, root).value.node_info.level, 2);
+  }
 });
 
 test('level five costs two points and missing currency rolls back at the exact boundary', t => {
@@ -208,7 +230,7 @@ test('level five costs two points and missing currency rolls back at the exact b
   const response = codec.unpack('pb_tactics_level_up_back', service.execute(84501, 1).data);
   assert.deepEqual(response.node_info, { node_tid: 1, level: 5 });
   assert.equal(resourceAmount(env.store), 0);
-  assert.throws(() => service.execute(84501, 1), error => error.code === 5);
+  assert.throws(() => service.execute(84501, 1), error => error.code === 52602);
 });
 
 test('an encoding failure rolls back the consumed resource and node level together', t => {
@@ -268,7 +290,7 @@ test('chapter reset refunds only the exact configured points and leaves other ch
   assert.equal(response.master_info.info_list.find(row => row.chapter_tid === 2).root_node.level, 1);
 
   const before = { resources: resourceAmount(env.store), module: moduleBytes(env.store) };
-  assert.throws(() => service.execute(84502, 1), error => error.code === 5);
+  assert.throws(() => service.execute(84502, 1), error => error.code === 52603);
   assert.deepEqual({ resources: resourceAmount(env.store), module: moduleBytes(env.store) }, before);
   assert.throws(() => service.execute(84502, 99), error => error.code === 5);
   env.reopen();

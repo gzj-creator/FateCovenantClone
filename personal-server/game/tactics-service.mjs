@@ -9,6 +9,9 @@ const SUPPORTED = Object.freeze([COMMAND_LEVEL_UP, COMMAND_RESET_CHAPTER]);
 
 const CODE_INVALID = 1;
 const CODE_STATE = 5;
+const NODE_NOT_OPEN = 52601;
+const NODE_LEVEL_LIMIT = 52602;
+const CHAPTER_NO_POINTS_RESET = 52603;
 
 const fail = (code, message) => { throw new GameError(code, message); };
 
@@ -42,22 +45,22 @@ export function createTacticsService({
     return store.transaction(model => {
       const state = readTacticsState({ model, codec, tables });
       const currentLevel = state.levels.get(tid) ?? 0;
-      if (currentLevel >= tables.levelsPerNode) fail(CODE_STATE, 'Tactics node is already at maximum level');
+      if (currentLevel >= tables.levelsPerNode) fail(NODE_LEVEL_LIMIT, 'Tactics node is already at maximum level');
 
       if (config.parentNode !== 0) {
         const parent = tables.nodeForTid(config.parentNode);
         if (!parent) fail(CODE_STATE, 'Tactics parent node is not configured');
         const parentLevel = state.levels.get(parent.tid) ?? 0;
-        if (parentLevel < config.openNext) {
-          fail(CODE_STATE, `Tactics node ${tid} requires parent ${parent.tid} level ${config.openNext}`);
+        if (parentLevel < parent.openNext) {
+          fail(NODE_NOT_OPEN, `Tactics node ${tid} requires parent ${parent.tid} level ${parent.openNext}`);
         }
-      } else if (config.chapter > 1) {
+      } else if (config.chapter > 1 && currentLevel === 0) {
         const previousChapter = config.chapter - 1;
         const previous = tables.chapterForTid(previousChapter);
         if (!previous) fail(CODE_STATE, 'Tactics previous chapter is not configured');
         const previousPoints = tables.totalPoints(state.levels, previousChapter);
         if (previousPoints < previous.openNext) {
-          fail(CODE_STATE, `Tactics chapter ${config.chapter} requires ${previousPoints}/${previous.openNext} points in chapter ${previousChapter}`);
+          fail(NODE_NOT_OPEN, `Tactics chapter ${config.chapter} requires ${previousPoints}/${previous.openNext} points in chapter ${previousChapter}`);
         }
       }
 
@@ -109,25 +112,9 @@ export function createTacticsService({
 
     return store.transaction(model => {
       const state = readTacticsState({ model, codec, tables });
-      const points = tables.totalPoints(state.levels, chapterTid);
-      if (points === 0) fail(CODE_STATE, `Tactics chapter ${chapterTid} has no points to reset`);
-
-      // TacticsForm.ResReqResetChapter only sends a chapter id.  The original
-      // Client and client immediately refresh the tactics point item from the
-      // response.  The only spendable resource in every Attr row is
-      // TID_TACTICS_POINT, so the chapter reset refunds exactly the sum of the
-      // configured costs of every currently-owned level in that chapter.
-      let refund = 0;
+      const refund = tables.totalPoints(state.levels, chapterTid);
+      if (refund === 0) fail(CHAPTER_NO_POINTS_RESET, `Tactics chapter ${chapterTid} has no points to reset`);
       for (const node of tables.nodesByChapter.get(chapterTid)) {
-        const level = state.levels.get(node.tid) ?? 0;
-        for (let index = 0; index < level; index += 1) {
-          const attr = tables.attrForTid(node.levelAttrs[index]);
-          if (!attr || attr.costItem !== tables.tacticsPointItem) {
-            fail(CODE_STATE, `Tactics reset cost for node ${node.tid} level ${index + 1} is invalid`);
-          }
-          refund += attr.cost;
-          if (!Number.isSafeInteger(refund)) fail(CODE_STATE, 'Tactics reset refund exceeds the supported integer range');
-        }
         state.levels.set(node.tid, 0);
       }
       if (!resourceTables?.Item) fail(CODE_STATE, 'Tactics reward resource tables are unavailable');
@@ -144,13 +131,13 @@ export function createTacticsService({
         event: 'tactics_chapter_reset_committed',
         chapterTid,
         refund,
-        resetPoints: points
+        resetPoints: refund
       });
       return {
         schema: 'pb_tactics_reset_back',
         value,
         data,
-        valueForLog: { chapterTid, refund, resetPoints: points }
+        valueForLog: { chapterTid, refund, resetPoints: refund }
       };
     });
   }
