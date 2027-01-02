@@ -88,3 +88,10 @@
 - **根因**：`personal-server/game/fantasy-equipment-service.mjs` 误将英雄穿戴（`87601`/`87603`）与半神殿派驻（`87614`，`pb_fantasy_formation_list`）混在一起，每次 `87601` 都调用 `putFormation` 把穿戴幻武写进模块 `518` 槽 `1` 并在冲突时顺延出 `slot_index=4/5/6/7` 未解锁槽位，致客户端半神殿列表超限/冲突、点击“完成选择”本地中止。
 - **修复**：`87601`/`87603` 及养成路径不再读写模块 `518` 槽 `1`（`pb_fantasy_formation_list` 专由 `87614` 管理，`putFormationIfWorn` 仅同步 `owner.fantasy_tid`）；`87614` 增加 `FantasySpSlot` 解锁等级校验（未解锁拒 `305`）；`ensureLoginState()` 登录幂等清理超出当前角色等级解锁范围的存量污染槽位（如 `role 700001` 的 `4/5/6/7` 槽）。
 - **验证等级**：组件与网关回归通过 + 命运一服部署校验通过；APK 真机待用户重登验收。
+
+## DG11 穿戴半神/耀升半神后卡顿 7–8 秒并断线重连（`76006` 漏回响应帧，2027-01-02）
+- **现象与触发**：玩家每次穿戴半神/幻武（`87601`）后界面卡住约 7–8 秒随后自动重连（`909103`）。
+- **证据**：线上 `/data/game/realms/1/data/events.jsonl`（`03:14:38`、`03:17:28`、`03:17:58`、`03:18:36`、`03:23:48`、`03:24:34`）连续 6 次出现同一链路：`87601` 正常回包（~10–20ms）→ 0.16s 后客户端自动发 `76006`（`toggle_ignore_fantasy_skin`）→ 服务端仅记录 `role_support_command_committed` 而**未发 `s2c_frame_sent`** → 精确 7.4 秒后客户端超时断连（`game_closed`）并触发 `909103` 重连。
+- **根因**：`personal-server/game/skin-service.mjs:toggleIgnore`（`76006`，及 `chooseExchange` `76004`）返回 `data: null`，`gateway.mjs:2736` 在 `TS1` 后仅对非 `null/undefined` 的 `result.data` 回帧，导致客户端发送 `76006` 后一直等待该 `seq` 的回包直至超时断线。
+- **修复**：`skin-service.mjs` 的 `76006`/`76004` 改为返回 `data: Buffer.alloc(0)` 空 ACK 帧；`block-j-role-support.test.mjs` 补齐 `Buffer.isBuffer(data)` 断言。
+- **验证等级**：组件回归通过 + 命运一服部署校验通过；APK 真机待用户验收。

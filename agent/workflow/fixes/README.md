@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [DG11 穿戴半神后卡顿 7–8 秒并断线重连（76006 漏回 ACK 帧）](demigod-act-login-module92-and-gifts-20270101.md) `skin-service.mjs` 将 `76006`/`76004` 返回值由 `data: null` 改为 `data: Buffer.alloc(0)`，消除客户端等待 `76006` 回包超时 7.4 秒强制重连 `909103` 的卡顿。
 - [DG10 半神殿第二个位置放入点击“完成选择”无反应（模块 518 槽 1 被 87601 穿戴污染）](demigod-act-login-module92-and-gifts-20270101.md) `fantasy-equipment-service.mjs` 解除 `87601`/`87603` 对模块 `518` 槽 `1`（`pb_fantasy_formation_list`）的误写入，为 `87614` 补齐 `FantasySpSlot` 等级校验，并在 `ensureLoginState()` 幂等清理存量未解锁污染槽位。
 - [DG9 瓦尔基里觉醒 87616 报错“未传任务参数位”（errCode 308）](demigod-act-login-module92-and-gifts-20270101.md) `fantasy-equipment-service.mjs:urStarUp` 将 `87616` 门槛从 `quality < 70` 修正为 `quality < 60`（放行 `type=3` 的 `q60` UR/半神如 `1202919`）并同步 `putFormationIfWorn`，补齐空 `cost_list` 回归。
 - [DG8 耀升半神/瓦尔基里招募次数奖励 98307 传 awardTid 报参数出错](demigod-act-login-module92-and-gifts-20270101.md) `gateway.mjs` 将 `98307` 移出 `noParameterEtfCommands` 改为 `optionalScalarEtfActivityCommands`，`demigod-act-service.mjs`/`fantasy-act-shared-service.mjs` 按传入的 `DemigodDrawAward.tid`（兼容空参）校验领奖。

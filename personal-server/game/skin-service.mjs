@@ -165,7 +165,7 @@ export function createSkinService({ store, codec, tables, now = Date.now, logger
       stateRow(db, model.state.roleId);
       db.prepare('UPDATE role_skin_state SET pending_exchange_skin=?,updated_at=? WHERE role_id=?')
         .run(skinTid, stamp(), model.state.roleId);
-      return { value: { skinTid }, data: null };
+      return { value: { skinTid }, data: Buffer.alloc(0) };
     });
   }
 
@@ -205,7 +205,7 @@ export function createSkinService({ store, codec, tables, now = Date.now, logger
       if (ignore) next.add(heroTid); else next.delete(heroTid);
       db.prepare('UPDATE role_skin_state SET ignore_fantasy_json=?,updated_at=? WHERE role_id=?')
         .run(JSON.stringify([...next]), stamp(), model.state.roleId);
-      return { value: { heroTid, ignore }, data: null };
+      return { value: { heroTid, ignore }, data: Buffer.alloc(0) };
     });
   }
 

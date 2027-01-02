@@ -295,7 +295,12 @@ test('skin exchange, wear, five-level increase, handbook and login-module owners
   await assert.rejects(() => skin.execute(76004, { etf: [5001] }), error => error.code === 5);
   await assert.rejects(() => skin.execute(76004, { etf: { value: [100712], improper: true } }), error => error.code === 1);
   await skin.execute(76004, { etf: [100712] });
-  assert.equal((await skin.execute(76004, { etf: [100712] })).value.skinTid, 100712);
+  const chosen = await skin.execute(76004, { etf: [100712] });
+  assert.equal(chosen.value.skinTid, 100712);
+  assert.ok(Buffer.isBuffer(chosen.data), '76004 must return a response Buffer so gateway sends an ACK frame');
+  const toggled = await skin.execute(76006, { request: { hero_tid: Number(heroUid), ignore: true } });
+  assert.deepEqual(toggled.value, { heroTid: Number(heroUid), ignore: true });
+  assert.ok(Buffer.isBuffer(toggled.data), '76006 must return a response Buffer so gateway sends an ACK frame');
   assert.equal(env.store.read().resources.get('2701900').num, '20');
   await assert.rejects(() => skin.execute(76005, { etf: [] }), error => error.code === 1);
   const exchange = await skin.execute(76005, { etf: [100712] });
