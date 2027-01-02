@@ -1,0 +1,742 @@
+[
+  {
+    "id": "CORE-01",
+    "name": "装备实例上下文",
+    "group": "engine",
+    "file": "game/equipment-skill-context.mjs",
+    "fn": "resolveEquipped",
+    "example": "uid=17 绑定一次，背包、派驻和失效引用返回空",
+    "test": "test/combat-CORE-01.test.mjs",
+    "dependencies": [],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-02",
+    "name": "全属性数据结构",
+    "group": "attributes",
+    "file": "game/attribute-service.mjs",
+    "fn": "assembleHeroAttributes",
+    "example": "284 个原键独立，188=280 映射191=280",
+    "test": "test/combat-CORE-02.test.mjs",
+    "dependencies": [
+      "CORE-01"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-03",
+    "name": "属性转换",
+    "group": "attributes",
+    "file": "game/attribute-service.mjs",
+    "fn": "resolveFightAttr",
+    "example": "43=500 写入5、6、26、27各500，重复来源仍为500",
+    "test": "test/combat-CORE-03.test.mjs",
+    "dependencies": [
+      "CORE-02"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-04",
+    "name": "职业阵营站位",
+    "group": "attributes",
+    "file": "game/attribute-service.mjs",
+    "fn": "assembleLineup",
+    "example": "501=100 仅攻击型生命+100，其他+0",
+    "test": "test/combat-CORE-04.test.mjs",
+    "dependencies": [
+      "CORE-03"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-05",
+    "name": "高级属性公式",
+    "group": "attributes",
+    "file": "game/combat-advanced-attributes.mjs",
+    "fn": "damageLayerMultiplier",
+    "example": "英勇0、坚毅280、输入100000得到98638",
+    "test": "test/combat-CORE-05.test.mjs",
+    "dependencies": [
+      "CORE-04"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-06",
+    "name": "伤害管线",
+    "group": "engine",
+    "file": "game/battle-engine.mjs",
+    "fn": "emitDamage",
+    "example": "1000普通增伤10%再最终减伤20%得到880",
+    "test": "test/combat-CORE-06.test.mjs",
+    "dependencies": [
+      "CORE-05"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-07",
+    "name": "状态生命周期",
+    "group": "engine",
+    "file": "game/effects/equipment-effect-state.mjs",
+    "fn": "applyEquipmentState",
+    "example": "同源上限2连续3次得到2，结束清零",
+    "test": "test/combat-CORE-07.test.mjs",
+    "dependencies": [
+      "CORE-06"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-08",
+    "name": "事件计数",
+    "group": "engine",
+    "file": "game/effects/equipment-skill-runtime.mjs",
+    "fn": "dispatchEquipmentEvent",
+    "example": "actionId=42命中6人，释放1次、命中6次",
+    "test": "test/combat-CORE-08.test.mjs",
+    "dependencies": [
+      "CORE-07"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-09",
+    "name": "附体状态机",
+    "group": "engine",
+    "file": "game/effects/divine-possession.mjs",
+    "fn": "advancePossession",
+    "example": "B01五星第3次激活，3轮后退出，冷却2整轮",
+    "test": "test/combat-CORE-09.test.mjs",
+    "dependencies": [
+      "CORE-08"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-10",
+    "name": "追加行动保护",
+    "group": "engine",
+    "file": "game/battle-engine.mjs",
+    "fn": "executeAttack",
+    "example": "根行动产生一次同源连击，同链再次请求被抑制，总计2次",
+    "test": "test/combat-CORE-10.test.mjs",
+    "dependencies": [
+      "CORE-09"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-11",
+    "name": "状态战报",
+    "group": "engine",
+    "file": "game/effects/modifier-report.mjs",
+    "fn": "syncModifierReport",
+    "example": "同一层数连续同步两次，新增事件1条",
+    "test": "test/combat-CORE-11.test.mjs",
+    "dependencies": [
+      "CORE-10"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "CORE-12",
+    "name": "测试与覆盖",
+    "group": "engine",
+    "file": "game/effects/equipment-skill-registry.mjs",
+    "fn": "resolveEquipmentAbility",
+    "example": "空实现和无事件轨迹各报1个缺口",
+    "test": "test/combat-CORE-12.test.mjs",
+    "dependencies": [
+      "CORE-11"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A12",
+    "name": "半神菖蒲",
+    "group": "unique",
+    "file": "game/effects/unique/1201219.mjs",
+    "fn": "registerA12",
+    "example": "UID 17、10星只装配 210200510，卸下后0档。按命中前层数判阈值，结算后存活才加层。锁定仅增强该施加者指定招式，真伤独立。6星起锁定采档内35%、40%、45%覆盖通用30%。",
+    "test": "test/combat-A12.test.mjs",
+    "dependencies": [
+      "CORE-12"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "B01",
+    "name": "瓦尔基里",
+    "group": "divine",
+    "file": "game/effects/divine/1202919.mjs",
+    "fn": "registerB01",
+    "example": "UID 17、10星只装配 210900510，卸下后0档。189、190、192逐个计数，满2次后第3次消耗并归零。190按目标数n截到1..6，倍率1.25−0.15(n−1)，晕率1−0.16(n−1)。共享连击每位队友每轮1次，持有者按192。追加不再充能。恢复削弱同源刷新2轮。",
+    "test": "test/combat-B01.test.mjs",
+    "dependencies": [
+      "A12"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "REF-01",
+    "name": "源点与参考战斗",
+    "group": "integration",
+    "file": "game/source-point-attributes.mjs",
+    "fn": "sourcePointAttributes",
+    "example": "100284300 合法职业188增加280，卸装恢复；A12锁定6层23000，B01首附攻击13000",
+    "test": "test/combat-REF-01.test.mjs",
+    "dependencies": [
+      "B01"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A01",
+    "name": "半神蜜雪儿",
+    "group": "unique",
+    "file": "game/effects/unique/1200119.mjs",
+    "fn": "registerA01",
+    "example": "UID 17、10星只装配 210300210，卸下后0档。按施加者过滤冰冻结束。先移除再派发一次结束事件。轮首敌人存在性只取一次，永久减伤同源刷新。",
+    "test": "test/combat-A01.test.mjs",
+    "dependencies": [
+      "REF-01"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A02",
+    "name": "半神露奈尔",
+    "group": "unique",
+    "file": "game/effects/unique/1200219.mjs",
+    "fn": "registerA02",
+    "example": "UID 17、10星只装配 210100210，卸下后0档。蝙蝠选中的每个目标独立投骰。轮末新层在下轮开始按当时层数扣血，再到期。一次清空只计一次消失。",
+    "test": "test/combat-A02.test.mjs",
+    "dependencies": [
+      "A01"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A03",
+    "name": "半神澜",
+    "group": "unique",
+    "file": "game/effects/unique/1200319.mjs",
+    "fn": "registerA03",
+    "example": "UID 17、10星只装配 210200410，卸下后0档。状态转换保留原目标。友方终结技按施法者和命中对象分别查祝福及敌方状态，多段复用释放快照。",
+    "test": "test/combat-A03.test.mjs",
+    "dependencies": [
+      "A02"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A04",
+    "name": "半神莉莉丝",
+    "group": "unique",
+    "file": "game/effects/unique/1200419.mjs",
+    "fn": "registerA04",
+    "example": "UID 17、10星只装配 210300310，卸下后0档。先引爆最早到期一层的剩余周期，再独立投补层。引爆的结束原因独立于驱散和到期。补层禁止立即再次引爆。",
+    "test": "test/combat-A04.test.mjs",
+    "dependencies": [
+      "A03"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A05",
+    "name": "半神蕾娜",
+    "group": "unique",
+    "file": "game/effects/unique/1200519.mjs",
+    "fn": "registerA05",
+    "example": "UID 17、10星只装配 210400310，卸下后0档。由实际普攻或强化替代动作的根 actionId 加层。开场、首轮和每次释放按顺序入账，统一截断到本档上限。",
+    "test": "test/combat-A05.test.mjs",
+    "dependencies": [
+      "A04"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A06",
+    "name": "半神薇尔",
+    "group": "unique",
+    "file": "game/effects/unique/1200619.mjs",
+    "fn": "registerA06",
+    "example": "UID 17、10星只装配 210400410，卸下后0档。替换原终结技治疗段。按生命比例升序，增幅后截断，能量独立结算。免死成功才回能回血。",
+    "test": "test/combat-A06.test.mjs",
+    "dependencies": [
+      "A05"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A07",
+    "name": "半神秩序之护",
+    "group": "unique",
+    "file": "game/effects/unique/1200719.mjs",
+    "fn": "registerA07",
+    "example": "UID 17、10星只装配 210400510，卸下后0档。每个成功控制对象各派发一次全体追加。首轮末从存活合法敌人均匀抽取。悔过未标数的命中降低按该档系数。",
+    "test": "test/combat-A07.test.mjs",
+    "dependencies": [
+      "A06"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A08",
+    "name": "半神幽暝双子",
+    "group": "unique",
+    "file": "game/effects/unique/1200819.mjs",
+    "fn": "registerA08",
+    "example": "UID 17、10星只装配 210100310，卸下后0档。幽暝、灾祸、曙光双子及海瑟指同一穿戴者。低血首次在扣血存活后检查，前后排分别建盾，随盾破或限期先到者移除。",
+    "test": "test/combat-A08.test.mjs",
+    "dependencies": [
+      "A07"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A09",
+    "name": "半神琉璃",
+    "group": "unique",
+    "file": "game/effects/unique/1200919.mjs",
+    "fn": "registerA09",
+    "example": "UID 17、10星只装配 210200610，卸下后0档。次数按实际技能释放计，回合按战斗轮号计。已损生命取治疗前差额。攻击前锁定标记，仅结算命中的目标。",
+    "test": "test/combat-A09.test.mjs",
+    "dependencies": [
+      "A08"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A10",
+    "name": "半神厉火之印",
+    "group": "unique",
+    "file": "game/effects/unique/1201019.mjs",
+    "fn": "registerA10",
+    "example": "UID 17、10星只装配 210300510，卸下后0档。开场逐敌独立掷骰。轮首存活携带者去重，乘以本档系数，轮内变化下轮重算。",
+    "test": "test/combat-A10.test.mjs",
+    "dependencies": [
+      "A09"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A11",
+    "name": "半神热力厨娘",
+    "group": "unique",
+    "file": "game/effects/unique/1201119.mjs",
+    "fn": "registerA11",
+    "example": "UID 17、10星只装配 210300410，卸下后0档。受击回灼烧给伤害来源。团队施加仅计成功新增层，达到阈值扣除阈值保留余数。转能以实际扣量为限。",
+    "test": "test/combat-A11.test.mjs",
+    "dependencies": [
+      "A10"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A13",
+    "name": "半神汉娜",
+    "group": "unique",
+    "file": "game/effects/unique/1201719.mjs",
+    "fn": "registerA13",
+    "example": "UID 17、10星只装配 210200111，卸下后0档。暴击后同列排除原目标，使用原实扣生命乘档位比例。溅射跳过二次防御、暴击和再溅射。",
+    "test": "test/combat-A13.test.mjs",
+    "dependencies": [
+      "A11"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A14",
+    "name": "半神黑鸦女爵",
+    "group": "unique",
+    "file": "game/effects/unique/1201819.mjs",
+    "fn": "registerA14",
+    "example": "UID 17、10星只装配 210100111，卸下后0档。反击命中后两个削弱独立掷骰，层数分开。首次吸取逐个按实际扣量结算。回血基数取当前缺血。",
+    "test": "test/combat-A14.test.mjs",
+    "dependencies": [
+      "A13"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A15",
+    "name": "半神梦语",
+    "group": "unique",
+    "file": "game/effects/unique/1201919.mjs",
+    "fn": "registerA15",
+    "example": "UID 17、10星只装配 210400211，卸下后0档。全队当前生命和除以全队开场最大生命和，死亡计零。首次严格低于阈值触发一次，先治疗再移除最早减益。语梦等同梦语。",
+    "test": "test/combat-A15.test.mjs",
+    "dependencies": [
+      "A14"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A16",
+    "name": "半神冰镰使徒",
+    "group": "unique",
+    "file": "game/effects/unique/1202019.mjs",
+    "fn": "registerA16",
+    "example": "UID 17、10星只装配 210300111，卸下后0档。用攻击者命中前的异常快照判断减免。每次有效释放单独累层，追加收割不得再次触发自身追加。",
+    "test": "test/combat-A16.test.mjs",
+    "dependencies": [
+      "A15"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A17",
+    "name": "半神光枪守卫",
+    "group": "unique",
+    "file": "game/effects/unique/1202119.mjs",
+    "fn": "registerA17",
+    "example": "UID 17、10星只装配 210400111，卸下后0档。以行动结束时存活攻击最高的其他队友为目标。追加有独立 actionId，计团队次数，禁止同链再追加。",
+    "test": "test/combat-A17.test.mjs",
+    "dependencies": [
+      "A16"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A18",
+    "name": "半神莱娅",
+    "group": "unique",
+    "file": "game/effects/unique/1202219.mjs",
+    "fn": "registerA18",
+    "example": "UID 17、10星只装配 210200710，卸下后0档。每目标每行动检查一次恍惚。免费追猎跳过扣层，实际释放后才计次数。飞驰按成功新增层跨阈值判定。",
+    "test": "test/combat-A18.test.mjs",
+    "dependencies": [
+      "A17"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A19",
+    "name": "半神剪刀新娘",
+    "group": "unique",
+    "file": "game/effects/unique/1202319.mjs",
+    "fn": "registerA19",
+    "example": "UID 17、10星只装配 210300610，卸下后0档。命中前检查标记，成功叠层后检查易伤，易伤从后续伤害开始。新娘期间以翻倍值覆盖基础减伤。",
+    "test": "test/combat-A19.test.mjs",
+    "dependencies": [
+      "A18"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A20",
+    "name": "半神梦魅",
+    "group": "unique",
+    "file": "game/effects/unique/1202419.mjs",
+    "fn": "registerA20",
+    "example": "UID 17、10星只装配 210100410，卸下后0档。终结技扣费前比较当前生命比例，消耗按当时生命取整。累计损失按每笔实扣占当时上限的比例计算，治疗不抵消。",
+    "test": "test/combat-A20.test.mjs",
+    "dependencies": [
+      "A19"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A21",
+    "name": "半神灵珑",
+    "group": "unique",
+    "file": "game/effects/unique/1202519.mjs",
+    "fn": "registerA21",
+    "example": "UID 17、10星只装配 210400610，卸下后0档。控制判定结束后再偷能。轮首统计一次，恰好2人时两项都翻倍。偷取不得超过实扣量。",
+    "test": "test/combat-A21.test.mjs",
+    "dependencies": [
+      "A20"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A22",
+    "name": "半神焰舞",
+    "group": "unique",
+    "file": "game/effects/unique/1202619.mjs",
+    "fn": "registerA22",
+    "example": "UID 17、10星只装配 210300710，卸下后0档。攻击前快照灼烧层，逐目标计算倍率上限。命中后写入永久易伤及降盾，新增层对下次攻击生效。",
+    "test": "test/combat-A22.test.mjs",
+    "dependencies": [
+      "A21"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A23",
+    "name": "半神司命",
+    "group": "unique",
+    "file": "game/effects/unique/1202719.mjs",
+    "fn": "registerA23",
+    "example": "UID 17、10星只装配 210200810，卸下后0档。8、10星抗性文本15%与静态属性冲突时取 add_attr。治疗按当前比例最低排序，首次控制豁免逐人消费。",
+    "test": "test/combat-A23.test.mjs",
+    "dependencies": [
+      "A22"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "A24",
+    "name": "半神格蕾丝",
+    "group": "unique",
+    "file": "game/effects/unique/1202819.mjs",
+    "fn": "registerA24",
+    "example": "UID 17、10星只装配 210100510，卸下后0档。标记归来源。护盾次数按友方攻击者每轮记录，先给攻击者再给穿戴者。最后一层盾消失立即取消条件减伤。",
+    "test": "test/combat-A24.test.mjs",
+    "dependencies": [
+      "A23"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "B02",
+    "name": "雅典娜",
+    "group": "divine",
+    "file": "game/effects/divine/1203019.mjs",
+    "fn": "registerB02",
+    "example": "UID 17、10星只装配 210900610，卸下后0档。格挡在扣盾前判断，成功后再检查回响。免控按人记录，觉醒当轮跳过重复轮首发放。终结及天极按每名受害者每次释放计一次。",
+    "test": "test/combat-B02.test.mjs",
+    "dependencies": [
+      "A24"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "B03",
+    "name": "维纳斯",
+    "group": "divine",
+    "file": "game/effects/divine/1203119.mjs",
+    "fn": "registerB03",
+    "example": "UID 17、10星只装配 210900710，卸下后0档。情种先筛无标记者再按攻击排序，全有时刷新最高者。惑心先检查免疫，再替换目标，再做闪避。",
+    "test": "test/combat-B03.test.mjs",
+    "dependencies": [
+      "B02"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "B04",
+    "name": "海拉",
+    "group": "divine",
+    "file": "game/effects/divine/1203219.mjs",
+    "fn": "registerB04",
+    "example": "UID 17、10星只装配 210900810，卸下后0档。终章和终末印记统一222。按每目标上次层数与新层数依次越过阈值，先破盾再伤害再死亡，回落保留已触发位。",
+    "test": "test/combat-B04.test.mjs",
+    "dependencies": [
+      "B03"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "B05",
+    "name": "洛基",
+    "group": "divine",
+    "file": "game/effects/divine/1203319.mjs",
+    "fn": "registerB05",
+    "example": "UID 17、10星只装配 210900910，卸下后0档。每名单位独立累计受伤行动，触发后清零。敌方魔盒先结算上限真伤，存活时从未获得侵蚀等概率抽一项。友方宝盒先治疗再从未获得祝福等概率抽一项。池空跳过抽取。转换与转移标记防回流。",
+    "test": "test/combat-B05.test.mjs",
+    "dependencies": [
+      "B04"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "B06",
+    "name": "修普诺斯",
+    "group": "divine",
+    "file": "game/effects/divine/1203419.mjs",
+    "fn": "registerB06",
+    "example": "UID 17、10星只装配 210901010，卸下后0档。6星起开场立即，后续沿用5星受击6次。10星仍为3轮与2轮冷却。睡眠逐人独立抽取，失败转困意，到期和打醒只转一次。",
+    "test": "test/combat-B06.test.mjs",
+    "dependencies": [
+      "B05"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "B07",
+    "name": "索尔",
+    "group": "divine",
+    "file": "game/effects/divine/1203519.mjs",
+    "fn": "registerB07",
+    "example": "UID 17、10星只装配 210901110，卸下后0档。全队每个有效根动作计一次。觉醒前触发门槛的动作不再充能。雷神额外攻击独立排队，禁止自身充能。",
+    "test": "test/combat-B07.test.mjs",
+    "dependencies": [
+      "B06"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "B08",
+    "name": "阿斯特赖亚",
+    "group": "divine",
+    "file": "game/effects/divine/1203619.mjs",
+    "fn": "registerB08",
+    "example": "UID 17、10星只装配 210901210，卸下后0档。最伤害终减免按最终伤害减免处理。玄甲选择排除持有者再排序。降低至10%取原攻击×0.1。释放失败指行动被打断，未命中不算。存储伤害在下一次终结技结算后清空。先扣盾和超凡生命，再检致命保护，复活限制先于普通复活。",
+    "test": "test/combat-B08.test.mjs",
+    "dependencies": [
+      "B07"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "INT-01",
+    "name": "普通与精英主线、推塔、四柱",
+    "group": "integration",
+    "file": "game/mission-fight-service.mjs",
+    "fn": "actionList",
+    "example": "201 后207重复结算一次，3/4/5队计数互相隔离",
+    "test": "test/combat-INT-01.test.mjs",
+    "dependencies": [
+      "B08"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "INT-02",
+    "name": "竞技与武道会",
+    "group": "integration",
+    "file": "game/pvp-battle.mjs",
+    "fn": "simulatePvpBattle",
+    "example": "攻守各装一件，203读取旧战报重算0次",
+    "test": "test/combat-INT-02.test.mjs",
+    "dependencies": [
+      "INT-01"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "INT-03",
+    "name": "公会、活动与Boss",
+    "group": "integration",
+    "file": "game/battle-engine.mjs",
+    "fn": "simulateBattle",
+    "example": "Boss最大生命300000，A12攻击10000、6层额外28000",
+    "test": "test/combat-INT-03.test.mjs",
+    "dependencies": [
+      "INT-02"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "INT-04",
+    "name": "登录与战力",
+    "group": "integration",
+    "file": "game/attribute-service.mjs",
+    "fn": "buildLineupAttrInfo",
+    "example": "重登两次相同UID计1次，卸装后战力回基线",
+    "test": "test/combat-INT-04.test.mjs",
+    "dependencies": [
+      "INT-03"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "INT-05",
+    "name": "机器人与自动穿戴",
+    "group": "integration",
+    "file": "game/hero-skill-loadout.mjs",
+    "fn": "buildHeroSkillLoadout",
+    "example": "玩家与机器人等输入种子23，动作差异0条",
+    "test": "test/combat-INT-05.test.mjs",
+    "dependencies": [
+      "INT-04"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "INT-06",
+    "name": "快照与回放",
+    "group": "integration",
+    "file": "game/pvp-battle.mjs",
+    "fn": "buildFightReport",
+    "example": "换装前后读取旧战报字节差异0",
+    "test": "test/combat-INT-06.test.mjs",
+    "dependencies": [
+      "INT-05"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "REG-01",
+    "name": "组合与回归",
+    "group": "regression",
+    "file": "game/battle-engine.mjs",
+    "fn": "simulateBattle",
+    "example": "192种跨类、28种双神灵、32种镜像合计252组，串写0次",
+    "test": "test/combat-REG-01.test.mjs",
+    "dependencies": [
+      "INT-06"
+    ],
+    "status": "PENDING",
+    "verification": []
+  },
+  {
+    "id": "REG-02",
+    "name": "发布与真机",
+    "group": "regression",
+    "file": "game/mission-fight-service.mjs",
+    "fn": "actionList",
+    "example": "双库完整性ok，五端口正确，真机201/207与203动作差异0",
+    "test": "test/combat-REG-02.test.mjs",
+    "dependencies": [
+      "REG-01"
+    ],
+    "status": "PENDING",
+    "verification": []
+  }
+]

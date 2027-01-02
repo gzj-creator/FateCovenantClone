@@ -1,12 +1,59 @@
-# 进度
+# 战斗实施进度
 
-| 工作 | 状态 | 证据 |
-| --- | --- | --- |
-| 本地配置基线与引用审计 | `UNIT_VERIFIED` | `audit-data.mjs` 及结构回归 |
-| 批准的 L2 独立公式 | `UNIT_VERIFIED` | 公式登记表和九项离线测试中的数值断言 |
-| 原创设计登记与结构校验 | `UNIT_VERIFIED` | `example-design.json` 及正反例 |
-| 原游戏逐档技能文本和复刻规则 | `BLOCKED` | 逐档复刻规范未交付 |
-| 战斗运行接入 | `PENDING` | 验证限于离线阶段 |
-| 临时 TCP、部署、APK 真机 | `PENDING` | 待相应的运行实现和验收 |
+离线矩阵为预期输入输出。INS1 已独立部署，真机待验。
 
-离线验证入口见 [README](README.md)。
+|任务|状态|证据|
+|---|---|---|
+|[CORE-01 装备实例上下文](09-tasks/engine/CORE-01.md)|PENDING|待执行|
+|[CORE-02 全属性数据结构](09-tasks/attributes/CORE-02.md)|PENDING|待执行|
+|[CORE-03 属性转换](09-tasks/attributes/CORE-03.md)|PENDING|待执行|
+|[CORE-04 职业阵营站位](09-tasks/attributes/CORE-04.md)|PENDING|待执行|
+|[CORE-05 高级属性公式](09-tasks/attributes/CORE-05.md)|PENDING|待执行|
+|[CORE-06 伤害管线](09-tasks/engine/CORE-06.md)|PENDING|待执行|
+|[CORE-07 状态生命周期](09-tasks/engine/CORE-07.md)|PENDING|待执行|
+|[CORE-08 事件计数](09-tasks/engine/CORE-08.md)|PENDING|待执行|
+|[CORE-09 附体状态机](09-tasks/engine/CORE-09.md)|PENDING|待执行|
+|[CORE-10 追加行动保护](09-tasks/engine/CORE-10.md)|PENDING|待执行|
+|[CORE-11 状态战报](09-tasks/engine/CORE-11.md)|PENDING|待执行|
+|[CORE-12 测试与覆盖](09-tasks/engine/CORE-12.md)|PENDING|待执行|
+|[A12 半神菖蒲](09-tasks/unique/A12.md)|PENDING|待执行|
+|[B01 瓦尔基里](09-tasks/divine/B01.md)|PENDING|待执行|
+|[REF-01 源点与参考战斗](09-tasks/integration/REF-01.md)|PENDING|待执行|
+|[A01 半神蜜雪儿](09-tasks/unique/A01.md)|PENDING|待执行|
+|[A02 半神露奈尔](09-tasks/unique/A02.md)|PENDING|待执行|
+|[A03 半神澜](09-tasks/unique/A03.md)|PENDING|待执行|
+|[A04 半神莉莉丝](09-tasks/unique/A04.md)|PENDING|待执行|
+|[A05 半神蕾娜](09-tasks/unique/A05.md)|PENDING|待执行|
+|[A06 半神薇尔](09-tasks/unique/A06.md)|PENDING|待执行|
+|[A07 半神秩序之护](09-tasks/unique/A07.md)|PENDING|待执行|
+|[A08 半神幽暝双子](09-tasks/unique/A08.md)|PENDING|待执行|
+|[A09 半神琉璃](09-tasks/unique/A09.md)|PENDING|待执行|
+|[A10 半神厉火之印](09-tasks/unique/A10.md)|PENDING|待执行|
+|[A11 半神热力厨娘](09-tasks/unique/A11.md)|PENDING|待执行|
+|[A13 半神汉娜](09-tasks/unique/A13.md)|PENDING|待执行|
+|[A14 半神黑鸦女爵](09-tasks/unique/A14.md)|PENDING|待执行|
+|[A15 半神梦语](09-tasks/unique/A15.md)|PENDING|待执行|
+|[A16 半神冰镰使徒](09-tasks/unique/A16.md)|PENDING|待执行|
+|[A17 半神光枪守卫](09-tasks/unique/A17.md)|PENDING|待执行|
+|[A18 半神莱娅](09-tasks/unique/A18.md)|PENDING|待执行|
+|[A19 半神剪刀新娘](09-tasks/unique/A19.md)|PENDING|待执行|
+|[A20 半神梦魅](09-tasks/unique/A20.md)|PENDING|待执行|
+|[A21 半神灵珑](09-tasks/unique/A21.md)|PENDING|待执行|
+|[A22 半神焰舞](09-tasks/unique/A22.md)|PENDING|待执行|
+|[A23 半神司命](09-tasks/unique/A23.md)|PENDING|待执行|
+|[A24 半神格蕾丝](09-tasks/unique/A24.md)|PENDING|待执行|
+|[B02 雅典娜](09-tasks/divine/B02.md)|PENDING|待执行|
+|[B03 维纳斯](09-tasks/divine/B03.md)|PENDING|待执行|
+|[B04 海拉](09-tasks/divine/B04.md)|PENDING|待执行|
+|[B05 洛基](09-tasks/divine/B05.md)|PENDING|待执行|
+|[B06 修普诺斯](09-tasks/divine/B06.md)|PENDING|待执行|
+|[B07 索尔](09-tasks/divine/B07.md)|PENDING|待执行|
+|[B08 阿斯特赖亚](09-tasks/divine/B08.md)|PENDING|待执行|
+|[INT-01 普通与精英主线、推塔、四柱](09-tasks/integration/INT-01.md)|PENDING|待执行|
+|[INT-02 竞技与武道会](09-tasks/integration/INT-02.md)|PENDING|待执行|
+|[INT-03 公会、活动与Boss](09-tasks/integration/INT-03.md)|PENDING|待执行|
+|[INT-04 登录与战力](09-tasks/integration/INT-04.md)|PENDING|待执行|
+|[INT-05 机器人与自动穿戴](09-tasks/integration/INT-05.md)|PENDING|待执行|
+|[INT-06 快照与回放](09-tasks/integration/INT-06.md)|PENDING|待执行|
+|[REG-01 组合与回归](09-tasks/regression/REG-01.md)|PENDING|待执行|
+|[REG-02 发布与真机](09-tasks/regression/REG-02.md)|PENDING|待执行|

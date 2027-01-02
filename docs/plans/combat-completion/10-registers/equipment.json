@@ -1,0 +1,3065 @@
+[
+  {
+    "task": "A01",
+    "name": "半神蜜雪儿",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 2,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120011900,
+        120011901,
+        120011902,
+        120011903,
+        120011904,
+        120011905,
+        120011906,
+        120011907,
+        120011908,
+        120011909,
+        120011910
+      ],
+      "hero": 3030501,
+      "timeline_model": 701007,
+      "lucky_value": 1500,
+      "model": 700007,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_mixueer.prefab",
+      "effect_type": [
+        1,
+        3
+      ],
+      "spine_head": "ui_bsspline_mixueer.prefab",
+      "tid": 1200119,
+      "icon_bg": "Icon_Item_bs_mixueer.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        9,
+        1
+      ]
+    },
+    "hero": {
+      "is_guards": true,
+      "profession": 2,
+      "title_name": 521604010,
+      "lucky_value": 1020,
+      "index": 30,
+      "get_way": 77,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 521604011,
+      "camp": 3,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 11,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010019,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 3030501,
+      "recommend_lineup": [
+        40
+      ],
+      "chip": 23300504,
+      "hero_position": [
+        10231,
+        10215
+      ],
+      "style": 3030501,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1303050101,
+        2303050113,
+        3303050111,
+        3303050121,
+        3303050131,
+        3303050141,
+        3303050151,
+        4303050161
+      ],
+      "soul_ability": 0,
+      "tid": 3030501,
+      "mastery_ability": 333050171,
+      "hide_ability": 6910000104
+    },
+    "handler": "personal-server/game/effects/heroes/hero-3030501.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210300200,
+      210300201,
+      210300202,
+      210300203,
+      210300204,
+      210300205,
+      210300206,
+      210300207,
+      210300208,
+      210300209,
+      210300210
+    ]
+  },
+  {
+    "task": "A02",
+    "name": "半神露奈尔",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 4,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120021900,
+        120021901,
+        120021902,
+        120021903,
+        120021904,
+        120021905,
+        120021906,
+        120021907,
+        120021908,
+        120021909,
+        120021910
+      ],
+      "hero": 1030101,
+      "timeline_model": 701013,
+      "lucky_value": 1500,
+      "model": 700013,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_lunaier.prefab",
+      "effect_type": [
+        7,
+        9
+      ],
+      "spine_head": "ui_bsspline_lunaier.prefab",
+      "tid": 1200219,
+      "icon_bg": "Icon_Item_bs_lunaier.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        13,
+        8
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 4,
+      "title_name": 6100225,
+      "lucky_value": 1000,
+      "index": 1,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 6100226,
+      "camp": 1,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 3,
+      "star": 0,
+      "max_star": 10,
+      "description": 6100227,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 1030101,
+      "recommend_lineup": [
+        8
+      ],
+      "chip": 21300104,
+      "hero_position": [
+        10229,
+        10214
+      ],
+      "style": 1030101,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1103010101,
+        2103010113,
+        3103010111,
+        3103010121,
+        3103010131,
+        3103010141,
+        3103010151,
+        4103010161
+      ],
+      "soul_ability": 0,
+      "tid": 1030101,
+      "mastery_ability": 313010171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-1030101.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210100200,
+      210100201,
+      210100202,
+      210100203,
+      210100204,
+      210100205,
+      210100206,
+      210100207,
+      210100208,
+      210100209,
+      210100210
+    ]
+  },
+  {
+    "task": "A03",
+    "name": "半神澜",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 2,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120031900,
+        120031901,
+        120031902,
+        120031903,
+        120031904,
+        120031905,
+        120031906,
+        120031907,
+        120031908,
+        120031909,
+        120031910
+      ],
+      "hero": 2030201,
+      "timeline_model": 701014,
+      "lucky_value": 1500,
+      "model": 700014,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_lan.prefab",
+      "effect_type": [
+        14,
+        8
+      ],
+      "spine_head": "ui_bsspline_lan.prefab",
+      "tid": 1200319,
+      "icon_bg": "Icon_Item_bs_lan.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        11,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 2,
+      "title_name": 521702010,
+      "lucky_value": 1020,
+      "index": 15,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 521702011,
+      "camp": 2,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 84,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010013,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 2030201,
+      "recommend_lineup": [
+        7
+      ],
+      "chip": 22300304,
+      "hero_position": [
+        10250,
+        10215
+      ],
+      "style": 2030201,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1203020101,
+        2203020113,
+        3203020111,
+        3203020121,
+        3203020131,
+        3203020141,
+        3203020151,
+        4203020161
+      ],
+      "soul_ability": 0,
+      "tid": 2030201,
+      "mastery_ability": 323020171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-2030201.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210200400,
+      210200401,
+      210200402,
+      210200403,
+      210200404,
+      210200405,
+      210200406,
+      210200407,
+      210200408,
+      210200409,
+      210200410
+    ]
+  },
+  {
+    "task": "A04",
+    "name": "半神莉莉丝",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 1,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120041900,
+        120041901,
+        120041902,
+        120041903,
+        120041904,
+        120041905,
+        120041906,
+        120041907,
+        120041908,
+        120041909,
+        120041910
+      ],
+      "hero": 3030601,
+      "timeline_model": 701015,
+      "lucky_value": 1500,
+      "model": 700015,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_wanyanzhizhu.prefab",
+      "effect_type": [
+        18,
+        9
+      ],
+      "spine_head": "ui_bsspline_wanyanzhizhu.prefab",
+      "tid": 1200419,
+      "icon_bg": "Icon_Item_bs_lilisi.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        9,
+        7
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 1,
+      "title_name": 550801026,
+      "lucky_value": 980,
+      "index": 31,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 550801025,
+      "camp": 3,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 88,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010019,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 3030601,
+      "recommend_lineup": [
+        10
+      ],
+      "chip": 23300604,
+      "hero_position": [
+        10233,
+        10226
+      ],
+      "style": 3030601,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1303060101,
+        2303060113,
+        3303060111,
+        3303060121,
+        3303060131,
+        3303060141,
+        3303060151,
+        4303060161
+      ],
+      "soul_ability": 0,
+      "tid": 3030601,
+      "mastery_ability": 333060171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-3030601.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210300300,
+      210300301,
+      210300302,
+      210300303,
+      210300304,
+      210300305,
+      210300306,
+      210300307,
+      210300308,
+      210300309,
+      210300310
+    ]
+  },
+  {
+    "task": "A05",
+    "name": "半神蕾娜",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 1,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120051900,
+        120051901,
+        120051902,
+        120051903,
+        120051904,
+        120051905,
+        120051906,
+        120051907,
+        120051908,
+        120051909,
+        120051910
+      ],
+      "hero": 4030501,
+      "timeline_model": 701016,
+      "lucky_value": 1500,
+      "model": 700016,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_leina.prefab",
+      "effect_type": [
+        10,
+        3
+      ],
+      "spine_head": "ui_bsspline_leina.prefab",
+      "tid": 1200519,
+      "icon_bg": "Icon_Item_bs_leina.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        13,
+        1
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 1,
+      "title_name": 541702010,
+      "lucky_value": 1000,
+      "index": 44,
+      "get_way": 502,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 541702011,
+      "camp": 4,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 1,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010034,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 4030501,
+      "recommend_lineup": [
+        9
+      ],
+      "chip": 24300504,
+      "hero_position": [
+        10231,
+        10242
+      ],
+      "style": 4030501,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1403050101,
+        2403050113,
+        3403050111,
+        3403050121,
+        3403050131,
+        3403050141,
+        3403050151,
+        4403050161
+      ],
+      "soul_ability": 0,
+      "tid": 4030501,
+      "mastery_ability": 343050171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-4030501.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210400300,
+      210400301,
+      210400302,
+      210400303,
+      210400304,
+      210400305,
+      210400306,
+      210400307,
+      210400308,
+      210400309,
+      210400310
+    ]
+  },
+  {
+    "task": "A06",
+    "name": "半神薇尔",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 3,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120061900,
+        120061901,
+        120061902,
+        120061903,
+        120061904,
+        120061905,
+        120061906,
+        120061907,
+        120061908,
+        120061909,
+        120061910
+      ],
+      "hero": 4030801,
+      "timeline_model": 701017,
+      "lucky_value": 1500,
+      "model": 700017,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_weier.prefab",
+      "effect_type": [
+        2,
+        19
+      ],
+      "spine_head": "ui_bsspline_weier.prefab",
+      "tid": 1200619,
+      "icon_bg": "Icon_Item_bs_weier.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        12,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": true,
+      "profession": 3,
+      "title_name": 4712,
+      "lucky_value": 1010,
+      "index": 57,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 4712,
+      "camp": 4,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 92,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010000,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 4030801,
+      "recommend_lineup": [
+        40
+      ],
+      "chip": 24300804,
+      "hero_position": [
+        10250,
+        10223
+      ],
+      "style": 4030801,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1403080101,
+        2403080113,
+        3403080111,
+        3403080121,
+        3403080131,
+        3403080141,
+        3403080151,
+        4403080161
+      ],
+      "soul_ability": 0,
+      "tid": 4030801,
+      "mastery_ability": 343080171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-4030801.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210400400,
+      210400401,
+      210400402,
+      210400403,
+      210400404,
+      210400405,
+      210400406,
+      210400407,
+      210400408,
+      210400409,
+      210400410
+    ]
+  },
+  {
+    "task": "A07",
+    "name": "半神秩序之护",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 3,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120071901,
+        120071902,
+        120071903,
+        120071904,
+        120071905,
+        120071906,
+        120071907,
+        120071908,
+        120071909,
+        120071910,
+        120071911
+      ],
+      "hero": 4030401,
+      "timeline_model": 701012,
+      "lucky_value": 1500,
+      "model": 700012,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_xiamier.prefab",
+      "effect_type": [
+        22,
+        8
+      ],
+      "spine_head": "ui_bsspline_xiamier.prefab",
+      "tid": 1200719,
+      "icon_bg": "Icon_Item_bs_shengguanshouhu.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        11,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 3,
+      "title_name": 541703010,
+      "lucky_value": 990,
+      "index": 43,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 541703011,
+      "camp": 4,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 67,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010035,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 4030401,
+      "recommend_lineup": [
+        9
+      ],
+      "chip": 24300404,
+      "hero_position": [
+        10230,
+        10250
+      ],
+      "style": 4030401,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1403040101,
+        2403040113,
+        3403040111,
+        3403040121,
+        3403040131,
+        3403040141,
+        3403040151,
+        4403040161
+      ],
+      "soul_ability": 0,
+      "tid": 4030401,
+      "mastery_ability": 343040171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-4030401.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210400500,
+      210400501,
+      210400502,
+      210400503,
+      210400504,
+      210400505,
+      210400506,
+      210400507,
+      210400508,
+      210400509,
+      210400510
+    ]
+  },
+  {
+    "task": "A08",
+    "name": "半神幽暝双子",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 4,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120081901,
+        120081902,
+        120081903,
+        120081904,
+        120081905,
+        120081906,
+        120081907,
+        120081908,
+        120081909,
+        120081910,
+        120081911
+      ],
+      "hero": 1030501,
+      "timeline_model": 701009,
+      "lucky_value": 1500,
+      "model": 700009,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_haise.prefab",
+      "effect_type": [
+        13,
+        14
+      ],
+      "spine_head": "ui_bsspline_haise.prefab",
+      "tid": 1200819,
+      "icon_bg": "Icon_Item_bs_zaihuoshuangzi.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 4,
+      "title_name": 551703010,
+      "lucky_value": 1010,
+      "index": 5,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 551703011,
+      "camp": 1,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 80,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010045,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 1030501,
+      "recommend_lineup": [
+        8
+      ],
+      "chip": 21300504,
+      "hero_position": [
+        10217,
+        10250
+      ],
+      "style": 1030501,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1103050101,
+        2103050113,
+        3103050111,
+        3103050121,
+        3103050131,
+        3103050141,
+        3103050151,
+        4103050161
+      ],
+      "soul_ability": 0,
+      "tid": 1030501,
+      "mastery_ability": 313050171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-1030501.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210100300,
+      210100301,
+      210100302,
+      210100303,
+      210100304,
+      210100305,
+      210100306,
+      210100307,
+      210100308,
+      210100309,
+      210100310
+    ]
+  },
+  {
+    "task": "A09",
+    "name": "半神琉璃",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 2,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120091901,
+        120091902,
+        120091903,
+        120091904,
+        120091905,
+        120091906,
+        120091907,
+        120091908,
+        120091909,
+        120091910,
+        120091911
+      ],
+      "hero": 2030301,
+      "timeline_model": 701011,
+      "lucky_value": 1500,
+      "model": 700011,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_liuli.prefab",
+      "effect_type": [
+        3,
+        6
+      ],
+      "spine_head": "ui_bsspline_liuli.prefab",
+      "tid": 1200919,
+      "icon_bg": "Icon_Item_bs_liuli.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        5,
+        1
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 2,
+      "title_name": 511602010,
+      "lucky_value": 1010,
+      "index": 16,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 511602011,
+      "camp": 2,
+      "show_name_get_way": 0,
+      "sex": 1,
+      "talent": 3,
+      "archive_id": 7,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010003,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 2030301,
+      "recommend_lineup": [
+        7
+      ],
+      "chip": 22300404,
+      "hero_position": [
+        10231,
+        10244
+      ],
+      "style": 2030301,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1203030101,
+        2203030113,
+        3203030111,
+        3203030121,
+        3203030131,
+        3203030141,
+        3203030151,
+        4203030161
+      ],
+      "soul_ability": 0,
+      "tid": 2030301,
+      "mastery_ability": 323030171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-2030301.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210200600,
+      210200601,
+      210200602,
+      210200603,
+      210200604,
+      210200605,
+      210200606,
+      210200607,
+      210200608,
+      210200609,
+      210200610
+    ]
+  },
+  {
+    "task": "A10",
+    "name": "半神厉火之印",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 1,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120101901,
+        120101902,
+        120101903,
+        120101904,
+        120101905,
+        120101906,
+        120101907,
+        120101908,
+        120101909,
+        120101910,
+        120101911
+      ],
+      "hero": 3030301,
+      "timeline_model": 701008,
+      "lucky_value": 1500,
+      "model": 700008,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_lina.prefab",
+      "effect_type": [
+        18,
+        6
+      ],
+      "spine_head": "ui_bsspline_lina.prefab",
+      "tid": 1201019,
+      "icon_bg": "Icon_Item_bs_lihuozhizhou.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        9,
+        7
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 1,
+      "title_name": 531605010,
+      "lucky_value": 990,
+      "index": 28,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 531605011,
+      "camp": 3,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 19,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010024,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 3030301,
+      "recommend_lineup": [
+        10
+      ],
+      "chip": 23300304,
+      "hero_position": [
+        10233,
+        10247
+      ],
+      "style": 3030301,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1303030101,
+        2303030113,
+        3303030111,
+        3303030121,
+        3303030131,
+        3303030141,
+        3303030151,
+        4303030161
+      ],
+      "soul_ability": 0,
+      "tid": 3030301,
+      "mastery_ability": 333030171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-3030301.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210300500,
+      210300501,
+      210300502,
+      210300503,
+      210300504,
+      210300505,
+      210300506,
+      210300507,
+      210300508,
+      210300509,
+      210300510
+    ]
+  },
+  {
+    "task": "A11",
+    "name": "半神热力厨娘",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 4,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120111901,
+        120111902,
+        120111903,
+        120111904,
+        120111905,
+        120111906,
+        120111907,
+        120111908,
+        120111909,
+        120111910,
+        120111911
+      ],
+      "hero": 3020101,
+      "timeline_model": 701018,
+      "lucky_value": 1500,
+      "model": 700018,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_kaxia.prefab",
+      "effect_type": [
+        18,
+        14
+      ],
+      "spine_head": "ui_bsspline_kaxia.prefab",
+      "tid": 1201119,
+      "icon_bg": "Icon_Item_bs_relichuniang.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        11,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 4,
+      "title_name": 531606010,
+      "lucky_value": 210,
+      "index": 32,
+      "get_way": 33,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 531606011,
+      "camp": 3,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 2,
+      "archive_id": 63,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010025,
+      "quality": 40,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 3020101,
+      "recommend_lineup": [
+        6
+      ],
+      "chip": 23200104,
+      "hero_position": [
+        10217,
+        10250
+      ],
+      "style": 3020101,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1302010101,
+        2302010112,
+        3302010111,
+        3302010121,
+        3302010131,
+        3302010141,
+        3302010151,
+        4302010161
+      ],
+      "soul_ability": 0,
+      "tid": 3020101,
+      "mastery_ability": 332010171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-3020101.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210300400,
+      210300401,
+      210300402,
+      210300403,
+      210300404,
+      210300405,
+      210300406,
+      210300407,
+      210300408,
+      210300409,
+      210300410
+    ]
+  },
+  {
+    "task": "A12",
+    "name": "半神菖蒲",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 2,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120121901,
+        120121902,
+        120121903,
+        120121904,
+        120121905,
+        120121906,
+        120121907,
+        120121908,
+        120121909,
+        120121910,
+        120121911
+      ],
+      "hero": 2020601,
+      "timeline_model": 701019,
+      "lucky_value": 1500,
+      "model": 700019,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_changpu.prefab",
+      "effect_type": [
+        34,
+        6
+      ],
+      "spine_head": "ui_bsspline_changpu.prefab",
+      "tid": 1201219,
+      "icon_bg": "Icon_Item_bs_changpu.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        5,
+        1
+      ]
+    },
+    "hero": {
+      "is_guards": true,
+      "profession": 2,
+      "title_name": 531604010,
+      "lucky_value": 210,
+      "index": 23,
+      "get_way": 91,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 531604011,
+      "camp": 2,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 2,
+      "archive_id": 20,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010027,
+      "quality": 40,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 2020601,
+      "recommend_lineup": [
+        40
+      ],
+      "chip": 22300204,
+      "hero_position": [
+        10231,
+        10228
+      ],
+      "style": 2020601,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1202060101,
+        2202060113,
+        3202060111,
+        3202060121,
+        3202060131,
+        3202060141,
+        3202060151,
+        4202060161
+      ],
+      "soul_ability": 0,
+      "tid": 2020601,
+      "mastery_ability": 322060171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-2020601.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210200500,
+      210200501,
+      210200502,
+      210200503,
+      210200504,
+      210200505,
+      210200506,
+      210200507,
+      210200508,
+      210200509,
+      210200510
+    ]
+  },
+  {
+    "task": "A13",
+    "name": "半神汉娜",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 2,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120131901,
+        120131902,
+        120131903,
+        120131904,
+        120131905,
+        120131906,
+        120131907,
+        120131908,
+        120131909,
+        120131910,
+        120131911
+      ],
+      "hero": 2030401,
+      "timeline_model": 701005,
+      "lucky_value": 1500,
+      "model": 700005,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_hanna.prefab",
+      "effect_type": [
+        33,
+        9
+      ],
+      "spine_head": "ui_bsspline_hanna.prefab",
+      "tid": 1201719,
+      "icon_bg": "Icon_Item_bs_hanna.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        5,
+        1
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 2,
+      "title_name": 511604010,
+      "lucky_value": 990,
+      "index": 17,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 511604011,
+      "camp": 2,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 6,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010007,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 2030401,
+      "recommend_lineup": [
+        7
+      ],
+      "chip": 22300504,
+      "hero_position": [
+        10226,
+        10228
+      ],
+      "style": 2030401,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1203040101,
+        2203040113,
+        3203040111,
+        3203040121,
+        3203040131,
+        3203040141,
+        3203040151,
+        4203040161
+      ],
+      "soul_ability": 0,
+      "tid": 2030401,
+      "mastery_ability": 323040171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-2030401.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210200101,
+      210200102,
+      210200103,
+      210200104,
+      210200105,
+      210200106,
+      210200107,
+      210200108,
+      210200109,
+      210200110,
+      210200111
+    ]
+  },
+  {
+    "task": "A14",
+    "name": "半神黑鸦女爵",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 3,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120141901,
+        120141902,
+        120141903,
+        120141904,
+        120141905,
+        120141906,
+        120141907,
+        120141908,
+        120141909,
+        120141910,
+        120141911
+      ],
+      "hero": 1030401,
+      "timeline_model": 701020,
+      "lucky_value": 1500,
+      "model": 700020,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_gewen.prefab",
+      "effect_type": [
+        8,
+        14
+      ],
+      "spine_head": "ui_bsspline_gewen.prefab",
+      "tid": 1201819,
+      "icon_bg": "Icon_Item_bs_heiyanvjue.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        9,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 3,
+      "title_name": 551702010,
+      "lucky_value": 990,
+      "index": 4,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 551702011,
+      "camp": 1,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 4,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010044,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 1030401,
+      "recommend_lineup": [
+        8
+      ],
+      "chip": 21300404,
+      "hero_position": [
+        10215,
+        10250
+      ],
+      "style": 1030401,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1103040101,
+        2103040113,
+        3103040111,
+        3103040121,
+        3103040131,
+        3103040141,
+        3103040151,
+        4103040161
+      ],
+      "soul_ability": 0,
+      "tid": 1030401,
+      "mastery_ability": 313040171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-1030401.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210100101,
+      210100102,
+      210100103,
+      210100104,
+      210100105,
+      210100106,
+      210100107,
+      210100108,
+      210100109,
+      210100110,
+      210100111
+    ]
+  },
+  {
+    "task": "A15",
+    "name": "半神梦语",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 3,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120151901,
+        120151902,
+        120151903,
+        120151904,
+        120151905,
+        120151906,
+        120151907,
+        120151908,
+        120151909,
+        120151910,
+        120151911
+      ],
+      "hero": 4030101,
+      "timeline_model": 701022,
+      "lucky_value": 1500,
+      "model": 700022,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_yumeng.prefab",
+      "effect_type": [
+        2,
+        26
+      ],
+      "spine_head": "ui_bsspline_yumeng.prefab",
+      "tid": 1201919,
+      "icon_bg": "Icon_Item_bs_mengyu.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 3,
+      "title_name": 541602010,
+      "lucky_value": 1000,
+      "index": 40,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 541602011,
+      "camp": 4,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 2,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010037,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 4030101,
+      "recommend_lineup": [
+        9
+      ],
+      "chip": 24300104,
+      "hero_position": [
+        10223,
+        10239
+      ],
+      "style": 4030101,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1403010101,
+        2403010113,
+        3403010111,
+        3403010121,
+        3403010131,
+        3403010141,
+        3403010151,
+        4403010161
+      ],
+      "soul_ability": 0,
+      "tid": 4030101,
+      "mastery_ability": 343010171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-4030101.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210400201,
+      210400202,
+      210400203,
+      210400204,
+      210400205,
+      210400206,
+      210400207,
+      210400208,
+      210400209,
+      210400210,
+      210400211
+    ]
+  },
+  {
+    "task": "A16",
+    "name": "半神冰镰使徒",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 4,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120161901,
+        120161902,
+        120161903,
+        120161904,
+        120161905,
+        120161906,
+        120161907,
+        120161908,
+        120161909,
+        120161910,
+        120161911
+      ],
+      "hero": 3030201,
+      "timeline_model": 701023,
+      "lucky_value": 1500,
+      "model": 700023,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_yilishabai.prefab",
+      "effect_type": [
+        14,
+        26
+      ],
+      "spine_head": "ui_bsspline_yilishabai.prefab",
+      "tid": 1202019,
+      "icon_bg": "Icon_Item_bs_yilishabai.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 4,
+      "title_name": 521701010,
+      "lucky_value": 980,
+      "index": 27,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 521701011,
+      "camp": 3,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 0,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010014,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 3030201,
+      "recommend_lineup": [
+        10
+      ],
+      "chip": 23300204,
+      "hero_position": [
+        10250,
+        10215
+      ],
+      "style": 3030201,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1303020101,
+        2303020113,
+        3303020111,
+        3303020121,
+        3303020131,
+        3303020141,
+        3303020151,
+        4303020161
+      ],
+      "soul_ability": 0,
+      "tid": 3030201,
+      "mastery_ability": 333020171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-3030201.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210300101,
+      210300102,
+      210300103,
+      210300104,
+      210300105,
+      210300106,
+      210300107,
+      210300108,
+      210300109,
+      210300110,
+      210300111
+    ]
+  },
+  {
+    "task": "A17",
+    "name": "半神光枪守卫",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 2,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120171901,
+        120171902,
+        120171903,
+        120171904,
+        120171905,
+        120171906,
+        120171907,
+        120171908,
+        120171909,
+        120171910,
+        120171911
+      ],
+      "hero": 4020301,
+      "timeline_model": 701021,
+      "lucky_value": 1500,
+      "model": 700021,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_guangqiang.prefab",
+      "effect_type": [
+        10,
+        7
+      ],
+      "spine_head": "ui_bsspline_guangqiang.prefab",
+      "tid": 1202119,
+      "icon_bg": "Icon_Item_bs_guangqiang.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        5,
+        1
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 2,
+      "title_name": 541302010,
+      "lucky_value": 200,
+      "index": 47,
+      "get_way": 33,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 541302011,
+      "camp": 4,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 2,
+      "archive_id": 69,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010040,
+      "quality": 40,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 4020301,
+      "recommend_lineup": [
+        29
+      ],
+      "chip": 24200304,
+      "hero_position": [
+        10229
+      ],
+      "style": 4020301,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1402030101,
+        2402030112,
+        3402030111,
+        3402030121,
+        3402030131,
+        3402030141,
+        3402030151,
+        4402030161
+      ],
+      "soul_ability": 0,
+      "tid": 4020301,
+      "mastery_ability": 342030171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-4020301.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210400101,
+      210400102,
+      210400103,
+      210400104,
+      210400105,
+      210400106,
+      210400107,
+      210400108,
+      210400109,
+      210400110,
+      210400111
+    ]
+  },
+  {
+    "task": "A18",
+    "name": "半神莱娅",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 2,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120181901,
+        120181902,
+        120181903,
+        120181904,
+        120181905,
+        120181906,
+        120181907,
+        120181908,
+        120181909,
+        120181910,
+        120181911
+      ],
+      "hero": 2030501,
+      "timeline_model": 701024,
+      "lucky_value": 1500,
+      "model": 700024,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_laiya.prefab",
+      "effect_type": [
+        10,
+        7
+      ],
+      "spine_head": "ui_bsspline_laiya.prefab",
+      "tid": 1202219,
+      "icon_bg": "Icon_Hero_TYTX_laiya_bs.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        5,
+        1
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 2,
+      "title_name": 531602010,
+      "lucky_value": 980,
+      "index": 26,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 531602011,
+      "camp": 2,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 17,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010026,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 2030501,
+      "recommend_lineup": [
+        7
+      ],
+      "chip": 23300104,
+      "hero_position": [
+        10226,
+        10246
+      ],
+      "style": 2030501,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1203050101,
+        2203050113,
+        3203050111,
+        3203050121,
+        3203050131,
+        3203050141,
+        3203050151,
+        4203050161
+      ],
+      "soul_ability": 0,
+      "tid": 2030501,
+      "mastery_ability": 323050171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-2030501.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210200700,
+      210200701,
+      210200702,
+      210200703,
+      210200704,
+      210200705,
+      210200706,
+      210200707,
+      210200708,
+      210200709,
+      210200710
+    ]
+  },
+  {
+    "task": "A19",
+    "name": "半神剪刀新娘",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 4,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120191901,
+        120191902,
+        120191903,
+        120191904,
+        120191905,
+        120191906,
+        120191907,
+        120191908,
+        120191909,
+        120191910,
+        120191911
+      ],
+      "hero": 3030401,
+      "timeline_model": 701025,
+      "lucky_value": 1500,
+      "model": 700025,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_jiandaoxinniang.prefab",
+      "effect_type": [
+        1,
+        8
+      ],
+      "spine_head": "ui_bsspline_jiandaoxinniang.prefab",
+      "tid": 1202319,
+      "icon_bg": "Icon_Hero_TYTX_jiandaoxinniang_bs.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 4,
+      "title_name": 521605010,
+      "lucky_value": 980,
+      "index": 29,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 521605011,
+      "camp": 3,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 15,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010015,
+      "quality": 50,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 3030401,
+      "recommend_lineup": [
+        10
+      ],
+      "chip": 23300404,
+      "hero_position": [
+        10234,
+        10250
+      ],
+      "style": 3030401,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1303040101,
+        2303040113,
+        3303040111,
+        3303040121,
+        3303040131,
+        3303040141,
+        3303040151,
+        4303040161
+      ],
+      "soul_ability": 0,
+      "tid": 3030401,
+      "mastery_ability": 333040171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-3030401.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210300600,
+      210300601,
+      210300602,
+      210300603,
+      210300604,
+      210300605,
+      210300606,
+      210300607,
+      210300608,
+      210300609,
+      210300610
+    ]
+  },
+  {
+    "task": "A20",
+    "name": "半神梦魅",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 4,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120201901,
+        120201902,
+        120201903,
+        120201904,
+        120201905,
+        120201906,
+        120201907,
+        120201908,
+        120201909,
+        120201910,
+        120201911
+      ],
+      "hero": 1030601,
+      "timeline_model": 701026,
+      "lucky_value": 1500,
+      "model": 700026,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_jingjimonv.prefab",
+      "effect_type": [
+        10,
+        7
+      ],
+      "spine_head": "ui_bsspline_jingjimonv.prefab",
+      "tid": 1202419,
+      "icon_bg": "Icon_Hero_skin_TYTX_MengMei_bs.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        5,
+        1
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 4,
+      "title_name": 6503395,
+      "lucky_value": 1040,
+      "index": 58,
+      "get_way": 32,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 6503395,
+      "camp": 1,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 0,
+      "star": 0,
+      "max_star": 10,
+      "description": 6503396,
+      "quality": 50,
+      "aptitude": 16,
+      "is_rare": false,
+      "tid": 1030601,
+      "recommend_lineup": [
+        41
+      ],
+      "chip": 21300604,
+      "hero_position": [
+        10231,
+        10213
+      ],
+      "style": 1030601,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1103060101,
+        2103060113,
+        3103060111,
+        3103060121,
+        3103060131,
+        3103060141,
+        3103060151,
+        4103060161
+      ],
+      "soul_ability": 0,
+      "tid": 1030601,
+      "mastery_ability": 313060171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-1030601.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210100400,
+      210100401,
+      210100402,
+      210100403,
+      210100404,
+      210100405,
+      210100406,
+      210100407,
+      210100408,
+      210100409,
+      210100410
+    ]
+  },
+  {
+    "task": "A21",
+    "name": "半神灵珑",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 3,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120211901,
+        120211902,
+        120211903,
+        120211904,
+        120211905,
+        120211906,
+        120211907,
+        120211908,
+        120211909,
+        120211910,
+        120211911
+      ],
+      "hero": 4030601,
+      "timeline_model": 701027,
+      "lucky_value": 1500,
+      "model": 700027,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_linglong.prefab",
+      "effect_type": [
+        1,
+        8
+      ],
+      "spine_head": "ui_bsspline_linglong.prefab",
+      "tid": 1202519,
+      "icon_bg": "Icon_Hero_skin_TYTX_LingLong_bs.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 2,
+      "title_name": 550801053,
+      "lucky_value": 1060,
+      "index": 53,
+      "get_way": 100,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 550801053,
+      "camp": 4,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 64,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010052,
+      "quality": 50,
+      "aptitude": 16,
+      "is_rare": false,
+      "tid": 4030601,
+      "recommend_lineup": [
+        32
+      ],
+      "chip": 24300604,
+      "hero_position": [
+        10236,
+        10230
+      ],
+      "style": 4030601,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1403060101,
+        2403060113,
+        3403060111,
+        3403060121,
+        3403060131,
+        3403060141,
+        3403060151,
+        4403060161
+      ],
+      "soul_ability": 0,
+      "tid": 4030601,
+      "mastery_ability": 343060171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-4030601.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210400600,
+      210400601,
+      210400602,
+      210400603,
+      210400604,
+      210400605,
+      210400606,
+      210400607,
+      210400608,
+      210400609,
+      210400610
+    ]
+  },
+  {
+    "task": "A22",
+    "name": "半神焰舞",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 1,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120221901,
+        120221902,
+        120221903,
+        120221904,
+        120221905,
+        120221906,
+        120221907,
+        120221908,
+        120221909,
+        120221910,
+        120221911
+      ],
+      "hero": 3030701,
+      "timeline_model": 701028,
+      "lucky_value": 1500,
+      "model": 700028,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_yanwu.prefab",
+      "effect_type": [
+        18,
+        3
+      ],
+      "spine_head": "ui_bsspline_yanwu.prefab",
+      "tid": 1202619,
+      "icon_bg": "Icon_Hero_skin_TYTX_yanwu_bs.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        9,
+        1
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 1,
+      "title_name": 550801063,
+      "lucky_value": 1040,
+      "index": 59,
+      "get_way": 100,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 550801063,
+      "camp": 3,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 0,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010054,
+      "quality": 50,
+      "aptitude": 16,
+      "is_rare": false,
+      "tid": 3030701,
+      "recommend_lineup": [
+        42
+      ],
+      "chip": 23300704,
+      "hero_position": [
+        10233,
+        10226
+      ],
+      "style": 3030701,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1303070101,
+        2303070113,
+        3303070111,
+        3303070121,
+        3303070131,
+        3303070141,
+        3303070151,
+        4303070161
+      ],
+      "soul_ability": 0,
+      "tid": 3030701,
+      "mastery_ability": 333070171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-3030701.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210300700,
+      210300701,
+      210300702,
+      210300703,
+      210300704,
+      210300705,
+      210300706,
+      210300707,
+      210300708,
+      210300709,
+      210300710
+    ]
+  },
+  {
+    "task": "A23",
+    "name": "半神司命",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 3,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120231901,
+        120231902,
+        120231903,
+        120231904,
+        120231905,
+        120231906,
+        120231907,
+        120231908,
+        120231909,
+        120231910,
+        120231911
+      ],
+      "hero": 2030601,
+      "timeline_model": 701029,
+      "lucky_value": 1500,
+      "model": 700029,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_siming.prefab",
+      "effect_type": [
+        2,
+        26
+      ],
+      "spine_head": "ui_bsspline_siming.prefab",
+      "tid": 1202719,
+      "icon_bg": "Icon_Hero_skin_TYTX_siming_bs.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": false,
+      "profession": 3,
+      "title_name": 550801064,
+      "lucky_value": 1050,
+      "index": 60,
+      "get_way": 100,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 550801064,
+      "camp": 2,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 3,
+      "archive_id": 0,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010055,
+      "quality": 50,
+      "aptitude": 16,
+      "is_rare": false,
+      "tid": 2030601,
+      "recommend_lineup": [
+        43
+      ],
+      "chip": 22300604,
+      "hero_position": [
+        10223,
+        10224
+      ],
+      "style": 2030601,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1203060101,
+        2203060113,
+        3203060111,
+        3203060121,
+        3203060131,
+        3203060141,
+        3203060151,
+        4203060161
+      ],
+      "soul_ability": 0,
+      "tid": 2030601,
+      "mastery_ability": 323060171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-2030601.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210200800,
+      210200801,
+      210200802,
+      210200803,
+      210200804,
+      210200805,
+      210200806,
+      210200807,
+      210200808,
+      210200809,
+      210200810
+    ]
+  },
+  {
+    "task": "A24",
+    "name": "半神格蕾丝",
+    "raw": {
+      "spine_head_scale": 0,
+      "profession": 4,
+      "title_name": 0,
+      "type": 2,
+      "skill": [
+        120241901,
+        120241902,
+        120241903,
+        120241904,
+        120241905,
+        120241906,
+        120241907,
+        120241908,
+        120241909,
+        120241910,
+        120241911
+      ],
+      "hero": 1020601,
+      "timeline_model": 701030,
+      "lucky_value": 1500,
+      "model": 700030,
+      "star": 0,
+      "spine_head_card": "ui_bsspline_geleisi.prefab",
+      "effect_type": [
+        13,
+        8
+      ],
+      "spine_head": "ui_bsspline_geleisi.prefab",
+      "tid": 1202819,
+      "icon_bg": "Icon_Hero_TYTX_geleisi_bs.png",
+      "hide_timeline_model": false,
+      "get_audio": 0,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "hero": {
+      "is_guards": true,
+      "profession": 4,
+      "title_name": 551602010,
+      "lucky_value": 180,
+      "index": 11,
+      "get_way": 34,
+      "not_in_guide": false,
+      "story": 0,
+      "nick_name": 551602011,
+      "camp": 1,
+      "show_name_get_way": 0,
+      "sex": 2,
+      "talent": 2,
+      "archive_id": 72,
+      "star": 0,
+      "max_star": 10,
+      "description": 560010046,
+      "quality": 40,
+      "aptitude": 0,
+      "is_rare": false,
+      "tid": 1020601,
+      "recommend_lineup": [
+        40
+      ],
+      "chip": 21100404,
+      "hero_position": [
+        10217,
+        10214
+      ],
+      "style": 1020601,
+      "is_puppet": false
+    },
+    "heroSkills": {
+      "ability": [
+        1102060101,
+        2102060112,
+        3102060111,
+        3102060121,
+        3102060131,
+        3102060141,
+        3102060151,
+        4102060161
+      ],
+      "soul_ability": 0,
+      "tid": 1020601,
+      "mastery_ability": 312060171,
+      "hide_ability": 0
+    },
+    "handler": "personal-server/game/effects/heroes/hero-1020601.mjs",
+    "exports": [
+      "HERO_ID",
+      "HERO_NAME",
+      "CATALOG_SKILLS",
+      "RULES",
+      "HANDLERS"
+    ],
+    "skills": [
+      210100500,
+      210100501,
+      210100502,
+      210100503,
+      210100504,
+      210100505,
+      210100506,
+      210100507,
+      210100508,
+      210100509,
+      210100510
+    ]
+  },
+  {
+    "task": "B01",
+    "name": "瓦尔基里",
+    "raw": {
+      "spine_head_scale": 0.4,
+      "profession": 1,
+      "title_name": 812311,
+      "type": 3,
+      "skill": [
+        120251901,
+        120251902,
+        120251903,
+        120251904,
+        120251905,
+        120251906
+      ],
+      "hero": 0,
+      "timeline_model": 4030502,
+      "lucky_value": 0,
+      "model": 4030502,
+      "star": 5,
+      "spine_head_card": "ui_shenshi_aejl_card.prefab",
+      "effect_type": [
+        10,
+        3
+      ],
+      "spine_head": "ui_shenshi_aejl.prefab",
+      "tid": 1202919,
+      "icon_bg": "Icon_ss_TYTX_waerji.png",
+      "hide_timeline_model": true,
+      "get_audio": 55199,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "handler": null,
+    "exports": [],
+    "skills": [
+      210900505,
+      210900506,
+      210900507,
+      210900508,
+      210900509,
+      210900510
+    ]
+  },
+  {
+    "task": "B02",
+    "name": "雅典娜",
+    "raw": {
+      "spine_head_scale": 0.25,
+      "profession": 4,
+      "title_name": 812550,
+      "type": 3,
+      "skill": [
+        120261901,
+        120261902,
+        120261903,
+        120261904,
+        120261905,
+        120261906
+      ],
+      "hero": 0,
+      "timeline_model": 4030602,
+      "lucky_value": 0,
+      "model": 4030602,
+      "star": 5,
+      "spine_head_card": "ui_yadianna_card.prefab",
+      "effect_type": [
+        26,
+        6
+      ],
+      "spine_head": "ui_yadianna.prefab",
+      "tid": 1203019,
+      "icon_bg": "Icon_ss_TYTX_yadn.png",
+      "hide_timeline_model": true,
+      "get_audio": 55212,
+      "bless": [
+        13,
+        2
+      ]
+    },
+    "handler": null,
+    "exports": [],
+    "skills": [
+      210900605,
+      210900606,
+      210900607,
+      210900608,
+      210900609,
+      210900610
+    ]
+  },
+  {
+    "task": "B03",
+    "name": "维纳斯",
+    "raw": {
+      "spine_head_scale": 0.45,
+      "profession": 3,
+      "title_name": 812780,
+      "type": 3,
+      "skill": [
+        120271901,
+        120271902,
+        120271903,
+        120271904,
+        120271905,
+        120271906
+      ],
+      "hero": 0,
+      "timeline_model": 4030702,
+      "lucky_value": 0,
+      "model": 4030702,
+      "star": 5,
+      "spine_head_card": "ui_weinashi_card.prefab",
+      "effect_type": [
+        38,
+        8
+      ],
+      "spine_head": "ui_weinashi.prefab",
+      "tid": 1203119,
+      "icon_bg": "Icon_ss_TYTX_weinasi.png",
+      "hide_timeline_model": true,
+      "get_audio": 55222,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "handler": null,
+    "exports": [],
+    "skills": [
+      210900705,
+      210900706,
+      210900707,
+      210900708,
+      210900709,
+      210900710
+    ]
+  },
+  {
+    "task": "B04",
+    "name": "海拉",
+    "raw": {
+      "spine_head_scale": 0.3,
+      "profession": 3,
+      "title_name": 812784,
+      "type": 3,
+      "skill": [
+        120281901,
+        120281902,
+        120281903,
+        120281904,
+        120281905,
+        120281906
+      ],
+      "hero": 0,
+      "timeline_model": 4030802,
+      "lucky_value": 0,
+      "model": 4030802,
+      "star": 5,
+      "spine_head_card": "ui_haila_card.prefab",
+      "effect_type": [
+        38,
+        8
+      ],
+      "spine_head": "ui_shenshi_haila.prefab",
+      "tid": 1203219,
+      "icon_bg": "Icon_ss_TYTX_haila.png",
+      "hide_timeline_model": true,
+      "get_audio": 55235,
+      "bless": [
+        5,
+        1
+      ]
+    },
+    "handler": null,
+    "exports": [],
+    "skills": [
+      210900805,
+      210900806,
+      210900807,
+      210900808,
+      210900809,
+      210900810
+    ]
+  },
+  {
+    "task": "B05",
+    "name": "洛基",
+    "raw": {
+      "spine_head_scale": 0.3,
+      "profession": 3,
+      "title_name": 815001,
+      "type": 3,
+      "skill": [
+        120291901,
+        120291902,
+        120291903,
+        120291904,
+        120291905,
+        120291906
+      ],
+      "hero": 0,
+      "timeline_model": 4030902,
+      "lucky_value": 0,
+      "model": 4030902,
+      "star": 5,
+      "spine_head_card": "ui_shenshijiluo.prefab",
+      "effect_type": [
+        38,
+        8
+      ],
+      "spine_head": "ui_shenshijiluo.prefab",
+      "tid": 1203319,
+      "icon_bg": "Icon_ss_TYTX_luoji.png",
+      "hide_timeline_model": true,
+      "get_audio": 55244,
+      "bless": [
+        13,
+        2
+      ]
+    },
+    "handler": null,
+    "exports": [],
+    "skills": [
+      210900905,
+      210900906,
+      210900907,
+      210900908,
+      210900909,
+      210900910
+    ]
+  },
+  {
+    "task": "B06",
+    "name": "修普诺斯",
+    "raw": {
+      "spine_head_scale": 0.2,
+      "profession": 3,
+      "title_name": 815377,
+      "type": 3,
+      "skill": [
+        120301901,
+        120301902,
+        120301903,
+        120301904,
+        120301905,
+        120301906
+      ],
+      "hero": 0,
+      "timeline_model": 4031002,
+      "lucky_value": 0,
+      "model": 4031002,
+      "star": 5,
+      "spine_head_card": "ui_suimengzhishen.prefab",
+      "effect_type": [
+        38,
+        8
+      ],
+      "spine_head": "ui_suimengzhishen.prefab",
+      "tid": 1203419,
+      "icon_bg": "Icon_ss_TYTX_shuimengzhishen.png",
+      "hide_timeline_model": true,
+      "get_audio": 55253,
+      "bless": [
+        13,
+        2
+      ]
+    },
+    "handler": null,
+    "exports": [],
+    "skills": [
+      210901005,
+      210901006,
+      210901007,
+      210901008,
+      210901009,
+      210901010
+    ]
+  },
+  {
+    "task": "B07",
+    "name": "索尔",
+    "raw": {
+      "spine_head_scale": 0.35,
+      "profession": 1,
+      "title_name": 815529,
+      "type": 3,
+      "skill": [
+        120311901,
+        120311902,
+        120311903,
+        120311904,
+        120311905,
+        120311906
+      ],
+      "hero": 0,
+      "timeline_model": 4031102,
+      "lucky_value": 0,
+      "model": 4031102,
+      "star": 5,
+      "spine_head_card": "ui_leishen.prefab",
+      "effect_type": [
+        10,
+        8
+      ],
+      "spine_head": "ui_leishen.prefab",
+      "tid": 1203519,
+      "icon_bg": "Icon_ss_TYTX_leishen.png",
+      "hide_timeline_model": true,
+      "get_audio": 55258,
+      "bless": [
+        5,
+        2
+      ]
+    },
+    "handler": null,
+    "exports": [],
+    "skills": [
+      210901105,
+      210901106,
+      210901107,
+      210901108,
+      210901109,
+      210901110
+    ]
+  },
+  {
+    "task": "B08",
+    "name": "阿斯特赖亚",
+    "raw": {
+      "spine_head_scale": 0.35,
+      "profession": 4,
+      "title_name": 815790,
+      "type": 3,
+      "skill": [
+        120321901,
+        120321902,
+        120321903,
+        120321904,
+        120321905,
+        120321906
+      ],
+      "hero": 0,
+      "timeline_model": 4031202,
+      "lucky_value": 0,
+      "model": 4031202,
+      "star": 5,
+      "spine_head_card": "ui_haimudaer.prefab",
+      "effect_type": [
+        13,
+        8
+      ],
+      "spine_head": "ui_haimudaer.prefab",
+      "tid": 1203619,
+      "icon_bg": "Icon_ss_TYTX_haimudaer.png",
+      "hide_timeline_model": true,
+      "get_audio": 55268,
+      "bless": [
+        6,
+        2
+      ]
+    },
+    "handler": null,
+    "exports": [],
+    "skills": [
+      210901205,
+      210901206,
+      210901207,
+      210901208,
+      210901209,
+      210901210
+    ]
+  }
+]

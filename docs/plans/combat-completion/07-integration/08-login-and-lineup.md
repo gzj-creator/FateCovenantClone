@@ -1,0 +1,3 @@
+# 登录编队
+
+穿戴后使lineupAttributeStateKey失效，buildLineupAttrInfo重算。登录换阵卸装重登核对同UID只计一次。

@@ -1,0 +1,629 @@
+[
+  {
+    "fightAttrId": 24,
+    "attrIds": [
+      1
+    ]
+  },
+  {
+    "fightAttrId": 2,
+    "attrIds": [
+      2
+    ]
+  },
+  {
+    "fightAttrId": 25,
+    "attrIds": [
+      5
+    ]
+  },
+  {
+    "fightAttrId": 3,
+    "attrIds": [
+      6
+    ]
+  },
+  {
+    "fightAttrId": 29,
+    "attrIds": [
+      11
+    ]
+  },
+  {
+    "fightAttrId": 30,
+    "attrIds": [
+      12
+    ]
+  },
+  {
+    "fightAttrId": 42,
+    "attrIds": [
+      13
+    ]
+  },
+  {
+    "fightAttrId": 31,
+    "attrIds": [
+      15
+    ]
+  },
+  {
+    "fightAttrId": 32,
+    "attrIds": [
+      16,
+      53
+    ]
+  },
+  {
+    "fightAttrId": 38,
+    "attrIds": [
+      17
+    ]
+  },
+  {
+    "fightAttrId": 39,
+    "attrIds": [
+      18
+    ]
+  },
+  {
+    "fightAttrId": 52,
+    "attrIds": [
+      21
+    ]
+  },
+  {
+    "fightAttrId": 53,
+    "attrIds": [
+      22
+    ]
+  },
+  {
+    "fightAttrId": 47,
+    "attrIds": [
+      23
+    ]
+  },
+  {
+    "fightAttrId": 8,
+    "attrIds": [
+      24
+    ]
+  },
+  {
+    "fightAttrId": 13,
+    "attrIds": [
+      25
+    ]
+  },
+  {
+    "fightAttrId": 9,
+    "attrIds": [
+      26
+    ]
+  },
+  {
+    "fightAttrId": 14,
+    "attrIds": [
+      27
+    ]
+  },
+  {
+    "fightAttrId": 93,
+    "attrIds": [
+      28
+    ]
+  },
+  {
+    "fightAttrId": 94,
+    "attrIds": [
+      29
+    ]
+  },
+  {
+    "fightAttrId": 95,
+    "attrIds": [
+      30
+    ]
+  },
+  {
+    "fightAttrId": 97,
+    "attrIds": [
+      31
+    ]
+  },
+  {
+    "fightAttrId": 98,
+    "attrIds": [
+      32
+    ]
+  },
+  {
+    "fightAttrId": 78,
+    "attrIds": [
+      33
+    ]
+  },
+  {
+    "fightAttrId": 79,
+    "attrIds": [
+      34
+    ]
+  },
+  {
+    "fightAttrId": 70,
+    "attrIds": [
+      35
+    ]
+  },
+  {
+    "fightAttrId": 71,
+    "attrIds": [
+      36
+    ]
+  },
+  {
+    "fightAttrId": 72,
+    "attrIds": [
+      37
+    ]
+  },
+  {
+    "fightAttrId": 73,
+    "attrIds": [
+      38
+    ]
+  },
+  {
+    "fightAttrId": 74,
+    "attrIds": [
+      39
+    ]
+  },
+  {
+    "fightAttrId": 75,
+    "attrIds": [
+      40
+    ]
+  },
+  {
+    "fightAttrId": 76,
+    "attrIds": [
+      41
+    ]
+  },
+  {
+    "fightAttrId": 77,
+    "attrIds": [
+      42
+    ]
+  },
+  {
+    "fightAttrId": 18,
+    "attrIds": [
+      45
+    ]
+  },
+  {
+    "fightAttrId": 67,
+    "attrIds": [
+      47
+    ]
+  },
+  {
+    "fightAttrId": 40,
+    "attrIds": [
+      48
+    ]
+  },
+  {
+    "fightAttrId": 41,
+    "attrIds": [
+      49
+    ]
+  },
+  {
+    "fightAttrId": 36,
+    "attrIds": [
+      50
+    ]
+  },
+  {
+    "fightAttrId": 37,
+    "attrIds": [
+      51
+    ]
+  },
+  {
+    "fightAttrId": 33,
+    "attrIds": [
+      52
+    ]
+  },
+  {
+    "fightAttrId": 43,
+    "attrIds": [
+      54
+    ]
+  },
+  {
+    "fightAttrId": 48,
+    "attrIds": [
+      55
+    ]
+  },
+  {
+    "fightAttrId": 80,
+    "attrIds": [
+      56
+    ]
+  },
+  {
+    "fightAttrId": 20,
+    "attrIds": [
+      57
+    ]
+  },
+  {
+    "fightAttrId": 21,
+    "attrIds": [
+      58
+    ]
+  },
+  {
+    "fightAttrId": 83,
+    "attrIds": [
+      59
+    ]
+  },
+  {
+    "fightAttrId": 84,
+    "attrIds": [
+      60
+    ]
+  },
+  {
+    "fightAttrId": 85,
+    "attrIds": [
+      61
+    ]
+  },
+  {
+    "fightAttrId": 86,
+    "attrIds": [
+      62
+    ]
+  },
+  {
+    "fightAttrId": 89,
+    "attrIds": [
+      63
+    ]
+  },
+  {
+    "fightAttrId": 44,
+    "attrIds": [
+      65
+    ]
+  },
+  {
+    "fightAttrId": 45,
+    "attrIds": [
+      66
+    ]
+  },
+  {
+    "fightAttrId": 49,
+    "attrIds": [
+      67
+    ]
+  },
+  {
+    "fightAttrId": 50,
+    "attrIds": [
+      68
+    ]
+  },
+  {
+    "fightAttrId": 102,
+    "attrIds": [
+      71
+    ]
+  },
+  {
+    "fightAttrId": 91,
+    "attrIds": [
+      74,
+      134
+    ]
+  },
+  {
+    "fightAttrId": 92,
+    "attrIds": [
+      75,
+      135
+    ]
+  },
+  {
+    "fightAttrId": 17,
+    "attrIds": [
+      76
+    ]
+  },
+  {
+    "fightAttrId": 103,
+    "attrIds": [
+      79
+    ]
+  },
+  {
+    "fightAttrId": 104,
+    "attrIds": [
+      80
+    ]
+  },
+  {
+    "fightAttrId": 105,
+    "attrIds": [
+      81
+    ]
+  },
+  {
+    "fightAttrId": 107,
+    "attrIds": [
+      82
+    ]
+  },
+  {
+    "fightAttrId": 108,
+    "attrIds": [
+      83
+    ]
+  },
+  {
+    "fightAttrId": 110,
+    "attrIds": [
+      84
+    ]
+  },
+  {
+    "fightAttrId": 111,
+    "attrIds": [
+      85
+    ]
+  },
+  {
+    "fightAttrId": 112,
+    "attrIds": [
+      88
+    ]
+  },
+  {
+    "fightAttrId": 116,
+    "attrIds": [
+      93
+    ]
+  },
+  {
+    "fightAttrId": 117,
+    "attrIds": [
+      94
+    ]
+  },
+  {
+    "fightAttrId": 118,
+    "attrIds": [
+      95
+    ]
+  },
+  {
+    "fightAttrId": 119,
+    "attrIds": [
+      96
+    ]
+  },
+  {
+    "fightAttrId": 120,
+    "attrIds": [
+      97
+    ]
+  },
+  {
+    "fightAttrId": 122,
+    "attrIds": [
+      99
+    ]
+  },
+  {
+    "fightAttrId": 124,
+    "attrIds": [
+      121
+    ]
+  },
+  {
+    "fightAttrId": 125,
+    "attrIds": [
+      122
+    ]
+  },
+  {
+    "fightAttrId": 126,
+    "attrIds": [
+      123
+    ]
+  },
+  {
+    "fightAttrId": 127,
+    "attrIds": [
+      124
+    ]
+  },
+  {
+    "fightAttrId": 130,
+    "attrIds": [
+      131
+    ]
+  },
+  {
+    "fightAttrId": 131,
+    "attrIds": [
+      132
+    ]
+  },
+  {
+    "fightAttrId": 133,
+    "attrIds": [
+      133
+    ]
+  },
+  {
+    "fightAttrId": 88,
+    "attrIds": [
+      169
+    ]
+  },
+  {
+    "fightAttrId": 87,
+    "attrIds": [
+      170
+    ]
+  },
+  {
+    "fightAttrId": 81,
+    "attrIds": [
+      171
+    ]
+  },
+  {
+    "fightAttrId": 143,
+    "attrIds": [
+      172
+    ]
+  },
+  {
+    "fightAttrId": 144,
+    "attrIds": [
+      173
+    ]
+  },
+  {
+    "fightAttrId": 145,
+    "attrIds": [
+      174
+    ]
+  },
+  {
+    "fightAttrId": 146,
+    "attrIds": [
+      175
+    ]
+  },
+  {
+    "fightAttrId": 147,
+    "attrIds": [
+      176
+    ]
+  },
+  {
+    "fightAttrId": 148,
+    "attrIds": [
+      177
+    ]
+  },
+  {
+    "fightAttrId": 156,
+    "attrIds": [
+      178
+    ]
+  },
+  {
+    "fightAttrId": 157,
+    "attrIds": [
+      179
+    ]
+  },
+  {
+    "fightAttrId": 158,
+    "attrIds": [
+      180
+    ]
+  },
+  {
+    "fightAttrId": 159,
+    "attrIds": [
+      181
+    ]
+  },
+  {
+    "fightAttrId": 160,
+    "attrIds": [
+      182
+    ]
+  },
+  {
+    "fightAttrId": 161,
+    "attrIds": [
+      183
+    ]
+  },
+  {
+    "fightAttrId": 162,
+    "attrIds": [
+      184
+    ]
+  },
+  {
+    "fightAttrId": 163,
+    "attrIds": [
+      185
+    ]
+  },
+  {
+    "fightAttrId": 170,
+    "attrIds": [
+      186
+    ]
+  },
+  {
+    "fightAttrId": 171,
+    "attrIds": [
+      187
+    ]
+  },
+  {
+    "fightAttrId": 191,
+    "attrIds": [
+      188
+    ]
+  },
+  {
+    "fightAttrId": 190,
+    "attrIds": [
+      189
+    ]
+  },
+  {
+    "fightAttrId": 149,
+    "attrIds": [
+      701
+    ]
+  },
+  {
+    "fightAttrId": 150,
+    "attrIds": [
+      702
+    ]
+  },
+  {
+    "fightAttrId": 151,
+    "attrIds": [
+      703
+    ]
+  },
+  {
+    "fightAttrId": 152,
+    "attrIds": [
+      704
+    ]
+  }
+]

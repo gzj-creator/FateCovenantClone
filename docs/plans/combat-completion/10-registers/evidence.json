@@ -1,0 +1,234 @@
+[
+  {
+    "file": ".worktree/official-apk-diff-20261202/analysis/official-apk-diff-20261202/evidence.local-only.data/new/language/text_zh_cn.bin",
+    "sha256": "6c5d5b8cbe55c665579c6a9ad0ca2c78ea3c64c80f7bdecf24aaeb0d18a61027"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.data.lua.bin",
+    "sha256": "56caeaa2c0a1dca43e929ee052afceb3c0ef42e9a9b874ba459c9d76b7814b47"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Ability.0.data.lua.bin",
+    "sha256": "edd4dd36487da661ee7041ceaccb7f77b7876ff4b5392e90998747b6124a33be"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Ability.1.data.lua.bin",
+    "sha256": "231345700667d46fc7bcfe2f837a7fa9612adb5517089d811e911ec25a92b576"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Ability.2.data.lua.bin",
+    "sha256": "778d4cc10a1f70813e38c8964fa3921232d6b4c36cbde2cd2b3eed97e6ad9f4f"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Ability.3.data.lua.bin",
+    "sha256": "1af0f8963140e837dcdaf0bf443543615cb2fa4dd1644223a559d25c126582be"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Ability.4.data.lua.bin",
+    "sha256": "7845b95fd30f4f098853698ed02b58ce260983424f57750b748b01e4353235e8"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Ability.5.data.lua.bin",
+    "sha256": "73aea08b74fd6a2763a79d87259107ac07caf0c7eda0af9c7c1b43c7c989b4a3"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Ability.6.data.lua.bin",
+    "sha256": "bdc87adca3a3aa2b78eea78dd7776f65a36de0ead63b643ef512265ab875b0f1"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Ability.7.data.lua.bin",
+    "sha256": "f8704e3a1e388cdcb868136438dbd1e3f5906a1d2652d333d7b008c4c809da55"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.2101.data.lua.bin",
+    "sha256": "89086462005668225883afd83fc64744b4e7325f2e2f771530473855dcd132ed"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.21010.data.lua.bin",
+    "sha256": "7ebd3d8bada77a46816a32334131835584201fecf4c8974037136762caa08f6e"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.2102.data.lua.bin",
+    "sha256": "7931bb1efd72fc580a6341bcdbee06a3da5673d859d35c85e9629570e1522ba1"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.21020.data.lua.bin",
+    "sha256": "ddeea33039daaa58833f0145208915aac24f5d07a30416f64275c340c535c890"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.2103.data.lua.bin",
+    "sha256": "a3ebdd781d9ddd97adbc3831db63dc023ab8afe5e3c87da159218c95af7b47b4"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.21030.data.lua.bin",
+    "sha256": "c424982177bb3092876ea70977def8aebf1f1c9cceb5df698c3a65db673bed5d"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.2104.data.lua.bin",
+    "sha256": "5ea61591912b05a8d116a7bc30ab3ed06e0c4ba621946e958055ea3bf1aa58c7"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.21040.data.lua.bin",
+    "sha256": "af96c7373f415aa85dca1c99486ec3020ecf6d8ceff4e25821d8719dcdf180bd"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.21060.data.lua.bin",
+    "sha256": "60c2f38b5af4d8010ce36ea9ffa07832f261075122b450fb77fedd4bd41bc831"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.AbilityDes.2109.data.lua.bin",
+    "sha256": "af84eb3a58842c8b631f74ffde8f72706e0b1991026a5f7d463a9c88391360d5"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Buff.1.data.lua.bin",
+    "sha256": "8cf754366347c7605dc8de932745958b87fef951448cbaf0b85ce40dcdb0d8f9"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Buff.2.data.lua.bin",
+    "sha256": "6c493577009d5f8acaa26bbd5615a24e9c83ac66bde6682d2f83dec2288a74ec"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Buff.3.data.lua.bin",
+    "sha256": "bbe1d92ed7dbc10715fdd6138ac529d169f24fa3f5d02d0083936fc2675f0876"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Buff.4.data.lua.bin",
+    "sha256": "a75542417815d11fb84508736ed42d0f2dc213ec9451d47561d03b9b9a215d98"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Buff.5.data.lua.bin",
+    "sha256": "9c275b45e4ea6e9307271cff9481e4be22a9b02b18232aaa9d8f2a84975e037e"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Buff.6.data.lua.bin",
+    "sha256": "a1cccd43766964ff333a05149dac7d04c2ff11c54a07a340af89f74f7bf4a624"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Buff.7.data.lua.bin",
+    "sha256": "6e06bad859839a71a23958ae5371faf579b6d316483104846bad75c94a40169b"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Buff.8.data.lua.bin",
+    "sha256": "8f399410f11d2b41e6f47fd794e14f42f1400819397e6a83841fc42d5796a4a0"
+  },
+  {
+    "file": "analysis/scratchpad/battle-interruption-20261130.local-only.data/project-FightTable.Buff.9.data.lua.bin",
+    "sha256": "6d6a9e7d4688fe2bc6a0d704b13a9056d641f261cdef53c42947df604e94aaec"
+  },
+  {
+    "file": "personal-server/assets/tables/FantasyEquipTable.data.json.gz",
+    "sha256": "14d3842a0cbcf3725a448df7a40ff53ca98472f663a0efee351544065cc638a8"
+  },
+  {
+    "file": "personal-server/assets/tables/HeroTable.data.lua.json.gz",
+    "sha256": "03e95433be6d5af3d0aa17fb0c4d4224e67e7f342b502fdc3a3b65abf27f2561"
+  },
+  {
+    "file": "personal-server/assets/tables/SourcePointTable.data.lua.json.gz",
+    "sha256": "9504e104b54c60314208d976e071f47979dddbf3cb0df78d5790192dda8e3b76"
+  },
+  {
+    "file": "personal-server/assets/tables/CombatPowerTable.rows.json.gz",
+    "sha256": "5bfba02e55eddd265f691426e8346a454bcf875dca7ae22e91f7db1e03ac15be"
+  },
+  {
+    "file": "personal-server/assets/tables/ItemTable.data.lua.json.gz",
+    "sha256": "7e1b0ae39cb8ff01d5d16cad0c14534938e98a54ecb18cfce8433ff7ceb8a474"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-3030501.mjs",
+    "sha256": "8f8ec8a23ea6fb6d8995420275f05bf80bb0ea91d5921acdf1b5176161477851"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-1030101.mjs",
+    "sha256": "33a0e01a45ce7be2d889c6fb75118e1202636ada744e68404d396ed30d869adb"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-2030201.mjs",
+    "sha256": "bb763d58b6acf56e8698f5d40c5bdbe4fce6a3e5cc5b7dea2c66c83988ca12ca"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-3030601.mjs",
+    "sha256": "acd569835a479ab2a509a293604a4449c6792961c0b66f9b69cbbdd4cd59eaef"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-4030501.mjs",
+    "sha256": "8df4893f07079a1a1c72d12baecd66ca8534578f485a95fa1a50cc02c2264d71"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-4030801.mjs",
+    "sha256": "b175eac3f9e43bf7073abbd21764638611d4073f95680254a92ef3fe49f5818c"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-4030401.mjs",
+    "sha256": "2ea4aa41da651f5f0e0782758f2b1c425c522ef20b62309609c0d01153fb145a"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-1030501.mjs",
+    "sha256": "d103c6dcf1e9bcd116da95fcd9b404c757d729d2f6afa1809748ccd34a385086"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-2030301.mjs",
+    "sha256": "cbb10148395dee2610015d45f07285f0b708b5502f12b14985cb5c910c755b6a"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-3030301.mjs",
+    "sha256": "73c1ab631734d2d7fb17880871484e0dcf6f6fddc6c00491ca34ca4b31f0e09b"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-3020101.mjs",
+    "sha256": "6c9bace8514ac631b8b36ef55ae9bcf5d922b580efdcaffb792095e3451be47c"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-2020601.mjs",
+    "sha256": "07f4a7ad0dedf296eeca697a6bd426266cc4667419560265b82c0ca5d32b1779"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-2030401.mjs",
+    "sha256": "523fac072f2d771e0d6ab2a2c87e116e6be3676b1cdf8d99a40b7a200f036f4c"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-1030401.mjs",
+    "sha256": "3bbdc122aa76a07f82d53b98f606128b1f66db6fd5759424522ce2b37af9d0a2"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-4030101.mjs",
+    "sha256": "67922b3bc543f70417ffec5ec801c7f9910f247c3fad8acc56b725de0216a4b2"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-3030201.mjs",
+    "sha256": "ce95a9172a6d1f685c8611f874ddaf4383fd636e44be025de8bfc71ead70aeb4"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-4020301.mjs",
+    "sha256": "8a16d0cdf0507c7cac1636214d5c0e8dcea731c6ab61b90e5be9747c1f470a92"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-2030501.mjs",
+    "sha256": "09d4caa143ae4494466e8e0851edd4d4b380c7e6511b3f4831b4a94a0b0d5248"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-3030401.mjs",
+    "sha256": "90499722857cabc48a9e3690f601d271d7694fcf715523c5472a14bbc62e83a3"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-1030601.mjs",
+    "sha256": "37aa379d418e1a256e337ca1e579955fdb25cc304da3700f2b818047da5a7812"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-4030601.mjs",
+    "sha256": "97f7979b3afd0e66cca4a7786290cb15b5ec72fea9b53699968eecc9172c4581"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-3030701.mjs",
+    "sha256": "d6949ce07f4e29a4756db76c05ac656745420688605a12eed3fc7906d8c74b23"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-2030601.mjs",
+    "sha256": "8ba71f160f1b7655f0199608cff50af501746111bb668eeaf9ffaf65d4912c21"
+  },
+  {
+    "file": "personal-server/game/effects/heroes/hero-1020601.mjs",
+    "sha256": "0f51b9761766ddadf75e21bf1205ad43d58c71599f0dd023b86e7f9a08a6abca"
+  }
+]

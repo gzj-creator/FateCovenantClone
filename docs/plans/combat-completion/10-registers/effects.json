@@ -1,0 +1,2722 @@
+[
+  {
+    "effectId": 4,
+    "name": "燃烧",
+    "raw": {
+      "text": 609000004,
+      "show_name": 6502746,
+      "tid": 4,
+      "icon": "icon_buff_yuhuofenshen.png"
+    },
+    "original": "每回合受到释法者攻击力<color=#2f9a7d>20%</color>的真实伤害，可叠加，持续<color=#2f9a7d>2</color>回合。",
+    "rule": "每回合受到释法者攻击力20%的真实伤害，可叠加，持续2回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:4",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210300300,
+      210300301,
+      210300302,
+      210300303,
+      210300304,
+      210300305,
+      210300306,
+      210300307,
+      210300308,
+      210300309,
+      210300310,
+      210300503,
+      210300504,
+      210300505,
+      210300506,
+      210300507,
+      210300508,
+      210300509,
+      210300510,
+      210300400,
+      210300401,
+      210300402,
+      210300403,
+      210300404,
+      210300405,
+      210300406,
+      210300407,
+      210300408,
+      210300409,
+      210300410,
+      210300700,
+      210300701,
+      210300702,
+      210300703,
+      210300704,
+      210300705,
+      210300706,
+      210300707,
+      210300708,
+      210300709,
+      210300710
+    ],
+    "tasks": [
+      "A04",
+      "A10",
+      "A11",
+      "A22"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 99,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-4-apply",
+      "STATE-4-end"
+    ]
+  },
+  {
+    "effectId": 6,
+    "name": "祈福",
+    "raw": {
+      "text": 609000006,
+      "show_name": 6502748,
+      "tid": 6,
+      "icon": "icon_buff_lingguangyishan.png"
+    },
+    "original": "回合结束时回复<color=#2f9a7d>100</color>点能量值，持续<color=#2f9a7d>2</color>回合。",
+    "rule": "回合结束时回复100点能量值，持续2回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:6",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200403,
+      210200404,
+      210200405,
+      210200406,
+      210200407,
+      210200408,
+      210200409,
+      210200410
+    ],
+    "tasks": [
+      "A03"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-6-apply",
+      "STATE-6-end"
+    ]
+  },
+  {
+    "effectId": 10,
+    "name": "追猎",
+    "raw": {
+      "text": 609000010,
+      "show_name": 6502752,
+      "tid": 10,
+      "icon": "icon_buff_fczz.png"
+    },
+    "original": "我方单位普攻/绝招时，追击并造成攻击力<color=#2f9a7d>60%</color>的伤害，消耗<color=#2f9a7d>1</color>层追猎，持续<color=#2f9a7d>2</color>回合。",
+    "rule": "我方单位普攻/绝招时，追击并造成攻击力60%的伤害，消耗1层追猎，持续2回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:10",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200700,
+      210200701,
+      210200702,
+      210200703,
+      210200704,
+      210200705,
+      210200706,
+      210200707,
+      210200708,
+      210200709,
+      210200710
+    ],
+    "tasks": [
+      "A18"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 99,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-10-apply",
+      "STATE-10-end"
+    ]
+  },
+  {
+    "effectId": 11,
+    "name": "弱点",
+    "raw": {
+      "text": 609000011,
+      "show_name": 6502753,
+      "tid": 11,
+      "icon": "icon_buff_jinzhifuhuo.png"
+    },
+    "original": "降低<color=#2f9a7d>8%</color>防御，且每回合结束时降低<color=#2f9a7d>50</color>点能量，最多叠加<color=#2f9a7d>4</color>层，持续<color=#2f9a7d>2</color>回合。",
+    "rule": "降低8%防御，且每回合结束时降低50点能量，最多叠加4层，持续2回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:11",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210300600,
+      210300601,
+      210300602,
+      210300603,
+      210300604,
+      210300606,
+      210300607,
+      210300608,
+      210300609
+    ],
+    "tasks": [
+      "A19"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 4,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-11-apply",
+      "STATE-11-end"
+    ]
+  },
+  {
+    "effectId": 15,
+    "name": "秩序紊乱",
+    "raw": {
+      "text": 609000015,
+      "show_name": 6502757,
+      "tid": 15,
+      "icon": "icon_buff_szzg.png"
+    },
+    "original": "无法行动，无法回复能量，并降低<color=#2f9a7d>20%</color>的最终伤害减免，持续<color=#2f9a7d>1</color>回合。",
+    "rule": "无法行动，无法回复能量，并降低20%的最终伤害减免，持续1回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:15",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400503,
+      210400504,
+      210400505,
+      210400506,
+      210400507,
+      210400508,
+      210400509,
+      210400510
+    ],
+    "tasks": [
+      "A07"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "控制",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-15-apply",
+      "STATE-15-end"
+    ]
+  },
+  {
+    "effectId": 33,
+    "name": "扰乱",
+    "raw": {
+      "text": 609000033,
+      "show_name": 6502775,
+      "tid": 33,
+      "icon": "icon_buff_hunbushoushe.png"
+    },
+    "original": "被扰乱的目标每次释放终结技时，其他敌方单位能量下降<color=#2f9a7d>125</color>点，持续<color=#2f9a7d>2</color>回合。",
+    "rule": "被扰乱的目标每次释放终结技时，其他敌方单位能量下降125点，持续2回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:33",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200400,
+      210200401,
+      210200402
+    ],
+    "tasks": [
+      "A03"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-33-apply",
+      "STATE-33-end"
+    ]
+  },
+  {
+    "effectId": 39,
+    "name": "恍惚",
+    "raw": {
+      "text": 609000039,
+      "show_name": 6502781,
+      "tid": 39,
+      "icon": "icon_buff_hunluan.png"
+    },
+    "original": "对施法者造成的伤害降低<color=#2f9a7d>30%</color>，持续到战斗结束。",
+    "rule": "对施法者造成的伤害降低30%，持续到战斗结束。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:39",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200700,
+      210200701,
+      210200702,
+      210200703,
+      210200704,
+      210200705,
+      210200706,
+      210200707,
+      210200708,
+      210200709,
+      210200710
+    ],
+    "tasks": [
+      "A18"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-39-apply",
+      "STATE-39-end"
+    ]
+  },
+  {
+    "effectId": 40,
+    "name": "寒霜收割",
+    "raw": {
+      "text": 609000040,
+      "show_name": 6502782,
+      "tid": 40,
+      "icon": "icon_buff_bjshjd.png"
+    },
+    "original": "对敌方全体造成自身攻击力<color=#2f9a7d>20%</color>的真实伤害，降低敌方<color=#2f9a7d>50</color>点能量和<color=#2f9a7d>10%</color>的异常状态抗性，持续<color=#2f9a7d>2</color>回合。",
+    "rule": "对敌方全体造成自身攻击力20%的真实伤害，降低敌方50点能量和10%的异常状态抗性，持续2回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:40",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210300104,
+      210300105,
+      210300106,
+      210300107,
+      210300108,
+      210300109,
+      210300110,
+      210300111
+    ],
+    "tasks": [
+      "A16"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-40-apply",
+      "STATE-40-end"
+    ]
+  },
+  {
+    "effectId": 42,
+    "name": "英灵烈焰",
+    "raw": {
+      "text": 609000042,
+      "show_name": 6502784,
+      "tid": 42,
+      "icon": "icon_buff_jiaore.png"
+    },
+    "original": "每回合受到施法者攻击力<color=#2f9a7d>40%</color>的真实伤害，并且降低<color=#2f9a7d>40%</color>受到治疗加成，持续<color=#2f9a7d>2</color>回合。",
+    "rule": "每回合受到施法者攻击力40%的真实伤害，并且降低40%受到治疗加成，持续2回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:42",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210300500,
+      210300501,
+      210300502,
+      210300503,
+      210300504,
+      210300505,
+      210300506,
+      210300507,
+      210300508,
+      210300509,
+      210300510
+    ],
+    "tasks": [
+      "A10"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-42-apply",
+      "STATE-42-end"
+    ]
+  },
+  {
+    "effectId": 43,
+    "name": "花嫁新娘",
+    "raw": {
+      "text": 609000043,
+      "show_name": 6502785,
+      "tid": 43,
+      "icon": "icon_buff_hjsh.png"
+    },
+    "original": "免疫普攻/绝招伤害，并在效果结束或被驱散后，恢复自身<color=#2f9a7d>10%</color>的最大生命值，持续<color=#2f9a7d>3</color>回合。",
+    "rule": "免疫普攻/绝招伤害，并在效果结束或被驱散后，恢复自身10%的最大生命值，持续3回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:43",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210300603,
+      210300604,
+      210300605,
+      210300606,
+      210300607,
+      210300608,
+      210300609,
+      210300610
+    ],
+    "tasks": [
+      "A19"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "3回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-43-apply",
+      "STATE-43-end"
+    ]
+  },
+  {
+    "effectId": 44,
+    "name": "冰冻",
+    "raw": {
+      "text": 609000044,
+      "show_name": 6502786,
+      "tid": 44,
+      "icon": "Icon_buff_bingdong.png"
+    },
+    "original": "无法行动，可以回复能量，持续<color=#2f9a7d>1</color>回合。",
+    "rule": "无法行动，可以回复能量，持续1回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:44",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210300200,
+      210300201,
+      210300202,
+      210300203,
+      210300204,
+      210300205,
+      210300206,
+      210300207,
+      210300208,
+      210300209,
+      210300210
+    ],
+    "tasks": [
+      "A01"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "控制",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-44-apply",
+      "STATE-44-end"
+    ]
+  },
+  {
+    "effectId": 47,
+    "name": "沉默",
+    "raw": {
+      "text": 609000047,
+      "show_name": 6502789,
+      "tid": 47,
+      "icon": "Icon_buff_chenmo.png"
+    },
+    "original": "无法回复能量，无法释放终结技，持续<color=#2f9a7d>1</color>回合。",
+    "rule": "无法回复能量，无法释放终结技，持续1回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:47",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400605
+    ],
+    "tasks": [
+      "A21"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "控制",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-47-apply",
+      "STATE-47-end"
+    ]
+  },
+  {
+    "effectId": 48,
+    "name": "女武神之怒",
+    "raw": {
+      "text": 609000048,
+      "show_name": 6502790,
+      "tid": 48,
+      "icon": "Icon_buff_jiabaoji.png"
+    },
+    "original": "普攻/绝招对主目标造成攻击力<color=#2f9a7d>100%</color>的物理伤害，同时会对其他目标造成攻击力<color=#2f9a7d>25%</color>的物理伤害。",
+    "rule": "普攻/绝招对主目标造成攻击力100%的物理伤害，同时会对其他目标造成攻击力25%的物理伤害。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:48",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400300,
+      210400301,
+      210400302
+    ],
+    "tasks": [
+      "A05"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-48-apply",
+      "STATE-48-end"
+    ]
+  },
+  {
+    "effectId": 104,
+    "name": "创伤",
+    "raw": {
+      "text": 609000104,
+      "show_name": 6503013,
+      "tid": 104,
+      "icon": "icon_buff_mishi.png"
+    },
+    "original": "对露奈尔造成伤害降低<color=#36d87b>5%</color>，受到来自露奈尔的伤害提升<color=#36d87b>5%。</color>",
+    "rule": "对露奈尔造成伤害降低5%，受到来自露奈尔的伤害提升5%。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:104",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210100200,
+      210100201,
+      210100202,
+      210100203,
+      210100204,
+      210100205,
+      210100206,
+      210100207,
+      210100208,
+      210100209,
+      210100210
+    ],
+    "tasks": [
+      "A02"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 2,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-104-apply",
+      "STATE-104-end"
+    ]
+  },
+  {
+    "effectId": 105,
+    "name": "龙威",
+    "raw": {
+      "text": 609000105,
+      "show_name": 6503014,
+      "tid": 105,
+      "icon": "icon_buff_jiaore.png"
+    },
+    "original": "异常状态命中降低<color=#36d87b>10%</color>，受到伤害提升<color=#36d87b>5%。</color>",
+    "rule": "异常状态命中降低10%，受到伤害提升5%。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:105",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200400,
+      210200401,
+      210200402,
+      210200403,
+      210200404,
+      210200405,
+      210200406,
+      210200407,
+      210200408,
+      210200409,
+      210200410
+    ],
+    "tasks": [
+      "A03"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-105-apply",
+      "STATE-105-end"
+    ]
+  },
+  {
+    "effectId": 106,
+    "name": "冻伤",
+    "raw": {
+      "text": 609000106,
+      "show_name": 6503015,
+      "tid": 106,
+      "icon": "icon_buff_xueyefeiteng.png"
+    },
+    "original": "普攻/绝招、终结技后，自身损失蜜雪儿攻击力<color=#36d87b>100%</color>的魔法伤害。",
+    "rule": "普攻/绝招、终结技后，自身损失蜜雪儿攻击力100%的魔法伤害。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:106",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210300200,
+      210300201,
+      210300202,
+      210300203,
+      210300204,
+      210300205,
+      210300206,
+      210300207,
+      210300208,
+      210300209,
+      210300210
+    ],
+    "tasks": [
+      "A01"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-106-apply",
+      "STATE-106-end"
+    ]
+  },
+  {
+    "effectId": 107,
+    "name": "无畏",
+    "raw": {
+      "text": 609000107,
+      "show_name": 6503016,
+      "tid": 107,
+      "icon": "icon_buff_zuizhongjuezhan.png"
+    },
+    "original": "提升<color=#36d87b>1%</color>最终增伤、<color=#36d87b>1%</color>暴击率和<color=#36d87b>1%</color>无视防御抵抗。",
+    "rule": "提升1%最终增伤、1%暴击率和1%无视防御抵抗。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:107",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400300,
+      210400301,
+      210400302,
+      210400303,
+      210400304,
+      210400305,
+      210400306,
+      210400307,
+      210400308,
+      210400309,
+      210400310
+    ],
+    "tasks": [
+      "A05"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 12,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-107-apply",
+      "STATE-107-end"
+    ]
+  },
+  {
+    "effectId": 108,
+    "name": "裁决",
+    "raw": {
+      "text": 609000108,
+      "show_name": 6503017,
+      "tid": 108,
+      "icon": "Icon_buff_jiabaoji.png"
+    },
+    "original": "普攻/绝招对主目标造成攻击力<color=#36d87b>100%</color>的真实伤害，同时会对主目标外的其他目标造成攻击力<color=#36d87b>45%</color>的物理伤害。",
+    "rule": "普攻/绝招对主目标造成攻击力100%的真实伤害，同时会对主目标外的其他目标造成攻击力45%的物理伤害。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:108",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400303,
+      210400304
+    ],
+    "tasks": [
+      "A05"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-108-apply",
+      "STATE-108-end"
+    ]
+  },
+  {
+    "effectId": 109,
+    "name": "神威",
+    "raw": {
+      "text": 609000109,
+      "show_name": 6503018,
+      "tid": 109,
+      "icon": "Icon_buff_jiabaoji.png"
+    },
+    "original": "普攻/绝招对主目标造成攻击力<color=#36d87b>100%</color>的真实伤害，同时会对主目标外的其他目标造成攻击力<color=#36d87b>45%</color>的真实伤害。",
+    "rule": "普攻/绝招对主目标造成攻击力100%的真实伤害，同时会对主目标外的其他目标造成攻击力45%的真实伤害。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:109",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400305,
+      210400306,
+      210400307,
+      210400308,
+      210400309,
+      210400310
+    ],
+    "tasks": [
+      "A05"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-109-apply",
+      "STATE-109-end"
+    ]
+  },
+  {
+    "effectId": 113,
+    "name": "囚",
+    "raw": {
+      "text": 609000113,
+      "show_name": 6503491,
+      "tid": 113,
+      "icon": "icon_buff_hunbushoushe.png"
+    },
+    "original": "终结技伤害降低<color=#36d87b>50%</color>，持续<color=#36d87b>2</color>回合，释放终结技后消失。",
+    "rule": "终结技伤害降低50%，持续2回合，释放终结技后消失。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:113",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400603,
+      210400604,
+      210400606,
+      210400607,
+      210400610
+    ],
+    "tasks": [
+      "A21"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-113-apply",
+      "STATE-113-end"
+    ]
+  },
+  {
+    "effectId": 114,
+    "name": "笼中雀",
+    "raw": {
+      "text": 609000114,
+      "show_name": 6503492,
+      "tid": 114,
+      "icon": "icon_buff_jinju.png"
+    },
+    "original": "无法行动（无法进行普攻/绝招、终结技等一切动作行为）。处于<color=#fe5f53>【笼中雀】</color>状态时无法被叠加<color=#fe5f53>【囚】。</color>",
+    "rule": "无法行动（无法进行普攻/绝招、终结技等一切动作行为）。处于【笼中雀】状态时无法被叠加【囚】。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:114",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400600,
+      210400601,
+      210400602,
+      210400603,
+      210400604,
+      210400605,
+      210400606,
+      210400607,
+      210400608,
+      210400609,
+      210400610
+    ],
+    "tasks": [
+      "A21"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "控制",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-114-apply",
+      "STATE-114-end"
+    ]
+  },
+  {
+    "effectId": 115,
+    "name": "王室免死令",
+    "raw": {
+      "text": 609000115,
+      "show_name": 6503493,
+      "tid": 115,
+      "icon": "icon_buff_msts.png"
+    },
+    "original": "保护队友免除阵亡<color=#36d87b>1</color>次，为其回复薇尔最大生命值的<color=#36d87b>50%</color>和最多<color=#36d87b>1000</color>点能量，并提升<color=#36d87b>10%</color>的最终伤害加成，持续<color=#36d87b>2</color>回合，每场战斗仅生效<color=#36d87b>1</color>次。",
+    "rule": "保护队友免除阵亡1次，为其回复薇尔最大生命值的50%和最多1000点能量，并提升10%的最终伤害加成，持续2回合，每场战斗仅生效1次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:115",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400403,
+      210400404,
+      210400405,
+      210400406,
+      210400407,
+      210400408,
+      210400409,
+      210400410
+    ],
+    "tasks": [
+      "A06"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-115-apply",
+      "STATE-115-end"
+    ]
+  },
+  {
+    "effectId": 116,
+    "name": "护佑",
+    "raw": {
+      "text": 609000116,
+      "show_name": 6503494,
+      "tid": 116,
+      "icon": "icon_buff_msts.png"
+    },
+    "original": "我方前排获得海瑟最大生命值<color=#36d87b>20%</color>的护盾并提升<color=#36d87b>10%</color>的无视防御抵抗，持续<color=#36d87b>2</color>回合。",
+    "rule": "我方前排获得海瑟最大生命值20%的护盾并提升10%的无视防御抵抗，持续2回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:116",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210100300,
+      210100301,
+      210100302,
+      210100303,
+      210100304,
+      210100305,
+      210100306,
+      210100307,
+      210100308,
+      210100309,
+      210100310
+    ],
+    "tasks": [
+      "A08"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-116-apply",
+      "STATE-116-end"
+    ]
+  },
+  {
+    "effectId": 117,
+    "name": "讨伐",
+    "raw": {
+      "text": 609000117,
+      "show_name": 6503495,
+      "tid": 117,
+      "icon": "icon_buff_jianshanghai.png"
+    },
+    "original": "琉璃【疾风留羽】攻击后，清除敌方所有【讨伐】印记，每层被清除的印记使敌方损失<color=#36d87b>10%</color>当前生命（不超过琉璃最大生命<color=#36d87b>10%</color>）。",
+    "rule": "琉璃【疾风留羽】攻击后，清除敌方所有【讨伐】印记，每层被清除的印记使敌方损失10%当前生命（不超过琉璃最大生命10%）。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:117",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200600,
+      210200601,
+      210200602
+    ],
+    "tasks": [
+      "A09"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 99,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-117-apply",
+      "STATE-117-end"
+    ]
+  },
+  {
+    "effectId": 118,
+    "name": "疾风留羽",
+    "raw": {
+      "text": 609000118,
+      "show_name": 6503496,
+      "tid": 118,
+      "icon": "icon_buff_jianxin.png"
+    },
+    "original": "单次所受伤害不超过最大生命值的<color=#2f9a7d>30%</color>（特殊玩法中无效）；每当所受累计伤害超过自身最大生命值的<color=#2f9a7d>30%</color>，对敌方全体造成攻击力<color=#2f9a7d>55%</color>的物理伤害，触发后重新计算，该效果1场战斗最多触发<color=#2f9a7d>5</color>次。",
+    "rule": "单次所受伤害不超过最大生命值的30%（特殊玩法中无效）；每当所受累计伤害超过自身最大生命值的30%，对敌方全体造成攻击力55%的物理伤害，触发后重新计算，该效果1场战斗最多触发5次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:118",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200603,
+      210200604,
+      210200605,
+      210200606,
+      210200607,
+      210200608,
+      210200609,
+      210200610
+    ],
+    "tasks": [
+      "A09"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-118-apply",
+      "STATE-118-end"
+    ]
+  },
+  {
+    "effectId": 119,
+    "name": "忏悔",
+    "raw": {
+      "text": 609000119,
+      "show_name": 6503497,
+      "tid": 119,
+      "icon": "icon_buff_duanzui.png"
+    },
+    "original": "命中降低<color=#36d87b>15%</color>，攻击力降低<color=#36d87b>15%</color>，能量回复降低<color=#36d87b>15%。</color>",
+    "rule": "命中降低15%，攻击力降低15%，能量回复降低15%。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:119",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400500,
+      210400501,
+      210400502,
+      210400506,
+      210400507,
+      210400508,
+      210400509
+    ],
+    "tasks": [
+      "A07"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-119-apply",
+      "STATE-119-end"
+    ]
+  },
+  {
+    "effectId": 120,
+    "name": "悔过",
+    "raw": {
+      "text": 609000120,
+      "show_name": 6503498,
+      "tid": 120,
+      "icon": "icon_buff_jinju.png"
+    },
+    "original": "降低敌人<color=#36d87b>5%</color>的伤害加成、<color=#36d87b>5%</color>的暴击率和<color=#36d87b>5%</color>的异常状态命中，最多叠加<color=#36d87b>10</color>次。",
+    "rule": "降低敌人5%的伤害加成、5%的暴击率和5%的异常状态命中，最多叠加10次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:120",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210400503,
+      210400504,
+      210400505,
+      210400510
+    ],
+    "tasks": [
+      "A07"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 10,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-120-apply",
+      "STATE-120-end"
+    ]
+  },
+  {
+    "effectId": 122,
+    "name": "锁定",
+    "raw": {
+      "text": 609000122,
+      "show_name": 6503499,
+      "tid": 122,
+      "icon": "icon_buff_zhongdu.png"
+    },
+    "original": "受到菖蒲普攻/绝招和终结技伤害提升<color=#36d87b>20%。</color>",
+    "rule": "受到菖蒲普攻/绝招和终结技伤害提升20%。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:122",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200503,
+      210200504
+    ],
+    "tasks": [
+      "A12"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 8,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-122-apply",
+      "STATE-122-end"
+    ]
+  },
+  {
+    "effectId": 123,
+    "name": "锁定",
+    "raw": {
+      "text": 609000123,
+      "show_name": 6503499,
+      "tid": 123,
+      "icon": "icon_buff_zhongdu.png"
+    },
+    "original": "受到菖蒲普攻/绝招和终结技伤害提升<color=#36d87b>30%。</color>",
+    "rule": "受到菖蒲普攻/绝招和终结技伤害提升30%。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:123",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200505,
+      210200506,
+      210200507,
+      210200508,
+      210200509,
+      210200510
+    ],
+    "tasks": [
+      "A12"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 8,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-123-apply",
+      "STATE-123-end"
+    ]
+  },
+  {
+    "effectId": 129,
+    "name": "星辉",
+    "raw": {
+      "text": 609000129,
+      "show_name": 6503580,
+      "tid": 129,
+      "icon": "Icon_buff_hudun.png"
+    },
+    "original": "受到最终伤害降低<color=#36d87b>10%</color>，行动结束后，恢复司命最大生命值<color=#36d87b>8%</color>的生命值，持续<color=#36d87b>2</color>回合。",
+    "rule": "受到最终伤害降低10%，行动结束后，恢复司命最大生命值8%的生命值，持续2回合。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:129",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200800,
+      210200801,
+      210200802,
+      210200805,
+      210200806,
+      210200807
+    ],
+    "tasks": [
+      "A23"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "2回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-129-apply",
+      "STATE-129-end"
+    ]
+  },
+  {
+    "effectId": 158,
+    "name": "飞驰",
+    "raw": {
+      "text": 609000158,
+      "show_name": 6504074,
+      "tid": 158,
+      "icon": "icon_buff_DOTjianshang.png"
+    },
+    "original": "每层提升<color=#2f9a7d>2%</color>伤害加成，最多可叠加<color=#2f9a7d>20</color>层，持续至战斗结束。",
+    "rule": "每层提升2%伤害加成，最多可叠加20层，持续至战斗结束。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:158",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210200703,
+      210200704,
+      210200705,
+      210200706,
+      210200707,
+      210200708,
+      210200709,
+      210200710
+    ],
+    "tasks": [
+      "A18"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 20,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-158-apply",
+      "STATE-158-end"
+    ]
+  },
+  {
+    "effectId": 159,
+    "name": "力竭",
+    "raw": {
+      "text": 609000159,
+      "show_name": 6504075,
+      "tid": 159,
+      "icon": "icon_buff_xuruo.png"
+    },
+    "original": "每层降低<color=#2f9a7d>15%</color>伤害增加和<color=#2f9a7d>5%</color>异常状态抗性，最多可叠加<color=#2f9a7d>4</color>层，持续至战斗结束。",
+    "rule": "每层降低15%伤害增加和5%异常状态抗性，最多可叠加4层，持续至战斗结束。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:159",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210300600,
+      210300601,
+      210300602,
+      210300605,
+      210300606,
+      210300607,
+      210300610
+    ],
+    "tasks": [
+      "A19"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 4,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-159-apply",
+      "STATE-159-end"
+    ]
+  },
+  {
+    "effectId": 177,
+    "name": "炽热",
+    "raw": {
+      "text": 609000177,
+      "show_name": 6504405,
+      "tid": 177,
+      "icon": "icon_buff_jiashanghai.png"
+    },
+    "original": "每层提升自身<color=#36d87b>0.5%</color>攻击力，最多叠加至<color=#36d87b>15</color>层，叠满后额外提升<color=#36d87b>25%</color>灼烧伤害。",
+    "rule": "每层提升自身0.5%攻击力，最多叠加至15层，叠满后额外提升25%灼烧伤害。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:177",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210300703,
+      210300704,
+      210300705,
+      210300706,
+      210300707,
+      210300708,
+      210300709
+    ],
+    "tasks": [
+      "A22"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 15,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-177-apply",
+      "STATE-177-end"
+    ]
+  },
+  {
+    "effectId": 181,
+    "name": "破碎",
+    "raw": {
+      "text": 609000181,
+      "show_name": 6504468,
+      "tid": 181,
+      "icon": "icon_buff_xuruo.png"
+    },
+    "original": "受到的暴击率提升<color=#36d87b>10%</color>，我方任意冒险者攻击拥有该效果的敌方目标时，获得自身<color=#36d87b>4.5%</color>生命值的护盾，每回合最多触发一次。",
+    "rule": "受到的暴击率提升10%，我方任意冒险者攻击拥有该效果的敌方目标时，获得自身4.5%生命值的护盾，每回合最多触发一次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:181",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210100500,
+      210100501,
+      210100502,
+      210100503,
+      210100504,
+      210100505,
+      210100506,
+      210100507,
+      210100508,
+      210100509,
+      210100510
+    ],
+    "tasks": [
+      "A24"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-181-apply",
+      "STATE-181-end"
+    ]
+  },
+  {
+    "effectId": 189,
+    "name": "战争律动",
+    "raw": {
+      "text": 609000189,
+      "show_name": 6505144,
+      "tid": 189,
+      "icon": "icon_buff_zzjt.png"
+    },
+    "original": "每累计释放<color=#2f9a7d>2</color>次普攻/绝招/终结技，下次普攻/绝招/终结技将额外摧毁目标<color=#2f9a7d>15%</color>的护盾值，每回合限制触发<color=#2f9a7d>3</color>次。",
+    "rule": "每累计释放2次普攻/绝招/终结技，下次普攻/绝招/终结技将额外摧毁目标15%的护盾值，每回合限制触发3次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:189",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900505,
+      210900506,
+      210900507,
+      210900508,
+      210900509,
+      210900510
+    ],
+    "tasks": [
+      "B01"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-189-apply",
+      "STATE-189-end"
+    ]
+  },
+  {
+    "effectId": 190,
+    "name": "战争践踏",
+    "raw": {
+      "text": 609000190,
+      "show_name": 6505145,
+      "tid": 190,
+      "icon": "icon_buff_zzld.png"
+    },
+    "original": "每累计释放<color=#2f9a7d>2</color>次普攻/绝招/终结技，下次普攻/绝招/终结技将额外附带<color=#2f9a7d>50%</color>暴击率，随后对目标追加自身攻击力<color=#2f9a7d>50%</color>-<color=#2f9a7d>125%</color>的真实伤害且有<color=#2f9a7d>20%</color>-<color=#2f9a7d>100%</color>的概率<color=#fe5f53>【眩晕】</color>目标，目标越少，伤害与眩晕概率越高，每回合限制追加<color=#2f9a7d>2</color>次。",
+    "rule": "每累计释放2次普攻/绝招/终结技，下次普攻/绝招/终结技将额外附带50%暴击率，随后对目标追加自身攻击力50%-125%的真实伤害且有20%-100%的概率【眩晕】目标，目标越少，伤害与眩晕概率越高，每回合限制追加2次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:190",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900506,
+      210900507,
+      210900508,
+      210900509,
+      210900510
+    ],
+    "tasks": [
+      "B01"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-190-apply",
+      "STATE-190-end"
+    ]
+  },
+  {
+    "effectId": 192,
+    "name": "战争预兆",
+    "raw": {
+      "text": 609000192,
+      "show_name": 6505146,
+      "tid": 192,
+      "icon": "icon_buff_zzyz.png"
+    },
+    "original": "每累计释放<color=#2f9a7d>2</color>次普攻/绝招/终结技，下次普攻/绝招/终结技将触发<color=#fe5f53>【连击】</color>：额外释放一次普攻/绝招/终结技（不回能也不消耗能量），每回合可连击<color=#2f9a7d>2</color>次。",
+    "rule": "每累计释放2次普攻/绝招/终结技，下次普攻/绝招/终结技将触发【连击】：额外释放一次普攻/绝招/终结技（不回能也不消耗能量），每回合可连击2次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:192",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900508,
+      210900509,
+      210900510
+    ],
+    "tasks": [
+      "B01"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-192-apply",
+      "STATE-192-end"
+    ]
+  },
+  {
+    "effectId": 203,
+    "name": "愈甲",
+    "raw": {
+      "text": 609000203,
+      "show_name": 6505252,
+      "tid": 203,
+      "icon": "icon_buff_agshx.png"
+    },
+    "original": "获得时立刻回复自身<color=#2f9a7d>15%</color>最大生命值（溢出的治疗转化为护盾），并额外提升自身<color=#2f9a7d>20%</color>最终伤害减免，最大叠加<color=#2f9a7d>3</color>层，回合结束时移除。",
+    "rule": "获得时立刻回复自身15%最大生命值（溢出的治疗转化为护盾），并额外提升自身20%最终伤害减免，最大叠加3层，回合结束时移除。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:203",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900605,
+      210900606,
+      210900607,
+      210900608,
+      210900609,
+      210900610
+    ],
+    "tasks": [
+      "B02"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 3,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-203-apply",
+      "STATE-203-end"
+    ]
+  },
+  {
+    "effectId": 204,
+    "name": "圣盾",
+    "raw": {
+      "text": 609000204,
+      "show_name": 6505253,
+      "tid": 204,
+      "icon": "icon_buff_shengdun.png"
+    },
+    "original": "自身受到终结技/天极技伤害时，有<color=#2f9a7d>50%</color>概率对本次攻击进行格挡，减免<color=#2f9a7d>50%</color>伤害，格挡后消耗1层，最多叠加<color=#2f9a7d>5</color>层，施法者觉醒降临结束后移除。",
+    "rule": "自身受到终结技/天极技伤害时，有50%概率对本次攻击进行格挡，减免50%伤害，格挡后消耗1层，最多叠加5层，施法者觉醒降临结束后移除。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:204",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900606,
+      210900607,
+      210900608,
+      210900609,
+      210900610
+    ],
+    "tasks": [
+      "B02"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 5,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-204-apply",
+      "STATE-204-end"
+    ]
+  },
+  {
+    "effectId": 205,
+    "name": "神谕之壁",
+    "raw": {
+      "text": 609000205,
+      "show_name": 6505254,
+      "tid": 205,
+      "icon": "icon_buff_syzb.png"
+    },
+    "original": "自身生命首次低于<color=#36d87b>30%</color>时，雅典娜将抵御其余的伤害并使其生命稳固在<color=#36d87b>30%</color>，每个单位每场战斗限<color=#36d87b>1</color>次。",
+    "rule": "自身生命首次低于30%时，雅典娜将抵御其余的伤害并使其生命稳固在30%，每个单位每场战斗限1次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:205",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900608,
+      210900609,
+      210900610
+    ],
+    "tasks": [
+      "B02"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-205-apply",
+      "STATE-205-end"
+    ]
+  },
+  {
+    "effectId": 211,
+    "name": "情种",
+    "raw": {
+      "text": 609000211,
+      "show_name": 6505269,
+      "tid": 211,
+      "icon": "icon_buff_qz.png"
+    },
+    "original": "不可驱散，持续至回合结束，自身获得治疗量的<color=#2f9a7d>80%</color>将会强制转移至敌方生命最低者（每回合最多被转移自身<color=#2f9a7d>60%</color>最大生命的治疗）；自身累积进行<color=#2f9a7d>6</color>次攻击或受击后将被额外添加<color=#fe5f53>【惑心】</color>，每回合限<color=#2f9a7d>2</color>次；施法者维纳斯提升至UR1星时，【情种】触发所需攻击/受击次数降低至4次，移除后将额外转化为1层<color=#fe5f53>【惑心】。</color>",
+    "rule": "不可驱散，持续至回合结束，自身获得治疗量的80%将会强制转移至敌方生命最低者（每回合最多被转移自身60%最大生命的治疗）；自身累积进行6次攻击或受击后将被额外添加【惑心】，每回合限2次；施法者维纳斯提升至UR1星时，【情种】触发所需攻击/受击次数降低至4次，移除后将额外转化为1层【惑心】。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:211",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900705,
+      210900706,
+      210900707,
+      210900708,
+      210900709,
+      210900710
+    ],
+    "tasks": [
+      "B03"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "当轮末",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "仅强制",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-211-apply",
+      "STATE-211-end"
+    ]
+  },
+  {
+    "effectId": 212,
+    "name": "惑心",
+    "raw": {
+      "text": 609000212,
+      "show_name": 6505270,
+      "tid": 212,
+      "icon": "icon_buff_hx.png"
+    },
+    "original": "<color=#fe5f53>特殊负面</color>，持续至战斗结束，阵亡时清除，添加时将移除自身随机<color=#2f9a7d>1</color>个增益，最终伤害加成降低<color=#2f9a7d>25%</color>，可叠加<color=#2f9a7d>3</color>层，自身终结技/天极技命中后（未受到致盲等效果影响，成功造成伤害时）将清除1层。",
+    "rule": "特殊负面，持续至战斗结束，阵亡时清除，添加时将移除自身随机1个增益，最终伤害加成降低25%，可叠加3层，自身终结技/天极技命中后（未受到致盲等效果影响，成功造成伤害时）将清除1层。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:212",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900705,
+      210900706,
+      210900707,
+      210900708,
+      210900709,
+      210900710
+    ],
+    "tasks": [
+      "B03"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 3,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-212-apply",
+      "STATE-212-end"
+    ]
+  },
+  {
+    "effectId": 222,
+    "name": "终章印记",
+    "raw": {
+      "text": 609000222,
+      "show_name": 6505291,
+      "tid": 222,
+      "icon": "icon_buff_siwangyinji.png"
+    },
+    "original": "每层降低<color=#2f9a7d>1%</color>所有伤害加成，最高可叠加<color=#2f9a7d>50</color>层，持续至战斗结束，无法被驱散。每次受到普攻/终结技/天极技后将增殖<color=#2f9a7d>1-3</color>层，受到施加者的攻击时增殖层数翻倍；每次行动回合结束时，自身将受到当前生命的<color=#2f9a7d>1%*层数</color>（不超过施加者攻击力的<color=#2f9a7d>400%</color>）的生命流失，阵亡时将自身的印记层数平均转移至全体队友。",
+    "rule": "每层降低1%所有伤害加成，最高可叠加50层，持续至战斗结束，无法被驱散。每次受到普攻/终结技/天极技后将增殖1-3层，受到施加者的攻击时增殖层数翻倍；每次行动回合结束时，自身将受到当前生命的1%*层数（不超过施加者攻击力的400%）的生命流失，阵亡时将自身的印记层数平均转移至全体队友。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:222",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900805,
+      210900806,
+      210900807,
+      210900808,
+      210900809,
+      210900810
+    ],
+    "tasks": [
+      "B04"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 50,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "仅强制",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-222-apply",
+      "STATE-222-end"
+    ]
+  },
+  {
+    "effectId": 223,
+    "name": "命权",
+    "raw": {
+      "text": 609000223,
+      "show_name": 6505292,
+      "tid": 223,
+      "icon": "icon_buff_mingquan.png"
+    },
+    "original": "无法叠加，阵亡时将立刻复活并回复<color=#2f9a7d>50%</color>生命，触发后移除。",
+    "rule": "无法叠加，阵亡时将立刻复活并回复50%生命，触发后移除。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:223",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900806,
+      210900807,
+      210900808,
+      210900809,
+      210900810
+    ],
+    "tasks": [
+      "B04"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-223-apply",
+      "STATE-223-end"
+    ]
+  },
+  {
+    "effectId": 224,
+    "name": "生死转移",
+    "raw": {
+      "text": 609000224,
+      "show_name": 6505293,
+      "tid": 224,
+      "icon": "icon_buff_duanzui.png"
+    },
+    "original": "施加者阵亡时，若【生死转移】目标存活，则将对目标造成施加者<color=#2f9a7d>100%</color>生命上限的生命流失，每场战斗仅限触发<color=#2f9a7d>1</color>次；【生死转移】目标复活时，若施加者阵亡则将同步复活并恢复<color=#2f9a7d>100%</color>生命，每场战斗仅限触发<color=#2f9a7d>1</color>次（复活失败时不统计次数）。",
+    "rule": "施加者阵亡时，若【生死转移】目标存活，则将对目标造成施加者100%生命上限的生命流失，每场战斗仅限触发1次；【生死转移】目标复活时，若施加者阵亡则将同步复活并恢复100%生命，每场战斗仅限触发1次（复活失败时不统计次数）。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:224",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900810
+    ],
+    "tasks": [
+      "B04"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-224-apply",
+      "STATE-224-end"
+    ]
+  },
+  {
+    "effectId": 229,
+    "name": "底牌变换",
+    "raw": {
+      "text": 609000229,
+      "show_name": 6505300,
+      "tid": 229,
+      "icon": "icon_buff_bjshjd.png"
+    },
+    "original": "释放普攻/绝招/终结技/天极技时，<color=#2f9a7d>攻击力</color>和<color=#2f9a7d>伤害加成</color>将临时被降低至己方存活角色中对应属性最低角色的值，每回合限制触发<color=#2f9a7d>6</color>次。",
+    "rule": "释放普攻/绝招/终结技/天极技时，攻击力和伤害加成将临时被降低至己方存活角色中对应属性最低角色的值，每回合限制触发6次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:229",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900908,
+      210900909,
+      210900910
+    ],
+    "tasks": [
+      "B05"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-229-apply",
+      "STATE-229-end"
+    ]
+  },
+  {
+    "effectId": 230,
+    "name": "镜面戏法",
+    "raw": {
+      "text": 609000230,
+      "show_name": 6505301,
+      "tid": 230,
+      "icon": "icon_buff_fengjin.png"
+    },
+    "original": "自身释放终结技/天极技时，转化为施法者对位角色释放终结技/天极技，每回合限制触发<color=#2f9a7d>2</color>次。",
+    "rule": "自身释放终结技/天极技时，转化为施法者对位角色释放终结技/天极技，每回合限制触发2次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:230",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900908,
+      210900909,
+      210900910
+    ],
+    "tasks": [
+      "B05"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-230-apply",
+      "STATE-230-end"
+    ]
+  },
+  {
+    "effectId": 231,
+    "name": "隔空取物",
+    "raw": {
+      "text": 609000231,
+      "show_name": 6505302,
+      "tid": 231,
+      "icon": "icon_buff_huiguangcifu.png"
+    },
+    "original": "释放普攻/绝招/终结技/天极技时，将临时获取己方存活队友各<color=#2f9a7d>20%</color>的攻击力为己用，每回合限制触发<color=#2f9a7d>4</color>次。",
+    "rule": "释放普攻/绝招/终结技/天极技时，将临时获取己方存活队友各20%的攻击力为己用，每回合限制触发4次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:231",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210900910
+    ],
+    "tasks": [
+      "B05"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-231-apply",
+      "STATE-231-end"
+    ]
+  },
+  {
+    "effectId": 235,
+    "name": "幻梦结界",
+    "raw": {
+      "text": 609000235,
+      "show_name": 6505306,
+      "tid": 235,
+      "icon": "icon_buff_huanmengjiejie-.png"
+    },
+    "original": "提升<color=#36d87b>50%</color>的无视防御抵抗，每累计受到<color=#36d87b>3</color>次普攻/终结技/天极技伤害后，将回复<color=#36d87b>30%</color>已损失的生命并免疫下次伤害，每回合限制触发<color=#36d87b>10</color>次。",
+    "rule": "提升50%的无视防御抵抗，每累计受到3次普攻/终结技/天极技伤害后，将回复30%已损失的生命并免疫下次伤害，每回合限制触发10次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:235",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901005,
+      210901006,
+      210901007,
+      210901008,
+      210901009,
+      210901010
+    ],
+    "tasks": [
+      "B06"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "来源有效期",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-235-apply",
+      "STATE-235-end"
+    ]
+  },
+  {
+    "effectId": 236,
+    "name": "永恒幽影",
+    "raw": {
+      "text": 609000236,
+      "show_name": 6505307,
+      "tid": 236,
+      "icon": "icon_buff_yonghengmengyan.png"
+    },
+    "original": "强效控制，无法行动，无法被解除和免疫，持续<color=#36d87b>1</color>回合，自身阵亡时提前结束梦魇状态，并在结束时再次对敌方其他攻击最高角色施加<color=#fe5f53>【永恒幽影】</color>，敌方每个角色都可被施加<color=#36d87b>1</color>次。",
+    "rule": "强效控制，无法行动，无法被解除和免疫，持续1回合，自身阵亡时提前结束梦魇状态，并在结束时再次对敌方其他攻击最高角色施加【永恒幽影】，敌方每个角色都可被施加1次。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:236",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901006,
+      210901007,
+      210901008,
+      210901009,
+      210901010
+    ],
+    "tasks": [
+      "B06"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "穿透",
+    "dispel": "仅强制",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-236-apply",
+      "STATE-236-end"
+    ]
+  },
+  {
+    "effectId": 237,
+    "name": "睡眠",
+    "raw": {
+      "text": 609000237,
+      "show_name": 6505308,
+      "tid": 237,
+      "icon": "icon_buff_shuimian.png"
+    },
+    "original": "无法行动，无法被免疫，持续<color=#36d87b>1</color>回合，累计受到<color=#36d87b>5</color>次攻击时将提前解除睡眠，敌方脱离睡眠后，将进入<color=#fe5f53>【困意】</color>（攻击降低<color=#36d87b>30%</color>，最终命中降低<color=#36d87b>30%</color>，持续<color=#36d87b>1</color>回合，无法被抵抗和净化）。",
+    "rule": "无法行动，无法被免疫，持续1回合，累计受到5次攻击时将提前解除睡眠，敌方脱离睡眠后，将进入【困意】（攻击降低30%，最终命中降低30%，持续1回合，无法被抵抗和净化）。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:237",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901005,
+      210901006,
+      210901007,
+      210901008,
+      210901009,
+      210901010
+    ],
+    "tasks": [
+      "B06"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "穿透",
+    "dispel": "仅强制",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-237-apply",
+      "STATE-237-end"
+    ]
+  },
+  {
+    "effectId": 239,
+    "name": "噩梦",
+    "raw": {
+      "text": 609000239,
+      "show_name": 6505310,
+      "tid": 239,
+      "icon": "icon_buff_emeng.png"
+    },
+    "original": "强效控制，无法行动，无法被解除和免疫，持续<color=#36d87b>1</color>回合，累计受到<color=#36d87b>10</color>次攻击时将提前解除噩梦，敌方脱离噩梦后，将进入<color=#fe5f53>【困意】。</color>",
+    "rule": "强效控制，无法行动，无法被解除和免疫，持续1回合，累计受到10次攻击时将提前解除噩梦，敌方脱离噩梦后，将进入【困意】。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:239",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901008,
+      210901009,
+      210901010
+    ],
+    "tasks": [
+      "B06"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "穿透",
+    "dispel": "仅强制",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-239-apply",
+      "STATE-239-end"
+    ]
+  },
+  {
+    "effectId": 241,
+    "name": "雷链",
+    "raw": {
+      "text": 609000241,
+      "show_name": 6505313,
+      "tid": 241,
+      "icon": "icon_buff_sn_tmgf.png"
+    },
+    "original": "无视防御降低<color=#36d87b>30%</color>，最终抗爆率降低<color=#36d87b>30%</color>，拥有雷链的目标每次受到伤害，都将此伤害的<color=#36d87b>80%</color>传播给其他拥有雷链的目标，每次触发后移除<color=#36d87b>1</color>层。",
+    "rule": "无视防御降低30%，最终抗爆率降低30%，拥有雷链的目标每次受到伤害，都将此伤害的80%传播给其他拥有雷链的目标，每次触发后移除1层。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:241",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901105,
+      210901106,
+      210901107,
+      210901108,
+      210901109,
+      210901110
+    ],
+    "tasks": [
+      "B07"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-241-apply",
+      "STATE-241-end"
+    ]
+  },
+  {
+    "effectId": 242,
+    "name": "雷劫",
+    "raw": {
+      "text": 609000242,
+      "show_name": 6505314,
+      "tid": 242,
+      "icon": "icon_buff_sq_dianhu.png"
+    },
+    "original": "减少<color=#36d87b>10%</color>所有伤害减免，自身每次释放普攻/绝技/终结技/天极技后，将受到觉醒英雄攻击力<color=#36d87b>200%</color>的物理伤害（伤害无法叠加），每回合最多生效<color=#36d87b>3</color>次，最多叠加<color=#36d87b>3</color>层，持续到战斗结束。",
+    "rule": "减少10%所有伤害减免，自身每次释放普攻/绝技/终结技/天极技后，将受到觉醒英雄攻击力200%的物理伤害（伤害无法叠加），每回合最多生效3次，最多叠加3层，持续到战斗结束。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:242",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901106,
+      210901107,
+      210901108,
+      210901109,
+      210901110
+    ],
+    "tasks": [
+      "B07"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 3,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-242-apply",
+      "STATE-242-end"
+    ]
+  },
+  {
+    "effectId": 243,
+    "name": "雷之狱",
+    "raw": {
+      "text": 609000243,
+      "show_name": 6505315,
+      "tid": 243,
+      "icon": "icon_buff_yonghengmengyan.png"
+    },
+    "original": "特殊负面，使自身受到的<color=#36d87b>50%</color>治疗效果转化为生命流失，触发<color=#36d87b>20</color>次后移除。",
+    "rule": "特殊负面，使自身受到的50%治疗效果转化为生命流失，触发20次后移除。",
+    "evidence": [
+      "FightTable.AbilityBuffDes:243",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901108,
+      210901109,
+      210901110
+    ],
+    "tasks": [
+      "B07"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 1,
+    "duration": "1回合",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-243-apply",
+      "STATE-243-end"
+    ]
+  },
+  {
+    "effectId": 247,
+    "name": "玄甲",
+    "raw": {
+      "text": 609000247,
+      "show_name": 6505319,
+      "tid": 247,
+      "icon": "icon_buff_xuanjia.png"
+    },
+    "original": "祝福效果，最大获得<color=#36d87b>5</color>层，自身单次受到的伤害超过自身生命上限的<color=#36d87b>10%</color>时，消耗<color=#36d87b>1</color>层<color=#fe5f53>【玄甲】</color>，将该次伤害限制为自身生命上限<color=#36d87b>10%</color>，并回复自身<color=#36d87b>20%</color>生命上限的生命值；拥有<color=#fe5f53>【玄甲】</color>角色被攻击时，则使攻击者每次释放终结技/天极技有<color=#36d87b>70%</color>概率失败，若释放失败，则使<color=#fe5f53>【玄甲】</color>拥有者恢复自身最大生命值<color=#36d87b>30%</color>，失败<color=#36d87b>3</color>次后移除此效果，失败次数可以叠加，持续到战斗结束",
+    "rule": "祝福效果，最大获得5层，自身单次受到的伤害超过自身生命上限的10%时，消耗1层【玄甲】，将该次伤害限制为自身生命上限10%，并回复自身20%生命上限的生命值；拥有【玄甲】角色被攻击时，则使攻击者每次释放终结技/天极技有70%概率失败，若释放失败，则使【玄甲】拥有者恢复自身最大生命值30%，失败3次后移除此效果，失败次数可以叠加，持续到战斗结束",
+    "evidence": [
+      "FightTable.AbilityBuffDes:247",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901205,
+      210901206,
+      210901207,
+      210901208,
+      210901209,
+      210901210
+    ],
+    "tasks": [
+      "B08"
+    ],
+    "holder": "施加者",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 5,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "无",
+    "dispel": "驱散",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-247-apply",
+      "STATE-247-end"
+    ]
+  },
+  {
+    "effectId": 248,
+    "name": "神陨",
+    "raw": {
+      "text": 609000248,
+      "show_name": 6505320,
+      "tid": 248,
+      "icon": "icon_buff_shenyun.png"
+    },
+    "original": "诅咒效果，降低目标<color=#36d87b>30%</color>最终伤害减免，<color=#36d87b>30%</color>抗爆率，目标死亡无法被复活，若被强制复活则将使目标有效生命损失<color=#36d87b>25%</color>，攻击降低<color=#36d87b>25%</color>，最大可叠加<color=#36d87b>2</color>层，持续到战斗结束",
+    "rule": "诅咒效果，降低目标30%最终伤害减免，30%抗爆率，目标死亡无法被复活，若被强制复活则将使目标有效生命损失25%，攻击降低25%，最大可叠加2层，持续到战斗结束",
+    "evidence": [
+      "FightTable.AbilityBuffDes:248",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901205,
+      210901206,
+      210901207,
+      210901208,
+      210901209,
+      210901210
+    ],
+    "tasks": [
+      "B08"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 2,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-248-apply",
+      "STATE-248-end"
+    ]
+  },
+  {
+    "effectId": 249,
+    "name": "神陨·反噬",
+    "raw": {
+      "text": 609000249,
+      "show_name": 6505321,
+      "tid": 249,
+      "icon": "icon_buff_fanshi.png"
+    },
+    "original": "所有伤害减免降低<color=#36d87b>20%</color>，所有伤害加成降低<color=#36d87b>20%</color>，最多降低<color=#36d87b>5</color>次，持续到战斗结束",
+    "rule": "所有伤害减免降低20%，所有伤害加成降低20%，最多降低5次，持续到战斗结束",
+    "evidence": [
+      "FightTable.AbilityBuffDes:249",
+      "E2",
+      "L1"
+    ],
+    "buffCandidates": [],
+    "skills": [
+      210901208,
+      210901209,
+      210901210
+    ],
+    "tasks": [
+      "B08"
+    ],
+    "holder": "被命中敌方",
+    "condition": "档位触发且目标合法，技能指定对象优先",
+    "stacking": "来源实例独立，同源加层后刷新",
+    "maxLayers": 5,
+    "duration": "战斗结束",
+    "expire": "到期回合末移除一次，先结算末次周期",
+    "refresh": "重置到期轮，保留已用次数",
+    "immunity": "异常",
+    "dispel": "净化",
+    "death": "清临时层，整场标志保留",
+    "revive": "恢复永久被动，首次次数保留",
+    "wave": "新队清空，同队延续剩余轮",
+    "report": "syncModifierReport，记录来源、目标、增减层、到期轮和结束原因",
+    "tests": [
+      "STATE-249-apply",
+      "STATE-249-end"
+    ]
+  }
+]

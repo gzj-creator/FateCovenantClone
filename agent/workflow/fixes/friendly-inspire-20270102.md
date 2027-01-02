@@ -5,3 +5,7 @@
 `personal-server/test/hero-skill-audit.test.mjs` 新增两项修前失败。遍历 UpStageTalent +5 的全部匹配角色，按 actionId 验证两种友方动作、敌方、突破门槛及每次实际增量。`common-skill-rules.mjs` 补齐第二个触发 ID，`hero-skill-loadout.mjs` 对突破和职业目录缺项限定已核实的共用 ID 和可执行定义。4040101 同时恢复其他突破被动，1040201、4040101、2030701、5040601 恢复职业引用。
 
 本地技能审计与门槛 21/21，36 人各两种友方动作均单次 +25。`analysis/ins1-full.log` 全量 2643，2639 通过，4 跳过，0 失败。其他共用被动核实装配，逐项数值、临时 TCP 与真机待验。
+
+`origin/main@b47f16d2` 已发布一服。`/var/backups/fc-b47f16d2` 保存原文件、会话及两个 SQLite 在线一致副本。归档传输受目录权限及换行影响，改为直接写 Git blob 并逐字节读回。远端旧版 hero-skill-gates 对 1040201 仍断言空技能，备份后同步同一提交的测试。重启前远端 21/21，重启后双服务 active，五端口正常、18883 仅回环、双库 integrity_check ok、启动日志无 warning。APK 真机待用户验收。
+
+部署后在一服 release 目录使用服务 Node 另起离线模拟。保留 buildHeroSkillLoadout 返回的完整技能列表，突破5、种子2、单轮，两名友方分别普攻与满能绝招，按行动号查持有者能量事件。36/36 两次行动各有一次 +25，失败列表为空。

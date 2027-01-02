@@ -109,9 +109,9 @@ export function validateDesign({ equipment, skills, effects, tests, tasks }) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const file = process.argv[2];
-  if (!file) {
-    console.error('Usage: node tools/combat-completion/validate-design.mjs <design.json>');
-    process.exitCode = 2;
+  if (!file || file === '--runtime' || file === '--sources') {
+    const { report } = await import('./audit-registers.mjs');
+    report();
   } else {
     const errors = validateDesign(JSON.parse(readFileSync(file, 'utf8')));
     console.log(JSON.stringify({ errors }, null, 2));

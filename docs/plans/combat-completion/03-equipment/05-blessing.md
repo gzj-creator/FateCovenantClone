@@ -1,0 +1,3 @@
+# 祝福
+
+按BlessAttr.attr_type及attr_value解锁档读取，越界拒绝。1号属性13首档200为2%。L1匹配祝福时按BlessAdd.add_percent万分比加一次。失效引用走repairFantasyBlessReferences。
