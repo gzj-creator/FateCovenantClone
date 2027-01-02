@@ -1,3 +1,4 @@
+import { readMatchPvpTables } from '../config/match-pvp-tables.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,7 +139,22 @@ export function loadFunOpenRules(file = DEFAULT_FUN_OPEN_RULES_PATH) {
   if (!fs.existsSync(file)) return [];
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
   const rules = Array.isArray(parsed) ? parsed : Array.isArray(parsed.rules) ? parsed.rules : [];
-  if (file === DEFAULT_FUN_OPEN_RULES_PATH) cachedDefaultFunOpenRules = rules;
+  if (file === DEFAULT_FUN_OPEN_RULES_PATH) {
+    const tournament = rules.find(rule => rule.funId === 1159);
+    if (tournament?.evidenceGap?.some(gap => gap.reason === 'unknown_dynamic_arg_351')) {
+      const type = readMatchPvpTables().types.get(1);
+      if (type?.startDay > 0 && type.openLevel > 0) {
+        // Local schedule for the unresolved cross-day getter, sourced from MatchPvp.Type.
+        tournament.status = 'ready';
+        tournament.evidenceGap = [];
+        tournament.conditions = [
+          { type: 'role_level', operator: '>=', args: { level: type.openLevel } },
+          { type: 'server_day', operator: '>=', args: { day: type.startDay } }
+        ];
+      }
+    }
+    cachedDefaultFunOpenRules = rules;
+  }
   return rules;
 }
 

@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [AR4 / PT4 / RA7 / DG15](artifact-tower-contest-awake-20270102.md) 10104 检查 13/3 存量及增量，87616 兼容只传石头，推塔同步单人战力，武道会核验实际对阵与幂等邮件，1159 核等级及日期。
+
 - [DG14 / WB4 神灵降世招募未给神灵徽记（6831900）、魔王讨伐战打开宝箱报错（151）及 91802 离开超时](demigod-crest-and-world-boss-box-20270102.md) `demigod-draw-pool.mjs` 按 `DemigodShop[version].shop_item` 每抽附赠 `100` 个神灵徽记并在 `ensureState('demigod')` 幂等补发存量抽次（登录 `store.state()` 前同步）；`world-boss-service.mjs` 的 `pb_world_boss_atk_back.res.changes` 改为仅返回 `Const.damage_box` 宝箱（`alive_award` 仍入账但不混入开箱列表），`91802` 改为返回空 ACK 帧消除 7 秒超时重连。
 - [RA6 / BOT4](arena-signup-bot-pvp-20270102.md) 208 后同届 83303 幂等回包，检查人机会话容量、88505 / 84005 实战和排名，禁止只数登录行。
 - [SC4 妖灵庭院 105006 刷新单条委托误把全部委托都刷新](spirit-entrust-dup-and-daily-role-exp-20261227.md) `minigame-act-service.mjs` 的 `105006` 改为读取 ETF 传入的目标委托 `uid` 仅原地替换该单条委托，保留其余委托不变。

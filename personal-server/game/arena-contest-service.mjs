@@ -1,3 +1,4 @@
+import { contestStage, createContestBracket } from './arena-contest-bracket.mjs';
 import { GameError } from './hero-progression.mjs';
 import { grantResources } from './resources.mjs';
 import { recordCountStatistic } from './activity-vitality.mjs';
@@ -96,6 +97,9 @@ export function createArenaContestService({
   codec,
   tables = readArenaContestTables(),
   gameTables = null,
+  ranks = null,
+  globalAttrsForModel = () => ({}),
+  combatSnapshot = () => ({}),
   serverOpenedAt = null,
   timezoneOffsetSeconds = DEFAULT_TIMEZONE_OFFSET,
   now = Date.now,
@@ -109,6 +113,24 @@ export function createArenaContestService({
   const guessInterval = integer(constant.guess_interval ?? 0, 0, 86400, 'Arena contest guess interval is invalid');
   const guessShowCount = integer(constant.guess_record_show_count ?? 7, 1, 50, 'Arena contest guess record count is invalid');
   const congratulateMax = integer(constant.congratulate_num_max ?? 0, 0, 99, 'Arena contest congratulate limit is invalid');
+
+  const bracket = createContestBracket({ store, codec, tables, ranks, globalAttrsForModel, combatSnapshot, log });
+  const cutoff = tables.timer.find(row => row.tid === 103).time;
+  store.inspect(db => {
+    ensureTables(db);
+    // Adopt current registrations written before the per-period entry ledger existed.
+    const period = periodAt(now());
+    const insert = db.prepare('INSERT OR IGNORE INTO arena_contest_entries VALUES (?,?)');
+    for (const row of db.prepare('SELECT role_id,sign_up_time FROM arena_contest_state WHERE period>=? AND sign_up_time>0').all(period - 1)) {
+      const target = periodAt(row.sign_up_time * 1000) + Number((row.sign_up_time + timezoneOffsetSeconds) % 86400 >= cutoff);
+      if (target >= period) insert.run(target, row.role_id);
+    }
+  });
+
+  function tick(mail) {
+    const at = now();
+    return bracket.tick(periodAt(at), phaseAt(at).secondsOfDay, mail);
+  }
 
   function hexBuffer(value) {
     try { return value ? Buffer.from(String(value), 'hex') : Buffer.alloc(0); } catch { return Buffer.alloc(0); }
@@ -158,6 +180,9 @@ export function createArenaContestService({
       const cumulativeSignUps = state.signUpNum;
       Object.assign(state, emptyState(roleId, period));
       state.signUpNum = cumulativeSignUps;
+      if (db.prepare('SELECT 1 FROM arena_contest_entries WHERE period=? AND role_id=?').get(period, roleId)) {
+        state.signUpTime = Number(row.sign_up_time);
+      }
       log({ event: 'arena_contest_period_rolled', from: carry, to: period });
     }
     return state;
@@ -187,14 +212,18 @@ export function createArenaContestService({
     // ArenaContest opens on server day 3 and runs one contest per day; the
     // period number is the server day count.
     if (!serverOpenedAt) return 1;
-    const opened = Number(serverOpenedAt) * 1000;
-    return Math.max(1, Math.floor((nowMs - opened) / 86400000) + 1);
+    const opened = Number(serverOpenedAt);
+    const start = (opened + timezoneOffsetSeconds) % 86400;
+    // Morning launches count pre-opening-hour registrations toward today's noon draw.
+    const epoch = start < cutoff ? opened - start : opened;
+    return Math.max(1, Math.floor((nowMs / 1000 - epoch) / 86400) + 1);
   }
 
   function phaseAt(nowMs) {
     const seconds = Math.floor(nowMs / 1000) + timezoneOffsetSeconds;
     const secondsOfDay = ((seconds % 86400) + 86400) % 86400;
-    const row = arenaContestStateAt(tables, secondsOfDay);
+    const arenaType = Number(contestStage(tables, periodAt(nowMs)) > 0);
+    const row = arenaContestStateAt({ state: tables.state.filter(item => item.arena_type === arenaType) }, secondsOfDay);
     // ArenaContestTable.State ends at 75600 (21:00 UTC+8). After 21:00 the daily
     // contest is finished (is_act_running = false). During 12:30-21:00 (big_state >= 2)
     // the client shows "报名下一届" (sign up for next session) and still sends 83303,
@@ -213,12 +242,16 @@ export function createArenaContestService({
     };
   }
 
-  function actData(state, phase) {
+  function standings(race) {
+    return (race?.players ?? []).slice(0, 8).map((player, index) => ({ role_id: String(player.id), rank: index + 1 }));
+  }
+
+  function actData(state, phase, race) {
     return {
       period: state.period,
-      top_roles: [],
-      round: 0,
-      start_time: Math.floor(now() / 1000),
+      top_roles: standings(race),
+      round: race?.round ?? 0,
+      start_time: Math.floor(now() / 1000) - phase.secondsOfDay + cutoff,
       enter_round_time: state.dailyTime,
       is_act_running: Boolean(phase.running),
       is_first_match: true,
@@ -241,7 +274,9 @@ export function createArenaContestService({
     };
   }
 
-  function lastMatchData(state) {
+  function lastMatchData(state, race) {
+    const match = race?.matches.findLast(row => [row.role1.role_id, row.role2.role_id].includes(String(state.roleId)));
+    if (match) return match;
     return { match_id: '0', fight_id: '0', winner_id: '0', round: 0, role1: null, role2: null };
   }
 
@@ -251,10 +286,11 @@ export function createArenaContestService({
       const nowMs = now();
       const phase = phaseAt(nowMs);
       const state = readState(db, store.state().roleId, periodAt(nowMs));
+      const race = bracket.read(db, state.period);
       return [
         codec.pack('pb_arena_contest_role', roleData(state)),
-        codec.pack('pb_arena_contest_act', actData(state, phase)),
-        codec.pack('pb_arena_contest_match', lastMatchData(state))
+        codec.pack('pb_arena_contest_act', actData(state, phase, race)),
+        codec.pack('pb_arena_contest_match', lastMatchData(state, race))
       ];
     });
   }
@@ -307,7 +343,16 @@ export function createArenaContestService({
         value: { period: state.period, signUpNum: state.signUpNum },
         data: codec.pack('pb_arena_contest_role', roleData(state))
       });
-      if (state.signUpTime > 0) return response();
+      const entryPeriod = state.period + Number(phase.secondsOfDay >= cutoff);
+      const added = db.prepare('INSERT OR IGNORE INTO arena_contest_entries VALUES (?,?)')
+        .run(entryPeriod, state.roleId).changes;
+      if (!added) {
+        if (!state.signUpTime) {
+          state.signUpTime = Math.floor(nowMs / 1000);
+          writeState(db, state, nowMs);
+        }
+        return response();
+      }
       state.signUpTime = Math.floor(nowMs / 1000);
       state.signUpNum += 1;
       state.dailyTime = Math.floor(nowMs / 1000);
@@ -402,46 +447,45 @@ export function createArenaContestService({
     });
   }
 
-  // The bracket matches are produced by the cross-server settle, so this
-  // deployment has no fight report to return for the role yet.
-  async function getRoleFightReport() {
-    return store.inspect((db) => {
-      ensureTables(db);
-      const state = readState(db, store.state().roleId, periodAt(now()));
-      log({ event: 'arena_contest_fight_report_served', period: state.period });
-      return {
-        value: { period: state.period, reports: 0 },
-        data: codec.pack('pb_arena_contest_fight_report_role', { role_id: store.state().roleId, reports: [] })
-      };
-    });
+  function contestInfo(type, input) {
+    const period = periodAt(now());
+    const roleId = store.currentRoleId();
+    const race = store.inspect(db => bracket.read(db, period));
+    const players = race?.players ?? [];
+    const matches = race?.matches ?? [];
+    if (type === COMMAND_GET_ROLE_FIGHT_REPORT) {
+      const requested = Number(Array.isArray(input) ? input[0] : input);
+      const id = String(players.some(player => player.id === requested) ? requested : roleId);
+      const reports = matches.filter(match => [match.role1.role_id, match.role2.role_id].includes(id))
+        .map(match => ({
+          enemy_role_id: match.role1.role_id === id ? match.role2.role_id : match.role1.role_id,
+          fight_id: match.fight_id, round: match.round, is_win: match.winner_id === id
+        }));
+      return { value: { period, reports: reports.length },
+        data: codec.pack('pb_arena_contest_fight_report_role', { role_id: id, reports }) };
+    }
+    if (type === COMMAND_GET_FINAL_INFO) {
+      const levels = new Map();
+      let self = 0;
+      for (const match of matches) {
+        const row = tables.roundState.get(match.round);
+        const stage = race.stage ? row.cross_big_state : row.local_big_state;
+        if (stage < 4) continue;
+        if (!levels.has(match.round)) levels.set(match.round, { level: match.round, stage_idx: String(stage), match_list: [] });
+        levels.get(match.round).match_list.push(match);
+        if ([match.role1.role_id, match.role2.role_id].includes(String(roleId))) self = stage;
+      }
+      return { value: { period, levels: levels.size }, data: codec.pack('pb_arena_contest_final_match_info',
+        { final_level_list: [...levels.values()], self_stage_index: self }) };
+    }
+    if (type === COMMAND_GET_FINAL_POWER_INFO) {
+      const list = players.map(player => ({ role_id: String(player.id), power: String(player.power) }));
+      return { value: { period, roles: list.length }, data: codec.pack('pb_arena_contest_role_power_ret', { role_power_list: list }) };
+    }
+    const list = standings(race);
+    return { value: { period, roles: list.length }, data: codec.pack('pb_arena_contest_top_info', { top_role_list: list }) };
   }
 
-  async function getFinalInfo() {
-    return store.inspect((db) => {
-      ensureTables(db);
-      const state = readState(db, store.state().roleId, periodAt(now()));
-      log({ event: 'arena_contest_final_info_served', period: state.period });
-      return {
-        value: { period: state.period, levels: 0 },
-        data: codec.pack('pb_arena_contest_final_match_info', { final_level_list: [], self_stage_index: 0 })
-      };
-    });
-  }
-
-  async function getFinalPowerInfo() {
-    return store.inspect((db) => {
-      ensureTables(db);
-      const state = readState(db, store.state().roleId, periodAt(now()));
-      log({ event: 'arena_contest_final_power_served', period: state.period });
-      return {
-        value: { period: state.period, roles: 0 },
-        data: codec.pack('pb_arena_contest_role_power_ret', { role_power_list: [] })
-      };
-    });
-  }
-
-  // CongratulateAward rows are ordered by the number of congratulations sent in
-  // the period; congratulate_num_max caps the sends.
   async function congratulate() {
     return store.transaction((model, db) => {
       ensureTables(db);
@@ -478,15 +522,6 @@ export function createArenaContestService({
           congratulate_states: state.congratulateStates
         })
       };
-    });
-  }
-
-  async function getTopRoles() {
-    return store.inspect((db) => {
-      ensureTables(db);
-      const state = readState(db, store.state().roleId, periodAt(now()));
-      log({ event: 'arena_contest_top_roles_served', period: state.period });
-      return { value: { period: state.period, roles: 0 }, data: codec.pack('pb_arena_contest_top_info', { top_role_list: [] }) };
     });
   }
 
@@ -562,11 +597,8 @@ export function createArenaContestService({
     if (type === COMMAND_GUESS) return guess(input);
     if (type === COMMAND_REV_FIGHT_AWARD) return revFightAward();
     if (type === COMMAND_GET_GUESS_INFO) return getGuessInfo();
-    if (type === COMMAND_GET_ROLE_FIGHT_REPORT) return getRoleFightReport();
-    if (type === COMMAND_GET_FINAL_INFO) return getFinalInfo();
-    if (type === COMMAND_GET_FINAL_POWER_INFO) return getFinalPowerInfo();
+    if ([COMMAND_GET_ROLE_FIGHT_REPORT, COMMAND_GET_FINAL_INFO, COMMAND_GET_FINAL_POWER_INFO, COMMAND_GET_TOP_ROLES].includes(type)) return contestInfo(type, input);
     if (type === COMMAND_CONGRATULATE) return congratulate();
-    if (type === COMMAND_GET_TOP_ROLES) return getTopRoles();
     if (type === COMMAND_WATCH_FIGHT) return watchFight();
     if (type === COMMAND_REV_TASK_AWARD) return revTaskAward();
     if (type === COMMAND_REV_GUESS_AWARD) return revGuessAward(input);
@@ -575,7 +607,7 @@ export function createArenaContestService({
   }
 
   return {
-    supports, execute, loginPayloads,
+    supports, execute, loginPayloads, tick,
     commands: SUPPORTED,
     moduleId: 113,
     constants: { openLevel, openServerDay, guessInterval, guessShowCount, congratulateMax, serverOpenedAt }

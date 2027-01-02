@@ -1114,6 +1114,19 @@ test('q60 quality-up keeps its equipment tid and can continue through 87616 afte
   assert.equal(Number(restored.star), 6);
 });
 
+test('87616 accepts the stone selection from Valkyrie and still charges the full cost', t => {
+  const f = fixture(t);
+  const equip = grantEquipment(f, SP_Q60, { star: 5 });
+  addResources(f, [[6008002, 160], [22002, 5]]);
+  const request = num => runPb(f, 87616, 'pb_fantasy_awakening_req', {
+    equip: { uid: equip.uid, tid: equip.tid }, cost_list: [{ tid: 22002, num }]
+  });
+  assert.throws(() => request(4), expectCode(1));
+  assert.equal(Number(decodeResponse(request(5), 'pb_fantasy_equip_dev_rsp').new_equip.star), 6);
+  assert.equal(resourceNumber(f, 6008002), 0);
+  assert.equal(resourceNumber(f, 22002), 0);
+});
+
 test('87616 advances q60 SP (Valkyrie 1202919) star-up with empty cost_list and persists', t => {
   const f = fixture(t);
   const equip = grantEquipment(f, SP_Q60, { star: 5 });

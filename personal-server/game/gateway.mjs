@@ -884,7 +884,7 @@ export function createLocalGame({
     createDevelopExtraService({ store, codec, now: clock })
   ];
   // ArtifactCmd 37060-37075 also normalizes historical module 50 grant rows.
-  const artifact = createArtifactService({ store, codec, gameTables: tables, logger });
+  const artifact = createArtifactService({ store, codec, gameTables: tables, now: clock, logger });
   const relic = createRelicService({ store, codec, tables: readRelicTables(), resourceTables: tables, random, now });
   const cabin = createCabinService({ store, codec, heroTables });
   const intelli = createIntelliService({ store, codec, gameTables: tables, now: clock, logger });
@@ -1084,6 +1084,10 @@ export function createLocalGame({
       activityRuntime.tick();
       return { nextDueAt: secondsClock() + 60 };
     }
+    if (job.key === 'arena_contest.round') {
+      arenaContest.tick(mail);
+      return { nextDueAt: secondsClock() + 30 };
+    }
     if (job.key === 'swap_arena.daily_settle') {
       const settled = swapArena.settleDailyRankAwards(clock());
       return { nextDueAt: settled.nextDueAt };
@@ -1117,7 +1121,7 @@ export function createLocalGame({
   // BATTLE-PLAYMATCH 98900-98901 and BATTLE-OVERALLMATCH 120001.
   const swapArena = createSwapArenaService({ store, codec, tables: readSwapArenaTables(), gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, logger, now: clock });
   const hunterArena = createHunterArenaService({ store, codec, ranks, tables: readHunterArenaTables(), gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, logger, now: clock });
-  const arenaContest = createArenaContestService({ store, codec, tables: readArenaContestTables(), gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, logger, now: clock });
+  const arenaContest = createArenaContestService({ store, codec, ranks, combatSnapshot, globalAttrsForModel: tacticsGlobalAttrs, tables: readArenaContestTables(), gameTables: tables, serverOpenedAt: calendar.serverOpenedAt, logger, now: clock });
   const playMatch = createPlayMatchService({ store, codec, tables: readPlayMatchTables(), logger, now: clock });
   const overallMatch = createOverallMatchService({ store, codec, tables: readOverallMatchTables(), logger, now: clock });
   // Card BATTLE-MARTIALCLUB: 84401 / 84404-84426, authoritative state in SQLite.
@@ -1286,6 +1290,7 @@ export function createLocalGame({
   const voucher=localWallet?createVoucherService({store,tables,logger}):undefined;
   const mail=createMailService({store,codec,tables,voucher,publish,now:secondsClock,logger});
   swapArena.setMail(mail);
+  scheduler.schedule('arena_contest.round', secondsClock());
   scheduler.schedule('swap_arena.daily_settle', swapArena.nextDailySettleAt(clock()));
   activitySettlement=createActivitySettlementService({store,activityStore,mail,families:createDefaultSettlementFamilies(),now:clock,logger});
   const standardPermit=createPermitService({codec,tables,now:secondsClock});
@@ -3717,8 +3722,8 @@ export function createLocalGame({
       // A2-ARENA BATTLE-ARENACONTEST 83301-83315
       if (arenaContest.supports(type)) {
         try {
-          const input = (type === 83304 || type === 83314) ? unpack(type === 83304 ? 'pb_arena_contest_guess_req' : 'pb_arena_contest_guess_award_req', request.data ?? Buffer.alloc(0)) : (request.data?.length ? (await decodeEtf(request.data))?.value : undefined);
-          const result = await arenaContest.execute(type, input);
+          const input = (type === 83304 || type === 83314) ? unpack(type === 83304 ? 'pb_arena_contest_guess_req' : 'pb_arena_contest_guess_award_req', request.data ?? Buffer.alloc(0)) : (request.data?.length ? await decodeEtf(request.data) : undefined);
+          const result = await arenaContest.execute(type, input?.value ?? input);
           send(seq, result.data);
           log({ event: 'arena_contest_committed', type, seq, ...result.value });
         } catch (error) {

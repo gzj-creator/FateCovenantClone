@@ -12,6 +12,13 @@ import { createLocalGame, decodeEtf } from '../local-game.mjs';
 import { GameFrameDecoder, encodeGameFrame, parseServerChallenge } from '../game-framing.mjs';
 import { HANDSHAKE_FIXED_IV, LOCAL_AES_PROFILE, localAesBeforeFinal } from '../game-handshake.mjs';
 
+test('1159 checks both the tournament start day and the player level', () => {
+  const unlocked = (level, serverDay) => evaluateFunOpen({ level }, loadFunOpenRules(), { serverDay }).open.has(1159);
+  assert.equal(unlocked(57, 15), false);
+  assert.equal(unlocked(58, 14), false);
+  assert.equal(unlocked(58, 15), true);
+});
+
 test('FunOpen 1066 rule enforces lv>=38, serverDay>=4, and Tournament/Divine cross condition', () => {
   const rules = loadFunOpenRules();
   const r1066 = rules.find(r => Number(r.funId) === 1066);

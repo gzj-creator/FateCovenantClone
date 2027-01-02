@@ -348,7 +348,10 @@ test('operational schedules open in TCP and keep each round independent across r
   const locked = await call('/api/feature/override', { funId, mode: 'force_close', reason: '测试保留玩家门槛' });
   assert.equal((await player.request(105701, finish)).err.err, 309);
   await call('/api/feature/override/revoke', { id: locked.id, reason: '恢复原功能开放规则' });
-  assert.deepEqual((await call('/api/scheduler/run', {})).processed, [{ key: 'activity.tick', ok: true }]);
+  assert.deepEqual((await call('/api/scheduler/run', {})).processed, [
+    { key: 'activity.tick', ok: true },
+    { key: 'arena_contest.round', ok: true }
+  ]);
   const opening = (await call('/api/activity')).instances.find(row => row.act_id === actId && row.period_no === start);
   assert.equal(opening.stage, 'running');
   const openingPacket = await player.receive(frame => frame.type === 3304

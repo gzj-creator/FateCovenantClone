@@ -74,6 +74,20 @@ function loginPresetPower(store) {
   }));
 }
 
+test('login repairs stale peak tower fighter power without changing the selected heroes', t => {
+  const env = setup(t);
+  env.store.transaction(model => {
+    const team = structuredClone(model.lineups.pre_lineups[0].lineup);
+    for (const fighter of team.fighter_list) fighter.power = '0';
+    model.playLineups = [{ type: 2, team_list: [team] }];
+  });
+  const before = env.store.read().playLineups[0].team_list[0].fighter_list;
+  env.make().ensureLoginState();
+  const after = env.store.read().playLineups[0].team_list[0].fighter_list;
+  assert.deepEqual(after.map(r => r.hero_id), before.map(r => r.hero_id));
+  assert.ok(after.length && after.every(r => Number(r.power) > 0));
+});
+
 test('803 recomputes the preset power from authoritative hero attributes', t => {
   const env = setup(t);
   const service = env.make();

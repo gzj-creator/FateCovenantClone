@@ -105,6 +105,32 @@ export function createPreLineupPowerService({
     return { teamPower, previousPower, previousMax, fightersPower };
   }
 
+  function syncTowerPower(model, computed) {
+    const preset = model.lineups?.pre_lineups?.find(row => row.index === (model.lineups.cur_pre_index || 1));
+    if (!preset?.lineup?.fighter_list?.length) return;
+    if (!computed) {
+      const owned = new Set(model.heroInfo.hero_list.map(hero => String(hero.uid)));
+      if (preset.lineup.fighter_list.some(row => !owned.has(String(row.hero_id)))) return;
+    }
+    const { fightersPower } = computed ?? recompute(preset, model);
+    const byId = new Map(fightersPower.map(row => [row.heroId, row.power]));
+    for (const lineup of model.playLineups) {
+      if (![1, 2].includes(Number(lineup.type))) continue;
+      for (const team of lineup.team_list ?? []) {
+        const fighters = team.fighter_list ?? [];
+        if (!fighters.length || !fighters.every(row => byId.has(String(row.hero_id)))) continue;
+        let total = 0;
+        for (const fighter of fighters) {
+          const power = byId.get(String(fighter.hero_id));
+          fighter.power = String(power);
+          total += power;
+        }
+        team.power = String(total);
+        team.max_power = String(Math.max(total, Number(team.max_power ?? 0)));
+      }
+    }
+  }
+
   async function decode(type, data, { etf } = {}) {
     if (Number(type) !== COMMAND_UPDATE_PRE_LINEUP_POWER) fail(CODE_INVALID, 'Unsupported combat-power command');
     const input = Buffer.from(data ?? Buffer.alloc(0));
@@ -124,6 +150,7 @@ export function createPreLineupPowerService({
     return store.transaction(model => {
       const { target, index } = targetIndex(model, requested);
       const result = recompute(target, model);
+      if (index === (model.lineups.cur_pre_index || 1)) syncTowerPower(model, result);
       // The client registers no response handler for this request
       // (CombatPowerCmd.req_update_pre_lineup_power is encode-only), so the
       // authoritative effect is the persisted preset power that module 9
@@ -149,6 +176,7 @@ export function createPreLineupPowerService({
     supports: type => SUPPORTED.includes(Number(type)),
     isEtfRequest: type => SUPPORTED.includes(Number(type)),
     requestSchema: () => null,
+    ensureLoginState: () => store.transaction(model => syncTowerPower(model)),
     decode,
     execute
   };

@@ -1098,6 +1098,18 @@ export function createRankService({
       if (!store?.transaction) return 0;
       return store.transaction((model, db) => { initializeTables(db); return synchronizeInTransaction(model, db); });
     },
+    replaceContestInTransaction(db, stage, players) {
+      const serverId = store.serverId;
+      const scopeKey = 'server:' + serverId;
+      const config = tables.configs.get(54);
+      const rankId = [54, config.normal_cross_rank, config.quadruple_cross_rank, config.divine_realm_cross_rank][stage];
+      db.prepare('DELETE FROM rank_entries WHERE rank_id=? AND scope_key=? AND period_key=?')
+        .run(rankId, scopeKey, DEFAULT_PERIOD);
+      for (const [index, player] of players.entries()) {
+        writeEntry(db, { rankId, scopeKey, serverId, participantId: player.id,
+          value: players.length - index, reason: 'arena-contest' });
+      }
+    },
     recordScore(entry) {
       if (!store?.transaction) invalid('Ranking store is unavailable');
       return store.transaction((model, db) => {

@@ -1,8 +1,9 @@
 import { GameError } from './hero-progression.mjs';
 import { consumeResources, grantResources } from './resources.mjs';
 import { readArtifactTables, UR_STAR_STONE_TID } from '../config/artifact-tables.mjs';
+import { recordCountStatistic, statisticsSlotIndex } from './activity-vitality.mjs';
 import { readGameTables } from '../config/game-tables.mjs';
-import { serializedBinary } from '../protocol/game-codec.mjs';
+import { rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import {
   ARTIFACT_FORGE_TYPES, artifactFetterMet, artifactResourceRow, artifactStar, readArtifactInfo
 } from './artifact-rules.mjs';
@@ -69,7 +70,7 @@ function emptyInfo() {
   };
 }
 
-export function createArtifactService({ store, codec, tables = readArtifactTables(), gameTables = null, logger = () => {} }) {
+export function createArtifactService({ store, codec, tables = readArtifactTables(), gameTables = null, now = Date.now, logger = () => {} }) {
   if (!store?.transaction || !store?.inspect) throw new Error('Artifact store is unavailable');
   const log = event => { try { logger(event); } catch {} };
   let cachedGameTables = gameTables;
@@ -290,6 +291,12 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
       const consumed = consumeResources(model, [...costs], INSUFFICIENT, { codec });
       row.level += times;
       writeInfo(model, modules, info);
+      cachedGameTables ??= readGameTables();
+      const recorded = recordCountStatistic({
+        model, codec, gameTables: cachedGameTables, slot: 13, expandIds: [3],
+        amount: times, seconds: Math.floor(now() / 1000)
+      });
+      if (!recorded) fail(UNAVAILABLE, 'Artifact level statistic is unavailable');
       log({ event: 'artifact_level_up', tid, times, level: row.level });
       return { data: codec.pack('pb_artifact_level_up_rsp', { res_change: resOf(consumed), artifact: row }), valueForLog: { tid, times, level: row.level } };
     });
@@ -403,6 +410,28 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
 
   const unsupported = (message) => () => fail(UNAVAILABLE, message);
 
+  // 10104 reads the lifetime total. Historical upgrades must not count as today's activity.
+  function restoreLevelTotal(modules, info) {
+    const total = info.artifact_list.reduce((sum, row) => sum + Number(row.level ?? 0), 0);
+    if (!total) return false;
+    cachedGameTables ??= readGameTables();
+    const slots = modules.get(21)?.value;
+    const index = statisticsSlotIndex(cachedGameTables, 13) + 1;
+    if (!Array.isArray(slots) || index < 1) return false;
+    const data = slots[index] ? codec.unpack('pb_count_statics_data', rawBinary(slots[index])) : {};
+    data.list ??= [];
+    let entry = data.list.find(row => String(row.id) === '3');
+    if (BigInt(entry?.total ?? 0) >= BigInt(total)) return false;
+    if (!entry) {
+      entry = { id: '3' };
+      data.list.push(entry);
+    }
+    entry.total = String(total);
+    while (slots.length <= index) slots.push(serializedBinary(Buffer.alloc(0)));
+    slots[index] = serializedBinary(codec.pack('pb_count_statics_data', data));
+    return true;
+  }
+
   function ensureLoginState() {
     return store.transaction(model => {
       const { modules, info } = readInfo(model);
@@ -424,6 +453,7 @@ export function createArtifactService({ store, codec, tables = readArtifactTable
         }
         changed = changed || result.changed;
       }
+      if (restoreLevelTotal(modules, info)) changed = true;
       if (changed) writeInfo(model, modules, info);
       if (chipCompensation.length && gameTables) {
         grantResources(model, chipCompensation, gameTables, { codec });

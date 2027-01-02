@@ -1,3 +1,6 @@
+import { createTaskService } from '../game/task-service.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
+import { statisticsSlotIndex } from '../game/activity-vitality.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGameCodec, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
@@ -167,6 +170,24 @@ test('37069 accepts a Fetter tid directly as sent by the client and preserves ex
   assert.deepEqual(second.fetter_list, [1, 45]);
   // Fetter 2 requires star 1 on both artifacts.
   rejected(() => env.service.execute(ARTIFACT_COMMANDS.fetter, 2), 5);
+});
+
+test('10104 credits legacy artifact levels once and counts each step in 37070', t => {
+  const env = setup(t);
+  const game = readGameTables();
+  owned(env.store, 200110, { level: 8 });
+  addResource(env.store, LEVEL_ITEM, 100000);
+  const total = () => {
+    const slot = new Map(env.store.state().modules.value).get(21).value[statisticsSlotIndex(game, 13) + 1];
+    return Number(codec.unpack('pb_count_statics_data', rawBinary(slot)).list.find(r => r.id === '3').total);
+  };
+  env.service.ensureLoginState();
+  env.service.ensureLoginState();
+  assert.equal(total(), 8);
+  env.service.execute(37070, { tid: 200110, times: 2 });
+  assert.equal(total(), 10);
+  const tasks = createTaskService({ store: env.store, codec, tables: game });
+  assert.equal(tasks.execute(9010, 10104).value.task.receive_tid, 10104);
 });
 
 test('37070 levels up through quality*10000+level rows and honours the breakthrough limit', t => {

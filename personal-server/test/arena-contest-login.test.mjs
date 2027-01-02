@@ -1,3 +1,6 @@
+import { createMailService } from '../game/mail-service.mjs';
+import { createRankService } from '../game/rank-service.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGameCodec } from '../protocol/game-codec.mjs';
@@ -70,4 +73,45 @@ test('83303 sign-up succeeds in both post-21:00 resting window and 12:30-21:00 n
   assert.equal(Number(nextRole.sign_up_num), 2);
   assert.equal(Number(nextRole.sign_up_time), Math.floor(runningMs / 1000));
   assert.deepEqual((await runningService.execute(83303)).data, nextSignUp.data);
+});
+
+test('cross contest plays saved rosters, survives restart and settles one mail per entrant', async t => {
+  const fixture = createGameFixture(t, codec, { seed: { freshAccount: true } });
+  const opened = Date.parse('2026-12-01T00:00:00+08:00') / 1000;
+  let at = (opened + 14 * 86400 + 40000) * 1000;
+  const now = () => at;
+  const create = () => {
+    const store = fixture.store;
+    const mail = createMailService({ store, codec, tables: readGameTables(), now: () => at / 1000 });
+    const ranks = createRankService({ store, codec, now });
+    return { service: createArenaContestService({ store, codec, now, serverOpenedAt: opened, ranks }), mail };
+  };
+  let { service, mail } = create();
+  const ids = [fixture.store.currentRoleId(), fixture.store.resolveAccount('competitor').roleId,
+    fixture.store.resolveAccount('third').roleId];
+  for (const roleId of ids) {
+    await fixture.store.runWithRole(roleId, async () => {
+      fixture.store.transaction(model => { model.role.level = 50; });
+      await service.execute(83303);
+    });
+  }
+  at += 10000 * 1000;
+  service.tick(mail);
+  assert.ok(codec.unpack('pb_arena_contest_fight_report_role', (await service.execute(83307)).data).reports.length);
+  assert.equal(fixture.store.inspect(db => db.prepare('SELECT count(*) n FROM game_mails').get().n), 0);
+  fixture.open();
+  ({ service, mail } = create());
+  at += 26000 * 1000;
+  assert.throws(() => service.tick({ enqueueToRoleInTransaction() { throw new Error('mail failure'); } }), /mail failure/);
+  service.tick(mail);
+  service.tick(mail);
+  const top = codec.unpack('pb_arena_contest_top_info', (await service.execute(83311)).data);
+  assert.deepEqual(top.top_role_list.map(row => row.rank), [1, 2, 3]);
+  const finals = codec.unpack('pb_arena_contest_final_match_info', (await service.execute(83308)).data);
+  assert.equal(finals.final_level_list.at(-1).match_list.at(-1).winner_id, top.top_role_list[0].role_id);
+  assert.equal(codec.unpack('pb_arena_contest_role_power_ret', (await service.execute(83309)).data).role_power_list.length, 3);
+  fixture.store.inspect(db => {
+    assert.equal(db.prepare('SELECT count(*) n FROM game_mails').get().n, 3);
+    assert.equal(db.prepare('SELECT count(*) n FROM rank_entries WHERE rank_id=99').get().n, 3);
+  });
 });

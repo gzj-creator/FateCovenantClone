@@ -535,9 +535,12 @@ export function createFantasyEquipmentService({
     return { times: advanced, star, node, costs: [...costs] };
   }
 
-  function validateAwakeningCostList(rows, expected) {
+  function validateAwakeningCostList(rows, expected, implicitChip = null) {
     const provided = costMapFromRequest(rows ?? []);
-    if (provided.size && !sameCosts(provided, new Map(expected))) {
+    // FantasyEquipAwakeNode sends only the stone selection. Always debit the complete plan.
+    const required = new Map(expected);
+    if (implicitChip && !provided.has(implicitChip)) required.delete(implicitChip);
+    if (provided.size && !sameCosts(provided, required)) {
       fail(1, 'Client awakening cost does not match the server rule');
     }
   }
@@ -598,7 +601,7 @@ export function createFantasyEquipmentService({
         fail(308, 'Only q60+ SP fantasy equipment uses UR star-up');
       }
       const plan = advanceSp(equip, 1);
-      validateAwakeningCostList(input?.cost_list, plan.costs);
+      validateAwakeningCostList(input?.cost_list, plan.costs, Number(inventory.chipRequirement(equip.tid).tid));
       const spent = consumeResources(model, plan.costs, 301);
       equip.star = plan.star;
       equip.star_node = plan.node;
