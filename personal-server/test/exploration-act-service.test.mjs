@@ -270,15 +270,32 @@ test('Runtime activity ids resolve through ActFrame and Activity versions', asyn
   }
 });
 
-test('MiniGame enter and slot retry use the shipped MiniGameTable', async () => {
+test('MiniGame enter, GrandTourer 83701 settle, and slot retry use the shipped MiniGameTable', async () => {
   const { directory, service, store } = open();
   try {
-    const enter = await service.execute(83702, codec.pack('pb_mini_game_enter_req', { tid: 4, custom_bin: Buffer.alloc(0) }));
+    const enter = await service.execute(83702, codec.pack('pb_mini_game_enter_req', { tid: 30, custom_bin: Buffer.alloc(0) }));
     assert.equal(enter.data.length > 0, true);
+    const beforeDiamonds = BigInt(store.read().resources.get('101500')?.num ?? 0);
+    const settle = await service.execute(83701, codec.pack('pb_mini_game_settle_req', {
+      tid: 30,
+      custom_bin: codec.pack('pb_grand_tourer_mini_game_req', { award_num: '313' })
+    }));
+    const settleRsp = codec.unpack('pb_mini_game_settle_rsp', settle.data);
+    assert.equal(settleRsp.game.tid, 30);
+    assert.equal(settleRsp.res_change.changes.find(c => c.tid === '101500')?.diff_num, '313');
+    assert.equal(BigInt(store.read().resources.get('101500')?.num ?? 0), beforeDiamonds + 313n);
+
+    // Oversized award_num is clamped to GrandTourerTable.Const.award_num_range[1] (450).
+    const capped = await service.execute(83701, codec.pack('pb_mini_game_settle_req', {
+      tid: 30,
+      custom_bin: codec.pack('pb_grand_tourer_mini_game_req', { award_num: '9999' })
+    }));
+    const cappedRsp = codec.unpack('pb_mini_game_settle_rsp', capped.data);
+    assert.equal(cappedRsp.res_change.changes.find(c => c.tid === '101500')?.diff_num, '450');
+
     const retry = await service.execute(83703, Buffer.alloc(0));
     const body = codec.unpack('pb_mini_game_slot_machine', retry.data);
     assert.equal(body.left_retry_times, 2);
-    await assert.rejects(() => service.execute(83701, codec.pack('pb_mini_game_settle_req', { tid: 30, custom_bin: Buffer.alloc(0) })), err => err instanceof GameError && err.code === 5);
   } finally {
     store.close();
     fs.rmSync(directory, { recursive: true, force: true });

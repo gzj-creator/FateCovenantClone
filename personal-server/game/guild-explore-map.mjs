@@ -196,7 +196,7 @@ export function exploreFight(store, codec, request, nodeId, now, gameTables) {
     const rules = monster && monsterTypes.get(monster.tid);
     const changes = rules ? consumeResources(model, rules.consume, 301, { now }).changes : [];
     const result = simulateMultiTeamEncounter({
-      codec, model, mission: { missionId: tid }, request: {}, at: now, attributeTables: readAttributeTables(),
+      codec, model, mission: { missionId: tid }, request, at: now, attributeTables: readAttributeTables(),
       encounter: { mission: { fight: tid }, fight, fightTables: fights, tables: readMissionTables(),
         seedKey: `${guildId}:${nodeId}:${now}` }
     });

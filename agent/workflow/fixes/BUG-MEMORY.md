@@ -1,5 +1,7 @@
 # Bug 记忆与防复发清单
 
+- [GT2 / GB1 / GA3 / GE6 / DG17](tourer-boss-explore-demigod-exp-20270102.md) 峡谷飞车 `83701` 按 `pb_grand_tourer_mini_game_req` 与 `GrandTourerTable.Const.award_num_range` 封顶发钻并同步模块 `145`；公会讨伐 `91311` 须覆盖 `ItemTable` 全部 `type=15` 技能道具（`103300..703300`）；`grantResources` 自动展开 `Random_Box.auto_open=true` 且 `lib_range` 完整的随机箱（如 `1631200`/`1641200`），严禁误展开 `auto_open=false` 宝箱（`1621200`）；`activityFightResponse` 在 `stm_type=0` 时亦须随 `pb_fight_response` 下发 `stm`（避免 `exit=false` 龙息之地 `201` 触发 `FightMgr.lua:218` 不进战）；`FantasyLevelUp.need_exp` 为累计总经验，`87606` 严禁逐级相减并在 `ensureLoginState()` 自愈 `level_exp < curNeed`（防 `-7800/1280`）。
+
 - [INS1](friendly-inspire-20270102.md) 友方行动回能须从 UpStageTalent 遍历两种鼓舞 ID 的 36 人，核实门槛、每个 actionId 的增量和缺失目录行。
 
 - [MC2](martial-club-start-stm-20270102.md) 四柱个人挑战异步 201 必须返回 stm。按 protobuf 默认值读取 exception 和 finish，207 校验首通与幂等。

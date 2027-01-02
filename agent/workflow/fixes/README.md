@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [GT2 / GB1 / GA3 / GE6 / DG17](tourer-boss-explore-demigod-exp-20270102.md) 峡谷飞车 `83701` 结算、公会讨伐 `91311` 购买火球术等 7 项技能道具、公会任务 `1631200`/`1641200` 自动开箱、龙息之地 `201` 补 `stm` 与半神淬炼累计 `level_exp` 自愈。
+
 - [INS1](friendly-inspire-20270102.md) 突破 +5 鼓舞双 ID 与共用被动装配。
 
 - [MC2](martial-club-start-stm-20270102.md) 四柱试炼个人挑战点击无响应，修复异步 201 缺失 stm 导致 FightMgr.lua:218 报错。

@@ -313,6 +313,26 @@ export function createFantasyEquipmentService({
     return tables.FantasyLevelUp.get(type * 100000 + Number(equip.quality) * 1000 + Number(level));
   }
 
+  // FantasyLevelUp.need_exp is cumulative total experience (lv 1 -> 0, lv 2 -> 200,
+  // ..., lv 16 -> 7800), and the client renders
+  //   (equip.level_exp - FantasyLevelUp[level].need_exp) / (next.need_exp - cur.need_exp).
+  // Normalize any legacy equip whose level_exp was stored as a post-level remainder.
+  function normalizeLevelExp(equip) {
+    const lv = Number(equip?.level ?? 1);
+    if (!Number.isSafeInteger(lv) || lv <= 1) return false;
+    const curRow = levelRow(equip, lv);
+    if (!curRow) return false;
+    const curNeed = Number(curRow.need_exp ?? 0);
+    const currentExp = Number(equip.level_exp ?? 0);
+    if (currentExp >= curNeed) return false;
+    const nextRow = levelRow(equip, lv + 1);
+    const nextNeed = nextRow ? Number(nextRow.need_exp ?? curNeed) : curNeed;
+    let repaired = curNeed + Math.max(0, currentExp);
+    if (nextNeed > curNeed && repaired >= nextNeed) repaired = nextNeed - 1;
+    equip.level_exp = repaired;
+    return true;
+  }
+
   function starRow(equip, star = equip.star) {
     const table = typeOf(equip) === FANTASY_EQUIP_TYPE_NORMAL
       ? tables.FantasyStarUp
@@ -359,16 +379,16 @@ export function createFantasyEquipmentService({
         addExp += BigInt(safeInteger(tables.FantasyMaterial.get(tid).exp, 'material experience')) * BigInt(num);
       }
       const spent = consumeResources(model, costs, 301);
-      let remaining = BigInt(equip.level_exp ?? 0) + addExp;
+      normalizeLevelExp(equip);
+      let totalExp = BigInt(equip.level_exp ?? 0) + addExp;
       while (Number(equip.level) < limit) {
         const next = levelRow(equip, Number(equip.level) + 1);
         if (!next) fail(5, 'Fantasy equipment level configuration is missing');
         const need = BigInt(safeInteger(next.need_exp ?? 0, 'level experience requirement'));
-        if (remaining < need) break;
-        remaining -= need;
+        if (totalExp < need) break;
         equip.level += 1;
       }
-      equip.level_exp = Number(remaining > BigInt(Number.MAX_SAFE_INTEGER) ? BigInt(Number.MAX_SAFE_INTEGER) : remaining);
+      equip.level_exp = Number(totalExp > BigInt(Number.MAX_SAFE_INTEGER) ? BigInt(Number.MAX_SAFE_INTEGER) : totalExp);
       inventory.save(model, current);
       const value = { res: resourceResponse(spent), new_equip: equip };
       return { value, data: codec.pack('pb_fantasy_equip_level_up_rsp', value) };
@@ -586,6 +606,7 @@ export function createFantasyEquipmentService({
       equip.quality = 70;
       equip.star = 5;
       equip.star_node = 0;
+      normalizeLevelExp(equip);
       putFormationIfWorn(model, current, equip);
       inventory.save(model, current);
       const value = { res: resourceResponse(spent), new_equip: equip };
@@ -871,6 +892,7 @@ export function createFantasyEquipmentService({
       // ordinary fantasy equipment can consume duplicate uid instances for star-up.
       const byUniqueTid = new Map();
       for (const equip of current.data?.equips ?? []) {
+        normalizeLevelExp(equip);
         const tid = Number(equip?.tid ?? 0);
         if (Number(tables.FantasyEquip?.get?.(tid)?.type ?? 1) === FANTASY_EQUIP_TYPE_NORMAL) continue;
         if (!byUniqueTid.has(tid)) byUniqueTid.set(tid, []);

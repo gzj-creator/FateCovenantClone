@@ -356,3 +356,24 @@ test('weekly and special guild awards require earned points and reject duplicate
   assert.throws(weekly);
   assert.throws(special);
 });
+
+test('auto_open Random_Box 1631200 and 1641200 expand into guild boss and racing items on grant while non-auto-open 1621200 stays intact', async t => {
+  const h = setup(t);
+  const { grantResources } = await import('../game/resources.mjs');
+  const { readGameTables } = await import('../config/game-tables.mjs');
+  const tables = readGameTables();
+  const bossSkillTids = new Set(['303300', '403300', '503300', '603300']);
+  const raceItemTids = new Set(['403002', '404002', '405002', '406002']);
+
+  let granted;
+  h.store.transaction(model => {
+    granted = grantResources(model, [[1631200, 3], [1641200, 2], [1621200, 1]], tables, { codec });
+  });
+  assert.equal(granted.changes.some(c => c.tid === '1631200'), false, '1631200 auto_open box should not remain unopened');
+  assert.equal(granted.changes.some(c => c.tid === '1641200'), false, '1641200 auto_open box should not remain unopened');
+  assert.equal(granted.changes.find(c => c.tid === '1621200')?.diff_num, '1', 'non-auto-open 1621200 must stay a box');
+  const bossTotal = granted.changes.filter(c => bossSkillTids.has(c.tid)).reduce((s, c) => s + Number(c.diff_num), 0);
+  const raceTotal = granted.changes.filter(c => raceItemTids.has(c.tid)).reduce((s, c) => s + Number(c.diff_num), 0);
+  assert.equal(bossTotal, 3);
+  assert.equal(raceTotal, 2);
+});

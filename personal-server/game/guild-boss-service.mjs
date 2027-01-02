@@ -469,8 +469,8 @@ export function createGuildBossService({ store, codec, tables, heroTables, attri
       bossDoc(db, context.guildId, at);
       const person = personDoc(db, context.guildId, context.roleId, at);
       const changes = [];
-      changes.push(...spendResources(model, [[101500, row.price * count]]));
-      changes.push(...grantAwards(model, tables, [[itemTid, row.count * count]]));
+      changes.push(...spendResources(model, [[101500, row.price * count]], { codec }));
+      changes.push(...grantAwards(model, tables, [[itemTid, row.count * count]], { codec }));
       person.itemBuys = { ...(person.itemBuys ?? {}) };
       person.itemBuys[itemTid] = Number(person.itemBuys[itemTid] ?? 0) + count;
       writeDoc(db, SCOPE, context.guildId, context.roleId, 'state', person, at);

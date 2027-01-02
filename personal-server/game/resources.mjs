@@ -717,8 +717,86 @@ function grantMatchHero(model, modules, id, amount, db, codec) {
   return { newNum, newBin: codec.pack('pb_battle_tri_match_hero_data', { tid: id, star }) };
 }
 
+function pickWeightedRow(entries, randomFn) {
+  let total = 0;
+  for (const entry of entries) {
+    const w = Number(entry[0] ?? 0);
+    if (w > 0) total += w;
+  }
+  if (!(total > 0)) return null;
+  let roll = Math.min(Math.max(Number(randomFn()), 0), 1 - Number.EPSILON) * total;
+  for (const entry of entries) {
+    const w = Number(entry[0] ?? 0);
+    if (w <= 0) continue;
+    roll -= w;
+    if (roll < 0) return entry;
+  }
+  return entries[entries.length - 1] ?? null;
+}
+
+function expandAutoOpenRandomBox(id, amount, tables, randomFn) {
+  const box = tables?.Random_Box?.get?.(id);
+  if (!box || box.auto_open !== true) return null;
+  const drawLib = tables?.DrawLibWeight?.get?.(Number(box.draw_lib));
+  const weightGroups = Array.isArray(drawLib?.weight_group) ? drawLib.weight_group : [];
+  if (!weightGroups.length) return null;
+  const resolvedGroups = new Map();
+  for (const entry of weightGroups) {
+    const weight = Number(entry?.[0] ?? 0);
+    const groupId = Number(entry?.[1] ?? 0);
+    if (!(weight > 0) || !Number.isSafeInteger(groupId)) continue;
+    const group = tables?.DrawGroup?.get?.(groupId);
+    const ranges = Array.isArray(group?.lib_range) ? group.lib_range : [];
+    if (!ranges.length) return null;
+    for (const range of ranges) {
+      const targetTid = Number(range?.[1] ?? 0);
+      const targetNum = Number(range?.[2] ?? 0);
+      if (!Number.isSafeInteger(targetTid) || targetTid <= 0 || !Number.isSafeInteger(targetNum) || targetNum <= 0) return null;
+      if (!handlerFor(targetTid, tables)) return null;
+    }
+    resolvedGroups.set(groupId, ranges);
+  }
+  if (!resolvedGroups.size) return null;
+  const addItems = Array.isArray(box.add_item)
+    ? box.add_item.filter(pair => Array.isArray(pair) && Number(pair[0]) > 0 && Number(pair[1]) > 0)
+    : [];
+  for (const [addTid] of addItems) {
+    if (!handlerFor(Number(addTid), tables)) return null;
+  }
+  const expanded = [];
+  for (let i = 0; i < amount; i += 1) {
+    const pickedGroup = pickWeightedRow(weightGroups, randomFn);
+    const ranges = pickedGroup ? resolvedGroups.get(Number(pickedGroup[1])) : null;
+    const pickedItem = ranges ? pickWeightedRow(ranges, randomFn) : null;
+    if (!pickedItem) return null;
+    expanded.push([Number(pickedItem[1]), Number(pickedItem[2])]);
+    for (const [addTid, addNum] of addItems) expanded.push([Number(addTid), Number(addNum)]);
+  }
+  return expanded;
+}
+
 export function grantResources(model, awards, tables, options = {}) {
-  const totals = totalsOf(awards);
+  const randomFn = typeof options.random === 'function' ? options.random : Math.random;
+  let effectiveAwards = awards;
+  if (!options.noAutoOpen && Array.isArray(awards) && awards.length && tables?.Random_Box?.size) {
+    let changed = false;
+    const expanded = [];
+    for (const pair of awards) {
+      const id = Number(pair?.[0]);
+      const amount = Number(pair?.[1]);
+      if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(amount) && amount > 0 && amount <= 1000) {
+        const opened = expandAutoOpenRandomBox(id, amount, tables, randomFn);
+        if (opened) {
+          expanded.push(...opened);
+          changed = true;
+          continue;
+        }
+      }
+      expanded.push(pair);
+    }
+    if (changed) effectiveAwards = expanded;
+  }
+  const totals = totalsOf(effectiveAwards);
   const codec = codecFor(options);
   const plans = [];
   for (const [rawId, total] of totals) {

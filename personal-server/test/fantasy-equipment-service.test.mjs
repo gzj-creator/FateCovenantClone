@@ -316,7 +316,7 @@ test('87605 breakthrough consumes the configured resource and insufficient resou
   assertSnapshot(f, beforeFailure);
 });
 
-test('87606 level-up returns PB state, rejects forged materials, and rolls back insufficient resource', t => {
+test('87606 level-up returns PB state, uses cumulative level_exp, self-heals legacy exp, rejects forged materials, and rolls back insufficient resource', t => {
   const f = fixture(t);
   const equip = grantEquipment(f, NORMAL_Q30);
   addResources(f, [[142002, 1]]);
@@ -329,12 +329,16 @@ test('87606 level-up returns PB state, rejects forged materials, and rolls back 
     'pb_fantasy_equip_level_up_rsp'
   );
   assert.ok(Number(response.new_equip.level) > 1);
+  const expectedMinExp = Number(tables.FantasyLevelUp.get(1 * 100000 + 30 * 1000 + Number(response.new_equip.level))?.need_exp ?? 0);
+  assert.ok(Number(response.new_equip.level_exp) >= expectedMinExp, 'level_exp must stay cumulative >= current level need_exp');
   assert.equal(resourceNumber(f, 142002), 0);
 
+  // Test forged materials and insufficient resource rollback on a fresh level-1 equip.
+  const fresh = grantEquipment(f, NORMAL_Q30);
   const beforeForged = snapshot(f);
   assert.throws(
     () => runPb(f, 87606, 'pb_fantasy_equip_level_up_req', {
-      id: { uid: equip.uid, tid: equip.tid },
+      id: { uid: fresh.uid, tid: fresh.tid },
       costs: [{ tid: 999999999, num: 1 }]
     }),
     expectCode(1)
@@ -342,7 +346,7 @@ test('87606 level-up returns PB state, rejects forged materials, and rolls back 
   assertSnapshot(f, beforeForged);
   assert.throws(
     () => runPb(f, 87606, 'pb_fantasy_equip_level_up_req', {
-      id: { uid: equip.uid, tid: equip.tid },
+      id: { uid: fresh.uid, tid: fresh.tid },
       costs: [{ tid: 142002, num: 0 }]
     }),
     expectCode(1)
@@ -351,12 +355,20 @@ test('87606 level-up returns PB state, rejects forged materials, and rolls back 
 
   assert.throws(
     () => runPb(f, 87606, 'pb_fantasy_equip_level_up_req', {
-      id: { uid: equip.uid, tid: equip.tid },
+      id: { uid: fresh.uid, tid: fresh.tid },
       costs: [{ tid: 142002, num: 1 }]
     }),
     expectCode(301)
   );
   assertSnapshot(f, beforeForged);
+
+  // Legacy demigod equip at Lv 16 with level_exp=0 (caused -7800/1280 display)
+  // is self-healed to cumulative need_exp (7800) on ensureLoginState.
+  const demigod = grantEquipment(f, 1202919, { level: 16, level_exp: 0 });
+  f.service.ensureLoginState();
+  const healed = inventoryData(f).equips.find(row => Number(row.uid) === Number(demigod.uid));
+  const lv16Need = Number(tables.FantasyLevelUp.get(3 * 100000 + 60 * 1000 + 16).need_exp);
+  assert.equal(Number(healed.level_exp), lv16Need);
 });
 
 test('87607 supports free star-up, persists excess material value, and enforces the max-star boundary', t => {

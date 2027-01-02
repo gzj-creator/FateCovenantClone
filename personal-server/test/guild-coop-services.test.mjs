@@ -236,6 +236,21 @@ test('channel entry succeeds without guild membership and stores role-scoped sta
   assert.equal(JSON.parse(stored.payload_json).opens, 1);
 });
 
+test('guild boss 91311 sells fireball 403300 and all ItemTable type-15 skill items', async t => {
+  const env = setup(t);
+  env.fixture.store.transaction(model => {
+    const res = model.resources.get('101500');
+    if (res) res.num = '5000';
+  });
+  for (const itemTid of [103300, 203300, 303300, 403300, 503300, 603300, 703300]) {
+    const before = BigInt(env.fixture.store.read().resources.get(String(itemTid))?.num ?? 0);
+    const bought = await env.services.boss.execute(91311, await encodeEtf([itemTid, 2]));
+    const decoded = codec.unpack('pb_res_to_client', bought.data);
+    assert.equal(decoded.changes.find(c => c.tid === String(itemTid))?.diff_num, '2');
+    assert.equal(BigInt(env.fixture.store.read().resources.get(String(itemTid))?.num ?? 0), before + 2n);
+  }
+});
+
 test('temporary TCP gateway routes cooperation commands and decodes client responses', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-guild-coop-gateway-'));
   const game = createLocalGame({

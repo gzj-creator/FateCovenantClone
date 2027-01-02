@@ -48,7 +48,19 @@ export function readGuildCoopTables() {
         { idx: 2, items: awards([[ESSENCE, 2]]) }
       ],
       dailyFreeSkillItem: { tid: ESSENCE, count: 1 },
-      skillItems: { [ESSENCE]: { price: 20, count: 1 } }
+      skillItems: {
+        [ESSENCE]: { price: 20, count: 1 },
+        // Real ItemTable type=15 (res_type=3300) guild boss skill items:
+        // 103300 bomb, 203300 life water, 303300 empower, 403300 fireball,
+        // 503300 freeze, 603300 shield, 703300 mist.
+        103300: { price: 20, count: 1 },
+        203300: { price: 20, count: 1 },
+        303300: { price: 20, count: 1 },
+        403300: { price: 20, count: 1 },
+        503300: { price: 20, count: 1 },
+        603300: { price: 20, count: 1 },
+        703300: { price: 20, count: 1 }
+      }
     },
     joint: {
       periodSeconds: 3 * 86400,

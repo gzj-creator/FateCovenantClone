@@ -337,6 +337,9 @@ test('gateway routes 93602, 93603, 104702 and the renewed 104701 on a temporary 
   const challenge = codec.pack('pb_fight_request', { fight_tid: 8300004, req: encodeEtfInteger(node.map_node_id) });
   const first = await request(201, 11, challenge);
   assert.equal(first.err, undefined);
+  const firstFightRsp = codec.unpack('pb_fight_response', Buffer.from(first.data, 'base64'));
+  assert.ok(firstFightRsp.stm, 'GuildExplore 201 must include stm for exit=false fights');
+  assert.equal(firstFightRsp.stm.result, firstFightRsp.report.final_result);
   assert.equal((await request(201, 12, challenge)).data, first.data);
   const settle = await request(207, 13, codec.pack('pb_fight_settlement_request', { fight_type: 81 }));
   assert.equal(settle.err, undefined);

@@ -462,6 +462,50 @@ export function createExplorationActService({
   function miniSettle(request) {
     const tid = idOf(request.tid, 'Invalid mini game id');
     const row = miniRow(tid);
+    if (row.settle_bin === 'pb_grand_tourer_mini_game_req') {
+      const raw = binaryOf(request.custom_bin);
+      let decoded = {};
+      if (raw.length) {
+        try {
+          decoded = codec.unpack('pb_grand_tourer_mini_game_req', raw);
+        } catch {
+          throw new GameError(1, 'Invalid grand tourer mini game settle request');
+        }
+      }
+      const awardItem = Number(tourerConst?.award_item ?? weekendConst?.award_item ?? 101500);
+      const range = Array.isArray(tourerConst?.award_num_range) ? tourerConst.award_num_range.map(Number) : [];
+      const maxAward = Number(range[1] ?? range[0] ?? 450);
+      const requested = Number(decoded?.award_num ?? 0);
+      if (!Number.isFinite(requested) || requested < 0) {
+        throw new GameError(1, 'Invalid grand tourer mini game award');
+      }
+      const grantedNum = Math.min(Math.max(0, Math.floor(requested)), Math.max(0, maxAward));
+      const roleId = store.state().roleId;
+      return store.transaction((model, db) => {
+        const stamp = at();
+        const today = dayOf(stamp);
+        const state = readState(db, roleId, 'grand_tourer', 1, tourerState());
+        const sameDay = Number(state.play_day ?? 0) === today;
+        state.play_times = Number(state.play_times ?? 0) + 1;
+        state.today_play_count = (sameDay ? Number(state.today_play_count ?? 0) : 0) + 1;
+        state.play_day = today;
+        state.play_ref_time = stamp;
+        const granted = grantedNum > 0 && Number.isSafeInteger(awardItem) && awardItem > 0
+          ? grantResources(model, [[awardItem, grantedNum]], tables, { codec, now: () => stamp })
+          : { changes: [] };
+        writeState(db, roleId, 'grand_tourer', 1, state);
+        log({ event: 'mini_game_grand_tourer_settle', tid, awardItem, requested, grantedNum, playTimes: state.play_times });
+        const customBin = codec.pack('pb_grand_tourer_mini_game_rsp', {});
+        return {
+          value: { tid, awardItem, awardNum: grantedNum, playTimes: state.play_times },
+          data: codec.pack('pb_mini_game_settle_rsp', {
+            res_change: resOf(granted),
+            custom_bin: customBin,
+            game: { tid, custom_bin: customBin }
+          })
+        };
+      });
+    }
     if (row.settle_bin && row.settle_bin !== 'none') {
       throw new GameError(5, 'Mini game settle rule is not recovered: ' + row.settle_bin);
     }
@@ -3058,9 +3102,12 @@ export function createExplorationActService({
           dailyVitality = Math.max(0, Number(codec.unpack('pb_daily_task', rawBytes)?.vitality ?? 0));
         }
       } catch {}
+      const todayDay = dayOf(stamp);
+      const todayPlayCount = Number(tourer.play_day ?? 0) === todayDay ? Number(tourer.today_play_count ?? 0) : 0;
       const weekend = codec.pack('pb_weekend_bonus', {
-        rev_day: dayOf(stamp), seq_num: 1, func_tid: 2, end_time: stamp + 7 * DAY_SECONDS,
-        total_play_count: Number(tourer.play_times ?? 0), today_play_count: 0, play_ref_time: 0,
+        rev_day: todayDay, seq_num: 1, func_tid: 2, end_time: stamp + 7 * DAY_SECONDS,
+        total_play_count: Number(tourer.play_times ?? 0), today_play_count: todayPlayCount,
+        play_ref_time: Number(tourer.play_ref_time ?? 0),
         reward_bin: idBytes(tourer.task_claims ?? []), active_progress: dailyVitality, active_ref_time: gameDay(stamp)
       });
       const funcPayloads = funcRows.map(row => Number(row.tid) === 2
