@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [CB1 / GE5](cabin-dragon-20270102.md) 主线 10105 船舱人数历史最高值及龙息之地前置图点击怪物异常。
+
 - [LG28](phone-login-20270102.md) 登录背包初始化访问碎片 0，修复随机箱池及存量 NPC 登录投影。
 
 - [R11 登录卡住并超时断线重连（110 req_role_set_recommend_lv 漏回空 ACK 帧，DG11 同类复发）](login-cmd-110-ack-timeout-20270102.md) `role-service.mjs` 将 `110`（及同类 `105`/`1306`/`1314`）返回值由 `data: null` 改为 `data: Buffer.alloc(0)`，消除登录发 `110` 后被 `gateway.mjs` 跳过回帧导致的 7.2–8.3 秒卡死超时重连，保留 `39001`/`78901`/`98201` 单向静默。

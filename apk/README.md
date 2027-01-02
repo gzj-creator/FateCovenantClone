@@ -1,5 +1,10 @@
 # 个人服务器 APK 快照
 
+## 2027-01-02 龙息之地 GE5 真机已安装候选
+
+- 覆盖前 PKR110 的 `com.jzyx.ps` 与 `hero-position-20261227.local-only.data/com.jzyx.ps.signed.apk` 及独立备份 `release/com.jzyx.ps.before-dragon-20270102.apk` 一致，4,269,977,333 字节，SHA256 `7beaae8c05b08a86af9c5039d7043300e5dcf2e37163925dfb2cacce80d3adbf`。
+- `dragon-20270102.local-only.data/com.jzyx.ps.signed.apk`，4,269,977,333 字节，SHA256 `ee0bca6fccba18f05255c3d4424cfbbafa780e24f43ea1ad21250394d7c8408e`，`com.jzyx.ps` 1.55.090365（362155）。由上述备份经 `tools/stage-dragon-monster.mjs` 修改双 ABI 点怪回调和清单。签名 v1/v2/v3、对齐及安装后哈希通过，见同目录 signed-artifact.json、signature-verification.txt 和 [GE5](../agent/workflow/fixes/cabin-dragon-20270102.md)。依赖已有 PlayerPrefs `SubDownloadFinish=1`。保数据覆盖成功，游戏内点击、确认和战斗待用户验收。
+
 ## 2026-12-27 停用 SP 千千结离线候选
 
 - 来源 `hero-position-20261227.local-only.data/com.jzyx.ps.signed.apk`，独立备份 `release/com.jzyx.ps.before-retire-sp-20261227.apk`，均 4,269,977,333 字节，SHA256 `7beaae8c05b08a86af9c5039d7043300e5dcf2e37163925dfb2cacce80d3adbf`。

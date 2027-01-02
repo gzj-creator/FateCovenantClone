@@ -34,7 +34,7 @@ import { createElvesBeadService } from './elves-bead-service.mjs';
 import { createDevelopExtraService } from './develop-extra-service.mjs';
 import { createRelicService } from './relic-service.mjs';
 import { readRelicTables } from '../config/relic-tables.mjs';
-import { createCabinService, CAMPSITE_MODULE_ID } from './cabin-service.mjs';
+import { createCabinService, CAMPSITE_MODULE_ID, CABIN_OCCUPANCY_STAT } from './cabin-service.mjs';
 import { createIntelliService } from './intelli-service.mjs';
 import { createHouseAssistantService, HOUSE_ASSISTANT_MODULE_ID } from './house-assistant-service.mjs';
 import { readHouseAssistantTables } from '../config/house-assistant-tables.mjs';
@@ -4282,6 +4282,10 @@ export function createLocalGame({
           const input = type === 83201 ? await decodeEtf(request.data) : unpack('pb_campsite_place', request.data);
           const result = cabin.execute(type, input?.value ?? input);
           send(seq, result.data);
+          if (result.maximum) {
+            const update = await encodeEtf([connectionRoleId, CABIN_OCCUPANCY_STAT, result.maximum]);
+            publish(2001, update, { kind: 'role', roleId: connectionRoleId });
+          }
           log({ event: 'cabin_committed', type, seq, ...result.valueForLog });
         } catch (error) {
           const code = error instanceof GameError ? error.code : 2;

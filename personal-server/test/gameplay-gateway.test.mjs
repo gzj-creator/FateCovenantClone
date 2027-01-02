@@ -1057,10 +1057,17 @@ test('cabin unlock, hero placement and atomic swap use real gateway framing and 
   assert.equal(Buffer.from(group.cell_states, 'base64').toString('hex'), '78');
   assert.deepEqual(group.hero_list, ['1020601', '0', '0', '0']);
 
+  async function expectCabinMaximum(count) {
+    const push = codec.unpack('pb_s2c', await next());
+    assert.equal(push.type, 2001);
+    assert.deepEqual(await decodeEtf(Buffer.from(push.data, 'base64')), [game.store.currentRoleId(), 11, count]);
+  }
+  await expectCabinMaximum(1);
   response = await request(83202, 4, codec.pack('pb_campsite_place', {
     place_groups: [{ group_id: 1, cell_index_list: [2], hero_uid_list: ['1020301'] }]
   }));
   assert.equal(response.err, undefined);
+  await expectCabinMaximum(2);
 
   response = await request(83202, 5, codec.pack('pb_campsite_place', {
     place_groups: [{ group_id: 1, cell_index_list: [1, 2], hero_uid_list: ['1020301', '1020601'] }]

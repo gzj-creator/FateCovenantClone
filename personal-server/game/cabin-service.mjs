@@ -10,6 +10,7 @@ import {
 
 const UNLOCK_CELL_TYPE = 83201;
 const PLACE_HERO_TYPE = 83202;
+export const CABIN_OCCUPANCY_STAT = 11;
 const CAMPSITE_CELL_INVALID = 51901;
 const CAMPSITE_CELL_UNLOCKED = 51902;
 const CAMPSITE_CELL_LOCK = 51903;
@@ -146,6 +147,22 @@ export function createCabinService({ store, codec, heroTables }) {
     return config;
   }
 
+  function updateOccupancyMaximum(modules, groups) {
+    let occupied = 0;
+    for (const group of groups.values()) occupied += group.heroes.size;
+    if (!occupied) return;
+    const slots = modules.get(21)?.value;
+    if (!Array.isArray(slots)) fail(5, 'Campsite statistics module is missing');
+    const bytes = moduleBytes(slots[0]);
+    const data = bytes.length ? codec.unpack('pb_count_statics_max', bytes) : { max_list: [] };
+    const previous = data.max_list.find(row => Number(row.tid) === CABIN_OCCUPANCY_STAT);
+    if (Number(previous?.progress ?? 0) >= occupied) return;
+    if (previous) previous.progress = String(occupied);
+    else data.max_list.push({ tid: CABIN_OCCUPANCY_STAT, progress: String(occupied) });
+    slots[0] = serializedBinary(codec.pack('pb_count_statics_max', data));
+    return occupied;
+  }
+
   function saveGroups(model, modules, groups) {
     const groupsData = [...groups.values()]
       .sort((left, right) => left.groupId - right.groupId)
@@ -277,7 +294,9 @@ export function createCabinService({ store, codec, heroTables }) {
       group.heroes.set(operation.cell, operation.uid);
     }
 
+    const before = updateOccupancyMaximum(modules, groups);
     for (const [groupId, group] of simulated) groups.set(groupId, group);
+    const maximum = updateOccupancyMaximum(modules, groups) ?? before;
     saveGroups(model, modules, groups);
     const touched = [...requestedGroups]
       .sort((left, right) => left - right)
@@ -285,6 +304,7 @@ export function createCabinService({ store, codec, heroTables }) {
     const value = { groups_data: touched };
     return {
       schema: 'pb_campsite_data',
+      maximum,
       value,
       data: codec.pack('pb_campsite_data', value),
       valueForLog: {
@@ -302,6 +322,7 @@ export function createCabinService({ store, codec, heroTables }) {
         for (const config of campsiteGroupsForRoleLevel(roleLevel(model))) {
           if (!groups.has(config.groupId)) groups.set(config.groupId, emptyGroup(config.groupId));
         }
+        updateOccupancyMaximum(modules, groups);
         saveGroups(model, modules, groups);
         return { groupIds: [...groups.keys()].sort((left, right) => left - right) };
       });

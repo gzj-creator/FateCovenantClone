@@ -6,6 +6,8 @@ import test from 'node:test';
 import { createGameCodec, rawBinary, serializedBinary } from '../protocol/game-codec.mjs';
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { createCabinService } from '../game/cabin-service.mjs';
+import { createTaskService } from '../game/task-service.mjs';
+import { readGameTables } from '../config/game-tables.mjs';
 import { hasBit } from '../game/bit-block.mjs';
 import { GameError } from '../game/hero-progression.mjs';
 import { createGameStore } from '../storage/game-store.mjs';
@@ -163,6 +165,27 @@ test('places, repeats and clears a matching camp hero through module 114', t => 
   assert.deepEqual(groupData(env.store, 1).hero_list, ['1020601', '0', '0', '0']);
 });
 
+test('10105 restores nine occupied cabin cells and preserves the maximum after removal', t => {
+  const env = setup(t);
+  const service = env.service();
+  service.ensureLoginState();
+  const tasks = createTaskService({ store: env.store, codec, tables: readGameTables() });
+  rejected(() => tasks.execute(9010, 10105), 5);
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const data = codec.unpack('pb_campsite_data', rawBinary(modules.get(114)));
+    for (const group of data.groups_data.slice(0, 3)) {
+      group.hero_list = [1, 2, 3].map(cell => String(group.group_id * 100 + cell));
+    }
+    modules.set(114, serializedBinary(codec.pack('pb_campsite_data', data)));
+    model.state.modules.value = [...modules];
+  });
+  service.ensureLoginState();
+  service.ensureLoginState();
+  service.execute(83202, { place_groups: [{ group_id: 1, cell_index_list: [1], hero_uid_list: ['0'] }] });
+  assert.equal(tasks.execute(9010, 10105).value.task.receive_tid, 10105);
+});
+
 test('swaps and explicitly moves placed heroes atomically', t => {
   const env = setup(t), service = env.service();
   service.ensureLoginState();
@@ -174,7 +197,7 @@ test('swaps and explicitly moves placed heroes atomically', t => {
     }]
   });
 
-  place([[1, '1020601'], [2, '1020301']]);
+  assert.equal(place([[1, '1020601'], [2, '1020301']]).maximum, 2);
   let response = codec.unpack('pb_campsite_data', place([[1, '1020301'], [2, '1020601']]).data);
   assert.deepEqual(response.groups_data[0].hero_list, ['1020301', '1020601', '0', '0']);
   assert.deepEqual(groupData(env.store, 1).hero_list, ['1020301', '1020601', '0', '0']);
