@@ -31,6 +31,46 @@ function fighter(id, overrides = {}) {
   };
 }
 
+test('both inspire IDs give each eligible owner 25 per friendly normal and ultimate at breakthrough five', () => {
+  const failures = [];
+  let count = 0;
+  for (const tid of heroTables.Hero.keys()) {
+    const id = heroTables.UpStageTalent.get(tid * 100 + 5)?.potential_skill;
+    if (![120000009, 120000054].includes(id)) continue;
+    count++;
+    const inspire = breakthrough_level => buildHeroSkillLoadout({
+      hero: { tid, breakthrough_level }, heroTables, skillDatabase: database
+    }).skills.filter(skill => Number(skill.id) === id);
+    assert.equal(inspire(4).length, 0);
+    const skills = inspire(5);
+    const { events } = simulateBattle({
+      attackers: [
+        fighter(101, { loc: 2, speed: 10, initialEnergy: 0, skills }),
+        fighter(102, { loc: 1, speed: 80, initialEnergy: 0 }),
+        fighter(103, { loc: 3, speed: 85, initialEnergy: FIGHT_ENERGY_MAX, activeAbilityId: 2 })
+      ],
+      defenders: [fighter(201, { speed: 95 })],
+      seed: 2, maxRounds: 1
+    });
+    for (const [source, type] of [[102, 1], [103, 2], [201, 1]]) {
+      const cast = events.find(event => event.kind === 'action-start' && event.srcId === source);
+      assert.equal(cast?.actionType, type);
+      const gains = events.filter(event => event.kind === 'effect' && event.type === 'energy'
+        && event.id === cast.id && event.target === 101).map(event => event.newEnergy - event.oldEnergy);
+      if (skills.length !== 1 || gains.join() !== (source === 201 ? '' : '25')) failures.push({ tid, id, source, gains });
+    }
+  }
+  assert.equal(count, 36);
+  assert.deepEqual(failures, []);
+});
+
+test('shared breakthrough and profession references resolve when the hero catalog omits them', () => {
+  for (const tid of [4040101, 1040201, 2030701, 5040601]) {
+    const result = buildHeroSkillLoadout({ hero: { tid, breakthrough_level: 20 }, heroTables });
+    assert.deepEqual(result.warnings.filter(value => value.startsWith('passive-effect-unresolved:120')), []);
+  }
+});
+
 function combat(skills, opponents, allies = []) {
   const actor = fighter(101, { team: 1, skills });
   const allUnits = [actor, ...allies, ...opponents];

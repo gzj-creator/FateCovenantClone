@@ -6,6 +6,13 @@ import { readHeroMutantSkills } from '../config/hero-tables.mjs';
 
 const fail = (code, message) => { throw new GameError(code, message); };
 
+// Shared definitions omitted from individual hero catalogs. The caller still
+// has to unlock the exact ID via UpStageTalent or Profession.
+const sharedPassives = new Set([
+  120000001, 120000006, 120000009, 120000014, 120000015, 120000054,
+  120001002, 120001027, 120001031,
+]);
+
 function positiveInteger(value, fallback) {
   const number = Number(value ?? fallback);
   return Number.isSafeInteger(number) && number > 0 ? number : fallback;
@@ -131,7 +138,13 @@ export function buildHeroSkillLoadout({ hero, heroTables, skillDatabase = loadSk
     if (!(id > 0) || abilityIds.has(id)) return;
     abilityIds.add(id);
     if (types.get(id)?.type !== 3) return;
-    const skill = byId.get(String(id));
+    let skill = byId.get(String(id));
+    if (!skill && sharedPassives.has(id) && (source === 'breakthrough' || source === 'profession')) {
+      const shared = getSkillById(String(id), skillDatabase);
+      if (shared?.type === 'Passive' && shared.status === 'Executable' && shared.implementation?.effects?.length) {
+        skill = shared;
+      }
+    }
     if (skill && skill.category !== 'metadata fallback' && skill.implementation?.category !== 'metadata fallback') {
       add({ ...skill, type: 'Passive' }, { level, source }, 30);
     }

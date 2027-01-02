@@ -24,7 +24,7 @@ const SCOPED_PASSIVES = new Map([
   ['120000036', { statType: 'heal-bonus', statScope: 'ally-below-half' }],
   ['120001008', { statType: 'damage-bonus', statScope: 'highest-health-enemy', actionType: 'ultimate' }]
 ]);
-const FRIENDLY_ACTION_ANGER = new Set(['120000009', '120001028']);
+const FRIENDLY_ACTION_ANGER = new Set(['120000009', '120000054', '120001028']);
 
 export function commonSkillStatModifier(skill) {
   const scope = SCOPED_PASSIVES.get(String(skill.id));

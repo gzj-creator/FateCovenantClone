@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [INS1](friendly-inspire-20270102.md) 突破 +5 鼓舞双 ID 与共用被动装配。
+
 - [MC2](martial-club-start-stm-20270102.md) 四柱试炼个人挑战点击无响应，修复异步 201 缺失 stm 导致 FightMgr.lua:218 报错。
 
 - [MS3 / SP3 / DG16](experience-source-demigod-20270102.md) 扫荡团长经验同步、源点战力缓存、耀升合成装备实例回包。

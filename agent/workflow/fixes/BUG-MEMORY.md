@@ -1,5 +1,7 @@
 # Bug 记忆与防复发清单
 
+- [INS1](friendly-inspire-20270102.md) 友方行动回能须从 UpStageTalent 遍历两种鼓舞 ID 的 36 人，核实门槛、每个 actionId 的增量和缺失目录行。
+
 - [MC2](martial-club-start-stm-20270102.md) 四柱个人挑战异步 201 必须返回 stm。按 protobuf 默认值读取 exception 和 finish，207 校验首通与幂等。
 
 - [MS3 / SP3 / DG16](experience-source-demigod-20270102.md) 503 合并要保留最终等级经验 extra，87610 验新装备 extra 可接 87601，110101 不重复发送未变阵容。半神技须核对实际战斗技能装配。
