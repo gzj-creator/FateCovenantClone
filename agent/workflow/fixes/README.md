@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [LG30](guild-data-login-20270102.md) 171 公会资料缓存查询返回 5，补 base/simple/detail 及批量读取。
+
 - [TA2](tactics-chapter-points-20270102.md) 84501 跨章天赋升级配置出错，四章统一按实耗计点并对齐重置退款。
 
 - [RA8](contest-reports-20270102.md) 前往赛场连续提示战斗数据已过期，按 83307 返回 ID 持久化并读取 203 战报。

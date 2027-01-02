@@ -104,9 +104,16 @@ test('guild society and community commands dispatch over the temporary handshake
   assert.equal(active.err, undefined);
   assert.ok(Number(codec.unpack('pb_guild_active_info', payloadOf(active)).active_refresh_day) >= 1);
 
-  // Fail closed: 171 needs an unmapped GuildDataTable block and 21001 is a duplicate.
-  const gapped = await pbRequest(171, 7, 'pb_function_cache_req', {});
-  assert.equal(gapped.err.err, 5);
+  const guildData = await pbRequest(171, 7, 'pb_function_cache_req', {
+    type: 1, item_list: ['900001', '900002', '999999'].map(id => ({ id, block_id_list: [1] }))
+  });
+  assert.equal(guildData.err, undefined);
+  const items = codec.unpack('pb_function_cache_back', payloadOf(guildData)).item_list;
+  assert.deepEqual(items.map(row => row.id), ['900001', '900002', '999999']);
+  const names = items.slice(0, 2).map(row => codec.unpack('pb_guild_data_base',
+    Buffer.from(row.block_list[0].block_bin, 'base64')).name);
+  assert.deepEqual(names, ['Renamed', 'Rival']);
+  assert.deepEqual(items[2].block_list, []);
   const duplicate = await pbRequest(21001, 8, 'pb_req_create_guild', { name: 'New' });
   assert.equal(duplicate.err.err, 310);
 

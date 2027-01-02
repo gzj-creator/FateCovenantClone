@@ -254,11 +254,28 @@ test('21013 dissolve clears module 24, the directory row and pending application
   assert.equal(Number(codec.unpack('pb_guild_leave', Buffer.from(login.leave_count, 'base64')).count), 1);
 });
 
+test('171 resolves the three public guild cache blocks from the guild directory', t => {
+  const harness = setup(t);
+  const id = harness.service.execute(C.create, { name: 'Home', badge: 3 }).value.guildId;
+  const result = harness.service.execute(C.guildData, {
+    type: 3, item_list: [{ id, block_id_list: [1, 2, 3, 3, 999] }]
+  });
+  const [item] = codec.unpack('pb_function_cache_back', result.data).item_list;
+  assert.deepEqual(item.block_list.map(row => row.block_id), [1, 2, 3]);
+  for (const [index, schema] of ['base', 'simple', 'detail'].entries()) {
+    const row = codec.unpack('pb_guild_data_' + schema, Buffer.from(item.block_list[index].block_bin, 'base64'));
+    assert.equal(row.id ?? row.guild_id, id);
+    assert.equal(row.name ?? row.guild_name, 'Home');
+    assert.equal(Number(row.badge ?? row.guild_badge), 3);
+  }
+  assert.equal(harness.service.gap(C.guildData), null);
+});
+
 test('unrecovered commands fail closed with business code 5 and leave state untouched', t => {
   const harness = setup(t);
   const guildId = harness.service.execute(C.create, { name: 'Home' }).value.guildId;
   const before = readLogin(harness.store);
-  for (const type of [C.guildData, C.receiveActBox, C.levelAward]) {
+  for (const type of [C.receiveActBox, C.levelAward]) {
     assert.throws(() => harness.service.execute(type, {}), error => error.code === 5, 'type ' + type);
     assert.ok(harness.service.gap(type), 'gap metadata for ' + type);
   }

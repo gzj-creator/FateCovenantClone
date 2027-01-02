@@ -353,6 +353,65 @@ export function createGuildSocietyService({
     };
   }
 
+  function guildPower(db, serverId, members) {
+    if (!members.length || !db.prepare("SELECT 1 FROM sqlite_master WHERE name='rank_entries'").get()) return undefined;
+    const query = db.prepare(`SELECT value FROM rank_entries WHERE rank_id=3 AND scope_key=?
+      AND period_key='persistent' AND participant_id=?`);
+    let total = 0n;
+    for (const member of members) {
+      const entry = query.get(`server:${serverId}`, String(member.role_id));
+      if (!entry) return undefined;
+      total += BigInt(entry.value);
+    }
+    return String(total);
+  }
+
+  function guildData(model, db, input) {
+    const { login } = readLogin(model.state);
+    const items = input?.item_list ?? [];
+    const itemList = [];
+    for (const item of items.slice(0, 64)) {
+      const id = normalizeGuildId(item.id);
+      const blocks = [];
+      itemList.push({ id, block_list: blocks });
+      const row = directory(db, id);
+      const own = String(login.guildId) === id ? login.guild : null;
+      if (!row && !own) continue;
+      const base = {
+        id, name: row?.name ?? own.name, badge: row?.badge ?? own.badge,
+        active: String(row?.active ?? own?.active ?? 0)
+      };
+      const requested = item.block_id_list?.length ? item.block_id_list : [input.type];
+      for (const blockId of new Set(requested)) {
+        let bytes;
+        if (blockId === 1) {
+          bytes = codec.pack('pb_guild_data_base', base);
+        } else if (blockId === 2) {
+          const leaderId = row?.leader_role_id ?? own?.member_list.find(member => member.job === JOB.PRESIDENT)?.role_id;
+          const leader = db.prepare('SELECT profile_json FROM roles WHERE role_id=?').get(leaderId ?? 0);
+          const leaderName = leader && JSON.parse(leader.profile_json).nick_name;
+          bytes = codec.pack('pb_guild_data_simple', { ...base, leader_name: leaderName });
+        } else if (blockId === 3) {
+          let guild = own;
+          if (!guild) {
+            const source = db.prepare('SELECT payload_json FROM login_modules WHERE role_id=? AND module_id=24')
+              .get(row.leader_role_id);
+            if (source) guild = codec.unpack('pb_res_guild_login', rawBinary(JSON.parse(source.payload_json))).guild;
+          }
+          const members = String(guild?.id) === id ? guild.member_list : [];
+          bytes = codec.pack('pb_guild_data_detail', {
+            server_id: model.state.serverId, server_name: model.state.serverName,
+            guild_id: id, guild_name: base.name, guild_badge: base.badge,
+            guild_level: row?.level ?? guild.level, guild_member_num: row?.member_count ?? members.length,
+            guild_active: base.active, guild_power: guildPower(db, model.state.serverId, members)
+          });
+        }
+        if (bytes) blocks.push({ block_id: blockId, block_bin: bytes });
+      }
+    }
+    return { data: codec.pack('pb_function_cache_back', { item_list: itemList }), value: { items: itemList.length } };
+  }
+
   function guildSnapshot(scope, db, extra = {}) {
     const { login, guildId, guild } = scope;
     const day = today();
@@ -818,7 +877,6 @@ export function createGuildSocietyService({
   // workspace. They answer with an explicit business error instead of a fake
   // empty packet, and are registered as evidence gaps.
   const GAPS = new Map([
-    [171, 'GuildDataTable block_id mapping is not extracted'],
     [21017, 'guild_box_receive payload schema is not recovered'],
     [21020, 'GuildTable level award rows are not extracted'],
   ]);
@@ -836,6 +894,7 @@ export function createGuildSocietyService({
       if (gap) fail(CODE_UNAVAILABLE, 'Guild command gap: ' + gap);
       return store.transaction((model, db) => {
         switch (command) {
+          case 171: return guildData(model, db, input);
           case 21001: return createGuild(model, db, input);
           case 21002: return applyJoin(model, db, input);
           case 21003: return handleApplies(model, db, input);
