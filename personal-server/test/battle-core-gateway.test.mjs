@@ -316,7 +316,12 @@ test('martial club personal challenge routes three teams through 201 and 207 exa
   assert.ok((await start(2, 2)).err);
   const response = await start(3, 1);
   assert.equal(response.err, undefined, events.findLast(row => row.event === 'fight_rejected')?.message);
-  const report = codec.unpack('pb_fight_response', client.payloadOf(response)).report;
+  // Decode with protobuf defaults, since false flags are omitted on the wire.
+  const { report, stm: startStm } = codec.root.lookupType('pb_fight_response').decode(client.payloadOf(response));
+  assert.ok(startStm);
+  assert.equal(startStm.exception, false);
+  assert.equal(startStm.result, report.final_result);
+  assert.equal(report.finish, false);
   assert.equal(report.type, 61);
   assert.equal(report.battle_list.length, 3);
   assert.equal(report.final_result, 1);

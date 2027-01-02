@@ -1,5 +1,7 @@
 # Bug 记忆与防复发清单
 
+- [MC2](martial-club-start-stm-20270102.md) 四柱个人挑战异步 201 必须返回 stm。按 protobuf 默认值读取 exception 和 finish，207 校验首通与幂等。
+
 - [MS3 / SP3 / DG16](experience-source-demigod-20270102.md) 503 合并要保留最终等级经验 extra，87610 验新装备 extra 可接 87601，110101 不重复发送未变阵容。半神技须核对实际战斗技能装配。
 
 - [BOT6](dragon-count-bot-growth-20270102.md) 506 必须按章统计已通过的行数，12-5 的 section.index=106 仅能取本章 26 号箱，禁止同批混入 27/28。

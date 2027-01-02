@@ -459,7 +459,9 @@ export function createMartialClubService({
     });
     const session = { reportType: fight.type, roleId: String(roleId) };
     if (sync) return { ...session, ...finish() };
-    return { ...session, data: codec.pack('pb_fight_response', { report, rsp: {} }), finish };
+    // FightMgr reads stm.exception before opening the scene, even when 207 settles the fight.
+    const stm = { result: result.finalResult, exception: false };
+    return { ...session, data: codec.pack('pb_fight_response', { report, rsp: {}, stm }), finish };
   }
 
   function supports(type) { return SUPPORTED.includes(Number(type)); }
