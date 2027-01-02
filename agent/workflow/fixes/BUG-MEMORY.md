@@ -1,5 +1,7 @@
 # Bug 记忆与防复发清单
 
+- [RA6 / BOT4](arena-signup-bot-pvp-20270102.md) 208 后同届 83303 幂等回包，检查人机会话容量、88505 / 84005 实战和排名，禁止只数登录行。
+
 - [DG13](demigod-act-login-module92-and-gifts-20270101.md) `FantasyEquip.hero` 只是专属技能归属，不是穿戴锁：`87601`/`87611` 严禁按 `cfg.hero !== hero.tid` 返回 `308`（客户端显示“未传任务参数位”）；任何新增拒绝门槛必须先有原表/客户端/抓包证据，规划文档推定不能直接变成拒绝。
 - [SC4](spirit-entrust-dup-and-daily-role-exp-20261227.md) 妖灵庭院刷新委托 `105006`（`req_spirit_courtyard_update_task`）客户端传 3 字节 ETF 整数委托 `uid`：`minigame-act-service.mjs` 必须按 `request.value` 定向替换该单条委托并保留其余委托不变，严禁忽略参数整表调用 `generateSpiritEntrusts` 导致刷一条把全部委托都刷新。
 - [DG12](demigod-act-login-module92-and-gifts-20270101.md) `pb_hero_recruit.tid` 必须遵循 `HeroDataMgr:GetRecruitTid(lib)`：`Draw[lib].is_record_by_type === true` 时写 `Draw[lib].draw_type`（如常驻半神招募 `draw_lib=226` 须写 `tid=1049`、`draw_lib='226'`），否则写 `lib`；`fantasy-shared-draw-service.mjs:fantasyDrawRecruitInfo`、`resident-fantasy-draw-pool.mjs` 与 `gateway.mjs` 模块 `10` 槽 `2` 严禁对 `is_record_by_type=true` 的卡池硬写 `tid=draw_lib`，否则客户端查不到记录、保底倒计时恒显 40 不减少。

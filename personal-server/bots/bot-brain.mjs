@@ -839,9 +839,16 @@ export async function runBotSession({
     if (ctx.activeLoc.length > 0 && g.swapArena && rand() >= persona.activity.skipArenaChance) {
       await ctx.safeStep('swap_arena', () => runSwapArenaSmart({
         client, tables, activeLoc: ctx.activeLoc, nowSec, rand, ctx
-      }));
-      await ctx.safeStep('tournament', () => runTournament({ client }));
-      await ctx.safeStep('arena_contest', () => runArenaContest({ client }));
+      }), { critical: true });
+    }
+    if (ctx.activeLoc.length && g.arenaContest && !ctx.isDoneToday('83303')) {
+      await ctx.safeStep('arena_contest', () => runArenaContest({ client, ctx }), { critical: true });
+    }
+    if (ctx.activeLoc.length && g.tournament) {
+      await ctx.safeStep('tournament', () => runTournament({ client, ctx, rand }), { critical: true });
+    }
+    if (ctx.activeLoc.length && g.hunterArena) {
+      await ctx.safeStep('hunter_arena', () => runTournament({ client, ctx, rand, fight: 84005 }), { critical: true });
     }
 
     await ctx.safeStep('expanded_pve_pvp', () => runExpandedPveAndPvp({

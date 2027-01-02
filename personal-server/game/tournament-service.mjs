@@ -23,10 +23,8 @@ import { buildFightReport, rosterFor, simulatePvpBattle } from './pvp-battle.mjs
 // Type 2 of the same table belongs to the 时空冠位赛 (HunterArenaCmd) and is only read here
 // through the shared stage ladder helper.
 //
-// Ranked battles are simulated by game/pvp-battle.mjs against a roster the deployment supplies
-// through the enemyRoster option. The shipped tables carry no opponent line-up (FightTable
-// def_team is null for every row), so the fight and the promote battle fail closed when no
-// provider is wired.
+// Regular matches prefer the deployment roster and otherwise use same-realm lineups.
+// Promotion targets still require a provider for the configured bot identity.
 export const TOURNAMENT_MODULE_ID = 150;
 export const TOURNAMENT_LOGIN_SCHEMA = 'pb_tournament_login';
 export const TOURNAMENT_FUN_TYPE = 1;
@@ -661,6 +659,29 @@ export function createTournamentService({
     });
   }
 
+  function matchLocalOpponent(db, model, state, attributeTables, nowMs) {
+    const candidates = db.prepare(`
+      SELECT t.role_id, t.score, t.stage
+      FROM tournament_role t JOIN roles r ON r.role_id=t.role_id
+      JOIN play_lineups l ON l.role_id=t.role_id AND l.lineup_type=1
+      WHERE t.role_id<>? AND r.server_id=? AND json_extract(r.profile_json, '$.level')>=20
+      ORDER BY abs(t.score-?), abs(json_extract(r.profile_json, '$.level')-?), t.role_id
+      LIMIT 8`).all(model.state.roleId, model.state.serverId, state.score, model.role.level);
+    // Rotate among close opponents and skip incomplete lineups.
+    const start = state.fightTimes % Math.min(3, candidates.length || 1);
+    for (let i = 0; i < candidates.length; i++) {
+      const row = candidates[(start + i) % candidates.length];
+      const opponent = store.read(row.role_id);
+      try {
+        const roster = rosterFor({ model: opponent, lineupType: 1, globalAttrsForModel, attributeTables, at: nowMs });
+        return { roleId: row.role_id, score: row.score, stage: row.stage, entries: roster.entries };
+      } catch (error) {
+        if (!(error instanceof GameError)) throw error;
+      }
+    }
+    fail(CODE_STATE, 'No eligible tournament opponent has a ready lineup');
+  }
+
   function fight() {
     return store.transaction((model, db) => {
       ensureTables(db);
@@ -671,7 +692,9 @@ export function createTournamentService({
       if (state.score < minScore) state.score = minScore;
       const { attributeTables, heroSkillMultipliers } = combatSnapshot();
       const attacker = rosterFor({ model, lineupType: 1, globalAttrsForModel, attributeTables, at: nowMs });
-      const opponent = resolveOpponent({ score: state.score, stage: state.stage, fightTid: type.fightTid, botTid: 0 });
+      const opponent = enemyRoster
+        ? resolveOpponent({ score: state.score, stage: state.stage, fightTid: type.fightTid, botTid: 0 })
+        : matchLocalOpponent(db, model, state, attributeTables, nowMs);
       const oldScore = state.score;
       const oldRank = rankOf(db, state.roleId, oldScore);
       const battle = simulatePvpBattle({

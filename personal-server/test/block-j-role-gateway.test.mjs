@@ -168,7 +168,10 @@ test('block J role/support commands survive real loopback framing and SQLite reo
   assert.equal(emptyExchange.err.err, 1);
 
   game.store.transaction(model => grantResources(model, [[2701900, 1]], game.tables));
-  connection.send(codec.pack('pb_c2s', { type: 76004, seq: 9, data: await encodeEtf([100712]) }));
+  const selection = await connection.request(76004, 9, await encodeEtf([100712]));
+  assert.equal(selection.seq, 9);
+  assert.equal(selection.err, undefined);
+  assert.equal(Buffer.from(selection.data ?? '', 'base64').length, 0);
   const exchanged = await connection.request(76005, 10, await encodeEtf([100712]));
   assert.equal(exchanged.err, undefined);
   const exchangeChanges = codec.unpack('pb_res_to_client', Buffer.from(exchanged.data, 'base64')).changes;

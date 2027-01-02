@@ -185,6 +185,22 @@ test('password login issues a session for the existing role, not the test or ano
   assert.equal(fs.readFileSync(sessionPath, 'utf8'), sessionsBefore);
 });
 
+test('a full pool of legacy bot sessions allows login and preserves player sessions', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdk-bot-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sessionPath = path.join(dir, 'sessions.json');
+  const sessions = Array.from({ length: 1024 }, (_, index) => ({
+    tokenHash: index.toString(16).padStart(64, '0'),
+    userId: index ? 'bot' : 'player', loginCode: 'test', nickname: 'test', expiresAt: 1790000100
+  }));
+  fs.writeFileSync(sessionPath, JSON.stringify({ version: 2, sessions }));
+  const f = await fixture(t, { sessionPath, botUserIds: () => new Set(['bot']) });
+  assert.equal((await f.login()).status, 200);
+  const saved = JSON.parse(fs.readFileSync(sessionPath)).sessions;
+  assert.ok(saved.some(row => row.userId === 'player'));
+  assert.deepEqual(saved.filter(row => row.userId === 'bot'), sessions.slice(-2));
+});
+
 test('HTTP session expires after its epoch-second boundary, without sleeping', async t => {
   const f = await fixture(t);
   const login = await f.login();

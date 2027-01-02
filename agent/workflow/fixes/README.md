@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [RA6 / BOT4](arena-signup-bot-pvp-20270102.md) 208 后同届 83303 幂等回包，检查人机会话容量、88505 / 84005 实战和排名，禁止只数登录行。
+
 - [SC4 妖灵庭院 105006 刷新单条委托误把全部委托都刷新](spirit-entrust-dup-and-daily-role-exp-20261227.md) `minigame-act-service.mjs` 的 `105006` 改为读取 ETF 传入的目标委托 `uid` 仅原地替换该单条委托，保留其余委托不变。
 - [DG13 角色装备专属半神报错“未传任务参数位”（87601 专属英雄锁）](demigod-act-login-module92-and-gifts-20270101.md) `fantasy-equipment-service.mjs:checkWearable` 删除无证据的 `FantasyEquip.hero !== hero.tid → 308` 拒绝，任意英雄可穿戴专属半神。
 - [DG12 常驻半神招募（226）保底倒计时一直显示 40 不减少](demigod-act-login-module92-and-gifts-20270101.md) `fantasy-shared-draw-service.mjs:fantasyDrawRecruitInfo`、`resident-fantasy-draw-pool.mjs` 与 `gateway.mjs` 按 `HeroTable.Draw[lib].is_record_by_type` 写入 `tid = draw_type`（`226 → 1049`），修复客户端 `GetRecruitInfoByDrawLib(226)` 查不到 `guaranteed_count` 导致倒计时不减少的问题。

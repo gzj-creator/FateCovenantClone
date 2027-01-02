@@ -254,13 +254,32 @@ export function createSdkService(options = {}) {
   function issueSession(identity) {
     const now = currentTime();
     removeExpiredSessions(now);
-    if (sessions.size >= MAX_SESSIONS) throw new RequestError(503, 1004, 'Session limit reached');
+    // Runners log in every tick. Retain their latest two sessions for overlapping reconnects.
+    const botIds = options.botUserIds?.();
+    const retired = [];
+    if (botIds?.size) {
+      const counts = new Map();
+      const newestFirst = [...sessions].filter(([, entry]) => botIds.has(entry.userId))
+        .reverse().sort((a, b) => b[1].expiresAt - a[1].expiresAt);
+      for (const [key, previous] of newestFirst) {
+        const count = (counts.get(previous.userId) ?? 0) + 1;
+        counts.set(previous.userId, count);
+        const keep = previous.userId === identity.userId ? 1 : 2;
+        if (count > keep) retired.push([key, previous]);
+      }
+    }
+    if (sessions.size - retired.length >= MAX_SESSIONS) throw new RequestError(503, 1004, 'Session limit reached');
     const token = randomBytes(32).toString('hex');
     const session = Object.freeze({ userId: identity.userId, loginCode: identity.loginCode, nickname: identity.nickname, expiresAt: now + sessionTtlSeconds });
     const hash = tokenKey(token);
+    for (const [key] of retired) sessions.delete(key);
     sessions.set(hash, session);
     try { persistSessions(); }
-    catch (error) { sessions.delete(hash); throw error; }
+    catch (error) {
+      sessions.delete(hash);
+      for (const [key, previous] of retired.reverse()) sessions.set(key, previous);
+      throw error;
+    }
     return { token, session };
   }
   function normalizeSdkIdentity(value) {

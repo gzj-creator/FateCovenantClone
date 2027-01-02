@@ -175,11 +175,11 @@ const definitions = [
   {
     type: 98307, kind: 'demigod', name: 'demigod draw award', schema: 'pb_demigod_act_draw_award_back',
     prepare: f => recordDraw(f),
-    input: () => ({ draw_num: 999999, award: [[999999, 1]] }),
+    input: () => ({ tid: 1001, draw_num: 999999, award: [[999999, 1]] }),
     verify: f => assert.deepEqual(stateKind(f, 'demigod').draw.draw_awards, [1001]),
-    invalid: f => assert.throws(() => f.service.execute(98304, { tid: 1 }), /Invalid/),
+    invalid: f => assert.throws(() => f.service.execute(98307, { draw_num: 999999 }), /Invalid/),
     insufficient: f => assert.throws(() => f.service.execute(98307, null), /No demigod draw award/),
-    repeatError: /No demigod draw award/
+    repeatError: /already claimed/
   },
   {
     type: 98308, kind: 'demigod', name: 'demigod wish', schema: 'etf',

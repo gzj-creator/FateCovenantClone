@@ -138,6 +138,7 @@ const sdk = createSdkService({
   platform: { appId: platformFields.app_id, appKey: platformFields.sign_to_platform },
   quickSdk: { productCode: 'fc-local', productKey: 'fclocal1' },
   phoneIdentityResolver: phoneIdentity,
+  botUserIds: () => new Set(botOps.store.listBots().map(bot => phoneIdentity(bot.phone).userId)),
   passwordLoginResolver: loadSdkPasswordLogin(path.join(directory, 'sdk-password-login.local-only.json'),
     roleId => game.store.accountForRole(roleId), sdkAccount.nickname),
   quickSdkIdentityResolver: createQuickSdkIdentityResolver({

@@ -409,14 +409,17 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
   );
   assert.equal(guildAppliesBefore27.length, 0, 'bots below Lv.27 (FunOpen 1053) must NOT apply to or create guilds');
 
-  // 4. Advance the whale bot to Lv.27 (unlocking FunOpen 1053 Guild) -> run tick 3 -> must auto-apply to real player's guild!
+  // 4. Advance the whale bot to Lv.40 (unlocking FunOpen 1053 Guild) -> run tick 3 -> must auto-apply to real player's guild!
   game.store.inspect(db => {
     const row = db.prepare('SELECT profile_json FROM roles WHERE role_id=?').get(targetBotRoleId);
     const pj = JSON.parse(row.profile_json);
-    pj.level = 27;
+    pj.level = 40;
     db.prepare('UPDATE roles SET profile_json=? WHERE role_id=?').run(JSON.stringify(pj), targetBotRoleId);
   });
-  nowMs += 15 * 3600 * 1000;
+  nowMs += 3 * 86400 * 1000;
+  for (const funId of [1064, 1159]) {
+    game.featureOverrides.set({ serverId: 1, funId, mode: 'force_open', reason: 'test', operator: 'test' });
+  }
   await runner.runOneTick({ limit: 5 });
 
   const guildAppliesAfter27 = game.store.inspect(db =>
@@ -461,9 +464,16 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
   );
   assert.ok(hookRows >= 1, 'bots must harvest Homeland Hook (78202/78201)');
   const tourRows = game.store.inspect(db =>
-    db.prepare('SELECT COUNT(*) AS c FROM tournament_role WHERE role_id != ?').get(humanRoleId).c
+    db.prepare('SELECT COUNT(*) AS c FROM tournament_role WHERE fight_times > 0 AND role_id != ?').get(humanRoleId).c
   );
   assert.ok(tourRows >= 1, 'bots at Lv.20+ must participate in Tournament (88505)');
+
+  game.store.inspect(db => {
+    assert.ok(db.prepare('SELECT 1 FROM arena_contest_state WHERE role_id=? AND sign_up_num=1').get(targetBotRoleId));
+    assert.ok(db.prepare('SELECT 1 FROM hunter_arena_state WHERE role_id=? AND fight_times>0').get(targetBotRoleId));
+    assert.ok(db.prepare('SELECT 1 FROM tournament_fight WHERE role_id=?').get(targetBotRoleId));
+    assert.ok(db.prepare('SELECT 1 FROM rank_entries WHERE rank_id=95 AND participant_id=?').get(String(targetBotRoleId)));
+  });
 
   // 8. Verify 91802 one-way WorldBoss leave no longer triggers Gateway response timeout.
   const timedOutBots = botOps.store.listBots().filter(b => String(b.last_error ?? '').includes('Gateway response timeout'));
@@ -500,7 +510,10 @@ test('end-to-end fresh server: bots register, spend within budget, fight, accept
   assert.equal(camp1.rankedHeroes.length, 2, 'buildCampLineup must filter to requested camp');
   assert.equal(camp1.rankedHeroes[0].tid, 1002, 'camp lineup must keep frontline priority');
 
-  // FameHall strict FunOpen 1218 gate (Lv.32 + Day 2).
+  const locked = evaluateBotGates({ openFeatures: new Set(), level: 50, serverDay: 7 });
+  assert.equal(locked.tournament, false);
+  assert.equal(locked.hunterArena, false);
+  assert.equal(locked.arenaContest, false);
   const g32d1 = evaluateBotGates({ openFeatures: new Set(), level: 32, missionId: 70210, sectionOrderIndex: new Map([[70210, 50]]), serverDay: 1 });
   assert.equal(g32d1.fameHall, false, 'FameHall must remain locked on Day 1 without FunOpen 1218');
   const g32d2 = evaluateBotGates({ openFeatures: new Set(), level: 32, missionId: 70210, sectionOrderIndex: new Map([[70210, 50]]), serverDay: 2 });

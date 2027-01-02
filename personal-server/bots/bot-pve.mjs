@@ -159,29 +159,38 @@ export async function runPitLord({ client, tables, snapshot, activeLoc }) {
   return didWork;
 }
 
-// Tournament (巅峰对决: 88505 fight + 88502 daily award + 88503 season award)
-export async function runTournament({ client }) {
-  let didWork = false;
-  for (let i = 0; i < 2; i++) {
-    const r = await client.etfRpc(88505, []);
-    if (!r.err) didWork = true;
-    else break;
+// Reserve a bounded daily set of ranked fights even after long development sessions.
+export async function runTournament({ client, ctx, rand, fight = 88505 }) {
+  const rounds = rand() < 0.5 ? 1 : 2;
+  let completed = 0;
+  for (let i = 0; i < 5 && completed < rounds; i++) {
+    const key = `${fight}:${i}`;
+    if (ctx.isDoneToday(key)) continue;
+    const result = await client.etfRpc(fight, []);
+    if (result.err) {
+      ctx.errors.push(`${fight}: ${result.err}`);
+      break;
+    }
+    ctx.markDoneToday(key);
+    ctx.recordCoverage('pve', String(fight));
+    completed++;
   }
-  for (const cmd of [88502, 88503]) {
-    const r = await client.etfRpc(cmd, []);
-    if (!r.err) didWork = true;
+  if (completed) {
+    const rewards = fight === 88505 ? [88502, 88503] : [84002, 84003];
+    for (const cmd of rewards) await client.etfRpc(cmd, []);
   }
-  return didWork;
+  return completed > 0;
 }
 
-// Arena Contest (竞技场大赛: 83303 sign-up + 83305 fight award + 83313 task award)
-export async function runArenaContest({ client }) {
-  let didWork = false;
-  for (const cmd of [83303, 83305, 83313]) {
-    const r = await client.etfRpc(cmd, []);
-    if (!r.err) didWork = true;
+export async function runArenaContest({ client, ctx }) {
+  const result = await client.etfRpc(83303, []);
+  if (result.err) {
+    ctx.errors.push(`83303: ${result.err}`);
+    return false;
   }
-  return didWork;
+  ctx.markDoneToday('83303');
+  ctx.recordCoverage('pve', 'arena_contest');
+  return true;
 }
 
 // Swap Arena (抢占天梯: 4031 match -> 201 fight easiest climbable opponent -> 4038 first-rank award)
@@ -283,13 +292,6 @@ export async function runExpandedPveAndPvp({ client, snapshot, tables, gates, ct
     if (!r.err) mark('pve', 'fame_hall_91103');
   }
 
-  // 5. Hunter Arena (84002/84003), Martial Club (84401/84431/84432), Top Arena (98505/98527), Overall PVP (101102/101103), Tower Defense (97603)
-  if (g.hunterArena) {
-    for (const cmd of [84002, 84003]) {
-      const r = await client.etfRpc(cmd, []);
-      if (!r.err) mark('pve', `hunter_arena_${cmd}`);
-    }
-  }
   if (g.martialClub) {
     for (const cmd of [84401, 84431, 84432]) {
       const r = await client.etfRpc(cmd, []);

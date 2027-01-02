@@ -10,6 +10,9 @@ export const BOT_FUN_OPEN = Object.freeze({
   GROWTH_ROAD: 1035,          // mission >= 30203 (3-3)
   SWAP_ARENA: 1040,           // locked at Lv.15, opens ~Lv.20
   DAILY_TASK: 1049,           // role_level >= 18
+  ARENA_CONTEST: 1064,
+  HUNTER_ARENA: 1066,
+  TOURNAMENT: 1159,
   GUILD: 1053,                // role_level >= 27
   PEAK_TOWER: 1056,           // Lv.15 + 3-3 (30203)
   EQUIP_FORGE: 1059,          // role_level >= 24
@@ -93,7 +96,9 @@ export function evaluateBotGates({
     fameHall: has(BOT_FUN_OPEN.FAME_HALL) || (lv >= 32 && day >= 2),
     destiny: lv >= 35,
     leaderEquip: lv >= 35,
-    hunterArena: lv >= 30,
+    arenaContest: has(BOT_FUN_OPEN.ARENA_CONTEST),
+    tournament: has(BOT_FUN_OPEN.TOURNAMENT),
+    hunterArena: has(BOT_FUN_OPEN.HUNTER_ARENA),
     martialClub: lv >= 30,
     towerDefense: lv >= 28,
     redCliff: lv >= 35
