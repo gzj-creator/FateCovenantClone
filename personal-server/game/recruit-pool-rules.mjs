@@ -42,6 +42,7 @@ export const RECRUIT_POOL_RULES = Object.freeze({
         extra_wish_list: Object.freeze([[50, 1]])
       }),
       candidateSlotTypes: Object.freeze([1]),
+      dailyLimitPerSlot: 1,
       targetedPity: false
     })
   }),
@@ -133,8 +134,11 @@ export function qualityAvailable(rule, quality, progress) {
   return Number(progress?.[ruleForQuality.scope] ?? 0) >= Number(ruleForQuality.minCompletedDraws);
 }
 
-export function availableQualityWeights(rule, progress) {
-  const entries = rule.qualityWeights.filter(([quality]) => qualityAvailable(rule, quality, progress));
+export function availableQualityWeights(rule, progress, { eligibleQualities = null } = {}) {
+  const entries = rule.qualityWeights.filter(([quality]) => (
+    qualityAvailable(rule, quality, progress)
+    && (!eligibleQualities || eligibleQualities.has(quality))
+  ));
   if (!entries.length) throw new Error('Recruitment pool has no quality available for the current progress');
   return entries;
 }
@@ -188,8 +192,8 @@ export function pickWeighted(entries, random, weightOf = entry => entry[1]) {
   return entries.at(-1);
 }
 
-export function pickQuality(rule, progress, guaranteed, random) {
-  let entries = availableQualityWeights(rule, progress);
+export function pickQuality(rule, progress, guaranteed, random, options = {}) {
+  let entries = availableQualityWeights(rule, progress, options);
   if (guaranteed) {
     const allowed = new Set(rule.guaranteeQualities);
     entries = entries.filter(([quality]) => allowed.has(quality));
@@ -236,17 +240,10 @@ export function buildRecruitPoolCatalog(heroTables, {
       if (isRetiredHero(tid) || excludedHeroes.has(tid)) continue;
       byQuality.get(quality).push({ tid, chip: Number(hero.chip), quality });
     }
-    const qualityWeights = rule.qualityWeights.filter(([quality]) => byQuality.get(quality).length > 0);
-    if (!qualityWeights.some(([quality]) => quality === 50)) {
-      throw new Error(`Recruitment pool ${lib} has no quality-50 heroes`);
-    }
-    const effectiveRule = Object.freeze({
-      ...rule,
-      qualityWeights: Object.freeze(qualityWeights)
-    });
     const heroes = [...byQuality.values()].flat();
     const wishRows = heroTables.DrawExchangeHero;
     const wishByTid = new Map();
+    const wishQualities = new Set();
     if (rule.wish) {
       if (!(wishRows instanceof Map) || wishRows.size === 0) {
         throw new Error(`Recruitment wish candidate table is missing for library ${lib}`);
@@ -263,6 +260,7 @@ export function buildRecruitPoolCatalog(heroTables, {
         const quality = Number(hero?.quality);
         if (!hero || isRetiredHero(tid) || !allowedQualities.has(quality) || !(Number(hero.chip) > 0)) continue;
         wishByTid.set(tid, { tid, chip: Number(hero.chip), quality });
+        wishQualities.add(quality);
       }
       for (const quality of allowedQualities) {
         if (![...wishByTid.values()].some(hero => hero.quality === quality)) {
@@ -270,6 +268,16 @@ export function buildRecruitPoolCatalog(heroTables, {
         }
       }
     }
+    const qualityWeights = rule.qualityWeights.filter(([quality]) => (
+      byQuality.get(quality).length > 0 || wishQualities.has(quality)
+    ));
+    if (!qualityWeights.some(([quality]) => quality === 50)) {
+      throw new Error(`Recruitment pool ${lib} has no quality-50 heroes`);
+    }
+    const effectiveRule = Object.freeze({
+      ...rule,
+      qualityWeights: Object.freeze(qualityWeights)
+    });
     catalog.set(lib, {
       rule: effectiveRule,
       byQuality,

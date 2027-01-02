@@ -719,7 +719,8 @@ export function createLocalGame({
         };
         pushEvents.push({ kind: 'demigod_act_draw_update', pushType: 9160, schema: 'pb_demigod_act_draw_back', value: pushValue, data: codec.pack('pb_demigod_act_draw_back', pushValue) });
       } else if (detail.pool === 'resident_fantasy') {
-        fantasyEquipAct.recordDraw(model, { count: detail.count }, currentRelicActivityId('fantasy', model, detail.seconds));
+        const fantasyActId = currentRelicActivityId('fantasy', model, detail.seconds);
+        if (fantasyActId) fantasyEquipAct.recordDraw(model, { count: detail.count }, fantasyActId);
       }
       return { pushEvents };
     }
@@ -1772,7 +1773,7 @@ export function createLocalGame({
           try {
             const bytes = slot instanceof E.OtpErlangBinary ? slot.value : rawBinary(slot);
             const id = Number(unpack('pb_shop_info', bytes)?.id);
-            return id !== 534 && id !== 502;
+            return id !== 534 && id !== 502 && id !== 508 && id !== 5080001;
           } catch {
             return true;
           }
@@ -1783,6 +1784,8 @@ export function createLocalGame({
         if (activeDemigodShop) {
           keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(502))));
         }
+        keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(5080001))));
+        keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(508))));
         modules.set(14, new E.OtpErlangList([quickSlot, ...keptShopSlots], false));
       }
       const demigodLogin = currentDemigodId ? (() => {

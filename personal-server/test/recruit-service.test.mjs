@@ -651,10 +651,18 @@ test('pool rules use different weights, gate the limited quality-60 pool and nev
   const at100 = completedDrawCounts(new Map([[1, { draw_count: 50 }], [2, { draw_count: 50 }], [3, { draw_count: 0 }], [10, { draw_count: 0 }]]));
   assert.equal(at99.total, 99);
   assert.equal(at100.total, 100);
-  for (const lib of [1, 2]) {
+  for (const lib of [1]) {
     assert.equal(availableQualityWeights(catalog.get(lib).rule, at99).some(([quality]) => quality === 60), false);
     assert.equal(availableQualityWeights(catalog.get(lib).rule, at100).some(([quality]) => quality === 60), false);
   }
+  // Elite pool (lib 2) keeps quality-60 weight [60, 50] for its UR wish slot once unlocked,
+  // but excludes quality 60 when eligibleQualities has no quality-60 wish candidate selected.
+  assert.equal(availableQualityWeights(catalog.get(2).rule, at99).some(([quality]) => quality === 60), false);
+  assert.equal(availableQualityWeights(catalog.get(2).rule, at100).some(([quality]) => quality === 60), true);
+  assert.equal(
+    availableQualityWeights(catalog.get(2).rule, at100, { eligibleQualities: new Set([30, 40, 50]) }).some(([quality]) => quality === 60),
+    false
+  );
   for (const lib of [10]) {
     assert.equal(availableQualityWeights(catalog.get(lib).rule, at99).some(([quality]) => quality === 60), false);
     assert.equal(availableQualityWeights(catalog.get(lib).rule, at100).some(([quality]) => quality === 60), true);
@@ -1124,4 +1132,112 @@ test('extra wishes participate in targeted draws and record satisfaction', t => 
   assert.equal(Number(info.extra_wish_list[0].draw_num), 1);
   env.reopen();
   assert.equal(Number(recruitInfo(env, 1).extra_wish_list[0].draw_num), 1);
+});
+
+test('adventure recruit wish slots cap at 1 fulfillment per game day, reset at 05:00, and heal legacy stale draw_num (R9)', t => {
+  // Day 1: 2027-01-01 10:00:00 CST (02:00:00 UTC) -> gameDay = 2027-01-01 05:00 CST
+  let clock = 1798768800;
+  const env = setup(t, () => 0);
+  const makeAt = () => env.make({ random: () => 0, now: () => clock });
+  let service = makeAt();
+  setDrawCounts(env, { 1: 300, 2: 0 });
+  service.execute(642, {
+    draw_lib: 1,
+    choose_item_list: [
+      { index: 1, hero_tid: 4030501 },
+      { index: 2, hero_tid: 4030401 }
+    ]
+  });
+  env.seed(2002, 20);
+
+  // First guaranteed SSR fulfills slot 1 (4030501) -> draw_num = 1.
+  setPity(env, 1, 49);
+  const first = service.execute(601, { draw_lib: 1, point_draw_num: 1 });
+  assert.equal(first.valueForLog.results[0].tid, 4030501);
+  assert.equal(first.valueForLog.results[0].wishHero, true);
+  assert.deepEqual(
+    recruitInfo(env, 1).wish_hero_list.map(item => [item.tid, Number(item.draw_num ?? 0)]),
+    [['4030501', 1], ['4030401', 0]]
+  );
+
+  // Second guaranteed SSR same day skips fulfilled slot 1 and fulfills slot 2 (4030401) -> draw_num = 1.
+  setPity(env, 1, 49);
+  const second = service.execute(601, { draw_lib: 1, point_draw_num: 1 });
+  assert.equal(second.valueForLog.results[0].tid, 4030401);
+  assert.equal(second.valueForLog.results[0].wishHero, true);
+  assert.deepEqual(
+    recruitInfo(env, 1).wish_hero_list.map(item => [item.tid, Number(item.draw_num ?? 0)]),
+    [['4030501', 1], ['4030401', 1]]
+  );
+
+  // Third guaranteed SSR same day has no unfulfilled wish slot left -> wishHero=false, draw_num stays capped at 1.
+  setPity(env, 1, 49);
+  const third = service.execute(601, { draw_lib: 1, point_draw_num: 1 });
+  assert.equal(third.valueForLog.results[0].wishHero, false);
+  assert.deepEqual(
+    recruitInfo(env, 1).wish_hero_list.map(item => [item.tid, Number(item.draw_num ?? 0)]),
+    [['4030501', 1], ['4030401', 1]]
+  );
+
+  // Next game day after 05:00 CST (2027-01-02 06:00:00 CST = 1798840800): login resets wish draw_num to 0.
+  clock = 1798840800;
+  service = makeAt();
+  service.ensureLoginState();
+  assert.deepEqual(
+    recruitInfo(env, 1).wish_hero_list.map(item => [item.tid, Number(item.draw_num ?? 0)]),
+    [['4030501', 0], ['4030401', 0]]
+  );
+
+  // Legacy save healing: daily_flush_time already rolled to today (UTC 00:00) with daily_draw_count=0 but stale draw_num>0.
+  env.store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    const mod10 = modules.get(10);
+    const drawInfo = codec.unpack('pb_hero_draw_info', rawBinary(mod10.value[2]));
+    const lib1 = drawInfo.recruit_list.find(row => Number(row.draw_lib) === 1);
+    lib1.daily_flush_time = 1798848000;
+    lib1.daily_draw_count = 0;
+    lib1.daily_ssr_draw_num = 0;
+    lib1.wish_hero_list[0].draw_num = 3;
+    lib1.wish_hero_list[1].draw_num = 1;
+    mod10.value[2] = serializedBinary(codec.pack('pb_hero_draw_info', drawInfo));
+    model.state.modules.value = [...modules];
+  });
+  clock = 1798856000; // 2027-01-02 10:13:20 CST
+  service = makeAt();
+  service.ensureLoginState();
+  assert.deepEqual(
+    recruitInfo(env, 1).wish_hero_list.map(item => [item.tid, Number(item.draw_num ?? 0)]),
+    [['4030501', 0], ['4030401', 0]]
+  );
+});
+
+test('elite recruit quality-60 UR wish hero drops at configured weight when selected and unlocked (R10)', t => {
+  // Random = 0.999 lands in the final quality-60 weight bucket ([60, 50]) for both normal and guaranteed draws.
+  const env = setup(t, () => 0.999);
+  setDrawCounts(env, { 1: 100, 2: 120 });
+  env.service.execute(642, {
+    draw_lib: 2,
+    choose_item_list: [
+      { index: 1, hero_tid: 4030501 },
+      { index: 2, hero_tid: 4030401 },
+      { index: 3, hero_tid: 2040201 }
+    ]
+  });
+  env.seed(3002, 10);
+
+  // Normal pull hitting quality-60 bucket drops UR wish 2040201.
+  setPity(env, 2, 0);
+  const normal = env.service.execute(601, { draw_lib: 2, point_draw_num: 1 });
+  assert.equal(normal.valueForLog.results[0].tid, 2040201);
+  assert.equal(normal.valueForLog.results[0].quality, 60);
+  assert.equal(normal.valueForLog.results[0].wishHero, true);
+
+  // Guaranteed pity pull hitting quality-60 bucket (50 / 450 = 11.11%) also drops UR wish 2040201.
+  setPity(env, 2, 29);
+  const pity = env.service.execute(601, { draw_lib: 2, point_draw_num: 1 });
+  assert.equal(pity.valueForLog.results[0].tid, 2040201);
+  assert.equal(pity.valueForLog.results[0].quality, 60);
+  assert.equal(pity.valueForLog.results[0].guaranteed, true);
+  assert.equal(pity.valueForLog.results[0].wishHero, true);
+  assert.equal(Number(recruitInfo(env, 2).wish_hero_list.find(item => item.tid === '2040201')?.draw_num ?? 0), 2);
 });

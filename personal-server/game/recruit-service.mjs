@@ -718,14 +718,34 @@ export function createRecruitService({
     return { draw: readState(model), normal, magic };
   }
 
+  function resetWishDrawNums(info) {
+    for (const field of ['wish_hero_list', 'extra_wish_list']) {
+      for (const item of info[field] ?? []) {
+        if (item && Number(item.draw_num ?? 0) !== 0) item.draw_num = 0;
+      }
+    }
+  }
+
   function refreshDailyState(info, lib, seconds) {
     const previousFlush = Number(info.daily_flush_time ?? 0);
-    const currentDay = startOfUtcDay(seconds);
-    if (dayKey(previousFlush) !== dayKey(seconds)) {
+    const currentDay = gameDay(seconds);
+    const dailyWishLimit = Number(pools.get(lib)?.rule?.wish?.dailyLimitPerSlot ?? 0);
+    const crossedDay = previousFlush <= 0 || gameDayIndex(previousFlush) !== gameDayIndex(seconds);
+    if (crossedDay) {
       info.daily_draw_count = 0;
       info.daily_ssr_draw_num = 0;
       info.daily_ssr_base_draw_num = 0;
       info.daily_flush_time = currentDay;
+      if (dailyWishLimit > 0) resetWishDrawNums(info);
+    } else if (
+      dailyWishLimit > 0
+      && nonNegativeInteger(info.daily_draw_count) === 0
+      && nonNegativeInteger(info.daily_ssr_draw_num) === 0
+    ) {
+      // Heal legacy saves whose daily_flush_time already rolled over to today
+      // before wish_hero_list[].draw_num was reset on day rollover.
+      resetWishDrawNums(info);
+      if (previousFlush !== currentDay) info.daily_flush_time = currentDay;
     }
 
     const limitConfig = heroTables.DrawNumLimit.get(lib);
@@ -735,8 +755,8 @@ export function createRecruitService({
     const remaining = nonNegativeInteger(info.daily_can_draw_num);
     if (previousFlush === 0) {
       info.daily_can_draw_num = dailyLimit;
-    } else if (previousFlush < currentDay) {
-      const elapsedDays = Math.max(1, Math.floor((currentDay - startOfUtcDay(previousFlush)) / DAY_SECONDS));
+    } else if (crossedDay) {
+      const elapsedDays = Math.max(1, gameDayIndex(seconds) - gameDayIndex(previousFlush));
       info.daily_can_draw_num = maxOverlay > 0
         ? Math.min(maxOverlay, remaining + dailyLimit * elapsedDays)
         : dailyLimit;
@@ -789,13 +809,12 @@ export function createRecruitService({
     const threshold = Number(guaranteedConfig.guaranteed_num);
     const nextCount = Number(state.guaranteed_count ?? 0) + 1;
     const guaranteed = threshold > 0 && nextCount >= threshold;
-    const quality = forcedHero?.quality ?? pickQuality(pool.rule, progress, guaranteed, random);
-    let wishHero = false;
-    let candidates = null;
-    if (!forcedHero && isWishUnlocked(pool.rule, progress, state) && (quality === 50 || quality === 60)) {
-      candidates = [];
+    const wishCandidatesByQuality = new Map();
+    if (!forcedHero && isWishUnlocked(pool.rule, progress, state)) {
+      const dailySlotLimit = Number(pool.rule.wish?.dailyLimitPerSlot ?? 0);
       for (const field of pool.rule.wish.fields) {
         for (const item of state[field] ?? []) {
+          if (dailySlotLimit > 0 && nonNegativeInteger(item.draw_num) >= dailySlotLimit) continue;
           // Wish candidates use the client's DrawExchangeHero catalog. Some of
           // those heroes are intentionally excluded from the ordinary random
           // pool, so validating or drawing them through pool.byTid both rejects
@@ -803,12 +822,22 @@ export function createRecruitService({
           // are part of the same server-side target set and retain their own
           // list in the recruit response.
           const hero = pool.wishByTid.get(Number(item.tid));
-          if (!hero || hero.quality !== quality || !isWishQualityUnlocked(pool.rule, hero.quality, progress)) continue;
-          candidates.push({ ...hero, weight: Number(item.weight) > 0 ? Number(item.weight) : 1 });
+          if (!hero || (hero.quality !== 50 && hero.quality !== 60) || !isWishQualityUnlocked(pool.rule, hero.quality, progress)) continue;
+          const bucket = wishCandidatesByQuality.get(hero.quality) ?? [];
+          bucket.push({ ...hero, weight: Number(item.weight) > 0 ? Number(item.weight) : 1 });
+          wishCandidatesByQuality.set(hero.quality, bucket);
         }
       }
-      wishHero = candidates.length > 0;
     }
+    const eligibleQualities = new Set();
+    for (const [q] of pool.rule.qualityWeights) {
+      if ((pool.byQuality.get(q)?.length ?? 0) > 0 || (wishCandidatesByQuality.get(q)?.length ?? 0) > 0) {
+        eligibleQualities.add(q);
+      }
+    }
+    const quality = forcedHero?.quality ?? pickQuality(pool.rule, progress, guaranteed, random, { eligibleQualities });
+    const candidates = !forcedHero ? (wishCandidatesByQuality.get(quality) ?? null) : null;
+    const wishHero = Boolean(candidates?.length);
     const hero = forcedHero ?? choosePoolHero(pool, quality, random, wishHero ? candidates : null);
     if (wishHero) {
       for (const field of pool.rule.wish.fields) {

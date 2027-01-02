@@ -5,7 +5,7 @@ import { consumeResources, grantResources } from './resources.mjs';
 import { recordCountStatistic } from './activity-vitality.mjs';
 import { wrapEtfBinary } from './etf-binary.mjs';
 import { rawBitBlock, setBit } from './bit-block.mjs';
-import { gameDayIndex } from './time.mjs';
+import { gameDay, gameDayIndex } from './time.mjs';
 import { INT64_MAX, int64 } from './develop-support.mjs';
 import { isDailyLoginTask } from './task-statistics.mjs';
 
@@ -3047,10 +3047,21 @@ export function createExplorationActService({
       const tourer = readState(db, roleId, 'grand_tourer', 1, tourerState());
       const funcRows = [...(explorationTables.weekendBonus?.Func ?? new Map()).values()]
         .sort((left, right) => Number(left.tid) - Number(right.tid));
+      let dailyVitality = 0;
+      try {
+        const mod91 = new Map(model.state.modules.value).get(91);
+        const slot0 = Array.isArray(mod91?.value) ? mod91.value[0] : null;
+        const rawBytes = slot0?.value?.data
+          ? Buffer.from(slot0.value.data)
+          : (Buffer.isBuffer(slot0?.value) ? slot0.value : null);
+        if (rawBytes?.length) {
+          dailyVitality = Math.max(0, Number(codec.unpack('pb_daily_task', rawBytes)?.vitality ?? 0));
+        }
+      } catch {}
       const weekend = codec.pack('pb_weekend_bonus', {
         rev_day: dayOf(stamp), seq_num: 1, func_tid: 2, end_time: stamp + 7 * DAY_SECONDS,
         total_play_count: Number(tourer.play_times ?? 0), today_play_count: 0, play_ref_time: 0,
-        reward_bin: idBytes(tourer.task_claims ?? []), active_progress: 0, active_ref_time: 0
+        reward_bin: idBytes(tourer.task_claims ?? []), active_progress: dailyVitality, active_ref_time: gameDay(stamp)
       });
       const funcPayloads = funcRows.map(row => Number(row.tid) === 2
         ? codec.pack('pb_grand_tourer', {

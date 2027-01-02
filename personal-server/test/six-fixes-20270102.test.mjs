@@ -17,6 +17,9 @@ import { createSocialCommunityService } from '../game/social-community-service.m
 import { createGuildActivityService } from '../game/guild-activity-service.mjs';
 import { createGuildRosterService, guildDuelSchedule } from '../game/guild-roster-service.mjs';
 import { createMissionFightService, ensureMissionBossPassBits } from '../game/mission-fight-service.mjs';
+import { createExplorationActService } from '../game/exploration-act-service.mjs';
+import { readExplorationActTables } from '../config/exploration-act-tables.mjs';
+import { createShopService } from '../game/shop-service.mjs';
 import { createSwapArenaService } from '../game/swap-arena-service.mjs';
 import { readSwapArenaTables } from '../config/arena-tables.mjs';
 import { grantResources } from '../game/resources.mjs';
@@ -310,4 +313,35 @@ test('SA7: SwapArena 4034 sweeps N remaining attempts and grants battle rewards 
 
   // Exhausted attempts reject with CODE_LIMIT (3)
   await assert.rejects(() => swapArena.execute(4034, 1), error => error.code === 3);
+});
+
+test('GT1 / SH4: GrandTourer module 145 syncs daily task vitality from module 91 and Shop 5080001/508 returns 13 items', t => {
+  const { store } = makeStore(t);
+  const nowSec = 1798856000; // 2027-01-02 10:13:20 CST
+  store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(91, {
+      value: [serializedBinary(codec.pack('pb_daily_task', { vitality: 120, finish_tid_list: '', vitality_stage: '', refresh_time: String(nowSec + 3600) }))],
+      improper: false
+    });
+    model.state.modules.value = [...modules];
+  });
+  const exploration = createExplorationActService({
+    store, codec, tables, explorationTables: readExplorationActTables(),
+    serverOpenedAt: 1797627600, now: () => nowSec * 1000
+  });
+  const synced = exploration.synchronizeLogin({ act_list: [] }, nowSec);
+  const mod145 = synced.modules.get(145);
+  assert.ok(Array.isArray(mod145) && mod145.length >= 1, 'module 145 must include pb_weekend_bonus');
+  const weekend = codec.unpack('pb_weekend_bonus', mod145[0]);
+  assert.equal(Number(weekend.active_progress), 120);
+  assert.ok(Number(weekend.active_ref_time) > 0, 'active_ref_time must be set to current game day');
+
+  const shop = createShopService({ store, codec, tables, now: () => nowSec * 1000 });
+  const info5080001 = shop.shopInfo(5080001);
+  assert.equal(Number(info5080001.id), 5080001);
+  assert.equal(info5080001.items_groups?.[0]?.item_list?.length, 13);
+  const info508 = shop.shopInfo(508);
+  assert.equal(Number(info508.id), 508);
+  assert.equal(info508.items_groups?.[0]?.item_list?.length, 13);
 });
