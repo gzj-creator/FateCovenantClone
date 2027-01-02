@@ -730,7 +730,7 @@ test('mission box reconciles a missing reward claim from the BitBlock without gr
   assert.equal(BigInt(env.store.read().resources.get('101500').num), before + 30n);
 });
 
-test('mission sweep consumes configured stamina and repeats every reward group', t => {
+test('mission sweep consumes configured stamina and repeats every reward group', async t => {
   const env = setup(t);
   setMission(env.store, 40210);
   addResource(env.store, 100012900, 20);
@@ -740,6 +740,7 @@ test('mission sweep consumes configured stamina and repeats every reward group',
   const request = times => codec.pack('pb_mission_sweep_passed_req', { tid: 30202, times });
   const levelBefore = Number(env.store.read().role.level);
   const first = codec.unpack('pb_mission_sweep_passed_rsp', env.service.execute(503, request(1)).data);
+  assert.deepEqual(await decodeEtf(Buffer.from(first.changes.changes.at(-1).extra, 'base64')), [9, 45]);
   assert.deepEqual(first.changes.changes.map(change => ({ tid: change.tid, diff_num: change.diff_num, new_num: change.new_num })), [
     { tid: '100012900', diff_num: '-5', new_num: '15' },
     { tid: '201500', diff_num: '200', new_num: String(before['201500'] + 200n) },
@@ -759,6 +760,7 @@ test('mission sweep consumes configured stamina and repeats every reward group',
   assert.equal(env.store.read().resources.get('100012900').num, '15');
 
   const second = codec.unpack('pb_mission_sweep_passed_rsp', env.service.execute(503, request(2)).data);
+  assert.deepEqual(await decodeEtf(Buffer.from(second.changes.changes.at(-1).extra, 'base64')), [11, 0]);
   assert.equal(second.sweep_award.length, 2);
   // Sweep 1 crosses Lv 9 (45 + 45 = 90 -> Lv 10 exp 0), sweep 2 at Lv 10 awards 50 -> Lv 11 exp 0.
   assert.deepEqual(second.sweep_award[0].award, [

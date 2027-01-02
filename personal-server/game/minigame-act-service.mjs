@@ -2677,10 +2677,8 @@ export function createMinigameActService({
       syncSourcePointModule(ctx.model, state);
       return {
         schema: 'pb_source_point_change_rsp', actKey: SOURCE_POINT_KEY,
-        value: {
-          hero_list: [...changed], lineup_list: ctx.model.playLineups ?? [],
-          role_lineup: ctx.model.lineups ?? {}
-        }
+        // Reapplying unchanged lineups clears the client's pre-change power cache.
+        value: { hero_list: [...changed] }
       };
     })
   });

@@ -84,6 +84,8 @@ test('SP2 gateway: 110101 OneKeyWear with 6-slot 0 empty slots succeeds over rea
   const wear = await request(110101, 2, liveCapturedPayload);
   assert.equal(wear.err, undefined, '110101 must accept live captured OneKeyWear payload with 0 empty slots');
   const wearRsp = codec.unpack('pb_source_point_change_rsp', Buffer.from(wear.data, 'base64'));
+  assert.equal(wearRsp.role_lineup, undefined);
+  assert.deepEqual(wearRsp.lineup_list, []);
   const heroRsp = wearRsp.hero_list.find(h => String(h.uid) === '5040201');
   assert.ok(heroRsp);
   assert.deepEqual(heroRsp.source_point_list, ['1', '0', '0', '0', '0', '0']);

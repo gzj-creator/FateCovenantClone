@@ -1,5 +1,7 @@
 # 个人服务器修复记录
 
+- [MS3 / SP3 / DG16](experience-source-demigod-20270102.md) 扫荡团长经验同步、源点战力缓存、耀升合成装备实例回包。
+
 - [BOT6](dragon-count-bot-growth-20270102.md) 506 按本章实过关数批量领奖，补体力后再挑战精英。
 
 - [MB3 / MB4 / BOT5 / MC1 / SH6 / DB6](dragon-count-bot-growth-20270102.md) 恶龙人数、冰封帝王领奖、人机养成、四柱个人挑战、月卡货架和钻石储蓄罐进度。

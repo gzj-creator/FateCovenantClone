@@ -951,13 +951,9 @@ function combinedChanges(...groups) {
       current.new_num = String(change.new_num);
       current.diff_num = (BigInt(current.diff_num) + BigInt(change.diff_num)).toString();
       if (change.new_bin !== undefined) current.new_bin = change.new_bin;
+      if (change.extra !== undefined) current.extra = change.extra;
     } else {
-      changes.set(tid, {
-        tid,
-        new_num: String(change.new_num),
-        diff_num: String(change.diff_num),
-        ...(change.new_bin === undefined ? {} : { new_bin: change.new_bin })
-      });
+      changes.set(tid, { ...change, tid, new_num: String(change.new_num), diff_num: String(change.diff_num) });
     }
   }
   return [...changes.values()];

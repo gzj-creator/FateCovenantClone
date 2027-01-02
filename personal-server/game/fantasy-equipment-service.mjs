@@ -691,7 +691,7 @@ export function createFantasyEquipmentService({
     if (!requests.length || requests.length > 100) fail(1, 'Invalid fantasy equipment synthesis list');
     return store.transaction(model => {
       const current = inventory.read(model);
-      const seen = new Set(), created = [], changes = [];
+      const seen = new Set(), changes = [];
       for (const request of requests) {
         const tid = safeInteger(request && typeof request === 'object' ? request.tid : request, 'synthesis tid', {
           min: 1,
@@ -702,8 +702,10 @@ export function createFantasyEquipmentService({
         if (!chip) fail(306, 'Fantasy equipment synthesis chip is missing');
         const spent = consumeResources(model, [[chip.tid, chip.need_num]], 301);
         const equip = inventory.create(current, tid);
-        created.push(equip);
-        changes.push(...spent.changes);
+        changes.push(...spent.changes, {
+          tid: String(tid), new_num: '1', diff_num: '1',
+          extra: codec.pack('pb_fantasy_equip', equip)
+        });
         seen.add(tid);
       }
       inventory.save(model, current);

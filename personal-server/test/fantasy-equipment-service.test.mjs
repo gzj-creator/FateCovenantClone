@@ -584,10 +584,16 @@ test('87610 consumes ItemTable.Chip stock from resources before creating the tar
 
   const result = await runEtf(f, 87610, UNIQUE_MATCH_4030801);
   const response = decodeResponse(result, 'pb_res_to_client');
-  assert.equal(response.changes.length, 1);
+  assert.equal(response.changes.length, 2);
   assert.equal(Number(response.changes[0].tid), Number(chip.tid));
   assert.equal(resourceNumber(f, chip.tid), chip.need_num);
   assert.deepEqual(inventoryData(f).equips.map(equip => Number(equip.tid)), [UNIQUE_MATCH_4030801]);
+  const added = response.changes[1];
+  assert.equal(Number(added.tid), UNIQUE_MATCH_4030801);
+  assert.equal(Number(added.diff_num), 1);
+  const equip = codec.unpack('pb_fantasy_equip', Buffer.from(added.extra, 'base64'));
+  const put = runPb(f, 87601, 'pb_fantasy_equip_put_on_req', { hero_tid: HERO_2010201, equip });
+  assert.equal(Number(put.value.put_on_equip.uid), Number(equip.uid));
 });
 
 test('87610 batch failure rolls back every chip and created equipment while accepting the ETF list shape', async t => {
