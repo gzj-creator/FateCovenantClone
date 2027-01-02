@@ -40,3 +40,18 @@
 ## 防复发措施
 
 - 冒险招募心愿单每日 05:00 重置、精英招募天极心愿权重保留与按需 `eligibleQualities` 门控、常驻半神抽卡无活动时不抛 `Invalid activity tid`、峡谷飞车模块 `145` 活跃度与模块 `14` `5080001/508` 预载均纳入自动化回归测试。
+
+---
+
+## 补充修复：FH3 / DG6（2027-01-02）
+
+- **FH3 — 图鉴半神/神使（`89001` / 模块 `520`）重登仍显示未激活**：
+  - 证据：`ModuleTable.Module[520]` 为 `FantasyHandbookMgr`（单 binary `pb_fantasy_handbook`）；线上角色 `700001` `develop_module_state.fantasy_handbook` 已有 `1202919(5星)`、`1200719(1星)`（重点 `89001` 报 `305: Fantasy handbook star is already up to date`），但 `login_modules[520]` 恒为空字节。
+  - 修复：`develop-extra-service.mjs` 在 `89001` 激活/升星及新增 `ensureLoginState()` 中同步写入模块 `520`（`pb_fantasy_handbook`）；`gateway.mjs` 登录阶段调用 `endgameDevelopServices.ensureLoginState()` 自动回填存量角色。
+- **DG6 — 半神招募购买招募券（`87618`）报“参数出错”**：
+  - 证据：线上 `events.jsonl` `02:52:18Z` / `02:56:16Z`（`seq 138/159`，`type: 87618`，`bytes: 3`）均触发 `recruit_rejected` `code: 1` `Invalid demigod ticket purchase quantity`。
+  - 根因：`recruit-service.mjs:buyDemigodDraw` 将 `buyCount` 上限硬编码为 `5`，而表配置 `buy_daily_max_num = 10`，购买 `6..10` 张直接报 `code: 1`。
+  - 修复：`buyDemigodDraw` 将上限放宽至 `Math.max(5, dailyMax)`，仍由 `remainingDaily`/`remainingTotal` 严格把关限购（超限报 `305`）。
+- **DG7 — 重复抽取瓦尔基里等半神/唯一幻武（`FantasyEquip.type !== 1`）未转碎片**：
+  - 证据：线上角色 `700001` 在 `draw_lib=230` 再次抽中 `1202919`（瓦尔基里，`type=3`，升星 `87608` 仅消耗碎片 `6008002`）后，模块 `518` 生成了第二个实例 `uid=4`，未转为 `6008002 × 80`。
+  - 修复：`fantasy-shared-draw-service.mjs:equipmentRewardChanges`（透传 `model`/`tables`，覆盖 `demigod-draw-pool` 与 `resident-fantasy-draw-pool`）在抽到已拥有的 `type !== 1` 幻武时自动按 `Chip.need_num`（`80`）发放对应碎片（`6008002`）；`fantasy-equipment-service.mjs:ensureLoginState()` 自动将存量未穿戴的重复 `type !== 1` 实例幂等转为碎片。

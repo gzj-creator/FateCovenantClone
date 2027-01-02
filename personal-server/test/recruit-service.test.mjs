@@ -1241,3 +1241,15 @@ test('elite recruit quality-60 UR wish hero drops at configured weight when sele
   assert.equal(pity.valueForLog.results[0].wishHero, true);
   assert.equal(Number(recruitInfo(env, 2).wish_hero_list.find(item => item.tid === '2040201')?.draw_num ?? 0), 2);
 });
+
+test('demigod ticket purchase 87618 accepts quantities up to buy_daily_max_num (e.g. 10) instead of capping at 5 (DG6)', t => {
+  const env = setup(t);
+  env.seed(101500, 100000);
+  const result = env.service.execute(87618, 10);
+  assert.equal(result.valueForLog.buyCount, 10);
+  assert.equal(result.valueForLog.leftBuyTimes, 0);
+  const rsp = codec.unpack('pb_fantasy_equip_draw_buy_rsp', result.data);
+  assert.equal(Number(rsp.draw.left_buy_times ?? 0), 0);
+  // Buying again after exhausting daily limit rejects with 305 (not err 1)
+  rejected(() => env.service.execute(87618, 1), 305);
+});

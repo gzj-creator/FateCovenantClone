@@ -612,8 +612,6 @@ export function createRecruitService({
   function buyDemigodDraw(model, input, seconds) {
     requireDemigodConfig();
     if (input === undefined || input === null) fail(1, 'Invalid demigod draw request');
-    const request = demigodRequest(input);
-    const buyCount = integer(request.buyCount, 1, 5, 'Invalid demigod ticket purchase quantity');
     const ticketTid = Number(demigodBuyConfig.buy_award);
     const costTid = Number(demigodBuyConfig.buy_cost_item);
     const unitPrice = Number(demigodBuyConfig.buy_price);
@@ -622,6 +620,8 @@ export function createRecruitService({
     if (!ticketTid || !costTid || !(unitPrice > 0) || !(dailyMax > 0) || !(totalMax > 0)) {
       fail(5, 'Demigod draw configuration is missing');
     }
+    const request = demigodRequest(input);
+    const buyCount = integer(request.buyCount, 1, Math.max(5, dailyMax), 'Invalid demigod ticket purchase quantity');
 
     const state = demigodDrawState(model, seconds);
     const remainingDaily = Math.min(n(state.draw.left_buy_times), Math.max(0, dailyMax - state.purchases.daily));

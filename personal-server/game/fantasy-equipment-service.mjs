@@ -1,6 +1,6 @@
 import { encodeEtfInteger } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
-import { consumeResources } from './resources.mjs';
+import { consumeResources, grantResources } from './resources.mjs';
 import {
   createFantasyEquipmentInventory,
   FANTASY_EQUIP_MODULE_ID,
@@ -871,6 +871,53 @@ export function createFantasyEquipmentService({
     store.transaction(model => {
       const current = inventory.read(model, { repairBlessReferences: true });
       repairs = current.repairs;
+      // Convert any duplicate unreferenced unique/SP/demigod (type !== 1) instances
+      // into their configured chips (chip.tid * chip.need_num), since only type=1
+      // ordinary fantasy equipment can consume duplicate uid instances for star-up.
+      const byUniqueTid = new Map();
+      for (const equip of current.data?.equips ?? []) {
+        const tid = Number(equip?.tid ?? 0);
+        if (Number(tables.FantasyEquip?.get?.(tid)?.type ?? 1) === FANTASY_EQUIP_TYPE_NORMAL) continue;
+        if (!byUniqueTid.has(tid)) byUniqueTid.set(tid, []);
+        byUniqueTid.get(tid).push(equip);
+      }
+      const chipGrants = [];
+      for (const [tid, list] of byUniqueTid) {
+        if (list.length <= 1) continue;
+        const chip = inventory.chipRequirement(tid);
+        if (!chip || !(Number(chip.tid) > 0) || !(Number(chip.need_num) > 0)) continue;
+        const isReferenced = equip => {
+          try {
+            if ((equip.bless ?? []).length) return true;
+            inventory.assertCanRemove(model, current, equip.uid, [
+              ...customLineupReferences(model, equip.uid),
+              ...activityReferences(model, equip.uid)
+            ]);
+            return false;
+          } catch {
+            return true;
+          }
+        };
+        const scored = list.map(equip => ({ equip, referenced: isReferenced(equip) ? 1 : 0 }));
+        scored.sort((a, b) =>
+          (b.referenced - a.referenced)
+          || (Number(b.equip.star ?? 0) - Number(a.equip.star ?? 0))
+          || (Number(b.equip.level ?? 0) - Number(a.equip.level ?? 0))
+          || (Number(a.equip.uid ?? 0) - Number(b.equip.uid ?? 0))
+        );
+        const removeUids = new Set();
+        for (const entry of scored.slice(1)) {
+          if (entry.referenced) continue;
+          removeUids.add(Number(entry.equip.uid));
+          chipGrants.push([Number(chip.tid), Number(chip.need_num)]);
+        }
+        if (removeUids.size) {
+          current.data.equips = current.data.equips.filter(row => !removeUids.has(Number(row.uid)));
+        }
+      }
+      if (chipGrants.length) {
+        grantResources(model, chipGrants, tables, { codec });
+      }
       openFormation(current);
       inventory.save(model, current);
     });

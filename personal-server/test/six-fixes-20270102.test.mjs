@@ -17,7 +17,10 @@ import { createSocialCommunityService } from '../game/social-community-service.m
 import { createGuildActivityService } from '../game/guild-activity-service.mjs';
 import { createGuildRosterService, guildDuelSchedule } from '../game/guild-roster-service.mjs';
 import { createMissionFightService, ensureMissionBossPassBits } from '../game/mission-fight-service.mjs';
+import { createDevelopExtraService } from '../game/develop-extra-service.mjs';
 import { createExplorationActService } from '../game/exploration-act-service.mjs';
+import { createFantasyEquipmentService } from '../game/fantasy-equipment-service.mjs';
+import { equipmentRewardChanges } from '../game/fantasy-shared-draw-service.mjs';
 import { readExplorationActTables } from '../config/exploration-act-tables.mjs';
 import { createShopService } from '../game/shop-service.mjs';
 import { createSwapArenaService } from '../game/swap-arena-service.mjs';
@@ -348,4 +351,82 @@ test('GT1 / SH4: GrandTourer module 145 syncs daily task vitality from module 91
   const info508 = shop.shopInfo(508);
   assert.equal(Number(info508.id), 508);
   assert.equal(info508.items_groups?.[0]?.item_list?.length, 13);
+});
+
+test('FH3: FantasyHandbook 89001 and ensureLoginState sync pb_fantasy_handbook into login module 520', t => {
+  const { store } = makeStore(t);
+  store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(518, {
+      value: [
+        serializedBinary(codec.pack('pb_fantasy_equip_res', {
+          equips: [{ tid: '1202919', uid: '1', level: '1', star: '5', quality: '60', bless: [] }],
+          raw_equips: [],
+          max_equip_id: 1
+        }))
+      ],
+      improper: false
+    });
+    modules.set(520, serializedBinary(Buffer.alloc(0)));
+    model.state.modules.value = [...modules];
+  });
+  const developExtra = createDevelopExtraService({ store, codec, tables, now: () => 1798858000000 });
+  const res = developExtra.execute(89001, { tid: 1202919 });
+  assert.equal(res.valueForLog.star, 5);
+
+  const mod520AfterActivate = codec.unpack('pb_fantasy_handbook', rawBinary(new Map(store.read().state.modules.value).get(520)));
+  assert.deepEqual(mod520AfterActivate.equips, [{ tid: 1202919, star: 5 }]);
+
+  // Simulate legacy save where module 520 was empty while develop_module_state holds activated stars
+  store.transaction(model => {
+    const modules = new Map(model.state.modules.value);
+    modules.set(520, serializedBinary(Buffer.alloc(0)));
+    model.state.modules.value = [...modules];
+  });
+  const synced = developExtra.ensureLoginState();
+  assert.equal(synced.fantasyHandbookCount, 1);
+  const mod520AfterLogin = codec.unpack('pb_fantasy_handbook', rawBinary(new Map(store.read().state.modules.value).get(520)));
+  assert.deepEqual(mod520AfterLogin.equips, [{ tid: 1202919, star: 5 }]);
+});
+
+test('DG7: duplicate demigod/unique FantasyEquip (1202919) converts to chips (6008002 x80) on draw and login repair', t => {
+  const { store } = makeStore(t);
+  const fantasyEquipment = createFantasyEquipmentService({ store, codec, tables });
+
+  // First draw grants instance uid=1; second draw of 1202919 converts to 6008002 x80
+  let changes;
+  store.transaction(model => {
+    const current = fantasyEquipment.inventory.read(model);
+    changes = equipmentRewardChanges({
+      inventory: fantasyEquipment.inventory,
+      current,
+      awards: [{ tid: 1202919, num: 1 }, { tid: 1202919, num: 1 }],
+      codec,
+      model,
+      tables,
+      maxInstances: 10
+    });
+    fantasyEquipment.inventory.save(model, current);
+  });
+  const afterDraw = store.transaction(model => ({
+    equips: fantasyEquipment.inventory.read(model).data.equips.filter(e => Number(e.tid) === 1202919),
+    chips: Number(model.resources.get('6008002')?.num ?? 0)
+  }));
+  assert.equal(afterDraw.equips.length, 1);
+  assert.equal(afterDraw.chips, 80);
+  assert.ok(changes.some(c => String(c.tid) === '6008002' && String(c.diff_num) === '80'));
+
+  // Legacy duplicate uid in module 518 is automatically converted to 6008002 x80 on ensureLoginState()
+  store.transaction(model => {
+    const current = fantasyEquipment.inventory.read(model);
+    fantasyEquipment.inventory.create(current, 1202919);
+    fantasyEquipment.inventory.save(model, current);
+  });
+  fantasyEquipment.ensureLoginState();
+  const afterRepair = store.transaction(model => ({
+    equips: fantasyEquipment.inventory.read(model).data.equips.filter(e => Number(e.tid) === 1202919),
+    chips: Number(model.resources.get('6008002')?.num ?? 0)
+  }));
+  assert.equal(afterRepair.equips.length, 1);
+  assert.equal(afterRepair.chips, 160);
 });

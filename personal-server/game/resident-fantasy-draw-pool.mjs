@@ -298,6 +298,8 @@ export function createResidentFantasyDrawPool({
         current: inventoryCurrent,
         awards: equipmentAwards,
         codec,
+        model,
+        tables,
         maxInstances: maxDrawCount
       });
       inventory.save(model, inventoryCurrent);

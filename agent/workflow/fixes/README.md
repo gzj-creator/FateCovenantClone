@@ -1,8 +1,8 @@
 # 个人服务器修复记录
 
+- [FH3 / DG6 / DG7 半神图鉴（模块 520）重登未同步、半神招募购券（87618）参数出错与重复半神转碎片](adventure-wish-daily-reset-20270102.md) `develop-extra-service.mjs` 在 `89001` 与 `ensureLoginState()` 同步写模块 `520` `pb_fantasy_handbook` 并接入 `gateway.mjs` 登录；`recruit-service.mjs:buyDemigodDraw` 将 `87618` 数量上限改为 `Math.max(5, dailyMax)`；`fantasy-shared-draw-service.mjs` 与 `fantasy-equipment-service.mjs` 对重复唯一/半神幻武（`type !== 1`，如 `1202919`）自动转为 `Chip.need_num` 碎片（`6008002 × 80`）并登录修复存量重复实例。
 - [GE4 龙息之地移动推送与关联全量测试修正](dragon-move-update-20270102.md)
 - [AR3 圣器激活锻造阶段导致突破无报文](artifact-break-forge-20270102.md)
-
 - [DG5 复发复盘：耀升半神/瓦尔基里招募礼包（870364 / flag 84）购买达限购未即时显示已售罄](demigod-act-login-module92-and-gifts-20270101.md) `demigod-act-service.mjs:rechargeExtra` 将 `flag=84` 载荷由裸 `pb_recharge_limit_info` 修正为完整 `pb_demigod_act`（内含 `buy_limit_info` 与活动进度），`wallet-service.mjs` 透传 `model`，`relic-divine-gateway.test.mjs` 同步锁定。
 - [R9 / R10 / DG4 / GT1 / SH4 冒险招募心愿单每日刷新、精英招募天极心愿概率 0%、常驻半神招募参数出错与峡谷飞车活跃度/兑换商店修复](adventure-wish-daily-reset-20270102.md) `recruit-pool-rules.mjs`/`recruit-service.mjs` 修复 `lib=1` 心愿单按 05:00 每日重置与存量自愈，并恢复 `lib=2` 选中天极心愿后的 `quality=60` 权重 `[60, 50]`；`gateway.mjs` 保护常驻半神抽卡 `resident_fantasy` 无活动时不误调 `fantasyEquipAct.recordDraw(0)` 并预载模块 `14` `Shop 5080001/508`；`exploration-act-service.mjs` 模块 `145` 同步模块 `91` 当日活跃度。
 - [RR2 / DG3 / W10 / GE3 / GD1 / MB2 团长评级战力红点、神灵商店 502、迎新礼包即时售罄、龙息之地移动、公会对决开放态与恶龙悬赏进度持久化](six-gameplay-fixes-20270102.md) `role-service` `1313` 补齐同阶已达标回退领奖与 `FigureRank`/`Tactics` 战力；`gateway` 补齐 `Shop 502` `periodResolver`/模块 `14` 预载、模块 `24` 槽 `7` `GuildDuelData`、模块 `63` `cross_type=3` 及 `ensureMissionBossPassBits`；`wallet-service` 修正 `RegularGift` `extra_params` 双层 `[[groupId]]`；`social-community-service` `75004/75005/75003` 推送已由 GE4 更正为 `4104`；`guild-activity-service` 补齐 `90701` 真实匹配成员；`mission-fight-service` 同步写 `boss_pass_bin` 且主线结算保留全部 `pb_mission` 位图。

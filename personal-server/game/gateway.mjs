@@ -1449,6 +1449,7 @@ export function createLocalGame({
       if (guide.restoreSwapArenaGuideCheckpoint()) logger({ event: 'guide_swap_arena_checkpoint_restored' });
       for (const service of heroCommandServices) service.ensureLoginState?.();
       for (const service of itemCommandServices) service.ensureLoginState?.();
+      for (const service of endgameDevelopServices) service.ensureLoginState?.();
       teamSuggest.ensureLoginState();
       teamGenre.ensureLoginState();
       wishTreasure.ensureLoginState();

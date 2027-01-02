@@ -162,7 +162,7 @@ export function createDemigodDrawPool({
       ? grantResources(model, resourceAwards.map(value => [value.tid, value.num]), tables, { codec })
       : { changes: [] };
     const equipmentChanges = equipmentAwards.length
-      ? equipmentRewardChanges({ inventory, current, awards: equipmentAwards, codec, maxInstances: maxDrawCount })
+      ? equipmentRewardChanges({ inventory, current, awards: equipmentAwards, codec, model, tables, maxInstances: maxDrawCount })
       : [];
     if (equipmentAwards.length) inventory.save(model, current);
 

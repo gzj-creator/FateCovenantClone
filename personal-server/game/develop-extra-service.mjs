@@ -1,3 +1,4 @@
+import { serializedBinary } from '../protocol/game-codec.mjs';
 import {
   ensureStateTable, fail, integer, numeric, readModuleData, readState, resourceChange, writeState
 } from './develop-support.mjs';
@@ -21,7 +22,9 @@ export const DEVELOP_EXTRA_COMMANDS = Object.freeze({
 });
 
 const FANTASY_EQUIP_MODULE = 518;
+const FANTASY_HANDBOOK_MODULE = 520;
 const FANTASY_EQUIP_SCHEMA = 'pb_fantasy_equip_res';
+const FANTASY_HANDBOOK_SCHEMA = 'pb_fantasy_handbook';
 const FANTASY_HANDBOOK_STAR_MAX = 15;
 const WEEK = 7 * 24 * 3600;
 const PET_PLAY_EPOCH = 1_600_000_000; // Monday 05:00 anchor is inferred from init_time semantics
@@ -40,6 +43,25 @@ function periodOf(seconds) {
 
 export function createDevelopExtraService({ store, codec, tables = readGameTables(), now = () => Date.now() }) {
   const seconds = () => Math.floor(now() / 1000);
+
+  function writeFantasyHandbookModule(model, stars) {
+    const modules = new Map(model.state.modules.value);
+    const equips = (stars ?? [])
+      .map(row => ({ tid: numeric(row?.tid), star: numeric(row?.star) }))
+      .filter(row => row.tid > 0 && row.star > 0);
+    modules.set(FANTASY_HANDBOOK_MODULE, serializedBinary(codec.pack(FANTASY_HANDBOOK_SCHEMA, { equips })));
+    model.state.modules.value = [...modules];
+  }
+
+  function ensureLoginState() {
+    return store.transaction((model, db) => {
+      ensureStateTable(db);
+      const state = readState(db, model.state.roleId, 'fantasy_handbook', states.handbook());
+      const stars = Array.isArray(state?.stars) ? state.stars : [];
+      if (stars.length > 0) writeFantasyHandbookModule(model, stars);
+      return { fantasyHandbookCount: stars.length };
+    });
+  }
 
   function execute(type, input) {
     return store.transaction((model, db) => {
@@ -76,6 +98,7 @@ export function createDevelopExtraService({ store, codec, tables = readGameTable
         entry.star = entry.star < initStar ? initStar : entry.star + 1;
         if (!state.stars.includes(entry)) state.stars.push(entry);
         save('fantasy_handbook', state);
+        writeFantasyHandbookModule(model, state.stars);
         const body = { tid, star: entry.star };
         return { schema: 'pb_fantasy_handbook_equip', value: body, data: codec.pack('pb_fantasy_handbook_equip', body),
           valueForLog: { tid, star: entry.star } };
@@ -159,6 +182,7 @@ export function createDevelopExtraService({ store, codec, tables = readGameTable
       if (command === DEVELOP_EXTRA_COMMANDS.badgeActive) return data?.length ? codec.unpack('pb_badge_active_req', data) : {};
       return undefined;
     },
+    ensureLoginState,
     execute
   };
 }

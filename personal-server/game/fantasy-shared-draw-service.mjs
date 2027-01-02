@@ -1,4 +1,5 @@
 import { GameError } from './hero-progression.mjs';
+import { grantResources } from './resources.mjs';
 import { gameDay, gameDayIndex } from './time.mjs';
 
 export const FANTASY_DRAW_MODULE_ID = 518;
@@ -277,16 +278,27 @@ export function rollFantasyGroupReward(group, random) {
   return { tid: Number(reward[1]), num: Number(reward[2]) };
 }
 
-export function equipmentRewardChanges({ inventory, current, awards, codec, maxInstances = DEFAULT_MAX_DRAW_COUNT }) {
+export function equipmentRewardChanges({
+  inventory, current, awards, codec, model = null, tables = null, maxInstances = DEFAULT_MAX_DRAW_COUNT
+}) {
   const limit = configInteger(maxInstances, 'maximum equipment reward instances', { min: 1, max: INT32_MAX });
   const groups = new Map();
+  const chipGrants = [];
   let created = 0;
   for (const award of awards) {
     const tid = configInteger(award?.tid, 'equipment reward tid', { min: 1, max: INT32_MAX });
     const quantity = configInteger(award?.num, 'equipment reward quantity', { min: 1, max: INT32_MAX });
     created += quantity;
     if (created > limit) fantasyDrawFail(5, 'Fantasy draw equipment reward count exceeds the server limit');
+    const equipType = Number(tables?.FantasyEquip?.get?.(tid)?.type ?? 1);
+    const chip = model && tables && equipType !== 1 ? inventory.chipRequirement?.(tid) : null;
     for (let index = 0; index < quantity; index++) {
+      const ownedEquips = current?.data?.equips ?? current?.equips ?? [];
+      const alreadyOwned = chip && ownedEquips.some(row => Number(row?.tid) === tid);
+      if (alreadyOwned && Number(chip.tid) > 0 && Number(chip.need_num) > 0) {
+        chipGrants.push([Number(chip.tid), Number(chip.need_num)]);
+        continue;
+      }
       const equip = inventory.create(current, tid);
       const extra = codec.pack('pb_fantasy_equip', equip);
       const key = `${tid}:${extra.toString('base64')}`;
@@ -295,12 +307,16 @@ export function equipmentRewardChanges({ inventory, current, awards, codec, maxI
       else groups.set(key, { tid, count: 1, extra });
     }
   }
-  return [...groups.values()].map(group => ({
+  const equipChanges = [...groups.values()].map(group => ({
     tid: String(group.tid),
     new_num: String(group.count),
     diff_num: String(group.count),
     extra: group.extra
   }));
+  const chipChanges = chipGrants.length && model && tables
+    ? grantResources(model, chipGrants, tables, { codec }).changes
+    : [];
+  return [...equipChanges, ...chipChanges];
 }
 
 export function createFantasyDrawResponse(value, data = Buffer.alloc(0)) {
