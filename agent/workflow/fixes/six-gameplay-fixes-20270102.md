@@ -58,3 +58,9 @@
 - **现象与线上日志**：`02:06:39Z` 角色 `700001` 成功领完 rank 4 战力奖（`payloadBytes: 22`，置 bit 8）并于 `02:06:46Z` 晋升至 rank 5（`FigureRank[5].power=1,200,000`）；`02:06:48Z`/`02:06:56Z` 连续两次发送 `1313`（`seq 22/24`）均返回 10 字节空奖励，bit 10 未置位。
 - **为什么 RR2 没拦住**：RR2 仅增加了 `FigureRank` + `Tactics` 到 `lineupPower`（`910k -> 922k`），但 `attribute-service` 仍未涵盖装备（模块 `12` 24 槽 Lv20 精炼 2）、魔灵（`158`）、精灵（`538`）、幻武（`518`）、战纹（`534`）、源点（`559`）、时装（`110`）、图鉴等 10 余个战力系统，导致服务端部分战力 `922,611` 显著低于客户端真实总战力（已超 `1,200,000`），`serverPower >= row.power` 再次静默返回空奖励并残留红点。
 - **根治修复**：`role-service.mjs` 对显式 `1313(tagType=1)`（仅在客户端全量战力达标才亮红点并发起，且 `powerBit = rank*2` 严格每阶一次性幂等）在 `serverPower > 0` 时直接放行发放并置位；同时 `1312 upRank` 在当阶 `powerBit` 已置位时放行战力门禁（未置位且战力不足仍拒 `431`），防止后续所有高阶（rank 5–21）再次被部分战力公式卡死。`six-fixes-20270102.test.mjs` 新增 rank 5（`922k < 1.2M`）`1313(1)` + `1312` 回归断言。
+
+## 8. SA7：抢占天梯扫荡 `4034` 报“橘屋数据变动”（`errCode=3`）
+
+- **现象与线上日志**：`2027-01-02T02:10:16Z–02:11:09Z` 玩家点击抢占天梯扫荡连续发 4 次 `4034`（`bytes=3` 裸整数 ETF 扫荡次数），服务端均拒 `errCode: 3`（`Swap arena challenge attempts are not exhausted`）。
+- **根因**：`swap-arena-service.mjs:moreFight()` 把 `4034` 反向写成“次数耗尽才能加 1 次额外次数”（`remaining > 0` 直接抛 `CODE_LIMIT=3`），且 `gateway.mjs:3676` 用 `(await decodeEtf(request.data))?.value` 把 3 字节裸整数吞成了 `undefined`。
+- **修复**：`gateway.mjs` 改用 `decoded?.value ?? decoded`；`swap-arena-service.mjs:moreFight(input)` 消耗 `Math.min(remaining, count)` 剩余挑战次数、按 `awardLib[0]` 乘以扫荡次数发放奖励并写入模块 `21` 槽 `5`（`[1, 2]`），次数耗尽才拒 `3`；`six-fixes-20270102.test.mjs` 新增 `SA7` 回归。

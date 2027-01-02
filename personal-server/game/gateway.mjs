@@ -3673,7 +3673,10 @@ export function createLocalGame({
       // A2-ARENA BATTLE-SWAPARENA 4031-4040
       if (swapArena.supports(type)) {
         try {
-          const input = type === 4038 ? unpack('pb_swap_arena_rank_award_req', request.data ?? Buffer.alloc(0)) : (request.data?.length ? (await decodeEtf(request.data))?.value : undefined);
+          const decoded = type !== 4038 && request.data?.length ? await decodeEtf(request.data) : undefined;
+          const input = type === 4038
+            ? unpack('pb_swap_arena_rank_award_req', request.data ?? Buffer.alloc(0))
+            : (decoded?.value ?? decoded);
           const result = await swapArena.execute(type, input);
           send(seq, result.data);
           log({ event: 'swap_arena_committed', type, seq, ...result.value });

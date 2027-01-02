@@ -505,23 +505,44 @@ export function createSwapArenaService({
     });
   }
 
-  // SwapArenaMgr asks for this command only when GetChallengeCount() < 0, i.e.
-  // when the free and purchased attempts are already spent. It then increments
-  // its local fight counter by the amount the server granted; the granted
-  // amount itself is not part of SwapArenaTable, so one attempt per request is
-  // the local rule (recorded as an evidence gap in the delivery note).
-  async function moreFight() {
+  // 4034 (req_swap_arena_more_fight): sweep N times using remaining challenge attempts.
+  // Client sends bare ETF integer count (3 bytes, e.g. 83 61 05) or [count] and expects
+  // pb_res_to_client with the aggregated battle rewards.
+  async function moreFight(input) {
     return store.transaction((model, db) => {
       ensureTables(db);
       const nowMs = now();
       const state = readState(db, model.state.roleId, nowMs);
-      if (remainingFightTimes(state) > 0) fail(CODE_LIMIT, 'Swap arena challenge attempts are not exhausted');
-      state.extraFightTimes += 1;
+      const remaining = remainingFightTimes(state);
+      if (remaining <= 0) fail(CODE_LIMIT, 'Swap arena challenge attempts are exhausted');
+      const raw = Array.isArray(input) ? input[0] : (input?.value ?? input);
+      const parsed = Number(raw);
+      const maxAuto = Number(tables.base?.auto_challenge ?? 5) || 5;
+      const requested = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : Math.min(remaining, maxAuto);
+      const sweepCount = Math.min(remaining, requested);
+      state.fightTimes += sweepCount;
+      state.winTimes += sweepCount;
+      const awardRow = (tables.awardLib ?? [])[0];
+      const awardPairs = [];
+      if (awardRow && Array.isArray(awardRow.award) && awardRow.award.length) {
+        const first = awardRow.award.find(entry => Array.isArray(entry) && entry.length >= 2 && Number(entry[0]) > 0 && Number(entry[1]) > 0);
+        if (first) awardPairs.push([Number(first[0]), Number(first[1]) * sweepCount]);
+      }
+      const reward = awardPairs.length ? grantResources(model, awardPairs, resourceTables(), { codec }) : { changes: [] };
       writeState(db, state, nowMs);
-      log({ event: 'swap_arena_extra_fight_granted', extraFightTimes: state.extraFightTimes });
+      recordCountStatistic({
+        model,
+        codec,
+        gameTables: resourceTables(),
+        slot: 5,
+        expandIds: [1, 2],
+        amount: sweepCount,
+        seconds: Math.floor(nowMs / 1000)
+      });
+      log({ event: 'swap_arena_more_fight_committed', swept: sweepCount, used: state.fightTimes, allowed: allowedFightTimes(state) });
       return {
-        value: { granted: 1, allowed: allowedFightTimes(state), used: state.fightTimes },
-        data: resPacket([])
+        value: { swept: sweepCount, allowed: allowedFightTimes(state), used: state.fightTimes, changes: reward.changes },
+        data: resPacket(reward.changes)
       };
     });
   }
@@ -767,7 +788,7 @@ export function createSwapArenaService({
     if (type === COMMAND_GET_MATCH) return getMatch();
     if (type === COMMAND_REFRESH_MATCH) return refreshMatch();
     if (type === COMMAND_BUY_FIGHT_TIMES) return buyFightTimes();
-    if (type === COMMAND_MORE_FIGHT) return moreFight();
+    if (type === COMMAND_MORE_FIGHT) return moreFight(input);
     if (type === COMMAND_FIGHT_REPORT) return fightReport();
     if (type === COMMAND_READ_RANK_CHANGE) return readRankChange();
     if (type === COMMAND_SET_READ_REPORT_TIME) return setReadReportTime();

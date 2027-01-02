@@ -17,6 +17,8 @@ import { createSocialCommunityService } from '../game/social-community-service.m
 import { createGuildActivityService } from '../game/guild-activity-service.mjs';
 import { createGuildRosterService, guildDuelSchedule } from '../game/guild-roster-service.mjs';
 import { createMissionFightService, ensureMissionBossPassBits } from '../game/mission-fight-service.mjs';
+import { createSwapArenaService } from '../game/swap-arena-service.mjs';
+import { readSwapArenaTables } from '../config/arena-tables.mjs';
 import { grantResources } from '../game/resources.mjs';
 import { hasBit, rawBitBlock, setBit } from '../game/bit-block.mjs';
 
@@ -285,4 +287,27 @@ test('MB2: Dragon Bounty persists boss_pass_bin, normal stage preserves it, and 
   const rsp = codec.unpack('pb_mission_rsp', story.data);
   assert.equal(hasBit(Buffer.from(rsp.mission.boss_bin, 'base64'), 1), true);
   assert.equal(hasBit(Buffer.from(rsp.mission.boss_pass_bin, 'base64'), 3), true);
+});
+
+test('SA7: SwapArena 4034 sweeps N remaining attempts and grants battle rewards instead of rejecting err 3', async t => {
+  const { store } = makeStore(t);
+  const swapArena = createSwapArenaService({
+    store, codec, tables: readSwapArenaTables(), gameTables: tables,
+    serverOpenedAt: 1798346331, now: () => 1798855816000
+  });
+  await swapArena.execute(4031);
+  // Bare integer ETF count (e.g. 5) sweeps 5 attempts and grants 5x award
+  const sweep1 = await swapArena.execute(4034, 5);
+  assert.equal(sweep1.value.swept, 5);
+  assert.equal(sweep1.value.used, 5);
+  const res1 = codec.unpack('pb_res_to_client', sweep1.data);
+  assert.ok((res1.changes ?? []).length >= 1, '4034 sweep must return granted resource changes');
+
+  // Requesting 5 again with only 3 remaining clamps to 3
+  const sweep2 = await swapArena.execute(4034, 5);
+  assert.equal(sweep2.value.swept, 3);
+  assert.equal(sweep2.value.used, 8);
+
+  // Exhausted attempts reject with CODE_LIMIT (3)
+  await assert.rejects(() => swapArena.execute(4034, 1), error => error.code === 3);
 });
