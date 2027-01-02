@@ -1,6 +1,8 @@
 # 个人服务器修复记录
 
 - [R11 登录卡住并超时断线重连（110 req_role_set_recommend_lv 漏回空 ACK 帧，DG11 同类复发）](login-cmd-110-ack-timeout-20270102.md) `role-service.mjs` 将 `110`（及同类 `105`/`1306`/`1314`）返回值由 `data: null` 改为 `data: Buffer.alloc(0)`，消除登录发 `110` 后被 `gateway.mjs` 跳过回帧导致的 7.2–8.3 秒卡死超时重连，保留 `39001`/`78901`/`98201` 单向静默。
+- [LG27 / GD2 / SH5](phone-login-20270102.md) 真机登录卡加载，修正模块 14 商店 ID 和公会槽 7 的三段解码顺序。
+
 - [AR4 / PT4 / RA7 / DG15](artifact-tower-contest-awake-20270102.md) 10104 检查 13/3 存量及增量，87616 兼容只传石头，推塔同步单人战力，武道会核验实际对阵与幂等邮件，1159 核等级及日期。
 
 - [DG14 / WB4 神灵降世招募未给神灵徽记（6831900）、魔王讨伐战打开宝箱报错（151）及 91802 离开超时](demigod-crest-and-world-boss-box-20270102.md) `demigod-draw-pool.mjs` 按 `DemigodShop[version].shop_item` 每抽附赠 `100` 个神灵徽记并在 `ensureState('demigod')` 幂等补发存量抽次（登录 `store.state()` 前同步）；`world-boss-service.mjs` 的 `pb_world_boss_atk_back.res.changes` 改为仅返回 `Const.damage_box` 宝箱（`alive_award` 仍入账但不混入开箱列表），`91802` 改为返回空 ACK 帧消除 7 秒超时重连。

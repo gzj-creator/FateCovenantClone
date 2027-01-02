@@ -699,9 +699,10 @@ test('DemigodAct 102037 syncs module 92 + module 10 recruit_list (no {0}), suppo
   const mod92 = codec.unpack('pb_act_login', Buffer.from(modMap.get(92).value));
   // DG3: Module 14 must preload Shop 502 (period=37, 7 items in currency 6831900)
   const mod14 = modMap.get(14);
-  const shop502 = mod14.value.slice(1)
-    .map(entry => codec.unpack('pb_shop_info', Buffer.from(entry.value)))
-    .find(entry => Number(entry.id) === 502);
+  const shops = mod14.value.slice(1).map(entry => codec.unpack('pb_shop_info', Buffer.from(entry.value)));
+  assert.equal(shops.filter(entry => Number(entry.id) === 508).length, 1);
+  assert.ok(!shops.some(entry => Number(entry.id) === 5080001));
+  const shop502 = shops.find(entry => Number(entry.id) === 502);
   assert.ok(shop502, 'Module 14 must preload Shop 502 for active DemigodAct 102037');
   assert.equal(shop502.items_groups.length, 1);
   assert.equal(shop502.items_groups[0].item_list.length, 7);

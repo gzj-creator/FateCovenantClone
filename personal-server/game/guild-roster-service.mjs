@@ -160,9 +160,9 @@ export function encodeGuildFuncData(codec, { day, nowSec }) {
     etfListTerm([]),                         // 5: GuildWarMgr
     etfListTerm([]),                         // 6: GuildExploreTrialMgr
     etfListTerm([
-      etfBinaryTerm(duelServerBin),
       etfBinaryTerm(duelGuildBin),
-      etfBinaryTerm(duelPersonBin)
+      etfBinaryTerm(duelPersonBin),
+      etfBinaryTerm(duelServerBin)
     ]),                                      // 7: GuildDuelData
     etfBinaryTerm(codec.pack('pb_guild_racing_login', { is_arrive: false, award_tid: 0, score_mark: false })),
     etfListTerm([]),                         // 9: GuildBossMgr

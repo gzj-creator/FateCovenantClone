@@ -1144,9 +1144,9 @@ export function createGuildActivityService({
     const guildId = guildModule ? Number(codec.unpack('pb_res_guild_login', rawBinary(guildModule)).guildId ?? 0) : 0;
     const { duelServer, duelGuild, duelPerson } = store.inspect(db => buildGuildDuelState(db, model, guildId));
     return [
-      codec.pack('pb_guild_duel_server', duelServer),
       codec.pack('pb_guild_duel_guild', duelGuild),
-      codec.pack('pb_guild_duel_person', duelPerson)
+      codec.pack('pb_guild_duel_person', duelPerson),
+      codec.pack('pb_guild_duel_server', duelServer)
     ];
   }
 

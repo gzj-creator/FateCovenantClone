@@ -1793,7 +1793,7 @@ export function createLocalGame({
         if (activeDemigodShop) {
           keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(502))));
         }
-        keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(5080001))));
+        // Login resolves ShopTable.Module by shop id / 100. The group id belongs to queries only.
         keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(508))));
         modules.set(14, new E.OtpErlangList([quickSlot, ...keptShopSlots], false));
       }

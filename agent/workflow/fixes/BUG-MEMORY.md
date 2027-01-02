@@ -1,6 +1,8 @@
 # Bug 记忆与防复发清单
 
 - [R11 复盘，更新 DG11](login-cmd-110-ack-timeout-20270102.md) 客户端冷启动登录会自动发 `110`（`req_role_set_recommend_lv`）等待 RPC 回包：`role-service.mjs` 的 `110`（及 `105`/`1306`/`1314`）必须返回 `data: Buffer.alloc(0)` 空 ACK 帧，严禁返回 `data: null` 被 `gateway.mjs:2743` 跳过回帧导致客户端登录转圈卡死 7.2–8.3 秒超时断线重连（仅 `39001`/`78901`/`98201` 与 `304`/`305` 等已证实单向 `Cast` 保留 `data: null`）。
+- [LG27 / GD2 / SH5](phone-login-20270102.md) 909103 登录只预载 508，禁止混入组号 5080001。模块 24 槽 7 按公会、个人、服务器逐块解码，真机须检查大厅实际出现。
+
 - [AR4 / PT4 / RA7 / DG15](artifact-tower-contest-awake-20270102.md) 10104 检查 13/3 存量及增量，87616 兼容只传石头，推塔同步单人战力，武道会核验实际对阵与幂等邮件，1159 核等级及日期。
 
 - [DG14 / WB4](demigod-crest-and-world-boss-box-20270102.md) 神灵降世（`DemigodDraw` `601`）每次招募必须按 `DemigodShop[version].shop_item`（如 `v37` 的 `6831900` 神灵徽记）附赠商店代币（`DEMIGOD_SHOP_ITEM_PER_DRAW=100`）写入 `hero_draw_back.res.changes` 并记录 `shop_item_granted_draws`，且登录 `store.state()` 快照前调用 `demigodAct.ensureLoginState()` 幂等补发存量未发抽次；魔王讨伐战（`world-boss-service.mjs:recordFight`）的 `pb_world_boss_atk_back.res.changes` **严禁**混入非宝箱 `boss.alive_award`（`101500/201500/101800/391002/392002`），只返回 `damageBoxAwards`（`1621200/1521200/1511200`），否则客户端结算点“打开宝箱”会对全部 `res.changes` 发 `151` 报 `errCode: 1/5`；`91802`（`leaveMap`）须返回 `data: Buffer.alloc(0)` 空 ACK 帧，严禁 `noReply: true` 导致客户端 7 秒超时断线重连。

@@ -234,7 +234,9 @@ test('GD1: GuildDuel schedule (Mon 05:00 - Sun 22:00), login func_data slot 7, a
 
   const blocks = guildActivity.guildDuelLoginPayloads();
   assert.equal(blocks.length, 3);
-  const duelServer = codec.unpack('pb_guild_duel_server', blocks[0]);
+  assert.equal(Number(codec.unpack('pb_guild_duel_guild', blocks[0]).opponent_guild), 900002);
+  assert.equal(Number(codec.unpack('pb_guild_duel_person', blocks[1]).role_id), store.currentRoleId());
+  const duelServer = codec.unpack('pb_guild_duel_server', blocks[2]);
   assert.equal(duelServer.cur_stage, 2);
   assert.equal(duelServer.determine_eligibility, 1);
 
