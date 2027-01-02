@@ -282,20 +282,53 @@ export function createSocialCommunityService({
     return { data: Buffer.alloc(0), value: { mapId } };
   }
 
-  function moveOnMap(model, db, input) {
+  const PUSH_REALTIME_MAP_NODE_MOVE = 4103;
+
+  function movePush(mapId, actor, locIndex, { directPosition = false, point = [] } = {}) {
+    return {
+      type: PUSH_REALTIME_MAP_NODE_MOVE,
+      data: codec.pack('pb_realtime_map_move_back_list', {
+        move_back_list: [{
+          map_id: String(mapId),
+          node_id: String(actor),
+          loc_index: Number(locIndex) || 0,
+          direct_position: Boolean(directPosition),
+          extra_bin: Buffer.alloc(0),
+          point: Array.isArray(point) ? point.map(value => String(value)) : []
+        }]
+      })
+    };
+  }
+
+  function moveOnMap(model, db, input, directPosition = false) {
     const actor = actorOf(model);
     const mapId = number(input?.map_id ?? (Array.isArray(input) ? input[0] : input), 'map id', { min: 1 });
     const dest = Number(input?.dest_loc ?? (Array.isArray(input) ? input[1] : 0)) || 0;
     const row = db.prepare('SELECT 1 AS id FROM community_map_presence WHERE map_id=? AND role_id=?').get(mapId, Number(actor));
     if (!row) fail(CODE_UNAVAILABLE, 'Current role is not on that map');
     db.prepare('UPDATE community_map_presence SET loc_index=?,updated_at=? WHERE map_id=? AND role_id=?').run(dest, nowSeconds(), mapId, Number(actor));
-    return { data: Buffer.alloc(0), value: { mapId, dest_loc: dest } };
+    const point = Array.isArray(input?.point) ? input.point : [];
+    return {
+      data: Buffer.alloc(0),
+      pushes: [movePush(mapId, actor, dest, { directPosition, point })],
+      value: { mapId, dest_loc: dest }
+    };
   }
 
   function backBorn(model, db) {
     const actor = actorOf(model);
-    db.prepare('UPDATE community_map_presence SET loc_index=0,updated_at=? WHERE role_id=?').run(nowSeconds(), Number(actor));
-    return { data: Buffer.alloc(0), value: { loc_index: 0 } };
+    const rows = db.prepare('SELECT map_id FROM community_map_presence WHERE role_id=? ORDER BY updated_at DESC').all(Number(actor));
+    const pushes = [];
+    let bornLoc = 0;
+    for (const row of rows) {
+      const mapId = Number(row.map_id);
+      const scene = mapId % 100;
+      const loc = scene === 14 ? 10027 : (scene === 10 ? 180035 : 0);
+      if (!pushes.length) bornLoc = loc;
+      db.prepare('UPDATE community_map_presence SET loc_index=?,updated_at=? WHERE map_id=? AND role_id=?').run(loc, nowSeconds(), mapId, Number(actor));
+      pushes.push(movePush(mapId, actor, loc, { directPosition: true }));
+    }
+    return { data: Buffer.alloc(0), pushes, value: { loc_index: bornLoc } };
   }
 
   function heroComments(db, heroTid) {
@@ -462,8 +495,8 @@ export function createSocialCommunityService({
           case 75001: return enterMap(model, db, input);
           case 75002: return leaveMap(model, db, input);
           case 75003: return backBorn(model, db);
-          case 75004: return moveOnMap(model, db, input);
-          case 75005: return moveOnMap(model, db, input);
+          case 75004: return moveOnMap(model, db, input, false);
+          case 75005: return moveOnMap(model, db, input, true);
           case 76601: return commentInitHero(db, input);
           case 76602: return commentLike(model, db, input);
           case 76603: return commentAdd(model, db, input);

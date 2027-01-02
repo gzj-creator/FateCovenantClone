@@ -955,6 +955,49 @@ function combinedChanges(...groups) {
 
 export const MISSION_FIGHT_COMMAND_TYPES = Object.freeze([201, 202, 203, 204, 207, 213, 503, 506]);
 
+export function ensureMissionBossPassBits({ store, codec }) {
+  return store.transaction((model, db) => {
+    const modules = new Map(model.state.modules.value);
+    const mod = modules.get(MISSION_MODULE);
+    if (!mod || !Array.isArray(mod.value) || !mod.value.length) return false;
+    let current;
+    try { current = codec.unpack('pb_mission', rawBinary(mod.value[0])); } catch { return false; }
+    let bossBits = readRawBitBlock(current.boss_bin ?? '');
+    let passBits = readRawBitBlock(current.boss_pass_bin ?? '');
+    let changed = false;
+    const clearedTids = new Set();
+    try {
+      const rows = db.prepare('SELECT claim_key FROM reward_claims WHERE role_id=? AND claim_type=?')
+        .all(model.state.roleId, BOSS_CLEAR_CLAIM_TYPE);
+      for (const row of rows) {
+        const tid = Number(row.claim_key);
+        if (Number.isSafeInteger(tid) && tid > 0) clearedTids.add(tid);
+      }
+    } catch {}
+    for (let bit = 1; bit < bossBits.length * 8; bit++) {
+      if (hasBit(bossBits, bit)) clearedTids.add(bit);
+    }
+    for (const tid of clearedTids) {
+      if (!hasBit(bossBits, tid)) {
+        bossBits = setBit(bossBits, tid);
+        changed = true;
+      }
+      if (!hasBit(passBits, tid)) {
+        passBits = setBit(passBits, tid);
+        changed = true;
+      }
+    }
+    if (changed) {
+      current.boss_bin = rawBitBlock(bossBits);
+      current.boss_pass_bin = rawBitBlock(passBits);
+      mod.value[0] = serializedBinary(codec.pack('pb_mission', current));
+      modules.set(MISSION_MODULE, mod);
+      model.state.modules.value = [...modules];
+    }
+    return changed;
+  });
+}
+
 export function createMissionFightService({ store, codec, gameTables = readGameTables(), missionTables = readMissionTables(), attributeTables = readAttributeTables(), fightTables = readJourneyFightTables(), guideTables = readGuideTables(), now = Date.now, logger = () => {}, playbackEnabled = false, eliteBattle = null, peakTowerBattle = null, pitLordBattle = null, soulTrialBattle = null, dreamTrialBattle = null, worldBossBattle = null, swapArenaBattle = null, fameHallBattle = null, onSettlementCommitted = null, combatSnapshot }) {
   const log = event => { try { logger(event); } catch {} };
   let pending = null, lastReport = null, lastSettlement = null, fightIds = 0;
@@ -1004,20 +1047,22 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     return { module, value: codec.unpack('pb_mission', rawBinary(module.value[0])) };
   }
 
+  function missionSnapshot(current) {
+    return {
+      mission_id: String(current.mission_id ?? 0),
+      ...(current.box_award ? { box_award: current.box_award } : {}),
+      ...(current.pass_count ? { pass_count: current.pass_count } : {}),
+      ...(current.boss_bin ? { boss_bin: current.boss_bin } : {}),
+      ...(current.boss_pass_bin ? { boss_pass_bin: current.boss_pass_bin } : {})
+    };
+  }
+
   function missionValue(current, mission, fightResult, res, bossPassItem = undefined) {
     const isBoss = Number(mission.bossTid ?? 0) > 0;
     return {
       res,
       fight_result: fightResult,
-      mission: isBoss
-        ? {
-          mission_id: String(current.mission_id ?? 0),
-          ...(current.box_award ? { box_award: current.box_award } : {}),
-          ...(current.pass_count ? { pass_count: current.pass_count } : {}),
-          ...(current.boss_bin ? { boss_bin: current.boss_bin } : {}),
-          ...(current.boss_pass_bin ? { boss_pass_bin: current.boss_pass_bin } : {})
-        }
-        : { mission_id: String(current.mission_id ?? 0), pass_count: current.pass_count },
+      mission: missionSnapshot(current),
       is_boss: isBoss,
       boss_tid: Number(mission.bossTid ?? 0),
       ...(bossPassItem ? { boss_pass_item: bossPassItem } : {})
@@ -1075,8 +1120,17 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
         db.prepare('INSERT OR IGNORE INTO reward_claims VALUES (?,?,?,?)')
           .run(model.state.roleId, BOSS_CLEAR_CLAIM_TYPE, key, createdAt);
         const currentBossBits = readRawBitBlock(current.boss_bin ?? '');
+        const currentBossPassBits = readRawBitBlock(current.boss_pass_bin ?? '');
+        let missionChanged = false;
         if (!hasBit(currentBossBits, bossTid)) {
           current.boss_bin = rawBitBlock(setBit(currentBossBits, bossTid));
+          missionChanged = true;
+        }
+        if (!hasBit(currentBossPassBits, bossTid)) {
+          current.boss_pass_bin = rawBitBlock(setBit(currentBossPassBits, bossTid));
+          missionChanged = true;
+        }
+        if (missionChanged) {
           module.value[0] = serializedBinary(codec.pack('pb_mission', current));
           const modules = new Map(model.state.modules.value);
           modules.set(MISSION_MODULE, module);
@@ -1786,7 +1840,7 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
       return {
         value: { mission: current, previousMissionId: previous, requestedSectionTid: id },
         data: codec.pack('pb_mission_rsp', {
-          mission: { mission_id: String(current.mission_id ?? 0), pass_count: current.pass_count },
+          mission: missionSnapshot(current),
           res_change: res
         })
       };
@@ -1799,8 +1853,51 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
     return { value: { report: list }, data: codec.pack('pb_fight_report_res', { report: list }) };
   }
 
+  function ensureBossPassBits() {
+    return store.transaction((model, db) => {
+      let currentObj;
+      try { currentObj = currentMission(model); } catch { return false; }
+      const { module, value: current } = currentObj;
+      let bossBits = readRawBitBlock(current.boss_bin ?? '');
+      let passBits = readRawBitBlock(current.boss_pass_bin ?? '');
+      let changed = false;
+      const clearedTids = new Set();
+      try {
+        const rows = db.prepare('SELECT claim_key FROM reward_claims WHERE role_id=? AND claim_type=?')
+          .all(model.state.roleId, BOSS_CLEAR_CLAIM_TYPE);
+        for (const row of rows) {
+          const tid = Number(row.claim_key);
+          if (Number.isSafeInteger(tid) && tid > 0) clearedTids.add(tid);
+        }
+      } catch {}
+      for (let bit = 1; bit < bossBits.length * 8; bit++) {
+        if (hasBit(bossBits, bit)) clearedTids.add(bit);
+      }
+      for (const tid of clearedTids) {
+        if (!hasBit(bossBits, tid)) {
+          bossBits = setBit(bossBits, tid);
+          changed = true;
+        }
+        if (!hasBit(passBits, tid)) {
+          passBits = setBit(passBits, tid);
+          changed = true;
+        }
+      }
+      if (changed) {
+        current.boss_bin = rawBitBlock(bossBits);
+        current.boss_pass_bin = rawBitBlock(passBits);
+        module.value[0] = serializedBinary(codec.pack('pb_mission', current));
+        const modules = new Map(model.state.modules.value);
+        modules.set(MISSION_MODULE, module);
+        model.state.modules.value = [...modules];
+      }
+      return changed;
+    });
+  }
+
   return {
     supports: type => MISSION_FIGHT_COMMAND_TYPES.includes(type),
+    ensureBossPassBits,
     passStory,
     prepareBoxClaim,
     applyBoxClaim,

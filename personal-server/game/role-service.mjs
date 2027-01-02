@@ -1,6 +1,8 @@
 import { GameError } from './hero-progression.mjs';
 import { grantResources, consumeResources } from './resources.mjs';
 import { buildLineupAttrInfo } from './attribute-service.mjs';
+import { readTacticsTables } from '../config/tactics-tables.mjs';
+import { readTacticsState } from './tactics-state.mjs';
 import { hasBit, setBit } from './bit-block.mjs';
 import {
   DEFAULT_FIGURE_FRAME,
@@ -741,8 +743,50 @@ export function createRoleService(options) {
     return tables?.FigureRank?.get?.(Number(rank)) ?? null;
   }
 
+  let cachedTacticsTables = null;
+  function tacticsTablesSafe() {
+    if (cachedTacticsTables !== null) return cachedTacticsTables;
+    try { cachedTacticsTables = readTacticsTables(); } catch { cachedTacticsTables = false; }
+    return cachedTacticsTables;
+  }
+
+  function globalLineupAttrs(model) {
+    const attrs = new Map();
+    const addPair = (key, value) => {
+      const k = Number(key), v = Number(value);
+      if (Number.isSafeInteger(k) && k > 0 && Number.isFinite(v) && v !== 0) {
+        attrs.set(k, (attrs.get(k) ?? 0) + v);
+      }
+    };
+    const rank = Number(model?.role?.figure_simple_info?.rank ?? 0);
+    const rankCfg = rank > 0 ? rankRow(rank) : null;
+    for (const pair of rankCfg?.attrs ?? []) {
+      if (Array.isArray(pair) && pair.length >= 2) addPair(pair[0], pair[1]);
+    }
+    const tTables = tacticsTablesSafe();
+    if (tTables) {
+      try {
+        const state = readTacticsState({ model, codec, tables: tTables });
+        for (const [nodeTid, level] of state.levels) {
+          if (level <= 0) continue;
+          const node = tTables.nodeForTid(nodeTid);
+          if (!node) continue;
+          for (let lv = 1; lv <= level; lv++) {
+            const attrRow = tTables.attrForTid(node.levelAttrs[lv - 1]);
+            for (const pair of attrRow?.attrs ?? []) {
+              if (Array.isArray(pair) && pair.length >= 2) addPair(pair[0], pair[1]);
+            }
+          }
+        }
+      } catch {}
+    }
+    return attrs;
+  }
+
   function lineupPower(model) {
-    const info = buildLineupAttrInfo({ model, lineupType: 1, heroTables, attributeTables, codec });
+    const info = buildLineupAttrInfo({
+      model, lineupType: 1, heroTables, attributeTables, globalAttrs: globalLineupAttrs(model), codec
+    });
     return String(info.lineup_attr?.lineup_power ?? '0');
   }
 
@@ -846,13 +890,29 @@ export function createRoleService(options) {
       const awards = [];
       const levelAward = Number(row.level_award ?? 0), levelAwardNum = Number(row.level_award_num ?? 0);
       const powerAward = Number(row.power_award ?? 0), powerAwardNum = Number(row.power_award_num ?? 0);
-      if (wantLevel && levelAward > 0 && levelAwardNum > 0 && Number(model.role.level ?? 0) >= Number(row.level ?? 0) && !hasBit(bits, levelBit)) {
+      const levelEligible = levelAward > 0 && levelAwardNum > 0
+        && Number(model.role.level ?? 0) >= Number(row.level ?? 0)
+        && !hasBit(bits, levelBit);
+      const powerEligible = powerAward > 0 && powerAwardNum > 0
+        && !hasBit(bits, powerBit)
+        && Number(currentPower(model)) >= Number(row.power ?? 0);
+      if (wantLevel && levelEligible) {
         awards.push([levelAward, levelAwardNum]);
         bits = setBit(bits, levelBit);
       }
-      if (wantPower && powerAward > 0 && powerAwardNum > 0 && !hasBit(bits, powerBit) && Number(currentPower(model)) >= Number(row.power ?? 0)) {
+      if (wantPower && powerEligible) {
         awards.push([powerAward, powerAwardNum]);
         bits = setBit(bits, powerBit);
+      }
+      // Fallback: if the requested tag's bit was already claimed (yielding no
+      // award) while the sibling tag for the current rank is eligible and
+      // unclaimed, grant that eligible award so the client red dot clears.
+      if (!awards.length && tagType === 0 && hasBit(bits, levelBit) && powerEligible) {
+        awards.push([powerAward, powerAwardNum]);
+        bits = setBit(bits, powerBit);
+      } else if (!awards.length && tagType === 1 && hasBit(bits, powerBit) && levelEligible) {
+        awards.push([levelAward, levelAwardNum]);
+        bits = setBit(bits, levelBit);
       }
       figure.rank_award_bin = bits.toString('base64');
       const granted = awards.length ? grantResources(model, awards, tables, { codec }) : { changes: [] };

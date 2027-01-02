@@ -1,6 +1,7 @@
 import { finishGuildTask } from './guild-active.mjs';
 import { GameError } from './hero-progression.mjs';
 import { expeditionLogin } from './guild-expedition-schedule.mjs';
+import { guildDuelSchedule } from './guild-roster-service.mjs';
 import { exploreAction, exploreState, prePerson, guildMapData, buildClaims } from './guild-explore-map.mjs';
 import { rawBinary } from '../protocol/game-codec.mjs';
 import { serverDayNumber } from './activity-calendar.mjs';
@@ -784,11 +785,132 @@ export function createGuildActivityService({
     }
   }
 
+  function duelMembersForGuild(db, guildId, fallbackMemberList = []) {
+    const ids = [];
+    for (const m of fallbackMemberList) {
+      const id = Number(m?.role_id ?? m);
+      if (Number.isSafeInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
+    }
+    if (!ids.length && db) {
+      try {
+        const dir = db.prepare('SELECT leader_role_id FROM guild_directory WHERE guild_id=?').get(Number(guildId));
+        if (dir?.leader_role_id) {
+          const modRow = db.prepare('SELECT payload_json FROM login_modules WHERE role_id=? AND module_id=24').get(Number(dir.leader_role_id));
+          if (modRow?.payload_json) {
+            const login = codec.unpack('pb_res_guild_login', rawBinary(JSON.parse(modRow.payload_json)));
+            for (const m of login?.guild?.member_list ?? []) {
+              const id = Number(m?.role_id ?? 0);
+              if (Number.isSafeInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
+            }
+          }
+          if (!ids.length) ids.push(Number(dir.leader_role_id));
+        }
+      } catch {}
+    }
+    return ids.map((roleId, idx) => ({
+      id: String(roleId),
+      cur_hp: 100,
+      sur_atk_n: 2,
+      is_elite: idx === 0,
+      add_score: 0,
+      atk_team_list: [],
+      def_team_list: []
+    }));
+  }
+
+  function buildGuildDuelState(db, model, guildId) {
+    const sec = nowSeconds();
+    const sched = guildDuelSchedule(sec);
+    let ownMembersRaw = [];
+    try {
+      const mod = new Map(model?.state?.modules?.value ?? []).get(24);
+      if (mod) {
+        const login = codec.unpack('pb_res_guild_login', rawBinary(mod));
+        ownMembersRaw = login?.guild?.member_list ?? [];
+      }
+    } catch {}
+    const ownEntries = duelMembersForGuild(db, guildId, ownMembersRaw);
+    if (!ownEntries.length && model?.state?.roleId) {
+      ownEntries.push({
+        id: String(model.state.roleId), cur_hp: 100, sur_atk_n: 2, is_elite: true,
+        add_score: 0, atk_team_list: [], def_team_list: []
+      });
+    }
+    let opponentGuildId = 0;
+    try {
+      const opp = db?.prepare('SELECT guild_id FROM guild_directory WHERE guild_id<>? ORDER BY guild_id LIMIT 1').get(Number(guildId));
+      if (opp?.guild_id) opponentGuildId = Number(opp.guild_id);
+    } catch {}
+    const oppEntries = opponentGuildId > 0 ? duelMembersForGuild(db, opponentGuildId) : [];
+    const rolePower = Number(model?.state?.rolePower?.power ?? 0) || 100000;
+    const duelGuild = {
+      cur_score: 1000,
+      cur_power: String(rolePower * Math.max(1, ownEntries.length)),
+      fight_score: 0,
+      entry_member_list: ownEntries,
+      opponent_guild: String(opponentGuildId),
+      is_win: false,
+      max_score: 1000,
+      season_settle_day: sched.dayIdx,
+      zone_id: 1,
+      last_zone_id: 1,
+      last_rank: 1
+    };
+    const opponentDuelGuild = opponentGuildId > 0 ? {
+      cur_score: 1000,
+      cur_power: String(rolePower * Math.max(1, oppEntries.length)),
+      fight_score: 0,
+      entry_member_list: oppEntries,
+      opponent_guild: String(guildId),
+      is_win: false,
+      max_score: 1000,
+      season_settle_day: sched.dayIdx,
+      zone_id: 1,
+      last_zone_id: 1,
+      last_rank: 2
+    } : null;
+    const duelServer = {
+      last_open_day: sched.dayIdx,
+      cur_stage: sched.curStage,
+      next_stage_time: String(sched.nextStageTime),
+      round: sched.round,
+      is_cross: false,
+      season_settle_time: String(sched.seasonSettleTime),
+      server_stage: 1,
+      version_change_time: 0,
+      season_version: 1,
+      determine_eligibility: 1,
+      is_peak: false,
+      regroup_n: 0,
+      divine_flag: 0
+    };
+    const duelPerson = {
+      role_id: String(model?.state?.roleId ?? 0),
+      gain_score: 0,
+      win_id_list: [],
+      atk_win_n: 0,
+      def_win_n: 0,
+      win_total_power: '0',
+      power: String(rolePower),
+      level_award: Buffer.alloc(0),
+      receive_award_round: 0
+    };
+    return { duelServer, duelGuild, opponentDuelGuild, duelPerson, opponentGuildId };
+  }
+
   function guildDuel(model, db, command) {
     const guildId = guildIdFor(model, db);
     switch (command) {
-      case 90701:
-        return { data: pack('pb_guild_duel_match_data_back', {}), value: { guildId, matched: false } };
+      case 90701: {
+        const { duelGuild, opponentDuelGuild, opponentGuildId } = buildGuildDuelState(db, model, guildId);
+        return {
+          data: pack('pb_guild_duel_match_data_back', {
+            duel_guild: duelGuild,
+            ...(opponentDuelGuild ? { opponent_duel_guild: opponentDuelGuild } : {})
+          }),
+          value: { guildId, matched: opponentGuildId > 0, opponentGuildId }
+        };
+      }
       case 90705:
         return { data: pack('pb_guild_duel_report_back', { report_list: [] }), value: { guildId, reports: 0 } };
       case 90706:
@@ -1014,12 +1136,27 @@ export function createGuildActivityService({
     ]);
   }
 
+  function guildDuelLoginPayloads() {
+    let model = null;
+    try { model = store.read(); } catch {}
+    const loginState = model?.state ?? store.state();
+    const guildModule = new Map(loginState.modules.value).get(24);
+    const guildId = guildModule ? Number(codec.unpack('pb_res_guild_login', rawBinary(guildModule)).guildId ?? 0) : 0;
+    const { duelServer, duelGuild, duelPerson } = store.inspect(db => buildGuildDuelState(db, model, guildId));
+    return [
+      codec.pack('pb_guild_duel_server', duelServer),
+      codec.pack('pb_guild_duel_guild', duelGuild),
+      codec.pack('pb_guild_duel_person', duelPerson)
+    ];
+  }
+
   return {
     supports: type => SUPPORTED.has(Number(type)),
     requestSchema: type => GUILD_ACTIVITY_REQUEST_SCHEMAS[Number(type)] ?? null,
     gap: type => GAPS.get(Number(type)) ?? null,
     loginPayloads: guildWarLoginPayloads,
     loginModulePayloads: guildLoginModulePayloads,
+    guildDuelLoginPayloads,
     execute(type, input) {
       const command = Number(type);
       const gap = GAPS.get(command);

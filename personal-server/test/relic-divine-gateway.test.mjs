@@ -693,6 +693,21 @@ test('DemigodAct 102037 syncs module 92 + module 10 recruit_list (no {0}), suppo
   const modMap = new Map(loginDecoded[2].value);
   // Module 92 must carry 102037 with non-empty ETF binary list [pb_demigod_act, pb_demigod_act_trial_data, pb_marbles_award_info]
   const mod92 = codec.unpack('pb_act_login', Buffer.from(modMap.get(92).value));
+  // DG3: Module 14 must preload Shop 502 (period=37, 7 items in currency 6831900)
+  const mod14 = modMap.get(14);
+  const shop502 = mod14.value.slice(1)
+    .map(entry => codec.unpack('pb_shop_info', Buffer.from(entry.value)))
+    .find(entry => Number(entry.id) === 502);
+  assert.ok(shop502, 'Module 14 must preload Shop 502 for active DemigodAct 102037');
+  assert.equal(shop502.items_groups.length, 1);
+  assert.equal(shop502.items_groups[0].item_list.length, 7);
+  const shop502Period = codec.unpack('pb_shop_period', Buffer.from(shop502.items_groups[0].group_data_bin, 'base64'));
+  assert.equal(Number(shop502Period.period), 37);
+  assert.equal(Number(shop502Period.act_id ?? 0), 0);
+  // GD1: Module 63 cross_infos must include cross_type=3 (GuildDuel)
+  const mod63 = codec.unpack('pb_cross_login', Buffer.from(modMap.get(63).value));
+  const crossIds = mod63.cross_infos.map(buf => Number(codec.unpack('pb_cross_to_client', Buffer.from(buf, 'base64')).cross_id));
+  assert.ok(crossIds.includes(300001), `Module 63 cross_infos must include 300001 (got ${crossIds})`);
   const act102037 = (mod92.act_list ?? []).find(row => Number(row.state_data?.act_id) === 102037);
   assert.ok(act102037, 'Module 92 must contain 102037');
   const mod92Data = Buffer.from(act102037.module_login_data, 'base64');

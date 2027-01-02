@@ -82,7 +82,7 @@ import { createTaskService } from './task-service.mjs';
 import { createEveryTaskService } from './every-task-service.mjs';
 import { createSprintService } from './sprint-service.mjs';
 import { createItemBoxService } from './item-box-service.mjs';
-import { createMissionFightService, MISSION_FIGHT_COMMAND_TYPES } from './mission-fight-service.mjs';
+import { createMissionFightService, ensureMissionBossPassBits, MISSION_FIGHT_COMMAND_TYPES } from './mission-fight-service.mjs';
 import { createBattleRecordService } from './battle-record-service.mjs';
 import { createCommonMapService } from './common-map-service.mjs';
 import { createStarMissionService } from './star-mission-service.mjs';
@@ -734,6 +734,38 @@ export function createLocalGame({
   const groupBuyAct=createGroupBuyActService({store,codec,tables,groupBuyTables:readGroupBuyActTables(),calendar,now:clock,logger});
   const buySkinAct=createBuySkinActService({store,codec,tables,calendar,now:clock,logger});
   const destinyPveTables = readDestinyPveTables();
+  function demigodShopPeriod(nowSec) {
+    const demigodActId = currentRelicActivityId('demigod', null, nowSec);
+    if (!demigodActId) return null;
+    const actRow = tables.Activity?.get?.(Number(demigodActId));
+    const version = Number(actRow?.version ?? 0);
+    if (!Number.isSafeInteger(version) || version <= 0) return null;
+    const shopRow = tables.DemigodShop?.get?.(version);
+    const shopItemCurrency = Number(shopRow?.shop_item ?? 0);
+    if (!Number.isSafeInteger(shopItemCurrency) || shopItemCurrency <= 0) return null;
+    let itemLib = 1;
+    if (shopItemCurrency === 3601900) itemLib = 1;
+    else if (shopItemCurrency === 6911900) itemLib = 7;
+    else if (shopItemCurrency === 6831900) itemLib = 2;
+    else {
+      // Fallback: pick first Shop 502 lib matching shopItemCurrency
+      for (const item of tables.ShopItem?.values?.() ?? []) {
+        if (Math.floor(Number(item.tid) / 10000000) !== 502) continue;
+        if (Number(item.currency_type) === shopItemCurrency) {
+          itemLib = Math.floor((Number(item.tid) % 10000000) / 100000);
+          break;
+        }
+      }
+    }
+    const win = activityWindow(actRow, calendar.serverOpenedAt, calendar.activityReferenceOpenedAt);
+    return {
+      period: version,
+      itemLib,
+      deadlineTime: Number(win?.end ?? (nowSec + 7 * 86400)),
+      actId: 0,
+      cycleKey: Number(win?.start ?? (Math.floor(nowSec / 86400) * 86400))
+    };
+  }
   const shop = createShopService({
     store,
     codec,
@@ -749,6 +781,9 @@ export function createLocalGame({
         const shopLib = Number(destinyPveTables.acts?.get?.(version)?.shop_lib ?? 5340001);
         const itemLib = shopLib >= 5340000 ? (shopLib % 10000) : 1;
         return { period: version, itemLib, deadlineTime: period.end, actId: 0, cycleKey: period.start };
+      }
+      if (Number(shopId) === 502) {
+        return demigodShopPeriod(nowSec) ?? { inactive: true };
       }
       return null;
     }
@@ -1405,6 +1440,7 @@ export function createLocalGame({
       const activeFishingBenefits = activityRead.ensureActiveFishingBenefits();
       handbook.ensureLoginState();
       roleService.ensureLoginState();
+      ensureMissionBossPassBits({ store, codec });
       heroFavor.ensureLoginState();
       heroExtra.ensureLoginState();
       artifact.ensureLoginState();
@@ -1531,6 +1567,12 @@ export function createLocalGame({
         functions.value[1].value = [binary(pack('pb_role_guild_active', active))];
         functions.value[0] = binary(guildModules.get(GUILD_RED_ENVELOPE_LOGIN_MODULE_ID));
         functions.value[3] = binary(guildModules.get(GUILD_EXPLORE_LOGIN_MODULE_ID));
+        if (functions.value.length >= 7) {
+          functions.value[6] = new E.OtpErlangList(
+            guildActivity.guildDuelLoginPayloads().map(entry => binary(entry)),
+            false
+          );
+        }
         if (functions.value.length >= 8) functions.value[7] = binary(guildModules.get(GUILD_RACING_LOGIN_MODULE_ID));
         if (functions.value.length >= 11) {
           functions.value[11] ??= binary(guildNationLogin(codec));
@@ -1719,6 +1761,7 @@ export function createLocalGame({
         logger({ event: 'recharge_rebate_reset_login_hidden', ...removal });
       }
       const corridor = destinyPve.synchronizeLogin(activity, loginSeconds);
+      const activeDemigodShop = demigodShopPeriod(loginSeconds);
       const existingShopModule = modules.get(14);
       const rawShopSlots = Array.isArray(existingShopModule)
         ? existingShopModule
@@ -1728,13 +1771,17 @@ export function createLocalGame({
         const keptShopSlots = rawShopSlots.slice(1).filter(slot => {
           try {
             const bytes = slot instanceof E.OtpErlangBinary ? slot.value : rawBinary(slot);
-            return Number(unpack('pb_shop_info', bytes)?.id) !== 534;
+            const id = Number(unpack('pb_shop_info', bytes)?.id);
+            return id !== 534 && id !== 502;
           } catch {
             return true;
           }
         });
         if (corridor) {
           keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(534))));
+        }
+        if (activeDemigodShop) {
+          keptShopSlots.push(binary(pack('pb_shop_info', shop.shopInfo(502))));
         }
         modules.set(14, new E.OtpErlangList([quickSlot, ...keptShopSlots], false));
       }
@@ -1933,7 +1980,7 @@ export function createLocalGame({
         premiumLogin
       };
     });
-    const activeCrossTypes = new Set([1, 2]);
+    const activeCrossTypes = new Set([1, 2, 3]);
     for (const actId of [...afterActivityIds, ...(actFrameNormalization?.activityIds ?? [])]) {
       const frame = tables.ActFrameAct?.get?.(Number(actId));
       const frameCrossType = frame ? Number(tables.ActFrameType?.get?.(Number(frame.type))?.cross_type ?? 0) : 0;

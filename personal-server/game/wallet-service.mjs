@@ -1013,13 +1013,14 @@ export function createWalletService({
         ?? diamondBankRecord?.activityId
         ?? demigodGiftRecord?.activityId
         ?? (product.type !== DAILY_DISCOUNT_RECHARGE ? requestedActivityId : 0);
-      // RegularGiftMgr reads the purchased group ID from extra_params[1]. The
-      // client derives the mall tab from floor(groupId / 1000000), then emits
-      // REGULAR_GIFT_REFRESH_EVT so the complete module-26 snapshot is applied
-      // without a relogin. Activity IDs and the daily-discount tuple do not
-      // satisfy this callback contract for mall gifts.
+      // RechargeMgr unwraps extra_params[1] and forwards it as extraParams to
+      // EVT_RECHARGE listeners; RegularGiftMgr.OnRechargeOrBuySuccess then
+      // indexes extraParams[1] to read the purchased group ID, derive the mall
+      // tab via floor(groupId / 1000000), and emit REGULAR_GIFT_REFRESH_EVT so
+      // the open shop UI immediately refreshes sold-out badges. Wrap twice
+      // (matching DailyDiscount's [[...]]) so extraParams is a 1-element list.
       const extraParams = regularGiftGroupId > 0
-        ? etfList([regularGiftGroupId])
+        ? etfList([[regularGiftGroupId]])
         : activityExtraId > 0
           ? etfList([activityExtraId])
           : etfList([[dailyPlan?.additional === true, purchasePeriod, purchaseDay]]);

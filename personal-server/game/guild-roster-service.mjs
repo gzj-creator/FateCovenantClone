@@ -1,6 +1,6 @@
 import { binary, rawBinary, serializedBinary, encodeEtf } from '../protocol/game-codec.mjs';
 import { GameError } from './hero-progression.mjs';
-import { gameDayIndex } from './time.mjs';
+import { gameDay, gameDayIndex, gameWeek } from './time.mjs';
 import { expeditionLogin } from './guild-expedition-schedule.mjs';
 
 export const GUILD_MODULE_ID = 24;
@@ -56,9 +56,68 @@ function etfListTerm(termBuffers) {
 //   4: GuildExploreMgr     (tid 16)  -> single pb_guild_explore_login binary
 //   5..10: War/Trial/Duel/Racing/Boss/Joint (tid 18..23); Racing uses a binary
 //   11: GuildVoteMgr       (tid 24)  -> [pb_guild_vote_list binary]
+export function guildDuelSchedule(nowSec) {
+  const sec = Math.max(1, Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000)));
+  const dayStart = gameDay(sec);
+  const dayIdx = gameDayIndex(sec);
+  const weekMondayStart = gameWeek(sec);
+  const round = Math.max(1, Math.min(7, Math.floor((dayStart - weekMondayStart) / 86400) + 1));
+  const weekSundayEnd = weekMondayStart + 6 * 86400 + 17 * 3600; // Sun 22:00 Asia/Shanghai
+  const nextMondayStart = weekMondayStart + 7 * 86400;
+  const isOpen = sec >= weekMondayStart && sec < weekSundayEnd;
+  return {
+    dayIdx,
+    round,
+    isOpen,
+    curStage: isOpen ? 2 : 3,
+    nextStageTime: isOpen ? weekSundayEnd : nextMondayStart,
+    seasonSettleTime: weekSundayEnd
+  };
+}
+
 export function encodeGuildFuncData(codec, { day, nowSec }) {
   const d = Math.max(1, Math.floor(Number(day) || 1));
   const sec = Math.max(1, Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000)));
+  const duelSched = guildDuelSchedule(sec);
+  const duelServerBin = codec.pack('pb_guild_duel_server', {
+    last_open_day: duelSched.dayIdx,
+    cur_stage: duelSched.curStage,
+    next_stage_time: String(duelSched.nextStageTime),
+    round: duelSched.round,
+    is_cross: false,
+    season_settle_time: String(duelSched.seasonSettleTime),
+    server_stage: 1,
+    version_change_time: 0,
+    season_version: 1,
+    determine_eligibility: 1,
+    is_peak: false,
+    regroup_n: 0,
+    divine_flag: 0
+  });
+  const duelGuildBin = codec.pack('pb_guild_duel_guild', {
+    cur_score: 1000,
+    cur_power: '0',
+    fight_score: 0,
+    entry_member_list: [],
+    opponent_guild: '0',
+    is_win: false,
+    max_score: 1000,
+    season_settle_day: duelSched.dayIdx,
+    zone_id: 1,
+    last_zone_id: 1,
+    last_rank: 1
+  });
+  const duelPersonBin = codec.pack('pb_guild_duel_person', {
+    role_id: '0',
+    gain_score: 0,
+    win_id_list: [],
+    atk_win_n: 0,
+    def_win_n: 0,
+    win_total_power: '0',
+    power: '0',
+    level_award: Buffer.alloc(0),
+    receive_award_round: 0
+  });
   const redEnvBin = codec.pack('pb_client_red_envelope_login', {
     active_red_envelopes: [],
     info: { inactive_envelope: [], create_end_times: [], type_fetch_list: [] },
@@ -100,7 +159,11 @@ export function encodeGuildFuncData(codec, { day, nowSec }) {
     etfBinaryTerm(exploreBin),               // 4: GuildExploreMgr
     etfListTerm([]),                         // 5: GuildWarMgr
     etfListTerm([]),                         // 6: GuildExploreTrialMgr
-    etfListTerm([]),                         // 7: GuildDuelData
+    etfListTerm([
+      etfBinaryTerm(duelServerBin),
+      etfBinaryTerm(duelGuildBin),
+      etfBinaryTerm(duelPersonBin)
+    ]),                                      // 7: GuildDuelData
     etfBinaryTerm(codec.pack('pb_guild_racing_login', { is_arrive: false, award_tid: 0, score_mark: false })),
     etfListTerm([]),                         // 9: GuildBossMgr
     etfListTerm([]),                         // 10: GuildJointMissionData

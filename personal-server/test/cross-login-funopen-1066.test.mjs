@@ -100,17 +100,19 @@ test('TCP login 909103 populates single-server module 63 cross_infos and reconci
 
   const modBytes = v => Buffer.isBuffer(v) ? v : v?.value ? Buffer.from(v.value) : rawBinary(v);
 
-  // First login at lv 1: module 63 has single-server Hunter & Tournament cross entries; 1066 stays closed.
+  // First login at lv 1: module 63 has single-server Hunter, Tournament & GuildDuel cross entries; 1066 stays closed.
   const first = await connectAndLogin();
   const mod63 = codec.unpack('pb_cross_login', modBytes(first.byMod.get(63)));
-  assert.equal(mod63.cross_infos.length, 2);
+  assert.equal(mod63.cross_infos.length, 3);
   const decodedCross = mod63.cross_infos.map(bytes =>
     codec.unpack('pb_cross_to_client', Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, 'base64'))
   );
   const hunter = decodedCross.find(c => Math.floor(Number(c.cross_id) / 100000) === 1);
   const tournament = decodedCross.find(c => Math.floor(Number(c.cross_id) / 100000) === 2);
+  const guildDuel = decodedCross.find(c => Math.floor(Number(c.cross_id) / 100000) === 3);
   assert.ok(hunter, 'Hunter single-server cross entry missing');
   assert.ok(tournament, 'Tournament single-server cross entry missing');
+  assert.ok(guildDuel, 'GuildDuel single-server cross entry missing');
   assert.equal(Number(tournament.cross_id), 200001);
   assert.equal(tournament.servers.length, 1);
   assert.equal(Number(tournament.servers[0].server_id), 1);
