@@ -1,7 +1,7 @@
 import { finishGuildTask } from './guild-active.mjs';
 import { GameError } from './hero-progression.mjs';
 import { expeditionLogin } from './guild-expedition-schedule.mjs';
-import { guildDuelSchedule } from './guild-roster-service.mjs';
+import { guildDuelOpponent, guildDuelSchedule } from './guild-roster-service.mjs';
 import { exploreAction, exploreState, prePerson, guildMapData, buildClaims } from './guild-explore-map.mjs';
 import { rawBinary } from '../protocol/game-codec.mjs';
 import { serverDayNumber } from './activity-calendar.mjs';
@@ -836,11 +836,7 @@ export function createGuildActivityService({
         add_score: 0, atk_team_list: [], def_team_list: []
       });
     }
-    let opponentGuildId = 0;
-    try {
-      const opp = db?.prepare('SELECT guild_id FROM guild_directory WHERE guild_id<>? ORDER BY guild_id LIMIT 1').get(Number(guildId));
-      if (opp?.guild_id) opponentGuildId = Number(opp.guild_id);
-    } catch {}
+    const opponentGuildId = guildDuelOpponent(db, guildId);
     const oppEntries = opponentGuildId > 0 ? duelMembersForGuild(db, opponentGuildId) : [];
     const rolePower = Number(model?.state?.rolePower?.power ?? 0) || 100000;
     const duelGuild = {

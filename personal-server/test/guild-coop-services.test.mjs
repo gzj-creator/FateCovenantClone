@@ -71,6 +71,15 @@ test('E2 covers all 154 missing command ids and leaves the existing 99229 owner 
   await assert.rejects(env.services.crusade.execute(105805, Buffer.alloc(0)), error => error.code === 5);
 });
 
+test('91307 automatic login claim acknowledges same-day retries without a second grant', async t => {
+  const env = setup(t);
+  const empty = await encodeEtf([]);
+  const first = await env.services.boss.execute(91307, empty);
+  assert.equal(codec.unpack('pb_res_to_client', first.data).changes.length, 1);
+  const retry = await env.reopen().boss.execute(91307, empty);
+  assert.deepEqual(codec.unpack('pb_res_to_client', retry.data).changes, []);
+});
+
 test('guild boss damage, awards and idempotency survive a database reopen', async t => {
   const env = setup(t);
   const empty = await encodeEtf([]);

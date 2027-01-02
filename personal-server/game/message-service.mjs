@@ -2,6 +2,7 @@ import { GameError } from './hero-progression.mjs';
 import { readMessageTables, CHANNEL_TYPES, channelTargetOf, channelTypeOf } from '../config/message-tables.mjs';
 import { encodeEtfInteger } from '../protocol/game-codec.mjs';
 import { sanitizeFigureSimple } from './figure-utils.mjs';
+import { currentGuild, guildDuelOpponent, guildDuelSchedule } from './guild-roster-service.mjs';
 
 // MsgCmd 10501-10511 (see agent/workflow/gameplay-completion/SOC-MSG).
 //
@@ -47,6 +48,13 @@ const MAX_ROLE_IDS = 200;
 const LOCAL_SERVER_CHANNEL_TYPES = new Set([12]);
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS message_duel_channels (
+  slot INTEGER PRIMARY KEY CHECK(slot BETWEEN 1 AND 99999),
+  day INTEGER NOT NULL,
+  guild_a INTEGER NOT NULL,
+  guild_b INTEGER NOT NULL,
+  UNIQUE(day,guild_a,guild_b)
+);
 CREATE TABLE IF NOT EXISTS message_channels (
   channel_id INTEGER PRIMARY KEY,
   channel_type INTEGER NOT NULL CHECK(channel_type>0),
@@ -132,10 +140,33 @@ export function createMessageService({
     return Math.floor(value);
   }
 
-  function actorOf(model) {
+  function actorOf(model, db) {
     const roleId = Number(model.state.roleId);
     if (!Number.isSafeInteger(roleId) || roleId <= 0) fail(CODE_UNAVAILABLE, 'Message actor role is unavailable');
-    return { roleId, serverId: Number(model.state.serverId ?? 0), role: model.role ?? {} };
+    return { roleId, serverId: Number(model.state.serverId ?? 0), role: model.role ?? {}, model, db };
+  }
+
+  function duelChannelId({ model, db, roleId }, create = false) {
+    const schedule = guildDuelSchedule(Math.floor(clockMilliseconds() / 1000));
+    if (!schedule.isOpen) return null;
+    let membership;
+    try {
+      membership = currentGuild(model, codec);
+    } catch (error) {
+      if (error instanceof GameError) return null;
+      throw error;
+    }
+    if (!membership.guild.member_list.some(member => Number(member.role_id) === roleId)) return null;
+    const guildId = Number(membership.guildId);
+    const opponent = guildDuelOpponent(db, guildId);
+    // The wire id reserves only five digits. Keep full guild ids in the match key.
+    const key = [schedule.dayIdx, Math.min(guildId, opponent), Math.max(guildId, opponent)];
+    if (create) {
+      db.prepare(`INSERT INTO message_duel_channels(day,guild_a,guild_b) VALUES (?,?,?)
+        ON CONFLICT(day,guild_a,guild_b) DO NOTHING`).run(...key);
+    }
+    const row = db.prepare('SELECT slot FROM message_duel_channels WHERE day=? AND guild_a=? AND guild_b=?').get(...key);
+    return row ? tables.channelIdFor(CHANNEL_TYPES.battleCross, row.slot) : null;
   }
 
   const ensureTables = db => db.exec(SCHEMA);
@@ -155,7 +186,9 @@ export function createMessageService({
     if (type == null || type <= 0) fail(CODE_INVALID, 'Invalid message channel id');
     const cfg = tables.get(type);
     if (!cfg) fail(CODE_UNAVAILABLE, 'Unsupported message channel type ' + type);
-    if (cfg.is_cross) fail(CODE_UNAVAILABLE, 'Cross-server message channels are not implemented');
+    if (cfg.is_cross && (type !== CHANNEL_TYPES.battleCross || value !== duelChannelId(actor))) {
+      fail(CODE_UNAVAILABLE, 'Cross-server channel is outside the current match');
+    }
     return { channelId: value, type, targetId: channelTargetOf(value), cfg };
   }
 
@@ -166,6 +199,11 @@ export function createMessageService({
     const channelType = Number(type);
     const cfg = tables.get(channelType);
     if (!cfg) fail(CODE_UNAVAILABLE, 'Unsupported message channel type ' + channelType);
+    if (channelType === CHANNEL_TYPES.battleCross) {
+      const channelId = duelChannelId(actor, true);
+      if (!channelId) fail(CODE_UNAVAILABLE, 'Guild duel is unavailable');
+      return { channelId, type: channelType, targetId: channelTargetOf(channelId), cfg };
+    }
     if (cfg.is_cross) fail(CODE_UNAVAILABLE, 'Cross-server message channels are not implemented');
     if (channelType === CHANNEL_TYPES.world) {
       return resolveChannel(tables.channelIdFor(channelType, actor.serverId), actor);
@@ -336,7 +374,7 @@ export function createMessageService({
     const milliseconds = clockMilliseconds();
     return store.transaction((model, db) => {
       ensureTables(db);
-      const actor = actorOf(model);
+      const actor = actorOf(model, db);
       const channel = resolveChannel(channelId, actor);
       const stamp = isoString(milliseconds);
       ensureChannel(db, channel, stamp);
@@ -370,7 +408,7 @@ export function createMessageService({
     }
     return store.transaction((model, db) => {
       ensureTables(db);
-      const actor = actorOf(model);
+      const actor = actorOf(model, db);
       const channel = resolveChannel(channelId, actor);
       const messages = messagesInRange(db, channel.channelId, Math.max(1, startIdx), endIdx);
       const data = codec.pack('pb_msg_range_list_with_role_info', rangePayload(db, channel, messages, actor, extraDataFor(db, channel, actor)));
@@ -386,7 +424,7 @@ export function createMessageService({
     const milliseconds = clockMilliseconds();
     return store.transaction((model, db) => {
       ensureTables(db);
-      const actor = actorOf(model);
+      const actor = actorOf(model, db);
       const channel = channelForType(type, extra, actor);
       const stamp = isoString(milliseconds);
       ensureChannel(db, channel, stamp);
@@ -446,7 +484,7 @@ export function createMessageService({
     const milliseconds = clockMilliseconds();
     return store.transaction((model, db) => {
       ensureTables(db);
-      const actor = actorOf(model);
+      const actor = actorOf(model, db);
       const channel = resolveChannel(channelId, actor);
       const stamp = isoString(milliseconds);
       ensureChannel(db, channel, stamp);
@@ -468,12 +506,16 @@ export function createMessageService({
   function loginPayload() {
     return store.transaction((model, db) => {
       ensureTables(db);
-      const actor = actorOf(model);
+      const actor = actorOf(model, db);
       const rows = db.prepare('SELECT channel_id FROM message_members WHERE role_id=? ORDER BY channel_id').all(actor.roleId);
       const channelMsgList = [];
       const senders = new Set();
       for (const row of rows) {
         const channelId = Number(row.channel_id);
+        if (channelTypeOf(channelId) === CHANNEL_TYPES.battleCross && channelId !== duelChannelId(actor)) {
+          leave(db, actor.roleId, channelId);
+          continue;
+        }
         const messages = latestMessages(db, channelId);
         for (const message of messages) senders.add(Number(message.sender));
         const meta = db.prepare('SELECT channel_type,target_id FROM message_channels WHERE channel_id=?').get(channelId);

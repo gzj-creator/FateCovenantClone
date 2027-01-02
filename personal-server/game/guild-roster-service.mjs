@@ -56,6 +56,13 @@ function etfListTerm(termBuffers) {
 //   4: GuildExploreMgr     (tid 16)  -> single pb_guild_explore_login binary
 //   5..10: War/Trial/Duel/Racing/Boss/Joint (tid 18..23); Racing uses a binary
 //   11: GuildVoteMgr       (tid 24)  -> [pb_guild_vote_list binary]
+export function guildDuelOpponent(db, guildId) {
+  if (!db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='guild_directory'").get()) return 0;
+  const opponent = db.prepare('SELECT guild_id FROM guild_directory WHERE guild_id<>? ORDER BY guild_id LIMIT 1')
+    .get(Number(guildId));
+  return Number(opponent?.guild_id ?? 0);
+}
+
 export function guildDuelSchedule(nowSec) {
   const sec = Math.max(1, Math.floor(Number(nowSec) || Math.floor(Date.now() / 1000)));
   const dayStart = gameDay(sec);

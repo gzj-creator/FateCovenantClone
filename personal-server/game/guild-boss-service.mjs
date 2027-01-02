@@ -393,7 +393,7 @@ export function createGuildBossService({ store, codec, tables, heroTables, attri
       const person = personDoc(db, context.guildId, context.roleId, at);
       const day = dayKey(at);
       if (!claimOnce(db, { scope: SCOPE, guildId: context.guildId, roleId: context.roleId, key: 'daily_skill_item', period: day, at })) {
-        throw new GameError(310, 'Daily skill item already claimed');
+        return { data: codec.pack('pb_res_to_client', resOf([])), value: { day, duplicate: true } };
       }
       const changes = grantAwards(model, tables, [[config.dailyFreeSkillItem.tid, config.dailyFreeSkillItem.count]]);
       person.dailyItemDay = day;

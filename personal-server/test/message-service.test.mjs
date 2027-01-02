@@ -5,6 +5,7 @@ import { createMessageService, MESSAGE_COMMANDS } from '../game/message-service.
 import { readMessageTables, channelIdFor } from '../config/message-tables.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 import { GameError } from '../game/hero-progression.mjs';
+import { createGuildRosterService } from '../game/guild-roster-service.mjs';
 
 const codec = createGameCodec();
 const tables = readMessageTables();
@@ -115,6 +116,24 @@ test('10507 resolves the captured non-chat server channel type 12', t => {
   assert.deepEqual(body.msg_list, []);
   const joined = env.store.inspect(db => db.prepare('SELECT channel_id FROM message_members WHERE role_id=?').all(ACTOR));
   assert.deepEqual(joined.map(row => Number(row.channel_id)), [channelId]);
+});
+
+test('10507 guild duel login joins only the current match and expires its history', t => {
+  const env = setup(t);
+  createGuildRosterService({ store: env.store, codec, seedLocalGuild: true }).ensureLoginState();
+  const join = () => env.service.execute(10507, [16, [16]]);
+  const id = Number(codec.unpack('pb_msg_range_list_with_role_info', join().data).channel_id);
+  assert.equal(tables.channelTypeOf(id), 16);
+  assert.equal(join().value.channelId, id);
+  assert.throws(() => env.service.execute(10502, id + 1), error => error.code === 5);
+  assert.throws(() => sendMessage(env.service, id + 1, 'wrong match'), error => error.code === 5);
+  sendMessage(env.service, id, 'duel');
+  env.reopen();
+  assert.equal(join().value.messages, 1);
+  env.setNow(fixedNow + 86400000);
+  const channels = codec.unpack('pb_res_msg_login', env.service.loginPayload()).channel_msg_list;
+  assert.ok(!channels.some(channel => Number(channel.channel_id) === id));
+  assert.notEqual(join().value.channelId, id);
 });
 
 test('10501 writes real history and 10506 reads the requested index range', t => {
