@@ -81,3 +81,10 @@
 - **根因**：`personal-server/game/fantasy-equipment-service.mjs:urStarUp` 误将门槛写成 `Number(equip.quality) < 70`，把 `type = 3`、`quality = 60` 的 UR/半神幻武（如瓦尔基里 `1202919`）直接拒成 `308`，且升星后未调用 `putFormationIfWorn` 同步上阵星级。
 - **修复**：`urStarUp` 门槛修正为 `typeOf(equip) !== FANTASY_EQUIP_TYPE_SP_GOD || Number(equip.quality) < 60`，并补调 `putFormationIfWorn(model, current, equip)`；`fantasy-equipment-service.test.mjs` 新增 `SP_Q60`（`1202919`）空 `cost_list` `87616` 升星持久化回归，非 SP 类型（`UNIQUE_MATCH_4030801`）仍保持 `308` 拒绝。
 - **验证等级**：组件与网关回归通过 + 命运一服部署校验通过；APK 真机待用户验收。
+
+## DG10 半神殿第二个位置放入点击“完成选择”无反应（模块 `518` 槽 `1` 被 `87601` 穿戴污染，2027-01-02）
+- **现象与触发**：玩家（52 级，按 `FantasySpSlot` 仅解锁 1/2/3 号槽位，4/5/6/7 槽需 62/66/70/75 级）进入半神殿点击 2 号位选择半神后点“完成选择”无反应，服务端未收到 `87614` 请求。
+- **证据**：线上库 `role_id=700001` 模块 `518` 槽 `1`（`pb_fantasy_formation_list`）被写入 6 条记录：`slot_index: 1, 3, 4, 5, 6, 7`（含 62–75 级未解锁槽，瓦尔基里 `uid=1` 被塞进未解锁的 5 号槽），与 `03:14..03:18` 连续执行 `87601` 穿戴幻武时间完全吻合。
+- **根因**：`personal-server/game/fantasy-equipment-service.mjs` 误将英雄穿戴（`87601`/`87603`）与半神殿派驻（`87614`，`pb_fantasy_formation_list`）混在一起，每次 `87601` 都调用 `putFormation` 把穿戴幻武写进模块 `518` 槽 `1` 并在冲突时顺延出 `slot_index=4/5/6/7` 未解锁槽位，致客户端半神殿列表超限/冲突、点击“完成选择”本地中止。
+- **修复**：`87601`/`87603` 及养成路径不再读写模块 `518` 槽 `1`（`pb_fantasy_formation_list` 专由 `87614` 管理，`putFormationIfWorn` 仅同步 `owner.fantasy_tid`）；`87614` 增加 `FantasySpSlot` 解锁等级校验（未解锁拒 `305`）；`ensureLoginState()` 登录幂等清理超出当前角色等级解锁范围的存量污染槽位（如 `role 700001` 的 `4/5/6/7` 槽）。
+- **验证等级**：组件与网关回归通过 + 命运一服部署校验通过；APK 真机待用户重登验收。

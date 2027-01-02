@@ -1,5 +1,6 @@
 # 个人服务器修复记录
 
+- [DG10 半神殿第二个位置放入点击“完成选择”无反应（模块 518 槽 1 被 87601 穿戴污染）](demigod-act-login-module92-and-gifts-20270101.md) `fantasy-equipment-service.mjs` 解除 `87601`/`87603` 对模块 `518` 槽 `1`（`pb_fantasy_formation_list`）的误写入，为 `87614` 补齐 `FantasySpSlot` 等级校验，并在 `ensureLoginState()` 幂等清理存量未解锁污染槽位。
 - [DG9 瓦尔基里觉醒 87616 报错“未传任务参数位”（errCode 308）](demigod-act-login-module92-and-gifts-20270101.md) `fantasy-equipment-service.mjs:urStarUp` 将 `87616` 门槛从 `quality < 70` 修正为 `quality < 60`（放行 `type=3` 的 `q60` UR/半神如 `1202919`）并同步 `putFormationIfWorn`，补齐空 `cost_list` 回归。
 - [DG8 耀升半神/瓦尔基里招募次数奖励 98307 传 awardTid 报参数出错](demigod-act-login-module92-and-gifts-20270101.md) `gateway.mjs` 将 `98307` 移出 `noParameterEtfCommands` 改为 `optionalScalarEtfActivityCommands`，`demigod-act-service.mjs`/`fantasy-act-shared-service.mjs` 按传入的 `DemigodDrawAward.tid`（兼容空参）校验领奖。
 - [FH3 / DG6 / DG7 半神图鉴（模块 520）重登未同步、半神招募购券（87618）参数出错与重复半神转碎片](adventure-wish-daily-reset-20270102.md) `develop-extra-service.mjs` 在 `89001` 与 `ensureLoginState()` 同步写模块 `520` `pb_fantasy_handbook` 并接入 `gateway.mjs` 登录；`recruit-service.mjs:buyDemigodDraw` 将 `87618` 数量上限改为 `Math.max(5, dailyMax)`；`fantasy-shared-draw-service.mjs` 与 `fantasy-equipment-service.mjs` 对重复唯一/半神幻武（`type !== 1`，如 `1202919`）自动转为 `Chip.need_num` 碎片（`6008002 × 80`）并登录修复存量重复实例。

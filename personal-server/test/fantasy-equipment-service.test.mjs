@@ -196,7 +196,8 @@ test('87601/87603 use the hero TID, permit an unrelated hero UID, and keep repea
   assert.equal(Number(put.changed_hero[0].tid), HERO_2010201);
   assert.equal(Number(put.changed_hero[0].fantasy_equip), Number(equip.uid));
   assert.equal(Number(put.put_on_equip.uid), Number(equip.uid));
-  assert.deepEqual(formationData(f).formation_list.map(row => Number(row.uid)), [Number(equip.uid)]);
+  // 87601 hero wear must not pollute module 518 slot 1 (demigod hall formation_list)
+  assert.deepEqual(formationData(f).formation_list, []);
 
   const afterWear = snapshot(f);
   assert.throws(
@@ -216,7 +217,7 @@ test('87601/87603 use the hero TID, permit an unrelated hero UID, and keep repea
     'pb_fantasy_equip_put_on_rsp'
   );
   assert.equal(repeated.changed_hero.length, 0);
-  assert.deepEqual(formationData(f).formation_list.map(row => Number(row.uid)), [Number(equip.uid)]);
+  assert.deepEqual(formationData(f).formation_list, []);
 
   const takeOff = decodeResponse(
     runPb(f, 87603, 'pb_fantasy_equip_take_off_req', { hero_tid: HERO_2010201 }),
@@ -266,7 +267,7 @@ test('87601 reports both owners on cross-hero replacement and does not duplicate
   assert.equal(Number(changed.get(HERO_2010101).fantasy_equip), Number(first.uid));
   assert.equal(Number(replaced.take_off_equip.uid), Number(second.uid));
   assert.equal(Number(replaced.put_on_equip.uid), Number(first.uid));
-  assert.deepEqual(formationData(f).formation_list.map(row => Number(row.uid)), [Number(first.uid)]);
+  assert.deepEqual(formationData(f).formation_list, []);
 });
 
 test('87605 breakthrough consumes the configured resource and insufficient resource rolls back fully', t => {
@@ -980,6 +981,34 @@ test('87614 persists the PB formation report, returns ETF fallback, and rejects 
     expectCode(306)
   );
   assertSnapshot(f, beforeFailure);
+  assert.throws(
+    () => runPb(f, 87614, 'pb_fantasy_formation_list', {
+      formation_list: [{ uid: first.uid, slot_index: 4 }]
+    }),
+    expectCode(305)
+  );
+  assertSnapshot(f, beforeFailure);
+});
+
+test('login prunes locked demigod hall formation slots polluted by legacy hero wear', t => {
+  const f = fixture(t);
+  const first = grantEquipment(f, SP_Q60);
+  const second = grantEquipment(f, UNIQUE_MATCH_4030801);
+  const third = grantEquipment(f, UNIQUE_MATCH_2020601);
+  setModuleBlocks(f, {
+    formation: codec.pack('pb_fantasy_formation_list', {
+      formation_list: [
+        { uid: first.uid, slot_index: 1 },
+        { uid: second.uid, slot_index: 3 },
+        { uid: third.uid, slot_index: 5 }
+      ]
+    })
+  });
+  f.service.ensureLoginState();
+  assert.deepEqual(
+    formationData(f).formation_list.map(row => [Number(row.uid), Number(row.slot_index)]),
+    [[Number(first.uid), 1], [Number(second.uid), 3]]
+  );
 });
 
 test('87615 raises q60 SP equipment to q70 star 5, persists, and rejects forged or repeated cost lists', t => {
@@ -1245,7 +1274,7 @@ test('module 518 keeps blocks 0, 1, and 2 independent through a mutation and SQL
   assert.deepEqual(afterRestart, beforeRestart);
   assert.deepEqual(afterRestart[2], initialDraw);
   assert.equal(Number(inventoryData(f).max_equip_id), Number(equip.uid));
-  assert.deepEqual(formationData(f).formation_list.map(row => Number(row.uid)), [Number(equip.uid)]);
+  assert.deepEqual(formationData(f).formation_list, []);
   assert.equal(Number(f.store.read().heroInfo.hero_list.find(hero => Number(hero.tid) === HERO_2010201).fantasy_equip), Number(equip.uid));
 });
 

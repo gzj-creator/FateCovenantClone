@@ -231,26 +231,11 @@ export function createFantasyEquipmentService({
     }
   }
 
-  function putFormation(current, model, hero, equip) {
-    const formation = openFormation(current);
-    formation.formation_list = formation.formation_list.filter(row => row.uid !== equip.uid);
-    const slot = formationSlot(model, hero);
-    const occupied = formation.formation_list.find(row => row.slot_index === slot);
-    if (occupied) {
-      occupied.slot_index = Math.max(-1, ...formation.formation_list.map(row => row.slot_index)) + 1;
-    }
-    formation.formation_list.push({ uid: equip.uid, slot_index: slot });
-    saveFormation(current, formation);
-  }
-
   function detach(current, model, hero) {
     const uid = Number(hero.fantasy_equip ?? 0);
     if (!uid) return null;
     hero.fantasy_equip = 0;
     hero.fantasy_tid = 0;
-    const formation = openFormation(current);
-    formation.formation_list = formation.formation_list.filter(row => Number(row.uid) !== uid);
-    saveFormation(current, formation);
     removeFromCustomLineups(model, uid);
     return inventory.findUid(current, uid, { allowMissing: true });
   }
@@ -263,7 +248,6 @@ export function createFantasyEquipmentService({
       checkWearable(model, equip, hero);
       const oldUid = Number(hero.fantasy_equip ?? 0);
       if (oldUid === equip.uid) {
-        putFormation(current, model, hero, equip);
         inventory.save(model, current);
         const value = { changed_hero: [], put_on_equip: equip };
         return { value, data: codec.pack('pb_fantasy_equip_put_on_rsp', value) };
@@ -280,7 +264,6 @@ export function createFantasyEquipmentService({
       hero.fantasy_equip = equip.uid;
       hero.fantasy_tid = equip.tid;
       changed.push(hero);
-      putFormation(current, model, hero, equip);
       inventory.save(model, current);
       const value = { changed_hero: changed, put_on_equip: equip, change_lineup: [] };
       if (takeOffEquip) value.take_off_equip = takeOffEquip;
@@ -444,15 +427,10 @@ export function createFantasyEquipmentService({
     return over;
   }
 
-  function putFormationIfWorn(model, current, equip) {
+  function putFormationIfWorn(model, _current, equip) {
     const owner = heroByEquipUid(model, equip.uid);
     if (!owner) return;
     owner.fantasy_tid = equip.tid;
-    const formation = openFormation(current);
-    if (!formation.formation_list.some(row => Number(row.uid) === equip.uid)) {
-      formation.formation_list.push({ uid: equip.uid, slot_index: formationSlot(model, owner) });
-      saveFormation(current, formation);
-    }
   }
 
   function starUp(input) {
@@ -841,6 +819,14 @@ export function createFantasyEquipmentService({
     });
   }
 
+  function isFormationSlotUnlocked(model, slotIndex) {
+    if (!tables.FantasySpSlot?.size) return true;
+    const slotCfg = tables.FantasySpSlot.get(Number(slotIndex));
+    if (!slotCfg) return false;
+    const roleLevel = Number(model.role?.level ?? 1);
+    return roleLevel >= Number(slotCfg.level ?? 0);
+  }
+
   function inFormation(input) {
     return store.transaction(model => {
       const current = inventory.read(model);
@@ -849,8 +835,11 @@ export function createFantasyEquipmentService({
       const uids = new Set(), slots = new Set(), formation = { formation_list: [] };
       for (const row of rows) {
         const uid = safeInteger(row?.uid, 'formation uid', { min: 1, max: INT32_MAX });
-        const slot = safeInteger(row?.slot_index, 'formation slot');
+        const slot = safeInteger(row?.slot_index, 'formation slot', { min: 1, max: INT32_MAX });
         if (uids.has(uid) || slots.has(slot)) fail(1, 'Fantasy formation report contains duplicates');
+        if (!isFormationSlotUnlocked(model, slot)) {
+          fail(305, 'Fantasy formation slot is locked');
+        }
         const equip = inventory.findUid(current, uid);
         const type = typeOf(equip);
         if (!tables.FantasyType.get(type)?.is_in_formation) {
@@ -919,7 +908,14 @@ export function createFantasyEquipmentService({
       if (chipGrants.length) {
         grantResources(model, chipGrants, tables, { codec });
       }
-      openFormation(current);
+      const formation = openFormation(current);
+      if (tables.FantasySpSlot?.size && formation.formation_list.length) {
+        const cleaned = formation.formation_list.filter(row => isFormationSlotUnlocked(model, row.slot_index));
+        if (cleaned.length !== formation.formation_list.length) {
+          formation.formation_list = cleaned;
+          saveFormation(current, formation);
+        }
+      }
       inventory.save(model, current);
     });
     return repairs;
