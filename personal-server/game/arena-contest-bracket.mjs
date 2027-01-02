@@ -1,7 +1,7 @@
 import { readHeroTables } from '../config/hero-tables.mjs';
 import { arenaAwardPairs } from '../config/arena-tables.mjs';
 import { assembleLineup } from './attribute-service.mjs';
-import { simulatePvpBattle } from './pvp-battle.mjs';
+import { buildFightReport, simulatePvpBattle } from './pvp-battle.mjs';
 import { sqliteTransaction } from '../storage/sqlite-transaction.mjs';
 
 // RoundState maps each knockout series to one State window. The first nine
@@ -43,7 +43,7 @@ function readTeams(model, codec, combat, globalAttrsForModel) {
   })).filter(team => team.entries.length > 0);
 }
 
-function playRound(race, event, teams, codec, combat) {
+function playRound(race, event, play) {
   const { players, matches, period } = race;
   const active = event.points ? players : players.filter(player => !player.out);
   if (!event.points && active.length <= event.capacity / 2) return;
@@ -62,21 +62,16 @@ function playRound(race, event, teams, codec, combat) {
     const left = order[event.points ? i : order.length - 2 * count + i];
     const right = order[order.length - 1 - i];
     if (!left || !right) continue;
-    const a = teams.get(left.id), b = teams.get(right.id);
     let wins = 0, losses = 0;
     const needed = event.points ? 1 : 2;
     for (let game = 0; wins < needed && losses < needed; game++) {
       const round = event.round + game;
       const id = String(period * 1000000 + matches.length + 1);
-      const result = simulatePvpBattle({
-        codec, attacker: a[game % a.length], defender: b[game % b.length],
-        heroSkillMultipliers: combat.heroSkillMultipliers,
-        seedText: ['contest', period, round, left.id, right.id].join(':')
-      });
-      if (result.won) wins++;
+      const winner = play(id, left.id, right.id, event, game);
+      if (winner === left.id) wins++;
       else losses++;
       matches.push({
-        match_id: id, fight_id: id, round, winner_id: String(result.won ? left.id : right.id),
+        match_id: id, fight_id: id, round, winner_id: String(winner),
         role1: { role_id: String(left.id) }, role2: { role_id: String(right.id) }
       });
     }
@@ -88,14 +83,16 @@ function playRound(race, event, teams, codec, combat) {
     || b.wins - a.wins || b.power - a.power || a.id - b.id);
 }
 
-export function createContestBracket({ store, codec, tables, ranks, globalAttrsForModel, combatSnapshot, log }) {
+export function createContestBracket({ store, codec, tables, ranks, globalAttrsForModel, combatSnapshot, log, now }) {
   const plans = [schedule(tables, 0), schedule(tables, 1)];
   const settle = tables.timer.find(row => row.tid === 601).time;
   store.inspect(db => {
     db.exec(`CREATE TABLE IF NOT EXISTS arena_contest_races (
       period INTEGER PRIMARY KEY, data TEXT NOT NULL, settled INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS arena_contest_entries (
-      period INTEGER NOT NULL, role_id INTEGER NOT NULL, PRIMARY KEY(period, role_id))`);
+      period INTEGER NOT NULL, role_id INTEGER NOT NULL, PRIMARY KEY(period, role_id));
+      CREATE TABLE IF NOT EXISTS arena_contest_reports (
+      fight_id TEXT PRIMARY KEY, report BLOB NOT NULL, reconstructed INTEGER NOT NULL)`);
   });
 
   function read(db, period) {
@@ -103,14 +100,15 @@ export function createContestBracket({ store, codec, tables, ranks, globalAttrsF
     return row ? JSON.parse(row.data) : null;
   }
 
-  function advance(db, period, secondsOfDay, mail, deliveries) {
+  function advance(db, period, secondsOfDay, midnight, mail, deliveries) {
     const stage = contestStage(tables, period);
     const plan = plans[stage ? 1 : 0];
     if (secondsOfDay < plan[0].time) return;
     const race = read(db, period) ?? { period, stage, players: [], matches: [], cursor: 0 };
     if (race.settled) return;
     const due = plan.filter(event => event.time <= secondsOfDay).slice(race.cursor);
-    if (!due.length && secondsOfDay < settle) return;
+    const legacy = race.matches.length && !race.reportsSaved;
+    if (!legacy && !due.length && secondsOfDay < settle) return;
     const combat = combatSnapshot();
     const teams = new Map();
     const entrants = race.cursor ? race.players : db.prepare(
@@ -124,8 +122,36 @@ export function createContestBracket({ store, codec, tables, ranks, globalAttrsF
     }
     if (!race.players.length) return;
     if (teams.size !== race.players.length) throw new Error('Contest participant lineup is unavailable');
+    const insert = db.prepare('INSERT INTO arena_contest_reports VALUES (?,?,?)');
+    function play(id, left, right, event, game, expectedWinner = null) {
+      const a = teams.get(left), b = teams.get(right);
+      const result = simulatePvpBattle({
+        codec, attacker: a[game % a.length], defender: b[game % b.length],
+        heroSkillMultipliers: combat.heroSkillMultipliers,
+        seedText: ['contest', period, event.round + game, left, right].join(':')
+      });
+      const winner = result.won ? left : right;
+      if (expectedWinner !== null && expectedWinner !== winner) return null;
+      const report = buildFightReport({
+        id, fightTid: event.points ? 1300008 : 1300009, reportType: 55,
+        atkRoleId: left, defRoleId: right, battle: result.battle,
+        result: result.simulation.result, nowSeconds: midnight + event.time
+      });
+      insert.run(id, codec.pack('pb_fight_report', report), Number(expectedWinner !== null));
+      return winner;
+    }
+    if (legacy) {
+      for (const match of race.matches) {
+        const event = plan.findLast(row => row.round <= match.round);
+        const winner = play(match.fight_id, Number(match.role1.role_id), Number(match.role2.role_id),
+          event, match.round - event.round, Number(match.winner_id));
+        // Old rows lack snapshots. Do not attach a contradictory replay.
+        if (winner === null) match.fight_id = '0';
+      }
+    }
+    race.reportsSaved = true;
     for (const event of due) {
-      playRound(race, event, teams, codec, combat);
+      playRound(race, event, play);
       race.cursor++;
       race.round = event.round;
     }
@@ -156,7 +182,8 @@ export function createContestBracket({ store, codec, tables, ranks, globalAttrsF
         LEFT JOIN arena_contest_races r ON r.period=e.period
         WHERE e.period<=? AND coalesce(r.settled,0)=0 ORDER BY e.period`).all(period);
       for (const entry of pending) {
-        advance(db, entry.period, entry.period === period ? secondsOfDay : 86400, mail, deliveries);
+        const midnight = Math.floor(now() / 1000) - secondsOfDay - (period - entry.period) * 86400;
+        advance(db, entry.period, entry.period === period ? secondsOfDay : 86400, midnight, mail, deliveries);
       }
     }));
     for (const row of deliveries) mail.publishNewMail?.(row.mailId, row.roleId);

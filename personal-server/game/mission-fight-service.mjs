@@ -1850,6 +1850,15 @@ export function createMissionFightService({ store, codec, gameTables = readGameT
   function reports(ids) {
     const wanted = new Set((ids || []).map(String));
     const list = lastReport && (!wanted.size || wanted.has(lastReport.id)) ? [lastReport] : [];
+    if (wanted.size) store.inspect(db => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='arena_contest_reports'").get()) return;
+      const query = db.prepare('SELECT report FROM arena_contest_reports WHERE fight_id=?');
+      for (const id of wanted) {
+        if (id === lastReport?.id) continue;
+        const row = query.get(id);
+        if (row) list.push(codec.unpack('pb_fight_report', row.report));
+      }
+    });
     return { value: { report: list }, data: codec.pack('pb_fight_report_res', { report: list }) };
   }
 

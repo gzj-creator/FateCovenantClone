@@ -114,7 +114,7 @@ export function createArenaContestService({
   const guessShowCount = integer(constant.guess_record_show_count ?? 7, 1, 50, 'Arena contest guess record count is invalid');
   const congratulateMax = integer(constant.congratulate_num_max ?? 0, 0, 99, 'Arena contest congratulate limit is invalid');
 
-  const bracket = createContestBracket({ store, codec, tables, ranks, globalAttrsForModel, combatSnapshot, log });
+  const bracket = createContestBracket({ store, codec, tables, ranks, globalAttrsForModel, combatSnapshot, log, now });
   const cutoff = tables.timer.find(row => row.tid === 103).time;
   store.inspect(db => {
     ensureTables(db);
@@ -456,7 +456,7 @@ export function createArenaContestService({
     if (type === COMMAND_GET_ROLE_FIGHT_REPORT) {
       const requested = Number(Array.isArray(input) ? input[0] : input);
       const id = String(players.some(player => player.id === requested) ? requested : roleId);
-      const reports = matches.filter(match => [match.role1.role_id, match.role2.role_id].includes(id))
+      const reports = matches.filter(match => match.fight_id !== '0' && [match.role1.role_id, match.role2.role_id].includes(id))
         .map(match => ({
           enemy_role_id: match.role1.role_id === id ? match.role2.role_id : match.role1.role_id,
           fight_id: match.fight_id, round: match.round, is_win: match.winner_id === id

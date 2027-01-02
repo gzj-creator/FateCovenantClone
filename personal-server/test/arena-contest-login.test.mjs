@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGameCodec } from '../protocol/game-codec.mjs';
 import { createArenaContestService } from '../game/arena-contest-service.mjs';
+import { createMissionFightService } from '../game/mission-fight-service.mjs';
 import { createGameFixture } from './helpers/game-fixture.mjs';
 
 const codec = createGameCodec();
@@ -97,10 +98,36 @@ test('cross contest plays saved rosters, survives restart and settles one mail p
   }
   at += 10000 * 1000;
   service.tick(mail);
-  assert.ok(codec.unpack('pb_arena_contest_fight_report_role', (await service.execute(83307)).data).reports.length);
+  const records = codec.unpack('pb_arena_contest_fight_report_role', (await service.execute(83307)).data).reports;
+  assert.ok(records.length);
+  function fetchReports() {
+    const fight = createMissionFightService({ store: fixture.store, codec });
+    const fightIds = records.map(row => row.fight_id);
+    const response = fight.execute(203, codec.pack('pb_get_fight_report', { fight_id: fightIds }));
+    const reports = codec.unpack('pb_fight_report_res', response.data).report;
+    assert.deepEqual(reports.map(row => row.id), fightIds);
+    for (const [i, row] of reports.entries()) {
+      assert.equal(row.type, 55);
+      assert.ok(row.battle_list[0].action_list.length);
+      const winner = row.final_result === 1 ? row.atk_role_id : row.def_role_id;
+      assert.equal(Number(winner) === ids[0], !!records[i].is_win);
+    }
+    return response.data;
+  }
+  const savedReports = fetchReports();
   assert.equal(fixture.store.inspect(db => db.prepare('SELECT count(*) n FROM game_mails').get().n), 0);
   fixture.open();
   ({ service, mail } = create());
+  assert.deepEqual(fetchReports(), savedReports);
+  fixture.store.inspect(db => {
+    db.exec('DELETE FROM arena_contest_reports');
+    db.exec("UPDATE arena_contest_races SET data=json_remove(data,'$.reportsSaved')");
+  });
+  service.tick(mail);
+  assert.deepEqual(fetchReports(), savedReports);
+  fixture.store.inspect(db => {
+    assert.equal(db.prepare('SELECT count(*) n FROM arena_contest_reports WHERE reconstructed=1').get().n, 9);
+  });
   at += 26000 * 1000;
   assert.throws(() => service.tick({ enqueueToRoleInTransaction() { throw new Error('mail failure'); } }), /mail failure/);
   service.tick(mail);
